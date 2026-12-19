@@ -42,7 +42,7 @@ Unit tests written *after* your implementation suffer from **confirmation bias**
      - Don't skip error paths or ignore order-dependent flakiness (fix non-deterministic map iteration at the root; never mask with retries).
      - Don't use `time.Sleep()` for synchronization (use channels or deterministic barriers).
      - Don't use `time.Now()` in deterministic kernel/ledger tests; pass fixed `time.Date(...)` values or zero `time.Time{}`.
-     - Verify changed packages with `go test -race -count=1 ./...` (plus `golangci-lint run ./...` when available).
+     - Verify every slice before completion with `go run ./scripts/check-go-quality.go` (which runs `gofmt`, `go vet`, `golangci-lint`, `hookspurity`, `golang.org/x/tools/cmd/deadcode`, the full test suite, and on-demand TLA+ proofs).
 
 ## Pre-Complete 60-Second Self-QC Checklist
 
@@ -50,4 +50,4 @@ Before marking implementation complete, verify all four:
 - [ ] Every requirement and constrained field in the active `spec.md`, `data-model.md`, and `contracts/` has both production enforcement and a test asserting it.
 - [ ] At least one end-to-end test exercises the **real production constructor/entry point** for the active layer (for L0 Stage 1 slices: real `analysistest` / `MemHarness` / `daprhost` / `specgen` / containerized `tlcrunner`; for L1+ slices: real `internal/domain` + `mangle-go` evaluation & provenance path) with default options, checking serialized shapes wherever an I/O or wire boundary is touched.
 - [ ] Every applicable row of the 5-axis adversarial matrix above has a red-then-green regression case reproducing the real failure shape (including permutation/out-of-order checks where state transitions are involved).
-- [ ] `go test -race -count=1 ./...` passes cleanly with zero data races or map-order nondeterminism.
+- [ ] `go run ./scripts/check-go-quality.go` passes cleanly with zero `golangci-lint` warnings, zero `deadcode` unreachable functions, zero test failures, and zero map-order nondeterminism.

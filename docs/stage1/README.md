@@ -39,9 +39,12 @@ erya/
 │   └── tla/
 │       └── tla2tools.jar           # [007] 锁定 SHA-256 的官方 TLA+ v1.7.1 工具包 (由 scripts/fetch-tla2tools.ps1 拉取并加 .gitignore)
 └── scripts/
+    ├── check-go-quality.go         # 全局统一质检门禁 (gofmt + go vet + golangci-lint + hookspurity + deadcode + 完整测试 + 按需 TLA+ 证明)
     ├── fetch-tla2tools.ps1         # [007] 幂等拉取并强校验 tla2tools.jar SHA-256
     └── verify-tla.ps1              # [008] 一键重生成漂移检查 + proofs.lock.json 增量 TLC 验证脚本
 ```
+
+> **全局质检统一收口命令**：任意分片开发完毕提交前，必须执行 `go run ./scripts/check-go-quality.go` 并确保退出码为 `0`（该程序会自动探测本机 C 编译器决定是否启用 `-race`，并强制执行 `golangci-lint` 与 `golang.org/x/tools/cmd/deadcode` 零死代码检查；禁止留存任何测试和主入口均不可达的孤儿函数）。
 
 ---
 
