@@ -383,6 +383,21 @@ func runStaticLinters(env []string) error {
 		},
 	})
 
+	// 1b. Pure-Go build check (CGO_ENABLED=0) to enforce zero-CGo policy
+	checks = append(checks, parallelCheck{
+		name: "CGO_ENABLED=0 go build",
+		run: func(stdout, stderr io.Writer) error {
+			cmd := exec.Command("go", "build", "./...")
+			cmd.Env = setEnvVar(env, "CGO_ENABLED", "0")
+			cmd.Stdout = stdout
+			cmd.Stderr = stderr
+			if err := cmd.Run(); err != nil {
+				return fmt.Errorf("CGO_ENABLED=0 go build ./...: %w", err)
+			}
+			return nil
+		},
+	})
+
 	// 2. golangci-lint (mandatory when .golangci.yml exists)
 	if _, err := os.Stat(".golangci.yml"); err == nil {
 		targets := lintTargetPatterns()
