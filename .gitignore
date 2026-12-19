@@ -32,3 +32,6 @@ go.work.sum
 # Editor/IDE
 # .idea/
 # .vscode/
+
+# TLA+ toolchain binary (fetched by scripts/fetch-tla2tools.ps1)
+tools/tla/tla2tools.jar
