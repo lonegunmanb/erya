@@ -46,10 +46,13 @@ As an `erya` L0/L1/L2 developer, I need frozen, standard-library-only protocol t
 
 - Unknown `HandoffBoundary` / `OutboxState` / `AckVerdict` in `LookupOutboxTransition` must fail closed (`false`).
 - Empty `OnBehalfOfUser`, `user:` with empty suffix, whitespace/control characters, and non-`user:` prefixes for delegated agents must be rejected.
+- `PrincipalSystem.IdentityID` is valid when it starts with `"system:"` (including the bare `"system:"` prefix) and `OnBehalfOfUser` is empty; missing prefix or delegation is rejected.
 - `time.Now`/`time.Since`/`time.After`/`time.Sleep`/`time.Tick`/`time.NewTimer`/`time.NewTicker`/`time.AfterFunc` and any `math/rand`, `math/rand/v2`, `crypto/rand` call are HP004 violations; `time.Date`, `t.Add`, `t.Before` are allowed.
 - `var _ = ...` interface assertions and `var ErrX = errors.New("literal")` sentinels are HP003-exempt; any other package-level `var` is a violation.
-- `_test.go` files and `*_test` packages are skipped by the analyzer.
-- Pure data structs with only value-receiver methods are exempt from HP005 field checks; service structs with pointer receivers are recursively inspected through nested local value structs, with `*slog.Logger` exempt.
+- `_test.go` files, `*_test` packages, and synthetic `.test` `main` test-binary packages are skipped by the analyzer while non-test files remain analyzed.
+- `var ErrX = errors.New("literal")` sentinels remain exempt under dot-import and aliased `errors` imports via `go/types` callee resolution.
+- Pure data structs with only value-receiver methods are exempt from HP005 field checks; service structs with pointer receivers are recursively inspected through nested, aliased, underlying-defined, generic (including type substitution), and imported value structs, with `*slog.Logger` exempt and foreign unexported fields ignored.
+- Pointer-receiver mutation checks resolve the receiver variable by `go/types` object identity so shadowed identifiers are not misclassified.
 - Invalid JSON or payloads with no recognized acknowledgement signal must classify as `AckRetryableError`; deterministic poison codes take precedence over accepted flags.
 
 ## Requirements *(mandatory)*

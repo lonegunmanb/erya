@@ -33,7 +33,7 @@ type ScalarService struct {
 	Log   *slog.Logger
 }
 
-func (s ScalarService) Describe(raw string) (string, error) {
+func (s *ScalarService) Describe(raw string) (string, error) {
 	parsed, err := url.Parse(raw)
 	if err != nil {
 		return "", err
@@ -44,7 +44,7 @@ func (s ScalarService) Describe(raw string) (string, error) {
 	return parsed.Host, nil
 }
 
-func (s ScalarService) Window(t time.Time) (time.Time, bool) {
+func (s *ScalarService) Window(t time.Time) (time.Time, bool) {
 	start := time.Date(t.Year(), 1, 1, 0, 0, 0, 0, time.UTC)
 	return t.Add(24 * time.Hour), start.Before(t)
 }

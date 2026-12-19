@@ -52,8 +52,8 @@ func (p CallerPrincipal) Validate() error {
 			}
 		}
 	case PrincipalSystem:
-		if !hasNonEmptyPrefix(p.IdentityID, "system:") {
-			return invalidPrincipal("SYSTEM identity_id must start with non-empty system:")
+		if !strings.HasPrefix(p.IdentityID, "system:") {
+			return invalidPrincipal("SYSTEM identity_id must start with system:")
 		}
 		if p.OnBehalfOfUser != "" {
 			return invalidPrincipal("SYSTEM principal must not set on_behalf_of_user")

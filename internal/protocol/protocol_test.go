@@ -145,6 +145,12 @@ func TestCallerPrincipal_Validate(t *testing.T) {
 			wantGov:   false,
 		},
 		{
+			name:      "valid system prefix-only",
+			p:         protocol.CallerPrincipal{Kind: protocol.PrincipalSystem, IdentityID: "system:"},
+			wantValid: true,
+			wantGov:   false,
+		},
+		{
 			name:      "valid utf8 suffix",
 			p:         protocol.CallerPrincipal{Kind: protocol.PrincipalUser, IdentityID: "user:尔雅管理员"},
 			wantValid: true,
@@ -187,7 +193,6 @@ func TestCallerPrincipal_Validate(t *testing.T) {
 		{name: "agent delegation unicode space", p: protocol.CallerPrincipal{Kind: protocol.PrincipalAgent, IdentityID: "agent:bot", OnBehalfOfUser: "user:\u00a0alice"}},
 		{name: "agent identity control", p: protocol.CallerPrincipal{Kind: protocol.PrincipalAgent, IdentityID: "agent:bo\nt"}},
 		{name: "system missing prefix", p: protocol.CallerPrincipal{Kind: protocol.PrincipalSystem, IdentityID: "root"}},
-		{name: "system empty suffix", p: protocol.CallerPrincipal{Kind: protocol.PrincipalSystem, IdentityID: "system:"}},
 		{name: "system with delegation", p: protocol.CallerPrincipal{Kind: protocol.PrincipalSystem, IdentityID: "system:clock", OnBehalfOfUser: "user:alice"}},
 		{name: "unknown kind", p: protocol.CallerPrincipal{Kind: "GUEST", IdentityID: "user:alice"}},
 		{name: "empty kind", p: protocol.CallerPrincipal{Kind: "", IdentityID: "user:alice"}},

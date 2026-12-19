@@ -30,10 +30,13 @@ var Analyzer = &analysis.Analyzer{
 }
 
 func isTargetDomainPkg(pkg *types.Package) bool {
-	if pkg == nil || strings.HasSuffix(pkg.Name(), "_test") {
+	if pkg == nil || strings.HasSuffix(pkg.Name(), "_test") || pkg.Name() == "main" {
 		return false
 	}
 	p := filepath.ToSlash(pkg.Path())
+	if strings.HasSuffix(p, ".test") {
+		return false
+	}
 	if p == "internal/domain" || strings.HasSuffix(p, "/internal/domain") || strings.Contains(p, "/internal/domain/") {
 		return true
 	}
@@ -157,12 +160,8 @@ func isErrorsNewSentinel(pass *analysis.Pass, spec *ast.ValueSpec) bool {
 	if !ok || len(call.Args) != 1 {
 		return false
 	}
-	sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
-	if !ok {
-		return false
-	}
-	fn, ok := pass.TypesInfo.Uses[sel.Sel].(*types.Func)
-	if !ok || fn.Pkg() == nil || fn.Pkg().Path() != "errors" || fn.Name() != "New" {
+	_, fn := resolvedCallFunc(pass, call)
+	if fn == nil || fn.Pkg() == nil || fn.Pkg().Path() != "errors" || fn.Name() != "New" {
 		return false
 	}
 	lit, ok := ast.Unparen(call.Args[0]).(*ast.BasicLit)
@@ -232,159 +231,144 @@ func report(pass *analysis.Pass, pos token.Pos, message string) {
 }
 
 type pointerMethod struct {
-	decl *ast.FuncDecl
-	recv string
+	decl    *ast.FuncDecl
+	recv    string
+	recvObj *types.Var
 }
 
 func checkServiceStructs(pass *analysis.Pass, files []*ast.File) {
-	localStructs := make(map[string]*ast.StructType)
-	services := make(map[string]bool)
+	services := make(map[*types.TypeName]bool)
 	var methods []pointerMethod
-
 	for _, file := range files {
 		for _, decl := range file.Decls {
-			switch d := decl.(type) {
-			case *ast.GenDecl:
-				collectStructDecl(d, localStructs)
-			case *ast.FuncDecl:
-				if m, ok := classifyPointerMethod(pass, d, services); ok {
-					methods = append(methods, m)
-				}
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok {
+				continue
+			}
+			if method, ok := classifyPointerMethod(pass, fn, services); ok {
+				methods = append(methods, method)
 			}
 		}
 	}
-
-	serviceNames := make([]string, 0, len(services))
-	for name := range services {
-		serviceNames = append(serviceNames, name)
+	ordered := make([]*types.TypeName, 0, len(services))
+	for obj := range services {
+		ordered = append(ordered, obj)
 	}
-	sort.Strings(serviceNames)
-
-	visited := make(map[string]bool)
-	reported := make(map[token.Pos]bool)
-	for _, name := range serviceNames {
-		st, ok := localStructs[name]
-		if !ok || visited[name] {
-			continue
-		}
-		visited[name] = true
-		checkStructFields(pass, st, localStructs, visited, reported)
+	sort.Slice(ordered, func(i, j int) bool { return ordered[i].Name() < ordered[j].Name() })
+	checker := fieldChecker{
+		pass:     pass,
+		reported: make(map[token.Pos]bool),
+		visiting: make(map[types.Type]bool),
+	}
+	for _, obj := range ordered {
+		checker.checkType(obj.Type(), obj.Name(), obj.Pos())
 	}
 	for _, method := range methods {
-		checkMethodMutations(pass, method.decl, method.recv)
+		checkMethodMutations(pass, method)
 	}
 }
 
-func collectStructDecl(decl *ast.GenDecl, localStructs map[string]*ast.StructType) {
-	if decl.Tok != token.TYPE {
-		return
-	}
-	for _, spec := range decl.Specs {
-		ts, ok := spec.(*ast.TypeSpec)
-		if !ok {
-			continue
-		}
-		if st, ok := ts.Type.(*ast.StructType); ok {
-			localStructs[ts.Name.Name] = st
-		}
-	}
-}
-
-func classifyPointerMethod(pass *analysis.Pass, decl *ast.FuncDecl, services map[string]bool) (pointerMethod, bool) {
+func classifyPointerMethod(pass *analysis.Pass, decl *ast.FuncDecl, services map[*types.TypeName]bool) (pointerMethod, bool) {
 	if decl.Recv == nil || len(decl.Recv.List) == 0 {
 		return pointerMethod{}, false
 	}
 	recvField := decl.Recv.List[0]
-	typ := pass.TypesInfo.TypeOf(recvField.Type)
-	ptr, isPtr := typ.(*types.Pointer)
-	if !isPtr {
+	ptr, ok := pass.TypesInfo.TypeOf(recvField.Type).(*types.Pointer)
+	if !ok {
 		return pointerMethod{}, false
 	}
-	typ = types.Unalias(ptr.Elem())
-	if named, ok := typ.(*types.Named); ok && named.Obj() != nil && named.Obj().Pkg() == pass.Pkg {
-		services[named.Obj().Name()] = true
+	named, ok := types.Unalias(ptr.Elem()).(*types.Named)
+	if !ok || named.Obj() == nil {
+		return pointerMethod{}, false
 	}
-	recv := ""
+	if named.Obj().Pkg() == pass.Pkg {
+		services[named.Obj()] = true
+	}
+	method := pointerMethod{decl: decl}
 	if len(recvField.Names) > 0 {
-		recv = recvField.Names[0].Name
-	}
-	return pointerMethod{decl: decl, recv: recv}, true
-}
-
-func checkStructFields(pass *analysis.Pass, st *ast.StructType, localStructs map[string]*ast.StructType, visited map[string]bool, reported map[token.Pos]bool) {
-	if st == nil || st.Fields == nil {
-		return
-	}
-	for _, field := range st.Fields.List {
-		if len(field.Names) == 0 {
-			checkFieldType(pass, field.Type, embeddedFieldName(field.Type), field.Pos(), localStructs, visited, reported)
-			continue
-		}
-		for _, name := range field.Names {
-			checkFieldType(pass, field.Type, name.Name, name.Pos(), localStructs, visited, reported)
+		ident := recvField.Names[0]
+		method.recv = ident.Name
+		if obj, ok := pass.TypesInfo.ObjectOf(ident).(*types.Var); ok {
+			method.recvObj = obj
 		}
 	}
+	return method, true
 }
 
-func embeddedFieldName(expr ast.Expr) string {
-	switch e := ast.Unparen(expr).(type) {
-	case *ast.Ident:
-		return e.Name
-	case *ast.SelectorExpr:
-		return e.Sel.Name
-	case *ast.StarExpr:
-		return embeddedFieldName(e.X)
-	default:
-		return ""
-	}
+type fieldChecker struct {
+	pass     *analysis.Pass
+	reported map[token.Pos]bool
+	visiting map[types.Type]bool
 }
 
-func checkFieldType(pass *analysis.Pass, expr ast.Expr, fieldName string, pos token.Pos, localStructs map[string]*ast.StructType, visited map[string]bool, reported map[token.Pos]bool) {
-	if st, ok := ast.Unparen(expr).(*ast.StructType); ok {
-		checkStructFields(pass, st, localStructs, visited, reported)
-		return
-	}
-	typ := pass.TypesInfo.TypeOf(expr)
+func (c *fieldChecker) checkType(typ types.Type, fieldName string, pos token.Pos) {
 	if typ == nil {
 		return
 	}
-	checkForbiddenFieldType(pass, typ, fieldName, pos, localStructs, visited, reported)
-}
-
-func checkForbiddenFieldType(pass *analysis.Pass, typ types.Type, fieldName string, pos token.Pos, localStructs map[string]*ast.StructType, visited map[string]bool, reported map[token.Pos]bool) {
 	typ = types.Unalias(typ)
-	if ptr, ok := typ.(*types.Pointer); ok {
-		if isSlogLoggerPointer(ptr) {
-			return
-		}
-		reportField(pass, reported, pos, fieldName)
+	if isSlogLoggerPointerType(typ) {
 		return
 	}
-	if named, ok := typ.(*types.Named); ok {
-		if named.Obj() != nil && named.Obj().Pkg() == pass.Pkg {
-			if st, found := localStructs[named.Obj().Name()]; found {
-				if !visited[named.Obj().Name()] {
-					visited[named.Obj().Name()] = true
-					checkStructFields(pass, st, localStructs, visited, reported)
-				}
-				return
-			}
-		}
-		typ = named.Underlying()
-		if _, isStruct := typ.(*types.Struct); isStruct {
+	switch t := typ.(type) {
+	case *types.Named:
+		if c.visiting[t] {
 			return
 		}
-	}
-	switch u := typ.(type) {
-	case *types.Map, *types.Slice, *types.Chan, *types.Signature, *types.Interface:
-		reportField(pass, reported, pos, fieldName)
+		c.visiting[t] = true
+		c.checkType(t.Underlying(), fieldName, pos)
+		delete(c.visiting, t)
 	case *types.Pointer:
-		if !isSlogLoggerPointer(u) {
-			reportField(pass, reported, pos, fieldName)
-		}
+		c.reportField(pos, fieldName)
+	case *types.Struct:
+		c.checkStruct(t, fieldName, pos)
+	case *types.Map, *types.Slice, *types.Chan, *types.Signature, *types.Interface:
+		c.reportField(pos, fieldName)
 	case *types.Array:
-		checkForbiddenFieldType(pass, u.Elem(), fieldName, pos, localStructs, visited, reported)
+		c.checkType(t.Elem(), fieldName, pos)
 	}
+}
+
+func (c *fieldChecker) checkStruct(st *types.Struct, fallbackName string, fallbackPos token.Pos) {
+	if st == nil {
+		return
+	}
+	for i := 0; i < st.NumFields(); i++ {
+		field := st.Field(i)
+		if field.Pkg() != nil && field.Pkg() != c.pass.Pkg && !field.Exported() {
+			continue
+		}
+		name, pos := field.Name(), field.Pos()
+		if !c.isCurrentPackageField(field) {
+			name, pos = fallbackName, fallbackPos
+		}
+		c.checkType(field.Type(), name, pos)
+	}
+}
+
+func (c *fieldChecker) isCurrentPackageField(field *types.Var) bool {
+	if field.Pos() == token.NoPos {
+		return false
+	}
+	if field.Pkg() == c.pass.Pkg {
+		return true
+	}
+	if field.Pkg() != nil {
+		return false
+	}
+	return c.pass.Fset.File(field.Pos()) != nil
+}
+
+func (c *fieldChecker) reportField(pos token.Pos, fieldName string) {
+	if c.reported[pos] {
+		return
+	}
+	c.reported[pos] = true
+	report(c.pass, pos, fmt.Sprintf(msgHP005, fieldName))
+}
+
+func isSlogLoggerPointerType(typ types.Type) bool {
+	ptr, ok := typ.(*types.Pointer)
+	return ok && isSlogLoggerPointer(ptr)
 }
 
 func isSlogLoggerPointer(ptr *types.Pointer) bool {
@@ -395,29 +379,21 @@ func isSlogLoggerPointer(ptr *types.Pointer) bool {
 	return named.Obj().Pkg().Path() == "log/slog" && named.Obj().Name() == "Logger"
 }
 
-func reportField(pass *analysis.Pass, reported map[token.Pos]bool, pos token.Pos, fieldName string) {
-	if reported[pos] {
+func checkMethodMutations(pass *analysis.Pass, method pointerMethod) {
+	if method.decl.Body == nil || method.recv == "" || method.recv == "_" || method.recvObj == nil {
 		return
 	}
-	reported[pos] = true
-	report(pass, pos, fmt.Sprintf(msgHP005, fieldName))
-}
-
-func checkMethodMutations(pass *analysis.Pass, decl *ast.FuncDecl, recv string) {
-	if decl.Body == nil || recv == "" || recv == "_" {
-		return
-	}
-	ast.Inspect(decl.Body, func(node ast.Node) bool {
+	ast.Inspect(method.decl.Body, func(node ast.Node) bool {
 		switch n := node.(type) {
 		case *ast.AssignStmt:
 			for _, lhs := range n.Lhs {
-				checkMutatedReceiverExpr(pass, lhs, recv)
+				checkMutatedReceiverExpr(pass, method, lhs, lhs.Pos())
 			}
 		case *ast.IncDecStmt:
-			checkMutatedReceiverExpr(pass, n.X, recv)
+			checkMutatedReceiverExpr(pass, method, n.X, n.X.Pos())
 		case *ast.UnaryExpr:
 			if n.Op == token.AND {
-				if field, ok := receiverField(n.X, recv); ok {
+				if field, ok := receiverField(pass, method, n.X); ok {
 					report(pass, n.Pos(), fmt.Sprintf(msgHP005, field))
 				}
 			}
@@ -426,33 +402,46 @@ func checkMethodMutations(pass *analysis.Pass, decl *ast.FuncDecl, recv string) 
 	})
 }
 
-func checkMutatedReceiverExpr(pass *analysis.Pass, expr ast.Expr, recv string) {
-	if field, ok := receiverField(expr, recv); ok {
-		report(pass, expr.Pos(), fmt.Sprintf(msgHP005, field))
+func checkMutatedReceiverExpr(pass *analysis.Pass, method pointerMethod, expr ast.Expr, pos token.Pos) {
+	if field, ok := receiverField(pass, method, expr); ok {
+		report(pass, pos, fmt.Sprintf(msgHP005, field))
 	}
 }
 
-func receiverField(expr ast.Expr, recv string) (string, bool) {
+func receiverField(pass *analysis.Pass, method pointerMethod, expr ast.Expr) (string, bool) {
+	field, ok := receiverSelectorField(pass, method.recvObj, expr)
+	if !ok {
+		return "", false
+	}
+	if field == "" {
+		return method.recv, true
+	}
+	return field, true
+}
+
+func receiverSelectorField(pass *analysis.Pass, recvObj *types.Var, expr ast.Expr) (string, bool) {
 	switch e := ast.Unparen(expr).(type) {
 	case *ast.Ident:
-		return recv, e.Name == recv
+		return "", pass.TypesInfo.ObjectOf(e) == recvObj
 	case *ast.SelectorExpr:
-		field, ok := receiverField(e.X, recv)
+		field, ok := receiverSelectorField(pass, recvObj, e.X)
 		if !ok {
 			return "", false
 		}
-		if field == recv {
+		if field == "" {
 			return e.Sel.Name, true
 		}
 		return field, true
 	case *ast.IndexExpr:
-		return receiverField(e.X, recv)
+		return receiverSelectorField(pass, recvObj, e.X)
 	case *ast.IndexListExpr:
-		return receiverField(e.X, recv)
+		return receiverSelectorField(pass, recvObj, e.X)
 	case *ast.StarExpr:
-		return receiverField(e.X, recv)
+		return receiverSelectorField(pass, recvObj, e.X)
 	case *ast.SliceExpr:
-		return receiverField(e.X, recv)
+		return receiverSelectorField(pass, recvObj, e.X)
+	case *ast.TypeAssertExpr:
+		return receiverSelectorField(pass, recvObj, e.X)
 	default:
 		return "", false
 	}

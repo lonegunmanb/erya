@@ -28,3 +28,4 @@
 - [x] T011 Run `gofmt -w ./tools/hookspurity ./internal/protocol`, `go vet ./...`, `go test -race -count=1 ./...`, and `go run ./tools/hookspurity/cmd/hookspurity ./...`.
 - [x] T012 Run repository quality gate `go run ./scripts/check-go-quality.go` and confirm zero lint/deadcode/test failures.
 - [x] T013 Write `/.sofa/artifacts/summary.md` with `## Production Wiring` and `## Rerun & Compat Tests`.
+- [x] T014 Harden QC regressions: prefix-only SYSTEM validation, `go/types` HP003 dot-import sentinel resolution, type-based HP005 traversal for alias/underlying/generic/imported value structs with foreign unexported fields ignored, receiver object-identity mutation detection, synthetic `.test` `main` package skip, pointer-receiver positive fixture coverage, and `analysistest.WriteFiles` overlay regression rows.

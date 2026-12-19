@@ -22,6 +22,193 @@ func TestHooksPurity_SkipsNonDomainPackages(t *testing.T) {
 	analysistest.Run(t, analysistest.TestData(), hookspurity.Analyzer, "erya/internal/other")
 }
 
+func TestHooksPurity_OverlayRegressions_ErrorsNewDotImportAndAlias(t *testing.T) {
+	t.Parallel()
+	runOverlay(t, map[string]string{
+		"erya/internal/domain/errors_dot.go": `package domain
+
+import . "errors"
+
+var ErrDot = New("dot")
+var ErrDotNonLiteral = New("dynamic" + "text") // want "\\[HP003\\]"
+var Mutable = map[string]int{}                 // want "\\[HP003\\]"
+`,
+		"erya/internal/domain/errors_alias.go": `package domain
+
+import errs "errors"
+
+var ErrAlias = errs.New("alias")
+var ErrAliasNonLiteral = errs.New("x" + "y") // want "\\[HP003\\]"
+`,
+	}, "erya/internal/domain")
+}
+
+func TestHooksPurity_OverlayRegressions_HP005TypeTraversal(t *testing.T) {
+	t.Parallel()
+	runOverlay(t, map[string]string{
+		"erya/internal/helper/helper.go": `package helper
+
+type Imported struct {
+	Items map[string]int
+}
+
+type Box[T any] struct {
+	Values []T
+}
+
+type Alias = Imported
+`,
+		"erya/internal/domain/services.go": `package domain
+
+import (
+	"log/slog"
+	"net/netip"
+	"time"
+
+	"erya/internal/helper"
+)
+
+type scalarNested struct {
+	Name  string
+	Count int
+}
+
+type scalarService struct {
+	Label  string
+	Count  int
+	Log    *slog.Logger
+	Nested scalarNested
+	At     time.Time
+	Addr   netip.Addr
+}
+
+func (s *scalarService) Describe() string { return s.Label }
+
+type aliasInner struct {
+	ptr *int // want "\\[HP005\\]"
+}
+
+type aliasInnerAlias = aliasInner
+
+type aliasService struct {
+	inner aliasInnerAlias
+}
+
+func (s *aliasService) Touch() {}
+
+type derivedInner struct {
+	slots []string // want "\\[HP005\\]"
+}
+
+type underlyingBase derivedInner
+
+type underlyingService struct {
+	base underlyingBase
+}
+
+func (s *underlyingService) Touch() {}
+
+type genericBox[T any] struct {
+	data map[string]T // want "\\[HP005\\]"
+}
+
+type substitutedBox[T any] struct {
+	value T // want "\\[HP005\\]"
+}
+
+type genericService struct {
+	box  genericBox[string]
+	slot substitutedBox[[]byte]
+}
+
+func (s *genericService) Touch() {}
+
+type importedService struct {
+	imported helper.Imported    // want "\\[HP005\\]"
+	box      helper.Box[string] // want "\\[HP005\\]"
+	alias    helper.Alias       // want "\\[HP005\\]"
+}
+
+func (s *importedService) Touch() {}
+`,
+	}, "erya/internal/domain")
+}
+
+func TestHooksPurity_OverlayRegressions_ReceiverObjectsAndAlias(t *testing.T) {
+	t.Parallel()
+	runOverlay(t, map[string]string{
+		"erya/internal/domain/receivers.go": `package domain
+
+type shadowService struct {
+	count int
+}
+
+type shadowAlias = shadowService
+
+func (s *shadowService) ShadowedParam() {
+	func(s *shadowService) {
+		s.count++
+		s.count = 3
+	}(nil)
+}
+
+func (s *shadowService) ShadowedBlock() {
+	{
+		s := &shadowService{}
+		s.count++
+		s = &shadowService{}
+	}
+}
+
+func (s *shadowService) Mutate() {
+	s.count++   // want "\\[HP005\\]"
+	s.count = 1 // want "\\[HP005\\]"
+}
+
+func (a *shadowAlias) AliasMutate() {
+	a.count++ // want "\\[HP005\\]"
+}
+`,
+	}, "erya/internal/domain")
+}
+
+func TestHooksPurity_OverlayRegressions_SkipsTestFilesAndSyntheticTestMain(t *testing.T) {
+	t.Parallel()
+	runOverlay(t, map[string]string{
+		"erya/internal/domain/sub/base.go": `package sub
+
+func Value() int { return 1 }
+`,
+		"erya/internal/domain/sub/base_test.go": `package sub
+
+import (
+	"sync"
+	"testing"
+	"time"
+)
+
+var mu sync.Mutex
+
+func TestValue(t *testing.T) {
+	if Value() != 1 {
+		t.Fatal(time.Now())
+	}
+	mu.Lock()
+}
+`,
+	}, "erya/internal/domain/sub")
+}
+
+func runOverlay(t *testing.T, files map[string]string, patterns ...string) {
+	t.Helper()
+	dir, cleanup, err := analysistest.WriteFiles(files)
+	if err != nil {
+		t.Fatalf("WriteFiles() error = %v", err)
+	}
+	t.Cleanup(cleanup)
+	analysistest.Run(t, dir, hookspurity.Analyzer, patterns...)
+}
+
 func TestHooksPurity_ImportPathClassifier(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

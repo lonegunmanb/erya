@@ -80,18 +80,18 @@ go.sum
 
 ### `tools/hookspurity`
 
-- `isTargetDomainPkg` matches `internal/domain`, `*/internal/domain`, `*/internal/domain/*`, and `*/internal/actor/*/domain` using slash-normalized package paths, skipping `*_test` packages.
+- `isTargetDomainPkg` matches `internal/domain`, `*/internal/domain`, `*/internal/domain/*`, and `*/internal/actor/*/domain` using slash-normalized package paths, skipping `*_test` packages, synthetic `.test` `main` test-binary packages, and package name `main`.
 - Per-file skip for `_test.go` via `pass.Fset.File(file.Pos()).Name()`.
 - Import classification is factored into a pure helper exported for table-driven tests of non-stdlib prefixes/suffixes (`github.com/dapr/...`, `/internal/actorrt`, `/internal/daprhost`, `/internal/relay`) and allowlists (`net/url`, `net/netip`, `log/slog`).
 - HP001 scans imports (`sync`, `sync/atomic`, `golang.org/x/sync` prefix) and AST nodes (`go`, channel types, sends, receives).
 - HP002 scans exact and prefix/suffix import blacklists.
-- HP003 scans top-level `var` specs, exempting `_` and `var ErrX = errors.New("literal")`.
+- HP003 scans top-level `var` specs, exempting `_` and single `var ErrX = errors.New("literal")` resolved via `go/types` callee identity (supporting normal, aliased, and dot imports).
 - HP004 inspects resolved `*types.Func` calls for forbidden `time.*` and all `math/rand`, `math/rand/v2`, `crypto/rand` calls.
-- HP005 collects structs with at least one pointer-receiver method, recursively checks fields (through nested local value structs) for map/slice/chan/signature/pointer/interface (except `*slog.Logger`), and checks pointer-receiver bodies for receiver/field assignments, inc/dec, and address-of escapes.
+- HP005 collects structs with at least one pointer-receiver method (including pointer-receiver methods on local aliases), recursively checks fields via `go/types` across nested, alias, underlying, generic/instantiated, and imported value structs for map/slice/chan/signature/pointer/interface (except `*slog.Logger`; foreign unexported fields ignored), and checks pointer-receiver bodies for receiver/field assignments, inc/dec, and address-of escapes using `go/types` receiver object identity rather than textual names.
 
 ### `internal/protocol`
 
-- `CallerPrincipal.Validate` implements strict prefix/delegation/control-character/batch validation wrapping `ErrInvalidPrincipal`; `IsHumanGovernanceAuthorized` is true iff validated `USER` with empty `OnBehalfOfUser`.
+- `CallerPrincipal.Validate` implements strict prefix/delegation/control-character/batch validation wrapping `ErrInvalidPrincipal`; `PrincipalSystem` requires the `system:` prefix (prefix-only, no non-empty suffix mandate) and empty `OnBehalfOfUser`; `IsHumanGovernanceAuthorized` is true iff validated `USER` with empty `OnBehalfOfUser`.
 - `LookupOutboxTransition` fails closed on unknown boundary/state/verdict; acceptance/duplicate/stale settle and clear; retryable keeps `SETTLED` stable without clearing, otherwise moves to `PENDING_ACK`.
 - `ValidateOutboxTable` exhaustively checks all 48 legal cells plus unknown fail-closed probes.
 - `ClassifyAckVerdict` handles invoke errors first, parses both camelCase/snake_case JSON probe fields, prioritizes stale/poison codes, then duplicate, then accepted/ok, else retryable.
