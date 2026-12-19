@@ -2,7 +2,7 @@
 
 **Feature**: `011-immutable-evidence-ledger-and-mentions`
 **Stage**: Stage 2 — L1 Pure Deterministic Epistemic, Space Tree & Wikipedia Governance Kernel
-**Status**: In Progress
+**Status**: Implemented
 
 ## Overview
 
@@ -16,11 +16,10 @@ into a single root and returns zero roots for citation cycles/retracted sources,
 reversible deterministic mention clustering with `SAME_AS` union-find plus
 fail-closed `CANNOT_LINK` conflict protection.
 
-Parallel sibling isolation: sibling `s010` owns `EffectiveOntology` and ontology
-files. Slice 011 therefore places its new error sentinels in
-`internal/domain/errors_evidence.go` (not `errors.go`) and consumes an
-`EvidenceOntology`/JSON-compatible ontology projection instead of defining
-`EffectiveOntology`/`ontology.go`/`inheritance.go`.
+Sibling `s010` owns `EffectiveOntology` and ontology files. Slice 011 therefore
+places its new error sentinels in `internal/domain/errors_evidence.go` (not
+`errors.go`) and consumes `EffectiveOntology`/`TermDef`/`RoleDef` directly
+instead of defining any ontology types (`EvidenceOntology` was removed).
 
 ## User Scenarios
 
@@ -66,11 +65,17 @@ files. Slice 011 therefore places its new error sentinels in
   returning deep-copied, non-nil maps and cloned slices.
 - **FR-4**: `AppendObservation`, `RegisterMention`, `AppendClaim`,
   `AppendMentionLink`, `AppendTombstone` validate payloads fail-closed, enforce
-  idempotency vs `ErrConflictingID`, never mutate the input ledger, and permit
-  out-of-order references. `RegisterMention` validates scoped IDs and registered
-  `ENTITY_KIND`; `AppendClaim` validates predicate arity via the ontology, requires
-  `<scope>:<key>` entity args matching registered mention `EntityKind`, and allows
-  arbitrary non-empty scalar strings for `""`/`"string"` roles.
+  idempotency vs `ErrConflictingID` **before** ontology/vocabulary revalidation,
+  never mutate the input ledger, and permit out-of-order references.
+  `RegisterMention` (accepting `EffectiveOntology`) validates scoped IDs and
+  registered `ENTITY_KIND`; `AppendClaim` validates predicate arity via
+  `EffectiveOntology`, requires `<scope>:<key>` entity args matching registered
+  mention `EntityKind`, and allows arbitrary non-empty scalar strings for
+  `""`/`"string"` roles. Role-kind validation is order-independent (mention-first
+  and claim-first both reject mismatches, including JSON-restored ledgers).
+  Colon-delimited scalar literals are recorded in `Claim.ScalarArgIndexes`
+  (`json:"scalar_arg_indexes,omitempty"`) so they stay excluded from mention
+  resolution across JSON save/restore.
 - **FR-5**: `IsTombstoneEffective` recursively resolves nested retractions with cycle
   protection and deterministic iteration. `IsObservationActive`, `IsClaimActive`,
   `IsMentionLinkActive` honor `Seq <= asOfSeq` (`asOfSeq == 0` = all), effective
@@ -80,11 +85,18 @@ files. Slice 011 therefore places its new error sentinels in
   reposts and cited records traverse `CitesObsIDs`; cycles cannot fabricate roots.
 - **FR-7**: `ResolveCanonicalMentions` returns deterministic `MentionResolution` with
   `CanonicalByMention`, `ClusterMembers`, sorted deduplicated `PossiblySamePairs`,
-  and sorted `Conflicts`; `POSSIBLY_SAME` never unions; `CANNOT_LINK` and multi-anchor
-  conflicts revert members to independent singleton clusters.
-- **FR-8**: The ontology parameter accepts `EvidenceOntology` or any JSON-compatible
-  ontology (including slice 010 `EffectiveOntology` after merge) without defining
-  sibling-owned types.
+  and sorted `Conflicts`; `POSSIBLY_SAME` never unions; `CANNOT_LINK` (including
+  cross-component collisions via a shared `HoistedAnchor`) and multi-anchor
+  conflicts revert members to independent singleton clusters; conflicted member
+  IDs are reserved so external components referencing them through a
+  `HoistedAnchor` deterministically fall back without overwriting singleton
+  clusters, re-merging excluded mentions, or bypassing active `CANNOT_LINK`;
+  `ClusterMembers` remains the exact inverse of `CanonicalByMention`; historical
+  queries honor `asOfSeq` and never adopt future `HoistedAnchor`s.
+- **FR-8**: `RegisterMention`/`AppendClaim` consume sibling `s010` `EffectiveOntology`
+  directly without declaring `EffectiveOntology`/`ontology.go`/`inheritance.go`;
+  frozen JSON schema (`mention_links`), Go API signatures and tombstone target
+  constants match the blueprint.
 
 ## Success Criteria
 
@@ -96,7 +108,10 @@ files. Slice 011 therefore places its new error sentinels in
 - `gofmt`, `go vet`, `golangci-lint`, `tools/hookspurity`, `deadcode` and
   `go test -race -count=1 ./internal/domain/...` pass.
 - No pointer-receiver methods, no package-level mutable vars, no forbidden imports,
-  no `EffectiveOntology`/ontology file conflicts with sibling `s010`.
+  no `EffectiveOntology`/ontology type or file duplication against sibling `s010`.
+- Audit regressions pass: historical anchor cutoff, colon scalar literals across
+  JSON restore, order-independent role validation, duplicate-before-vocab replay,
+  shared-anchor `CANNOT_LINK` conflict, and frozen schema/API/constant contracts.
 
 ## Out of Scope
 

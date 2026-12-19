@@ -11,18 +11,28 @@ import (
 	"github.com/lonegunmanb/erya/internal/protocol"
 )
 
-func ev011LedgerOntology() domain.EvidenceOntology {
-	return domain.EvidenceOntology{
-		Terms: map[string]domain.EvidenceTerm{
-			"item":   {Kind: "ENTITY_KIND"},
-			"person": {Kind: "ENTITY_KIND"},
+func ev011LedgerOntology() domain.EffectiveOntology {
+	return domain.EffectiveOntology{
+		Terms: map[string]domain.TermDef{
+			"item": {
+				Name: "item", Kind: domain.TermEntityKind, Lifecycle: domain.LifecycleActive,
+			},
+			"person": {
+				Name: "person", Kind: domain.TermEntityKind, Lifecycle: domain.LifecycleActive,
+			},
 			"located": {
-				Kind:  "PREDICATE",
-				Roles: []domain.EvidenceRole{{EntityKind: "item"}, {EntityKind: "string"}},
+				Name: "located", Kind: domain.TermPredicate, Lifecycle: domain.LifecycleActive,
+				Roles: []domain.RoleDef{
+					{Name: "subject", EntityKind: "item"},
+					{Name: "place", EntityKind: "string"},
+				},
 			},
 			"received_money": {
-				Kind:  "PREDICATE",
-				Roles: []domain.EvidenceRole{{EntityKind: "person"}, {EntityKind: "item"}},
+				Name: "received_money", Kind: domain.TermPredicate, Lifecycle: domain.LifecycleActive,
+				Roles: []domain.RoleDef{
+					{Name: "who", EntityKind: "person"},
+					{Name: "what", EntityKind: "item"},
+				},
 			},
 		},
 	}
@@ -875,5 +885,596 @@ func TestEvidenceLedger_JSONWireShape(t *testing.T) {
 	}
 	if string(ledgerRaw) != "{}" {
 		t.Fatalf("empty ledger JSON = %s, want {}", ledgerRaw)
+	}
+}
+
+func TestResolveCanonicalMentions_HistoricalAnchorCutoff(t *testing.T) {
+	t.Parallel()
+	onto := ev011LedgerOntology()
+	l := domain.NewSpaceLedger()
+	l = ev011MustStep(domain.AppendObservation(l, domain.Observation{
+		ID: "obs_1", SpacePath: "/general", SourceID: "src", SourceKind: domain.SourceDirectRecord,
+		Excerpt: "现场记录", Seq: 1, Author: ev011HumanPrincipal(),
+	}))
+	l = ev011MustStep(domain.RegisterMention(l, onto, domain.ScopedMention{
+		ID: "s:b", ObsID: "obs_1", EntityKind: "item", SurfaceText: "箱子", Seq: 3,
+	}))
+	l = ev011MustStep(domain.RegisterMention(l, onto, domain.ScopedMention{
+		ID: "s:a", ObsID: "obs_1", EntityKind: "item", SurfaceText: "箱子",
+		HoistedAnchor: "anchor_a", Seq: 10,
+	}))
+	l = ev011MustStep(domain.AppendClaim(l, onto, domain.Claim{
+		ID: "claim_1", ObsID: "obs_1", Predicate: "located",
+		ArgMentionIDs: []string{"s:a", "B1"}, Polarity: domain.PolarityPositive,
+		Seq: 2, Author: ev011HumanPrincipal(),
+	}))
+	l = ev011MustStep(domain.AppendMentionLink(l, domain.MentionLink{
+		ID: "l_ab", ObsID: "obs_1", LeftMentionID: "s:a", RightMentionID: "s:b",
+		Kind: domain.MentionSameAs, Seq: 4, Author: ev011HumanPrincipal(),
+	}))
+
+	for _, asOf := range []uint64{5, 9} {
+		res := domain.ResolveCanonicalMentions(l, asOf)
+		if res.CanonicalByMention["s:a"] != "s:a" || res.CanonicalByMention["s:b"] != "s:a" {
+			t.Fatalf("asOf %d leaked future hoisted anchor: %+v", asOf, res.CanonicalByMention)
+		}
+		if _, ok := res.ClusterMembers["anchor_a"]; ok {
+			t.Fatalf("asOf %d produced future anchor cluster: %+v", asOf, res.ClusterMembers)
+		}
+		if !slices.Equal(res.ClusterMembers["s:a"], []string{"s:a", "s:b"}) {
+			t.Fatalf("asOf %d clusters = %+v", asOf, res.ClusterMembers)
+		}
+	}
+	res := domain.ResolveCanonicalMentions(l, 10)
+	if res.CanonicalByMention["s:a"] != "anchor_a" || res.CanonicalByMention["s:b"] != "anchor_a" {
+		t.Fatalf("asOf 10 did not adopt anchor: %+v", res.CanonicalByMention)
+	}
+	if !slices.Equal(res.ClusterMembers["anchor_a"], []string{"s:a", "s:b"}) {
+		t.Fatalf("asOf 10 cluster = %+v", res.ClusterMembers)
+	}
+}
+
+func TestEvidenceLedger_ColonDelimitedScalarLiteralNotMention(t *testing.T) {
+	t.Parallel()
+	onto := ev011LedgerOntology()
+	l := domain.NewSpaceLedger()
+	l = ev011MustStep(domain.AppendObservation(l, domain.Observation{
+		ID: "obs_1", SpacePath: "/general", SourceID: "src", SourceKind: domain.SourceDirectRecord,
+		Excerpt: "现场记录：箱子在 room:B1。", Seq: 1, Author: ev011HumanPrincipal(),
+	}))
+	l = ev011MustStep(domain.RegisterMention(l, onto, domain.ScopedMention{
+		ID: "obs_1:box", ObsID: "obs_1", EntityKind: "item", SurfaceText: "箱子", Seq: 2,
+	}))
+	l = ev011MustStep(domain.AppendClaim(l, onto, domain.Claim{
+		ID: "claim_1", ObsID: "obs_1", Predicate: "located",
+		ArgMentionIDs: []string{"obs_1:box", "room:B1"}, Polarity: domain.PolarityPositive,
+		Seq: 3, Author: ev011HumanPrincipal(),
+	}))
+	assertScalarExcluded := func(t *testing.T, ledger domain.SpaceLedger) {
+		t.Helper()
+		res := domain.ResolveCanonicalMentions(ledger, 0)
+		if _, ok := res.CanonicalByMention["room:B1"]; ok {
+			t.Fatalf("scalar literal leaked into mentions: %+v", res.CanonicalByMention)
+		}
+		if _, ok := res.ClusterMembers["room:B1"]; ok {
+			t.Fatalf("scalar literal leaked into clusters: %+v", res.ClusterMembers)
+		}
+		if len(res.CanonicalByMention) != 1 || res.CanonicalByMention["obs_1:box"] != "obs_1:box" {
+			t.Fatalf("unexpected canonical mentions: %+v", res.CanonicalByMention)
+		}
+	}
+	assertScalarExcluded(t, l)
+	raw, err := json.Marshal(l)
+	if err != nil {
+		t.Fatalf("marshal ledger: %v", err)
+	}
+	var restored domain.SpaceLedger
+	if err := json.Unmarshal(raw, &restored); err != nil {
+		t.Fatalf("unmarshal ledger: %v", err)
+	}
+	if !slices.Equal(restored.Claims["claim_1"].ScalarArgIndexes, []int{1}) {
+		t.Fatalf("scalar_arg_indexes not persisted: %+v", restored.Claims["claim_1"].ScalarArgIndexes)
+	}
+	if !slices.Equal(restored.Claims["claim_1"].ArgMentionIDs, []string{"obs_1:box", "room:B1"}) {
+		t.Fatalf("claim args mutated across JSON: %v", restored.Claims["claim_1"].ArgMentionIDs)
+	}
+	assertScalarExcluded(t, restored)
+}
+
+func TestEvidenceLedger_RoleKindValidationOrderIndependent(t *testing.T) {
+	t.Parallel()
+	onto := ev011LedgerOntology()
+	base := domain.NewSpaceLedger()
+	base = ev011MustStep(domain.AppendObservation(base, domain.Observation{
+		ID: "obs_1", SpacePath: "/general", SourceID: "src", SourceKind: domain.SourceDirectRecord,
+		Excerpt: "现场记录", Seq: 1, Author: ev011HumanPrincipal(),
+	}))
+
+	t.Run("mention_first_rejects_mismatched_claim", func(t *testing.T) {
+		l := ev011MustStep(domain.RegisterMention(base, onto, domain.ScopedMention{
+			ID: "s:person", ObsID: "obs_1", EntityKind: "person", SurfaceText: "D", Seq: 2,
+		}))
+		_, err := domain.AppendClaim(l, onto, domain.Claim{
+			ID: "claim_1", ObsID: "obs_1", Predicate: "located",
+			ArgMentionIDs: []string{"s:person", "B1"}, Polarity: domain.PolarityPositive,
+			Seq: 3, Author: ev011HumanPrincipal(),
+		})
+		if !errors.Is(err, domain.ErrInvalidClaim) {
+			t.Fatalf("err = %v, want ErrInvalidClaim", err)
+		}
+	})
+
+	t.Run("claim_first_rejects_mismatched_mention", func(t *testing.T) {
+		l := ev011MustStep(domain.AppendClaim(base, onto, domain.Claim{
+			ID: "claim_1", ObsID: "obs_1", Predicate: "located",
+			ArgMentionIDs: []string{"s:person", "B1"}, Polarity: domain.PolarityPositive,
+			Seq: 2, Author: ev011HumanPrincipal(),
+		}))
+		_, err := domain.RegisterMention(l, onto, domain.ScopedMention{
+			ID: "s:person", ObsID: "obs_1", EntityKind: "person", SurfaceText: "D", Seq: 3,
+		})
+		if !errors.Is(err, domain.ErrInvalidMention) || !errors.Is(err, domain.ErrInvalidClaim) {
+			t.Fatalf("err = %v, want both ErrInvalidMention and ErrInvalidClaim", err)
+		}
+	})
+
+	t.Run("json_restored_claim_rejects_mismatched_mention", func(t *testing.T) {
+		l := ev011MustStep(domain.AppendClaim(base, onto, domain.Claim{
+			ID: "claim_1", ObsID: "obs_1", Predicate: "located",
+			ArgMentionIDs: []string{"s:person", "B1"}, Polarity: domain.PolarityPositive,
+			Seq: 2, Author: ev011HumanPrincipal(),
+		}))
+		raw, err := json.Marshal(l)
+		if err != nil {
+			t.Fatalf("marshal ledger: %v", err)
+		}
+		var restored domain.SpaceLedger
+		if err := json.Unmarshal(raw, &restored); err != nil {
+			t.Fatalf("unmarshal ledger: %v", err)
+		}
+		_, err = domain.RegisterMention(restored, onto, domain.ScopedMention{
+			ID: "s:person", ObsID: "obs_1", EntityKind: "person", SurfaceText: "D", Seq: 3,
+		})
+		if !errors.Is(err, domain.ErrInvalidMention) || !errors.Is(err, domain.ErrInvalidClaim) {
+			t.Fatalf("err = %v, want both ErrInvalidMention and ErrInvalidClaim", err)
+		}
+	})
+
+	t.Run("matching_kind_accepts_both_orders", func(t *testing.T) {
+		mention := domain.ScopedMention{
+			ID: "s:box", ObsID: "obs_1", EntityKind: "item", SurfaceText: "箱子", Seq: 2,
+		}
+		claim := domain.Claim{
+			ID: "claim_1", ObsID: "obs_1", Predicate: "located",
+			ArgMentionIDs: []string{"s:box", "B1"}, Polarity: domain.PolarityPositive,
+			Seq: 3, Author: ev011HumanPrincipal(),
+		}
+		first := ev011MustStep(domain.RegisterMention(base, onto, mention))
+		first = ev011MustStep(domain.AppendClaim(first, onto, claim))
+		second := ev011MustStep(domain.AppendClaim(base, onto, claim))
+		second = ev011MustStep(domain.RegisterMention(second, onto, mention))
+		if !domain.IsClaimActive(first, "claim_1", 0) || !domain.IsClaimActive(second, "claim_1", 0) {
+			t.Fatalf("matching order variants failed activation")
+		}
+	})
+}
+
+func TestEvidenceLedger_DuplicateReplayPrecedesOntologyValidation(t *testing.T) {
+	t.Parallel()
+	onto := ev011LedgerOntology()
+	l := domain.NewSpaceLedger()
+	obs := domain.Observation{
+		ID: "obs_1", SpacePath: "/general", SourceID: "src", SourceKind: domain.SourceDirectRecord,
+		Excerpt: "原文", Seq: 1, Author: ev011HumanPrincipal(),
+	}
+	l = ev011MustStep(domain.AppendObservation(l, obs))
+	mention := domain.ScopedMention{
+		ID: "s:a", ObsID: "obs_1", EntityKind: "item", SurfaceText: "箱子", Seq: 2,
+	}
+	l = ev011MustStep(domain.RegisterMention(l, onto, mention))
+	claim := domain.Claim{
+		ID: "claim_1", ObsID: "obs_1", Predicate: "located",
+		ArgMentionIDs: []string{"s:a", "B1"}, Polarity: domain.PolarityPositive,
+		Seq: 3, Author: ev011HumanPrincipal(),
+	}
+	l = ev011MustStep(domain.AppendClaim(l, onto, claim))
+	link := domain.MentionLink{
+		ID: "l_1", ObsID: "obs_1", LeftMentionID: "s:a", RightMentionID: "s:a",
+		Kind: domain.MentionPossiblySame, Seq: 4, Author: ev011HumanPrincipal(),
+	}
+	l = ev011MustStep(domain.AppendMentionLink(l, link))
+	tombstone := domain.Tombstone{
+		ID: "tb_1", TargetKind: domain.TargetClaim, TargetID: "claim_1",
+		Reason: "retract", Seq: 5, Author: ev011HumanPrincipal(),
+	}
+	l = ev011MustStep(domain.AppendTombstone(l, tombstone))
+
+	emptyOnto := domain.EffectiveOntology{}
+	deprecatedOnto := domain.EffectiveOntology{Terms: map[string]domain.TermDef{
+		"item": {
+			Name: "item", Kind: domain.TermEntityKind, Lifecycle: domain.LifecycleDeprecated,
+		},
+		"located": {
+			Name: "located", Kind: domain.TermPredicate, Lifecycle: domain.LifecycleDeprecated,
+			Roles: []domain.RoleDef{
+				{Name: "subject", EntityKind: "item"},
+				{Name: "place", EntityKind: "string"},
+			},
+		},
+	}}
+
+	obsReplay := obs
+	obsReplay.Seq = 99
+	replayed, err := domain.AppendObservation(l, obsReplay)
+	if err != nil || replayed.Observations["obs_1"].Seq != 1 {
+		t.Fatalf("observation replay = %q, seq %d", err, replayed.Observations["obs_1"].Seq)
+	}
+	mentionReplay := mention
+	mentionReplay.Seq = 99
+	replayed, err = domain.RegisterMention(l, emptyOnto, mentionReplay)
+	if err != nil || replayed.Mentions["s:a"].Seq != 2 {
+		t.Fatalf("mention replay = %v, seq %d", err, replayed.Mentions["s:a"].Seq)
+	}
+	claimReplay := claim
+	claimReplay.Seq = 99
+	replayed, err = domain.AppendClaim(l, deprecatedOnto, claimReplay)
+	if err != nil || replayed.Claims["claim_1"].Seq != 3 {
+		t.Fatalf("claim replay = %v, seq %d", err, replayed.Claims["claim_1"].Seq)
+	}
+	linkReplay := link
+	linkReplay.Seq = 99
+	replayed, err = domain.AppendMentionLink(l, linkReplay)
+	if err != nil || replayed.MentionLinks["l_1"].Seq != 4 {
+		t.Fatalf("link replay = %v, seq %d", err, replayed.MentionLinks["l_1"].Seq)
+	}
+	tombstoneReplay := tombstone
+	tombstoneReplay.Seq = 99
+	replayed, err = domain.AppendTombstone(l, tombstoneReplay)
+	if err != nil || replayed.Tombstones["tb_1"].Seq != 5 {
+		t.Fatalf("tombstone replay = %v, seq %d", err, replayed.Tombstones["tb_1"].Seq)
+	}
+
+	badMention := mention
+	badMention.EntityKind = "person"
+	if _, err := domain.RegisterMention(l, emptyOnto, badMention); !errors.Is(err, domain.ErrConflictingID) {
+		t.Fatalf("tampered mention err = %v, want ErrConflictingID", err)
+	}
+	badClaim := claim
+	badClaim.Polarity = domain.PolarityNegative
+	if _, err := domain.AppendClaim(l, emptyOnto, badClaim); !errors.Is(err, domain.ErrConflictingID) {
+		t.Fatalf("tampered claim err = %v, want ErrConflictingID", err)
+	}
+	badLink := link
+	badLink.Kind = domain.MentionCannotLink
+	if _, err := domain.AppendMentionLink(l, badLink); !errors.Is(err, domain.ErrConflictingID) {
+		t.Fatalf("tampered link err = %v, want ErrConflictingID", err)
+	}
+	badTombstone := tombstone
+	badTombstone.TargetID = "obs_1"
+	if _, err := domain.AppendTombstone(l, badTombstone); !errors.Is(err, domain.ErrConflictingID) {
+		t.Fatalf("tampered tombstone err = %v, want ErrConflictingID", err)
+	}
+
+	if _, err := domain.RegisterMention(l, deprecatedOnto, domain.ScopedMention{
+		ID: "s:new", ObsID: "obs_1", EntityKind: "item", SurfaceText: "新箱子", Seq: 6,
+	}); !errors.Is(err, domain.ErrInvalidMention) {
+		t.Fatalf("new mention on deprecated ontology err = %v, want ErrInvalidMention", err)
+	}
+	if _, err := domain.AppendClaim(l, deprecatedOnto, domain.Claim{
+		ID: "claim_new", ObsID: "obs_1", Predicate: "located",
+		ArgMentionIDs: []string{"s:a", "B1"}, Polarity: domain.PolarityPositive,
+		Seq: 6, Author: ev011HumanPrincipal(),
+	}); !errors.Is(err, domain.ErrInvalidClaim) {
+		t.Fatalf("new claim on deprecated ontology err = %v, want ErrInvalidClaim", err)
+	}
+}
+
+func TestResolveCanonicalMentions_SharedAnchorCannotLinkConflict(t *testing.T) {
+	t.Parallel()
+	onto := ev011LedgerOntology()
+	l := domain.NewSpaceLedger()
+	l = ev011MustStep(domain.AppendObservation(l, domain.Observation{
+		ID: "obs_1", SpacePath: "/general", SourceID: "src", SourceKind: domain.SourceDirectRecord,
+		Excerpt: "现场记录", Seq: 1, Author: ev011HumanPrincipal(),
+	}))
+	members := []string{"s:a", "s:b", "s:c", "s:d"}
+	for i, id := range members {
+		l = ev011MustStep(domain.RegisterMention(l, onto, domain.ScopedMention{
+			ID: id, ObsID: "obs_1", EntityKind: "item", SurfaceText: "箱子",
+			HoistedAnchor: "anchor_shared", Seq: uint64(2 + i),
+		}))
+	}
+	l = ev011MustStep(domain.AppendMentionLink(l, domain.MentionLink{
+		ID: "l_ab", ObsID: "obs_1", LeftMentionID: "s:a", RightMentionID: "s:b",
+		Kind: domain.MentionSameAs, Seq: 6, Author: ev011HumanPrincipal(),
+	}))
+	l = ev011MustStep(domain.AppendMentionLink(l, domain.MentionLink{
+		ID: "l_cd", ObsID: "obs_1", LeftMentionID: "s:c", RightMentionID: "s:d",
+		Kind: domain.MentionSameAs, Seq: 7, Author: ev011HumanPrincipal(),
+	}))
+	l = ev011MustStep(domain.AppendMentionLink(l, domain.MentionLink{
+		ID: "l_ac", ObsID: "obs_1", LeftMentionID: "s:a", RightMentionID: "s:c",
+		Kind: domain.MentionCannotLink, Seq: 8, Author: ev011HumanPrincipal(),
+	}))
+	res := domain.ResolveCanonicalMentions(l, 0)
+	if len(res.Conflicts) != 1 {
+		t.Fatalf("conflicts = %+v, want 1", res.Conflicts)
+	}
+	if !slices.Equal(res.Conflicts[0].Members, members) ||
+		!slices.Equal(res.Conflicts[0].ViolatedLinkIDs, []string{"l_ac"}) {
+		t.Fatalf("conflict = %+v", res.Conflicts[0])
+	}
+	if _, ok := res.ClusterMembers["anchor_shared"]; ok {
+		t.Fatalf("CANNOT_LINK bypassed via shared anchor: %+v", res.ClusterMembers)
+	}
+	for _, id := range members {
+		if res.CanonicalByMention[id] != id || !slices.Equal(res.ClusterMembers[id], []string{id}) {
+			t.Fatalf("conflicting member %q not independent: %+v / %+v", id, res.CanonicalByMention, res.ClusterMembers)
+		}
+	}
+
+	l = ev011MustStep(domain.AppendTombstone(l, domain.Tombstone{
+		ID: "tb_ac", TargetKind: domain.TargetMentionLink, TargetID: "l_ac",
+		Reason: "wrong exclusion", Seq: 9, Author: ev011HumanPrincipal(),
+	}))
+	res = domain.ResolveCanonicalMentions(l, 0)
+	if len(res.Conflicts) != 0 {
+		t.Fatalf("conflict persisted after retraction: %+v", res.Conflicts)
+	}
+	for _, id := range members {
+		if res.CanonicalByMention[id] != "anchor_shared" {
+			t.Fatalf("member %q canonical = %q, want anchor_shared", id, res.CanonicalByMention[id])
+		}
+	}
+	if !slices.Equal(res.ClusterMembers["anchor_shared"], members) {
+		t.Fatalf("shared anchor cluster = %+v", res.ClusterMembers)
+	}
+}
+
+func TestResolveCanonicalMentions_ConflictFallbackCollision(t *testing.T) {
+	t.Parallel()
+	onto := ev011LedgerOntology()
+	type mentionSpec struct {
+		id     string
+		anchor string
+	}
+	type linkSpec struct {
+		id, left, right string
+		kind            domain.MentionLinkKind
+	}
+	cases := []struct {
+		name      string
+		mentions  []mentionSpec
+		links     []linkSpec
+		wantCanon map[string]string
+		wantConf  []domain.ConflictCluster
+	}{
+		{
+			name: "multi_anchor_conflict_external_anchor_reference",
+			mentions: []mentionSpec{
+				{id: "anchor:a"},
+				{id: "obs:b", anchor: "anchor:h1"},
+				{id: "obs:c", anchor: "anchor:h2"},
+				{id: "obs:d", anchor: "anchor:a"},
+			},
+			links: []linkSpec{
+				{id: "same-ab", left: "anchor:a", right: "obs:b", kind: domain.MentionSameAs},
+				{id: "same-bc", left: "obs:b", right: "obs:c", kind: domain.MentionSameAs},
+				{id: "cannot-ad", left: "anchor:a", right: "obs:d", kind: domain.MentionCannotLink},
+			},
+			wantCanon: map[string]string{
+				"anchor:a": "anchor:a", "obs:b": "obs:b", "obs:c": "obs:c", "obs:d": "obs:d",
+			},
+			wantConf: []domain.ConflictCluster{
+				{Members: []string{"anchor:a", "obs:b", "obs:c"}, ViolatedLinkIDs: []string{}},
+			},
+		},
+		{
+			name: "cannot_conflict_external_anchor_reference_before_fallback",
+			mentions: []mentionSpec{
+				{id: "anchor:a", anchor: "anchor:shared"},
+				{id: "obs:b", anchor: "anchor:shared"},
+				{id: "obs:c", anchor: "anchor:a"},
+			},
+			links: []linkSpec{
+				{id: "cannot-ab", left: "anchor:a", right: "obs:b", kind: domain.MentionCannotLink},
+				{id: "cannot-ac", left: "anchor:a", right: "obs:c", kind: domain.MentionCannotLink},
+			},
+			wantCanon: map[string]string{
+				"anchor:a": "anchor:a", "obs:b": "obs:b", "obs:c": "obs:c",
+			},
+			wantConf: []domain.ConflictCluster{
+				{Members: []string{"anchor:a", "obs:b"}, ViolatedLinkIDs: []string{"cannot-ab"}},
+			},
+		},
+		{
+			name: "cannot_conflict_external_anchor_reference_after_fallback",
+			mentions: []mentionSpec{
+				{id: "anchor:z", anchor: "anchor:0shared"},
+				{id: "obs:b", anchor: "anchor:0shared"},
+				{id: "obs:c", anchor: "anchor:z"},
+			},
+			links: []linkSpec{
+				{id: "cannot-zb", left: "anchor:z", right: "obs:b", kind: domain.MentionCannotLink},
+				{id: "cannot-zc", left: "anchor:z", right: "obs:c", kind: domain.MentionCannotLink},
+			},
+			wantCanon: map[string]string{
+				"anchor:z": "anchor:z", "obs:b": "obs:b", "obs:c": "obs:c",
+			},
+			wantConf: []domain.ConflictCluster{
+				{Members: []string{"anchor:z", "obs:b"}, ViolatedLinkIDs: []string{"cannot-zb"}},
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			l := domain.NewSpaceLedger()
+			l = ev011MustStep(domain.AppendObservation(l, domain.Observation{
+				ID: "record", SpacePath: "/general", SourceID: "source-record",
+				SourceKind: domain.SourceDirectRecord, Excerpt: "现场记录", Seq: 1,
+				Author: ev011HumanPrincipal(),
+			}))
+			for _, m := range tc.mentions {
+				l = ev011MustStep(domain.RegisterMention(l, onto, domain.ScopedMention{
+					ID: m.id, ObsID: "record", EntityKind: "item", SurfaceText: "箱子",
+					HoistedAnchor: m.anchor, Seq: 2,
+				}))
+			}
+			for _, link := range tc.links {
+				l = ev011MustStep(domain.AppendMentionLink(l, domain.MentionLink{
+					ID: link.id, ObsID: "record", LeftMentionID: link.left,
+					RightMentionID: link.right, Kind: link.kind, Seq: 5,
+					Author: ev011HumanPrincipal(),
+				}))
+			}
+			res := domain.ResolveCanonicalMentions(l, 0)
+			if !reflect.DeepEqual(res.CanonicalByMention, tc.wantCanon) {
+				t.Fatalf("canonical_by_mention = %+v, want %+v", res.CanonicalByMention, tc.wantCanon)
+			}
+			if !reflect.DeepEqual(res.Conflicts, tc.wantConf) {
+				t.Fatalf("conflicts = %+v, want %+v", res.Conflicts, tc.wantConf)
+			}
+			if len(res.ClusterMembers) != len(tc.wantCanon) {
+				t.Fatalf("cluster count = %d, want %d: %+v", len(res.ClusterMembers), len(tc.wantCanon), res.ClusterMembers)
+			}
+			for id := range tc.wantCanon {
+				if !slices.Equal(res.ClusterMembers[id], []string{id}) {
+					t.Fatalf("cluster %q = %v, want singleton", id, res.ClusterMembers[id])
+				}
+			}
+			for _, link := range tc.links {
+				if link.kind != domain.MentionCannotLink || link.left == link.right {
+					continue
+				}
+				if res.CanonicalByMention[link.left] == res.CanonicalByMention[link.right] {
+					t.Fatalf("active CANNOT_LINK %q bypassed: %s and %s both map to %s",
+						link.id, link.left, link.right, res.CanonicalByMention[link.left])
+				}
+			}
+			raw, err := json.Marshal(l)
+			if err != nil {
+				t.Fatalf("marshal ledger: %v", err)
+			}
+			var restored domain.SpaceLedger
+			if err := json.Unmarshal(raw, &restored); err != nil {
+				t.Fatalf("unmarshal ledger: %v", err)
+			}
+			if restoredRes := domain.ResolveCanonicalMentions(restored, 0); !reflect.DeepEqual(restoredRes, res) {
+				t.Fatalf("resolution changed after JSON round trip: %+v != %+v", restoredRes, res)
+			}
+			if hist := domain.ResolveCanonicalMentions(l, 1); len(hist.CanonicalByMention) != 0 {
+				t.Fatalf("asOf 1 leaked future mentions: %+v", hist)
+			}
+		})
+	}
+}
+
+func TestEvidenceLedger_FrozenContracts(t *testing.T) {
+	t.Parallel()
+	if domain.SourceDirectRecord != "DIRECT_RECORD" ||
+		domain.SourceFirsthandWitness != "FIRSTHAND_WITNESS" ||
+		domain.SourceHearsayRepost != "HEARSAY_REPOST" {
+		t.Fatalf("source kind constants drifted")
+	}
+	if domain.PolarityPositive != "POSITIVE" || domain.PolarityNegative != "NEGATIVE" {
+		t.Fatalf("polarity constants drifted")
+	}
+	if domain.MentionPossiblySame != "POSSIBLY_SAME" ||
+		domain.MentionSameAs != "SAME_AS" || domain.MentionCannotLink != "CANNOT_LINK" {
+		t.Fatalf("mention link kind constants drifted")
+	}
+	if domain.TargetObservation != "OBSERVATION" || domain.TargetClaim != "CLAIM" ||
+		domain.TargetMentionLink != "MENTION_LINK" || domain.TargetTombstone != "TOMBSTONE" {
+		t.Fatalf("tombstone target constants drifted")
+	}
+	type frozenAPI struct {
+		newLedger         func() domain.SpaceLedger
+		clone             func(domain.SpaceLedger) domain.SpaceLedger
+		appendObservation func(domain.SpaceLedger, domain.Observation) (domain.SpaceLedger, error)
+		registerMention   func(domain.SpaceLedger, domain.EffectiveOntology, domain.ScopedMention) (domain.SpaceLedger, error)
+		appendClaim       func(domain.SpaceLedger, domain.EffectiveOntology, domain.Claim) (domain.SpaceLedger, error)
+		appendMentionLink func(domain.SpaceLedger, domain.MentionLink) (domain.SpaceLedger, error)
+		appendTombstone   func(domain.SpaceLedger, domain.Tombstone) (domain.SpaceLedger, error)
+		isTombstone       func(domain.SpaceLedger, string, uint64) bool
+		isObservation     func(domain.SpaceLedger, string, uint64) bool
+		isClaim           func(domain.SpaceLedger, string, uint64) bool
+		isMentionLink     func(domain.SpaceLedger, string, uint64) bool
+		resolveRoots      func(domain.SpaceLedger, string, uint64) []string
+		resolveMentions   func(domain.SpaceLedger, uint64) domain.MentionResolution
+	}
+	api := frozenAPI{
+		newLedger:         domain.NewSpaceLedger,
+		clone:             domain.SpaceLedger.Clone,
+		appendObservation: domain.AppendObservation,
+		registerMention:   domain.RegisterMention,
+		appendClaim:       domain.AppendClaim,
+		appendMentionLink: domain.AppendMentionLink,
+		appendTombstone:   domain.AppendTombstone,
+		isTombstone:       domain.IsTombstoneEffective,
+		isObservation:     domain.IsObservationActive,
+		isClaim:           domain.IsClaimActive,
+		isMentionLink:     domain.IsMentionLinkActive,
+		resolveRoots:      domain.ResolveIndependentRoots,
+		resolveMentions:   domain.ResolveCanonicalMentions,
+	}
+	if api.newLedger == nil || api.resolveMentions == nil {
+		t.Fatalf("frozen API signatures did not compile")
+	}
+
+	onto := ev011LedgerOntology()
+	l := domain.NewSpaceLedger()
+	l = ev011MustStep(domain.AppendObservation(l, domain.Observation{
+		ID: "obs_1", SpacePath: "/general", SourceID: "src", SourceKind: domain.SourceDirectRecord,
+		Excerpt: "现场记录", Seq: 1, Author: ev011HumanPrincipal(),
+	}))
+	l = ev011MustStep(domain.RegisterMention(l, onto, domain.ScopedMention{
+		ID: "s:a", ObsID: "obs_1", EntityKind: "item", SurfaceText: "箱子", Seq: 2,
+	}))
+	l = ev011MustStep(domain.AppendClaim(l, onto, domain.Claim{
+		ID: "claim_1", ObsID: "obs_1", Predicate: "located",
+		ArgMentionIDs: []string{"s:a", "B1"}, Polarity: domain.PolarityPositive,
+		Seq: 3, Author: ev011HumanPrincipal(),
+	}))
+	l = ev011MustStep(domain.AppendMentionLink(l, domain.MentionLink{
+		ID: "l_1", ObsID: "obs_1", LeftMentionID: "s:a", RightMentionID: "s:a",
+		Kind: domain.MentionPossiblySame, Seq: 4, Author: ev011HumanPrincipal(),
+	}))
+	l = ev011MustStep(domain.AppendTombstone(l, domain.Tombstone{
+		ID: "tb_1", TargetKind: domain.TargetClaim, TargetID: "claim_1",
+		Reason: "retract", Seq: 5, Author: ev011HumanPrincipal(),
+	}))
+	raw, err := json.Marshal(l)
+	if err != nil {
+		t.Fatalf("marshal ledger: %v", err)
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		t.Fatalf("unmarshal ledger object: %v", err)
+	}
+	for _, key := range []string{"observations", "mentions", "claims", "mention_links", "tombstones"} {
+		if _, ok := obj[key]; !ok {
+			t.Fatalf("ledger JSON missing %q: %s", key, raw)
+		}
+	}
+	var links map[string]map[string]any
+	if err := json.Unmarshal(obj["mention_links"], &links); err != nil {
+		t.Fatalf("unmarshal mention_links: %v", err)
+	}
+	linkObj, ok := links["l_1"]
+	if !ok {
+		t.Fatalf("mention_links lost l_1: %s", raw)
+	}
+	for _, key := range []string{"id", "obs_id", "left_mention_id", "right_mention_id", "kind", "seq", "author"} {
+		if _, ok := linkObj[key]; !ok {
+			t.Fatalf("mention link JSON missing %q: %s", key, raw)
+		}
+	}
+	var restored domain.SpaceLedger
+	if err := json.Unmarshal(raw, &restored); err != nil {
+		t.Fatalf("unmarshal ledger: %v", err)
+	}
+	if !reflect.DeepEqual(restored.MentionLinks, l.MentionLinks) {
+		t.Fatalf("mention links not preserved across JSON: got %+v want %+v", restored.MentionLinks, l.MentionLinks)
 	}
 }

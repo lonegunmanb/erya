@@ -10,8 +10,10 @@ merge with sibling `s010`:
 
 - `internal/domain/errors_evidence.go` — six evidence sentinels (does not touch
   `errors.go`).
-- `internal/domain/evidence.go` — frozen evidence value types and a lightweight
-  JSON-compatible `EvidenceOntology` projection.
+- `internal/domain/evidence.go` — frozen evidence value types, payload validation
+  directly against sibling `s010` `EffectiveOntology`/`TermDef`/`RoleDef` (no
+  duplicate ontology types), and scalar-role classification persisted in
+  `Claim.ScalarArgIndexes` (`omitempty`).
 - `internal/domain/ledger.go` — `SpaceLedger`, value clones, append mutators,
   active-set queries with recursive tombstone forest, and iterative BFS
   `ResolveIndependentRoots`.
@@ -30,9 +32,8 @@ merge with sibling `s010`:
 - Pure standard library: `cmp`, `encoding/json`, `errors`, `fmt`, `slices`,
   `strings`; no new dependencies, no CGo, zero `sofa` imports.
 - Sibling isolation: never create `ontology.go`, `mangle_validate.go`, `principle.go`
-  or `inheritance.go`; `RegisterMention`/`AppendClaim` accept `any` and decode the
-  ontology projection from `EvidenceOntology` or JSON-tagged structs such as the
-  merged `EffectiveOntology`.
+  or `inheritance.go`; `RegisterMention`/`AppendClaim` take `EffectiveOntology`
+  directly and reuse its `TermDef`/`RoleDef`/lifecycle semantics.
 
 ## Constitution Compliance
 
@@ -52,8 +53,9 @@ merge with sibling `s010`:
 ### Ledger semantics
 
 - Map write helper always ensures non-nil maps on `Clone()`/append.
-- Payload equality ignores `Seq`; identical replay is idempotent and conflicting
-  payloads return `ErrConflictingID`.
+- Payload equality ignores `Seq` (and derived `ScalarArgIndexes`); duplicate ID
+  idempotency/conflict is checked before any ontology/vocabulary validation, so
+  replays remain idempotent after term deprecation/ontology changes.
 - `withinSeq(seq, asOf)` treats `asOf == 0` as unbounded.
 - `isTombstoneEffective` uses sorted tombstone IDs plus a per-path `visiting` map;
   effective iff no active retraction-of-retraction is itself effective.
@@ -64,14 +66,26 @@ merge with sibling `s010`:
 ### Mention resolution
 
 - Universe combines in-sequence registered mentions, active claim
-  `ArgMentionIDs` (registered or not, keyed by full non-empty scoped ID), and active
-  link endpoints.
+  `ArgMentionIDs` excluding scalar-role indices (registered or not, keyed by full
+  non-empty scoped ID), and active link endpoints.
 - Active `SAME_AS` links build candidate components via deterministic union-find;
-  `POSSIBLY_SAME` pairs are normalized/sorted/deduplicated only; active
-  `CANNOT_LINK` within a component marks that component conflicting.
-- A component with zero/one distinct `HoistedAnchor` selects the anchor or smallest
-  member ID; conflicting components revert every member to itself and are reported
-  in `Conflicts` with sorted members/violated link IDs.
+  `POSSIBLY_SAME` pairs are normalized/sorted/deduplicated only. Components are
+  grouped by provisional canonical (unique `HoistedAnchor` or smallest member ID),
+  so components sharing an anchor are merged; active `CANNOT_LINK` edges are
+  evaluated against the grouped members (closing the shared-anchor bypass).
+- `HoistedAnchor` collection is limited to universe IDs with `Seq <= asOfSeq`, so
+  historical resolution never leaks future anchors.
+- A component with multiple distinct anchors, or any canonical group with an
+  internal `CANNOT_LINK`, reverts every member to itself and is reported in
+  `Conflicts` with sorted members/violated link IDs.
+- Conflict resolution runs to a fixed point before final maps are emitted:
+  conflicted member IDs are reserved, components whose preferred `HoistedAnchor`
+  is reserved deterministically fall back to their smallest member ID, and
+  `CANNOT_LINK` is evaluated against recomputed groups until no violating group
+  remains. This prevents later or earlier canonical groups from overwriting
+  conflicted singletons, re-merging excluded mentions, or violating
+  `CANNOT_LINK`; final `ClusterMembers` is the exact inverse of
+  `CanonicalByMention`.
 
 ## Verification
 

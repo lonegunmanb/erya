@@ -34,6 +34,7 @@ func (l SpaceLedger) Clone() SpaceLedger {
 	}
 	for id, claim := range l.Claims {
 		claim.ArgMentionIDs = cloneLedgerStringSlice(claim.ArgMentionIDs)
+		claim.ScalarArgIndexes = slices.Clone(claim.ScalarArgIndexes)
 		out.Claims[id] = claim
 	}
 	for id, link := range l.MentionLinks {
@@ -80,14 +81,14 @@ func evTombstonePayloadEqual(a, b Tombstone) bool {
 }
 
 func AppendObservation(l SpaceLedger, obs Observation) (SpaceLedger, error) {
-	if err := validateObservationPayload(obs); err != nil {
-		return l, err
-	}
 	if existing, ok := l.Observations[obs.ID]; ok {
 		if evObservationPayloadEqual(existing, obs) {
 			return l, nil
 		}
 		return l, fmt.Errorf("append observation %q: %w", obs.ID, ErrConflictingID)
+	}
+	if err := validateObservationPayload(obs); err != nil {
+		return l, err
 	}
 	next := l.Clone()
 	obs.CitesObsIDs = cloneLedgerStringSlice(obs.CitesObsIDs)
@@ -95,54 +96,52 @@ func AppendObservation(l SpaceLedger, obs Observation) (SpaceLedger, error) {
 	return next, nil
 }
 
-func RegisterMention(l SpaceLedger, onto any, mention ScopedMention) (SpaceLedger, error) {
-	projected, err := decodeEvidenceOntology(onto, ErrInvalidMention)
-	if err != nil {
-		return l, err
-	}
-	if err := validateMentionPayload(projected, mention); err != nil {
-		return l, err
-	}
+func RegisterMention(l SpaceLedger, onto EffectiveOntology, mention ScopedMention) (SpaceLedger, error) {
 	if existing, ok := l.Mentions[mention.ID]; ok {
 		if evMentionPayloadEqual(existing, mention) {
 			return l, nil
 		}
 		return l, fmt.Errorf("register mention %q: %w", mention.ID, ErrConflictingID)
 	}
+	if err := validateMentionPayload(onto, mention); err != nil {
+		return l, err
+	}
+	if err := validateMentionClaims(l, onto, mention); err != nil {
+		return l, err
+	}
 	next := l.Clone()
 	next.Mentions[mention.ID] = mention
 	return next, nil
 }
 
-func AppendClaim(l SpaceLedger, onto any, claim Claim) (SpaceLedger, error) {
-	projected, err := decodeEvidenceOntology(onto, ErrInvalidClaim)
-	if err != nil {
-		return l, err
-	}
-	if err := validateClaimPayload(l, projected, claim); err != nil {
-		return l, err
-	}
+func AppendClaim(l SpaceLedger, onto EffectiveOntology, claim Claim) (SpaceLedger, error) {
 	if existing, ok := l.Claims[claim.ID]; ok {
 		if evClaimPayloadEqual(existing, claim) {
 			return l, nil
 		}
 		return l, fmt.Errorf("append claim %q: %w", claim.ID, ErrConflictingID)
 	}
+	scalarIndexes, err := validateClaimPayload(l, onto, claim)
+	if err != nil {
+		return l, err
+	}
 	next := l.Clone()
-	claim.ArgMentionIDs = cloneLedgerStringSlice(claim.ArgMentionIDs)
-	next.Claims[claim.ID] = claim
+	stored := claim
+	stored.ArgMentionIDs = cloneLedgerStringSlice(claim.ArgMentionIDs)
+	stored.ScalarArgIndexes = slices.Clone(scalarIndexes)
+	next.Claims[stored.ID] = stored
 	return next, nil
 }
 
 func AppendMentionLink(l SpaceLedger, link MentionLink) (SpaceLedger, error) {
-	if err := validateMentionLinkPayload(link); err != nil {
-		return l, err
-	}
 	if existing, ok := l.MentionLinks[link.ID]; ok {
 		if evMentionLinkPayloadEqual(existing, link) {
 			return l, nil
 		}
 		return l, fmt.Errorf("append mention link %q: %w", link.ID, ErrConflictingID)
+	}
+	if err := validateMentionLinkPayload(link); err != nil {
+		return l, err
 	}
 	next := l.Clone()
 	next.MentionLinks[link.ID] = link
@@ -150,14 +149,14 @@ func AppendMentionLink(l SpaceLedger, link MentionLink) (SpaceLedger, error) {
 }
 
 func AppendTombstone(l SpaceLedger, tombstone Tombstone) (SpaceLedger, error) {
-	if err := validateTombstonePayload(tombstone); err != nil {
-		return l, err
-	}
 	if existing, ok := l.Tombstones[tombstone.ID]; ok {
 		if evTombstonePayloadEqual(existing, tombstone) {
 			return l, nil
 		}
 		return l, fmt.Errorf("append tombstone %q: %w", tombstone.ID, ErrConflictingID)
+	}
+	if err := validateTombstonePayload(tombstone); err != nil {
+		return l, err
 	}
 	next := l.Clone()
 	next.Tombstones[tombstone.ID] = tombstone

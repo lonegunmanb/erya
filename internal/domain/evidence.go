@@ -1,8 +1,8 @@
 package domain
 
 import (
-	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lonegunmanb/erya/internal/protocol"
@@ -11,12 +11,9 @@ import (
 type SourceKind string
 
 const (
-	SourceDirectRecord      SourceKind = "DIRECT_RECORD"
-	SourceFirsthandWitness  SourceKind = "FIRSTHAND_WITNESS"
-	SourceHearsayRepost     SourceKind = "HEARSAY_REPOST"
-	SourceKindDirectRecord  SourceKind = SourceDirectRecord
-	SourceKindFirsthand     SourceKind = SourceFirsthandWitness
-	SourceKindHearsayRepost SourceKind = SourceHearsayRepost
+	SourceDirectRecord     SourceKind = "DIRECT_RECORD"
+	SourceFirsthandWitness SourceKind = "FIRSTHAND_WITNESS"
+	SourceHearsayRepost    SourceKind = "HEARSAY_REPOST"
 )
 
 type Observation struct {
@@ -47,13 +44,14 @@ const (
 )
 
 type Claim struct {
-	ID            string                   `json:"id"`
-	ObsID         string                   `json:"obs_id"`
-	Predicate     string                   `json:"predicate"`
-	ArgMentionIDs []string                 `json:"arg_mention_ids"`
-	Polarity      Polarity                 `json:"polarity"`
-	Seq           uint64                   `json:"seq"`
-	Author        protocol.CallerPrincipal `json:"author"`
+	ID               string                   `json:"id"`
+	ObsID            string                   `json:"obs_id"`
+	Predicate        string                   `json:"predicate"`
+	ArgMentionIDs    []string                 `json:"arg_mention_ids"`
+	ScalarArgIndexes []int                    `json:"scalar_arg_indexes,omitempty"`
+	Polarity         Polarity                 `json:"polarity"`
+	Seq              uint64                   `json:"seq"`
+	Author           protocol.CallerPrincipal `json:"author"`
 }
 
 type MentionLinkKind string
@@ -77,14 +75,10 @@ type MentionLink struct {
 type TombstoneTargetKind string
 
 const (
-	TargetObservation    TombstoneTargetKind = "OBSERVATION"
-	TargetClaim          TombstoneTargetKind = "CLAIM"
-	TargetMentionLink    TombstoneTargetKind = "MENTION_LINK"
-	TargetTombstone      TombstoneTargetKind = "TOMBSTONE"
-	TombstoneObservation                     = TargetObservation
-	TombstoneClaim                           = TargetClaim
-	TombstoneMentionLink                     = TargetMentionLink
-	TombstoneTombstone                       = TargetTombstone
+	TargetObservation TombstoneTargetKind = "OBSERVATION"
+	TargetClaim       TombstoneTargetKind = "CLAIM"
+	TargetMentionLink TombstoneTargetKind = "MENTION_LINK"
+	TargetTombstone   TombstoneTargetKind = "TOMBSTONE"
 )
 
 type Tombstone struct {
@@ -96,50 +90,13 @@ type Tombstone struct {
 	Author     protocol.CallerPrincipal `json:"author"`
 }
 
-// EvidenceOntology is a compact JSON-compatible projection of dynamic ontology
-// terms sufficient for evidence validation. It also decodes merged
-// EffectiveOntology JSON payloads owned by sibling slice 010.
-type EvidenceOntology struct {
-	Terms map[string]EvidenceTerm `json:"terms,omitempty"`
-}
-
-type EvidenceTerm struct {
-	Name      string         `json:"name,omitempty"`
-	Kind      string         `json:"kind,omitempty"`
-	Roles     []EvidenceRole `json:"roles,omitempty"`
-	Lifecycle string         `json:"lifecycle,omitempty"`
-}
-
-type EvidenceRole struct {
-	Name       string `json:"name,omitempty"`
-	EntityKind string `json:"entity_kind,omitempty"`
-}
-
-func decodeEvidenceOntology(onto any, sentinel error) (EvidenceOntology, error) {
-	if onto == nil {
-		return EvidenceOntology{}, nil
-	}
-	if eo, ok := onto.(EvidenceOntology); ok {
-		return eo, nil
-	}
-	raw, err := json.Marshal(onto)
-	if err != nil {
-		return EvidenceOntology{}, fmt.Errorf("%w: encode ontology: %w", sentinel, err)
-	}
-	var decoded EvidenceOntology
-	if err := json.Unmarshal(raw, &decoded); err != nil {
-		return EvidenceOntology{}, fmt.Errorf("%w: decode ontology: %w", sentinel, err)
-	}
-	return decoded, nil
-}
-
-func findOntologyTerm(onto EvidenceOntology, name string) (EvidenceTerm, bool) {
+func findOntologyTerm(onto EffectiveOntology, name string) (TermDef, bool) {
 	if onto.Terms == nil {
-		return EvidenceTerm{}, false
+		return TermDef{}, false
 	}
 	term, ok := onto.Terms[name]
 	if !ok {
-		return EvidenceTerm{}, false
+		return TermDef{}, false
 	}
 	if term.Name == "" {
 		term.Name = name
@@ -147,18 +104,26 @@ func findOntologyTerm(onto EvidenceOntology, name string) (EvidenceTerm, bool) {
 	return term, true
 }
 
-func isActiveEntityKindTerm(term EvidenceTerm) bool {
-	if term.Lifecycle == "DEPRECATED" {
+func isActiveEntityKindTerm(term TermDef) bool {
+	if term.Lifecycle == LifecycleDeprecated {
 		return false
 	}
-	return term.Kind == "ENTITY_KIND" || term.Kind == "entity_kind"
+	return term.Kind == TermEntityKind
 }
 
-func isActivePredicateTerm(term EvidenceTerm) bool {
-	if term.Lifecycle == "DEPRECATED" {
+func isActivePredicateTerm(term TermDef) bool {
+	if term.Lifecycle == LifecycleDeprecated {
 		return false
 	}
-	return term.Kind == "PREDICATE" || term.Kind == "predicate"
+	return term.Kind == TermPredicate
+}
+
+func isScalarRoleKind(kind string) bool {
+	return kind == "" || kind == "string"
+}
+
+func claimArgIsScalar(claim Claim, index int) bool {
+	return slices.Contains(claim.ScalarArgIndexes, index)
 }
 
 func evidenceIsBlank(s string) bool {
@@ -234,7 +199,7 @@ func validateObservationPayload(obs Observation) error {
 	return validateEvidenceAuthor(obs.Author, ErrInvalidObservation)
 }
 
-func validateMentionPayload(onto EvidenceOntology, mention ScopedMention) error {
+func validateMentionPayload(onto EffectiveOntology, mention ScopedMention) error {
 	if !isValidScopedMentionID(mention.ID) || evidenceIsBlank(mention.ObsID) ||
 		evidenceIsBlank(mention.EntityKind) || evidenceIsBlank(mention.SurfaceText) {
 		return fmt.Errorf("%w: missing or malformed field", ErrInvalidMention)
@@ -246,42 +211,81 @@ func validateMentionPayload(onto EvidenceOntology, mention ScopedMention) error 
 	return nil
 }
 
-func validateClaimArg(mentionID, roleKind string, l SpaceLedger) error {
+func validateMentionClaims(l SpaceLedger, onto EffectiveOntology, mention ScopedMention) error {
+	ids := make([]string, 0, len(l.Claims))
+	for id := range l.Claims {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	for _, id := range ids {
+		claim := l.Claims[id]
+		term, ok := findOntologyTerm(onto, claim.Predicate)
+		if !ok || !isActivePredicateTerm(term) || len(term.Roles) != len(claim.ArgMentionIDs) {
+			continue
+		}
+		if err := validateMentionAgainstClaim(term, claim, mention); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateMentionAgainstClaim(term TermDef, claim Claim, mention ScopedMention) error {
+	for i, arg := range claim.ArgMentionIDs {
+		if arg != mention.ID || claimArgIsScalar(claim, i) {
+			continue
+		}
+		roleKind := term.Roles[i].EntityKind
+		if isScalarRoleKind(roleKind) || roleKind == mention.EntityKind {
+			continue
+		}
+		return fmt.Errorf("%w: mention %q kind %q conflicts with claim %q role %q expecting %q: %w",
+			ErrInvalidMention, mention.ID, mention.EntityKind, claim.ID, term.Roles[i].Name, roleKind, ErrInvalidClaim)
+	}
+	return nil
+}
+
+func validateClaimArg(l SpaceLedger, mentionID string, role RoleDef) error {
 	if evidenceIsBlank(mentionID) {
 		return fmt.Errorf("%w: blank argument", ErrInvalidClaim)
 	}
-	if roleKind == "" || roleKind == "string" {
+	if isScalarRoleKind(role.EntityKind) {
 		return nil
 	}
 	if !isValidScopedMentionID(mentionID) {
 		return fmt.Errorf("%w: entity argument %q must be scoped", ErrInvalidClaim, mentionID)
 	}
-	if mention, ok := l.Mentions[mentionID]; ok && mention.EntityKind != roleKind {
-		return fmt.Errorf("%w: argument %q has kind %q, want %q", ErrInvalidClaim, mentionID, mention.EntityKind, roleKind)
+	if mention, ok := l.Mentions[mentionID]; ok && mention.EntityKind != role.EntityKind {
+		return fmt.Errorf("%w: argument %q has kind %q, want %q", ErrInvalidClaim, mentionID, mention.EntityKind, role.EntityKind)
 	}
 	return nil
 }
 
-func validateClaimPayload(l SpaceLedger, onto EvidenceOntology, claim Claim) error {
+func validateClaimPayload(l SpaceLedger, onto EffectiveOntology, claim Claim) ([]int, error) {
 	if evidenceIsBlank(claim.ID) || evidenceIsBlank(claim.ObsID) || evidenceIsBlank(claim.Predicate) || !evidenceValidPolarity(claim.Polarity) {
-		return fmt.Errorf("%w: missing or malformed field", ErrInvalidClaim)
+		return nil, fmt.Errorf("%w: missing or malformed field", ErrInvalidClaim)
 	}
 	if err := validateEvidenceAuthor(claim.Author, ErrInvalidClaim); err != nil {
-		return err
+		return nil, err
 	}
 	term, ok := findOntologyTerm(onto, claim.Predicate)
 	if !ok || !isActivePredicateTerm(term) {
-		return fmt.Errorf("%w: unknown predicate %q", ErrInvalidClaim, claim.Predicate)
+		return nil, fmt.Errorf("%w: unknown predicate %q", ErrInvalidClaim, claim.Predicate)
 	}
 	if len(claim.ArgMentionIDs) != len(term.Roles) {
-		return fmt.Errorf("%w: predicate %q arity %d, got %d", ErrInvalidClaim, claim.Predicate, len(term.Roles), len(claim.ArgMentionIDs))
+		return nil, fmt.Errorf("%w: predicate %q arity %d, got %d", ErrInvalidClaim, claim.Predicate, len(term.Roles), len(claim.ArgMentionIDs))
 	}
+	var scalarIndexes []int
 	for i, arg := range claim.ArgMentionIDs {
-		if err := validateClaimArg(arg, term.Roles[i].EntityKind, l); err != nil {
-			return err
+		role := term.Roles[i]
+		if err := validateClaimArg(l, arg, role); err != nil {
+			return nil, err
+		}
+		if isScalarRoleKind(role.EntityKind) && isValidScopedMentionID(arg) {
+			scalarIndexes = append(scalarIndexes, i)
 		}
 	}
-	return nil
+	return scalarIndexes, nil
 }
 
 func validateMentionLinkPayload(link MentionLink) error {

@@ -17,6 +17,12 @@ type MentionResolution struct {
 	Conflicts          []ConflictCluster   `json:"conflicts,omitempty"`
 }
 
+type mentionCannotLink struct {
+	id    string
+	left  string
+	right string
+}
+
 func ResolveCanonicalMentions(l SpaceLedger, asOfSeq uint64) MentionResolution {
 	ids := collectMentionUniverse(l, asOfSeq)
 	parent := make(map[string]string, len(ids))
@@ -37,9 +43,9 @@ func ResolveCanonicalMentions(l SpaceLedger, asOfSeq uint64) MentionResolution {
 	}
 	pairs = mentionSortedUniquePairs(pairs)
 	components := mentionGroupComponents(parent)
-	violations := mentionCollectCannotLinkViolations(l, linkIDs, parent)
-	anchors := mentionCollectAnchors(l, asOfSeq)
-	return mentionBuildResolution(parent, components, anchors, violations, pairs)
+	anchors := mentionCollectAnchors(l, asOfSeq, ids)
+	cannotLinks := mentionCollectCannotLinks(l, linkIDs)
+	return mentionBuildResolution(components, anchors, cannotLinks, pairs)
 }
 
 func collectMentionUniverse(l SpaceLedger, asOfSeq uint64) map[string]bool {
@@ -53,7 +59,10 @@ func collectMentionUniverse(l SpaceLedger, asOfSeq uint64) map[string]bool {
 		if !IsClaimActive(l, claimID, asOfSeq) {
 			continue
 		}
-		for _, arg := range claim.ArgMentionIDs {
+		for i, arg := range claim.ArgMentionIDs {
+			if claimArgIsScalar(claim, i) {
+				continue
+			}
 			if isValidScopedMentionID(arg) {
 				ids[arg] = true
 			}
@@ -149,36 +158,25 @@ func mentionGroupComponents(parent map[string]string) map[string][]string {
 	return components
 }
 
-func mentionCollectCannotLinkViolations(l SpaceLedger, linkIDs []string, parent map[string]string) map[string][]string {
-	violations := make(map[string][]string)
+func mentionCollectCannotLinks(l SpaceLedger, linkIDs []string) []mentionCannotLink {
+	links := make([]mentionCannotLink, 0)
 	for _, id := range linkIDs {
 		link := l.MentionLinks[id]
 		if link.Kind != MentionCannotLink {
 			continue
 		}
-		if _, ok := parent[link.LeftMentionID]; !ok {
-			continue
-		}
-		if _, ok := parent[link.RightMentionID]; !ok {
-			continue
-		}
-		leftRoot := mentionFindRoot(parent, link.LeftMentionID)
-		if leftRoot != mentionFindRoot(parent, link.RightMentionID) {
-			continue
-		}
-		violations[leftRoot] = append(violations[leftRoot], id)
+		links = append(links, mentionCannotLink{id: id, left: link.LeftMentionID, right: link.RightMentionID})
 	}
-	for root, ids := range violations {
-		slices.Sort(ids)
-		violations[root] = slices.Compact(ids)
-	}
-	return violations
+	return links
 }
 
-func mentionCollectAnchors(l SpaceLedger, asOfSeq uint64) map[string]string {
+func mentionCollectAnchors(l SpaceLedger, asOfSeq uint64, universe map[string]bool) map[string]string {
 	anchors := make(map[string]string)
 	for id, mention := range l.Mentions {
-		if evidenceWithinSeq(mention.Seq, asOfSeq) && !evidenceIsBlank(mention.HoistedAnchor) {
+		if !universe[id] || !evidenceWithinSeq(mention.Seq, asOfSeq) {
+			continue
+		}
+		if !evidenceIsBlank(mention.HoistedAnchor) {
 			anchors[id] = mention.HoistedAnchor
 		}
 	}
@@ -208,14 +206,36 @@ func mentionSortedComponents(components map[string][]string) [][]string {
 	return out
 }
 
-func mentionCollectDistinctAnchors(members []string, anchors map[string]string) map[string]bool {
-	distinct := make(map[string]bool)
+func mentionDistinctAnchors(members []string, anchors map[string]string) []string {
+	distinct := make([]string, 0)
 	for _, member := range members {
 		if anchor, ok := anchors[member]; ok && !evidenceIsBlank(anchor) {
-			distinct[anchor] = true
+			distinct = append(distinct, anchor)
 		}
 	}
-	return distinct
+	slices.Sort(distinct)
+	return slices.Compact(distinct)
+}
+
+func mentionInternalViolations(members []string, cannotLinks []mentionCannotLink) []string {
+	memberSet := make(map[string]bool, len(members))
+	for _, member := range members {
+		memberSet[member] = true
+	}
+	violated := make([]string, 0)
+	for _, link := range cannotLinks {
+		if memberSet[link.left] && memberSet[link.right] {
+			violated = append(violated, link.id)
+		}
+	}
+	slices.Sort(violated)
+	return slices.Compact(violated)
+}
+
+func mentionNormalizedMembers(members []string) []string {
+	out := slices.Clone(members)
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 func mentionApplyConflict(res *MentionResolution, members []string, violated []string) {
@@ -231,24 +251,74 @@ func mentionApplyConflict(res *MentionResolution, members []string, violated []s
 	}
 }
 
-func mentionApplyMergedCluster(res *MentionResolution, members []string, distinctAnchors map[string]bool) {
-	canonical := members[0]
-	if len(distinctAnchors) == 1 {
-		for anchor := range distinctAnchors {
-			canonical = anchor
-		}
-	}
+func mentionApplyMergedCluster(res *MentionResolution, canonical string, members []string) {
 	for _, member := range members {
 		res.CanonicalByMention[member] = canonical
-		res.ClusterMembers[canonical] = append(res.ClusterMembers[canonical], member)
+	}
+	res.ClusterMembers[canonical] = slices.Clone(members)
+}
+
+func mentionApplyForcedConflict(
+	res *MentionResolution,
+	forced map[string]bool,
+	members []string,
+	violated []string,
+) {
+	normalized := mentionNormalizedMembers(members)
+	mentionApplyConflict(res, normalized, violated)
+	for _, member := range normalized {
+		forced[member] = true
 	}
 }
 
+func mentionBuildGroups(
+	components [][]string,
+	anchors map[string]string,
+	forced map[string]bool,
+) map[string][]string {
+	groups := make(map[string][]string, len(components))
+	for _, members := range components {
+		if forced[members[0]] {
+			continue
+		}
+		canonical := members[0]
+		distinct := mentionDistinctAnchors(members, anchors)
+		if len(distinct) == 1 && !forced[distinct[0]] {
+			canonical = distinct[0]
+		}
+		groups[canonical] = append(groups[canonical], members...)
+	}
+	return groups
+}
+
+func mentionSortedGroupKeys(groups map[string][]string) []string {
+	keys := make([]string, 0, len(groups))
+	for key := range groups {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+func mentionFindViolatingGroup(
+	groups map[string][]string,
+	canonicals []string,
+	cannotLinks []mentionCannotLink,
+) (string, []string, []string, bool) {
+	for _, canonical := range canonicals {
+		members := mentionNormalizedMembers(groups[canonical])
+		violated := mentionInternalViolations(members, cannotLinks)
+		if len(violated) > 0 {
+			return canonical, members, violated, true
+		}
+	}
+	return "", nil, nil, false
+}
+
 func mentionBuildResolution(
-	parent map[string]string,
 	components map[string][]string,
 	anchors map[string]string,
-	violations map[string][]string,
+	cannotLinks []mentionCannotLink,
 	pairs [][2]string,
 ) MentionResolution {
 	res := MentionResolution{
@@ -257,19 +327,29 @@ func mentionBuildResolution(
 		PossiblySamePairs:  pairs,
 		Conflicts:          make([]ConflictCluster, 0),
 	}
-	for _, members := range mentionSortedComponents(components) {
-		root := mentionFindRoot(parent, members[0])
-		distinctAnchors := mentionCollectDistinctAnchors(members, anchors)
-		violated := violations[root]
-		if len(distinctAnchors) > 1 || len(violated) > 0 {
-			mentionApplyConflict(&res, members, violated)
+	sorted := mentionSortedComponents(components)
+	remaining := make([][]string, 0, len(sorted))
+	forced := make(map[string]bool)
+	for _, members := range sorted {
+		if len(mentionDistinctAnchors(members, anchors)) > 1 {
+			violated := mentionInternalViolations(members, cannotLinks)
+			mentionApplyForcedConflict(&res, forced, members, violated)
 			continue
 		}
-		mentionApplyMergedCluster(&res, members, distinctAnchors)
+		remaining = append(remaining, members)
 	}
-	for canonical, members := range res.ClusterMembers {
-		slices.Sort(members)
-		res.ClusterMembers[canonical] = slices.Compact(members)
+	for {
+		groups := mentionBuildGroups(remaining, anchors, forced)
+		canonicals := mentionSortedGroupKeys(groups)
+		_, members, violated, found := mentionFindViolatingGroup(groups, canonicals, cannotLinks)
+		if found {
+			mentionApplyForcedConflict(&res, forced, members, violated)
+			continue
+		}
+		for _, canonical := range canonicals {
+			mentionApplyMergedCluster(&res, canonical, mentionNormalizedMembers(groups[canonical]))
+		}
+		break
 	}
 	slices.SortFunc(res.Conflicts, func(a, b ConflictCluster) int {
 		if c := mentionCompareStringSlices(a.Members, b.Members); c != 0 {
