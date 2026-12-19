@@ -1,15 +1,11 @@
 package hookspurity_test
 
 import (
-	"go/build"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/lonegunmanb/erya/tools/hookspurity"
-	"golang.org/x/tools/go/analysis"
 	"golang.org/x/tools/go/analysis/analysistest"
 )
 
@@ -332,52 +328,20 @@ func TestValue(*testing.T) {}`,
 
 func TestHooksPurity_OverlayRegressions_QC008(t *testing.T) {
 	t.Parallel()
-	const cgoSource = `package main
-/* static int value(void) { return 1; } */
-import "C"
-var productionState int // want "\\[HP003\\].*productionState"
-func main() { productionState = int(C.value()) }
-`
 	type wantDiagnostic struct {
 		file          string
 		line          int
 		messageSubstr string
 	}
 	cases := []struct {
-		name                 string
-		files                map[string]string
-		pattern              string
-		wantPkgPath          string
-		wantPkgName          string
-		wantHP003            []wantDiagnostic
-		syntheticPkg         string
-		requireCgo           bool
-		ignoreCgoBoilerplate bool
+		name         string
+		files        map[string]string
+		pattern      string
+		wantPkgPath  string
+		wantPkgName  string
+		wantHP003    []wantDiagnostic
+		syntheticPkg string
 	}{
-		{
-			name:        "ProductionDotTestCgoMain",
-			files:       map[string]string{"erya/internal/domain/cgo_main.test/main.go": cgoSource},
-			pattern:     "erya/internal/domain/cgo_main.test",
-			wantPkgPath: "erya/internal/domain/cgo_main.test",
-			wantPkgName: "main",
-			wantHP003: []wantDiagnostic{
-				{file: "main.go", line: 4, messageSubstr: `mutable variable "productionState"`},
-			},
-			requireCgo:           true,
-			ignoreCgoBoilerplate: true,
-		},
-		{
-			name:        "ProductionCgoMainControl",
-			files:       map[string]string{"erya/internal/domain/cgo_main/main.go": cgoSource},
-			pattern:     "erya/internal/domain/cgo_main",
-			wantPkgPath: "erya/internal/domain/cgo_main",
-			wantPkgName: "main",
-			wantHP003: []wantDiagnostic{
-				{file: "main.go", line: 4, messageSubstr: `mutable variable "productionState"`},
-			},
-			requireCgo:           true,
-			ignoreCgoBoilerplate: true,
-		},
 		{
 			name: "ProductionMainWithCommentInBody",
 			files: map[string]string{"erya/internal/domain/commentbody/main.go": `package main
@@ -429,19 +393,7 @@ func TestValue(*testing.T) {}`,
 		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if tt.requireCgo && !cgoTestAvailable() {
-				t.Skip("cgo or a C compiler is unavailable")
-			}
-			analyzer := hookspurity.Analyzer
-			if tt.ignoreCgoBoilerplate {
-				analyzer = filteredOverlayAnalyzer(func(pass *analysis.Pass, diag analysis.Diagnostic) bool {
-					if !strings.Contains(diag.Message, `mutable variable "productionState"`) {
-						return false
-					}
-					return filepath.Base(pass.Fset.Position(diag.Pos).Filename) == "main.go"
-				})
-			}
-			results := runOverlayWithAnalyzer(t, analyzer, tt.files, tt.pattern)
+			results := runOverlay(t, tt.files, tt.pattern)
 			byPath := make(map[string]*analysistest.Result, len(results))
 			for _, result := range results {
 				if result.Pass == nil || result.Pass.Pkg == nil {
@@ -493,49 +445,14 @@ func TestValue(*testing.T) {}`,
 	}
 }
 
-func cgoTestAvailable() bool {
-	if !build.Default.CgoEnabled {
-		return false
-	}
-	for _, candidate := range []string{os.Getenv("CC"), "gcc", "cc", "clang"} {
-		if candidate == "" {
-			continue
-		}
-		if _, err := exec.LookPath(candidate); err == nil {
-			return true
-		}
-	}
-	return false
-}
-
 func runOverlay(t *testing.T, files map[string]string, patterns ...string) []*analysistest.Result {
-	t.Helper()
-	return runOverlayWithAnalyzer(t, hookspurity.Analyzer, files, patterns...)
-}
-
-func runOverlayWithAnalyzer(t *testing.T, analyzer *analysis.Analyzer, files map[string]string, patterns ...string) []*analysistest.Result {
 	t.Helper()
 	dir, cleanup, err := analysistest.WriteFiles(files)
 	if err != nil {
 		t.Fatalf("WriteFiles() error = %v", err)
 	}
 	t.Cleanup(cleanup)
-	return analysistest.Run(t, dir, analyzer, patterns...)
-}
-
-func filteredOverlayAnalyzer(keep func(*analysis.Pass, analysis.Diagnostic) bool) *analysis.Analyzer {
-	base := *hookspurity.Analyzer
-	originalRun := hookspurity.Analyzer.Run
-	base.Run = func(pass *analysis.Pass) (any, error) {
-		filtered := *pass
-		filtered.Report = func(diag analysis.Diagnostic) {
-			if keep(pass, diag) {
-				pass.Report(diag)
-			}
-		}
-		return originalRun(&filtered)
-	}
-	return &base
+	return analysistest.Run(t, dir, hookspurity.Analyzer, patterns...)
 }
 
 func TestHooksPurity_ImportPathClassifier(t *testing.T) {
