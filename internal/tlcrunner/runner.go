@@ -48,11 +48,11 @@ type Result struct {
 // DetectRuntime resolves the TLC runtime to use. ERYA_TLC_RUNTIME overrides
 // preferred; when empty, docker, podman, and local java are probed in order.
 func DetectRuntime(preferred string) (string, error) {
-	kind, _, err := resolveRuntime(context.Background(), preferred)
+	kind, _, err := resolveRuntime(context.Background(), preferred, "")
 	return kind, err
 }
 
-func resolveRuntime(ctx context.Context, preferred string) (string, string, error) {
+func resolveRuntime(ctx context.Context, preferred, image string) (string, string, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -80,9 +80,13 @@ func resolveRuntime(ctx context.Context, preferred string) (string, string, erro
 		if err != nil {
 			continue
 		}
-		if probeRuntime(ctx, path, "info") {
-			return candidate.kind, path, nil
+		if !probeRuntime(ctx, path, "info") {
+			continue
 		}
+		if image != "" && !containerImageAvailable(ctx, path, image) {
+			continue
+		}
+		return candidate.kind, path, nil
 	}
 	if path, err := exec.LookPath("java"); err == nil {
 		if probeRuntime(ctx, path, "-version") {
@@ -110,6 +114,12 @@ func probeRuntime(ctx context.Context, path, arg string) bool {
 	probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	return exec.CommandContext(probeCtx, path, arg).Run() == nil
+}
+
+func containerImageAvailable(ctx context.Context, path, image string) bool {
+	probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	return exec.CommandContext(probeCtx, path, "image", "inspect", image).Run() == nil
 }
 
 // Verify runs TLC for opts.SpecName, returning a cached hit without spawning any
@@ -143,11 +153,6 @@ func Verify(ctx context.Context, opts Options) (*Result, error) {
 		}
 	}
 
-	kind, execPath, err := resolveRuntime(ctx, opts.RuntimeBin)
-	if err != nil {
-		return nil, fmt.Errorf("detect TLC runtime: %w", err)
-	}
-
 	workers := opts.Workers
 	if workers <= 0 {
 		workers = 1
@@ -155,6 +160,11 @@ func Verify(ctx context.Context, opts Options) (*Result, error) {
 	image := strings.TrimSpace(opts.JavaImage)
 	if image == "" {
 		image = DefaultJavaImage
+	}
+
+	kind, execPath, err := resolveRuntime(ctx, opts.RuntimeBin, image)
+	if err != nil {
+		return nil, fmt.Errorf("detect TLC runtime: %w", err)
 	}
 
 	output, runErr := runTLC(ctx, kind, execPath, opts, image, workers)
@@ -267,7 +277,6 @@ func runTLC(ctx context.Context, kind, execPath string, opts Options, image stri
 			"-XX:+UseParallelGC",
 			"-cp", absJar,
 			"tlc2.TLC",
-			"-deadlock",
 			"-cleanup",
 			"-metadir", metadir,
 			"-workers", strconv.Itoa(workers),
@@ -295,7 +304,6 @@ func containerRunArgs(absJar, absDir, image, specName string, workers int) []str
 		"java", "-XX:+UseParallelGC",
 		"-cp", "/tla/tla2tools.jar",
 		"tlc2.TLC",
-		"-deadlock",
 		"-cleanup",
 		"-metadir", "/tmp/tlc-states",
 		"-workers", strconv.Itoa(workers),

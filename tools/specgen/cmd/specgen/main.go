@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -10,58 +11,130 @@ import (
 	"path/filepath"
 	"sort"
 
+	"github.com/lonegunmanb/erya/internal/tlcrunner"
 	"github.com/lonegunmanb/erya/tools/specgen"
 )
+
+const (
+	defaultJarPath  = "tools/tla/tla2tools.jar"
+	defaultLockFile = "verification/tla/generated/proofs.lock.json"
+)
+
+type cliFlags struct {
+	specPath string
+	goOut    string
+	tlaOut   string
+	check    bool
+	verify   bool
+	lockFile string
+	jarPath  string
+	force    bool
+}
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stderr))
 }
 
 func run(args []string, stderr io.Writer) int {
-	specPath, goOut, check, code := parseFlags(args, stderr)
+	flags, code := parseFlags(args, stderr)
 	if code != 0 {
 		return code
 	}
-	ir, err := specgen.LoadAndValidate(specPath)
+	ir, err := specgen.LoadAndValidate(flags.specPath)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "specgen: load spec: %v\n", err)
 		return 1
 	}
-	files, err := specgen.GenerateGo(ir, specgen.GoGenOptions{})
-	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "specgen: generate Go: %v\n", err)
-		return 1
-	}
-	if check {
-		if err := checkFiles(goOut, files); err != nil {
+	if flags.goOut != "" {
+		files, err := specgen.GenerateGo(ir, specgen.GoGenOptions{})
+		if err != nil {
+			_, _ = fmt.Fprintf(stderr, "specgen: generate Go: %v\n", err)
+			return 1
+		}
+		if err := emitFiles(flags.goOut, files, "Go", flags.check); err != nil {
 			_, _ = fmt.Fprintf(stderr, "specgen: %v\n", err)
 			return 1
 		}
-		return 0
 	}
-	if err := writeFiles(goOut, files); err != nil {
-		_, _ = fmt.Fprintf(stderr, "specgen: write: %v\n", err)
-		return 1
+	moduleName := ir.SpecName
+	if flags.tlaOut != "" {
+		tlaBytes, cfgBytes, err := specgen.GenerateTLA(ir, specgen.TLAGenOptions{ModuleName: moduleName})
+		if err != nil {
+			_, _ = fmt.Fprintf(stderr, "specgen: generate TLA: %v\n", err)
+			return 1
+		}
+		files := map[string][]byte{
+			moduleName + ".tla": tlaBytes,
+			moduleName + ".cfg": cfgBytes,
+		}
+		if err := emitFiles(flags.tlaOut, files, "TLA", flags.check); err != nil {
+			_, _ = fmt.Fprintf(stderr, "specgen: %v\n", err)
+			return 1
+		}
+	}
+	if flags.verify {
+		opts := tlcrunner.Options{
+			SpecName: moduleName,
+			SpecDir:  flags.tlaOut,
+			JarPath:  flags.jarPath,
+			LockFile: flags.lockFile,
+			Force:    flags.force,
+			Workers:  1,
+		}
+		res, err := tlcrunner.Verify(context.Background(), opts)
+		if err != nil {
+			_, _ = fmt.Fprintf(stderr, "specgen: verify TLA: %v\n", err)
+			return 1
+		}
+		_, _ = fmt.Fprintf(stderr, "specgen: verified %s sha256=%s cacheHit=%t distinctStates=%d\n",
+			res.SpecName, res.SHA256, res.CacheHit, res.DistinctStates)
 	}
 	return 0
 }
 
-func parseFlags(args []string, stderr io.Writer) (string, string, bool, int) {
+func parseFlags(args []string, stderr io.Writer) (cliFlags, int) {
 	fs := flag.NewFlagSet("specgen", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	specPath := fs.String("spec", "", "path to the actor spec Go source file")
 	goOut := fs.String("go-out", "", "directory for generated Go files")
+	tlaOut := fs.String("tla-out", "", "directory for generated TLA+ files")
 	check := fs.Bool("check", false, "verify generated files are up to date without writing")
-	_ = fs.String("tla-out", "", "reserved for TLA+ output (slice 008)")
-	_ = fs.Bool("verify", false, "reserved for TLA+ verification (slice 008)")
+	verify := fs.Bool("verify", false, "run TLC verification over generated TLA+ files")
+	lockFile := fs.String("lock-file", defaultLockFile, "path to proofs.lock.json cache")
+	jarPath := fs.String("jar", defaultJarPath, "path to pinned tla2tools.jar")
+	force := fs.Bool("force", false, "force TLC re-verification ignoring lock cache")
 	if err := fs.Parse(args); err != nil {
-		return "", "", false, 2
+		return cliFlags{}, 2
 	}
-	if *specPath == "" || *goOut == "" {
-		_, _ = fmt.Fprintln(stderr, "specgen: --spec and --go-out are required")
-		return "", "", false, 2
+	if *specPath == "" {
+		_, _ = fmt.Fprintln(stderr, "specgen: --spec is required")
+		return cliFlags{}, 2
 	}
-	return *specPath, *goOut, *check, 0
+	if *goOut == "" && *tlaOut == "" {
+		_, _ = fmt.Fprintln(stderr, "specgen: --go-out or --tla-out is required")
+		return cliFlags{}, 2
+	}
+	if *verify && *tlaOut == "" {
+		_, _ = fmt.Fprintln(stderr, "specgen: --verify requires --tla-out")
+		return cliFlags{}, 2
+	}
+	return cliFlags{
+		specPath: *specPath,
+		goOut:    *goOut,
+		tlaOut:   *tlaOut,
+		check:    *check,
+		verify:   *verify,
+		lockFile: *lockFile,
+		jarPath:  *jarPath,
+		force:    *force,
+	}, 0
+}
+
+func emitFiles(dir string, files map[string][]byte, kind string, check bool) error {
+	if check {
+		return checkFiles(dir, files, kind)
+	}
+	return writeFiles(dir, files)
 }
 
 func sortedNames(files map[string][]byte) []string {
@@ -85,7 +158,7 @@ func writeFiles(dir string, files map[string][]byte) error {
 	return nil
 }
 
-func checkFiles(dir string, files map[string][]byte) error {
+func checkFiles(dir string, files map[string][]byte, kind string) error {
 	var drift []string
 	for _, name := range sortedNames(files) {
 		got, err := os.ReadFile(filepath.Join(dir, name))
@@ -101,7 +174,7 @@ func checkFiles(dir string, files map[string][]byte) error {
 		}
 	}
 	if len(drift) > 0 {
-		return fmt.Errorf("generated Go files out of date: %v", drift)
+		return fmt.Errorf("generated %s files out of date: %v", kind, drift)
 	}
 	return nil
 }

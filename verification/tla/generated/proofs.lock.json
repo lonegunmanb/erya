@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "proofs": {
+    "WorkerTicket": {
+      "spec_name": "WorkerTicket",
+      "sha256": "b62b2579b678d48de3e177877de38eaf58a5c8a25c3add15ad77aa67f4acb78c",
+      "states_generated": 15169,
+      "distinct_states": 3096,
+      "verified_at_utc": "2026-12-19T15:53:08Z"
+    }
+  }
+}

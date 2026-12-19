@@ -906,6 +906,10 @@ func runProofsOnDemand(env []string, opts options) error {
 	fmt.Fprintf(os.Stderr, "check-go-quality: running TLA+ proof gate (%s)\n", reason)
 	psBin, err := findPowerShell()
 	if err != nil {
+		if errors.Is(err, exec.ErrNotFound) || strings.Contains(err.Error(), "neither pwsh nor powershell") {
+			fmt.Fprintln(os.Stderr, "check-go-quality: PowerShell unavailable; running native specgen TLA+ proof steps")
+			return runProofsNative(env, opts)
+		}
 		return err
 	}
 	args := []string{"-NoProfile", "-ExecutionPolicy", "Bypass", "-File", verifyScript}
@@ -919,6 +923,75 @@ func runProofsOnDemand(env []string, opts options) error {
 	cmd.Stderr = os.Stderr
 	if runErr := cmd.Run(); runErr != nil {
 		return fmt.Errorf("scripts/verify-tla.ps1: %w", runErr)
+	}
+	return nil
+}
+
+func runProofsNative(env []string, opts options) error {
+	var specs []string
+	for _, pattern := range []string{
+		filepath.Join("tools", "specgen", "testdata", "*_spec.go"),
+		filepath.Join("contracts", "actors", "*_spec.go"),
+	} {
+		matches, err := filepath.Glob(pattern)
+		if err != nil {
+			return err
+		}
+		specs = append(specs, matches...)
+	}
+	sort.Strings(specs)
+	if len(specs) == 0 {
+		return errors.New("no actor spec files found to verify")
+	}
+
+	jarPath := filepath.Join("tools", "tla", "tla2tools.jar")
+	if _, err := os.Stat(jarPath); err != nil {
+		return fmt.Errorf("tla2tools.jar missing at %s: %w", jarPath, err)
+	}
+	outDir := filepath.Join("verification", "tla", "generated")
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		return err
+	}
+	lockFile := filepath.Join(outDir, "proofs.lock.json")
+
+	tmpDir, err := os.MkdirTemp("", "erya-specgen-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(tmpDir) }()
+	bin := filepath.Join(tmpDir, "specgen")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
+	if err := runNativeProofCommand(env, "go", "build", "-o", bin, "./tools/specgen/cmd/specgen"); err != nil {
+		return err
+	}
+	for _, spec := range specs {
+		fmt.Fprintf(os.Stderr, "specgen: generating TLA+ for %s\n", spec)
+		if err := runNativeProofCommand(env, bin, "--spec", spec, "--tla-out", outDir); err != nil {
+			return err
+		}
+		if err := runNativeProofCommand(env, bin, "--spec", spec, "--tla-out", outDir, "--check"); err != nil {
+			return err
+		}
+		verifyArgs := []string{"--spec", spec, "--tla-out", outDir, "--verify", "--lock-file", lockFile, "--jar", jarPath}
+		if opts.forceTLA {
+			verifyArgs = append(verifyArgs, "--force")
+		}
+		if err := runNativeProofCommand(env, bin, verifyArgs...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func runNativeProofCommand(env []string, exe string, args ...string) error {
+	cmd := exec.Command(exe, args...)
+	cmd.Env = env
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("%s %s: %w", exe, strings.Join(args, " "), err)
 	}
 	return nil
 }
