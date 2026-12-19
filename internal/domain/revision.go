@@ -47,6 +47,7 @@ type PendingRevision struct {
 	ID         string                   `json:"id"`
 	SpacePath  string                   `json:"space_path"`
 	ViaSymlink string                   `json:"via_symlink,omitempty"`
+	FromSpace  string                   `json:"from_space,omitempty"`
 	Author     protocol.CallerPrincipal `json:"author"`
 	Summary    string                   `json:"summary"`
 	Mutation   WriteMutation            `json:"mutation"`

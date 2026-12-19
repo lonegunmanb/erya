@@ -150,9 +150,25 @@ func collectActiveEDBAndNegatives(
 		negRootsByFactKey: make(map[string]map[string]bool),
 		factMeta:          make(map[string]factMeta),
 	}
-	collectClaimsIntoEDB(&edb, onto, ledger, mentions, asOfSeq)
-	collectBaselineIntoEDB(&edb, baseline)
+	aliases := hoistedAliasMap(ledger)
+	collectClaimsIntoEDB(&edb, onto, ledger, mentions, asOfSeq, aliases)
+	collectBaselineIntoEDB(&edb, baseline, aliases)
 	return edb
+}
+
+func hoistedAliasMap(ledger SpaceLedger) map[string][]string {
+	aliases := make(map[string][]string)
+	for id, mention := range ledger.Mentions {
+		if evidenceIsBlank(mention.HoistedAnchor) {
+			continue
+		}
+		aliases[mention.HoistedAnchor] = append(aliases[mention.HoistedAnchor], id)
+	}
+	for anchor, members := range aliases {
+		slices.Sort(members)
+		aliases[anchor] = slices.Compact(members)
+	}
+	return aliases
 }
 
 func sortedClaimIDs(ledger SpaceLedger) []string {
@@ -164,7 +180,14 @@ func sortedClaimIDs(ledger SpaceLedger) []string {
 	return ids
 }
 
-func collectClaimsIntoEDB(edb *evalEDB, onto EffectiveOntology, ledger SpaceLedger, mentions MentionResolution, asOfSeq uint64) {
+func collectClaimsIntoEDB(
+	edb *evalEDB,
+	onto EffectiveOntology,
+	ledger SpaceLedger,
+	mentions MentionResolution,
+	asOfSeq uint64,
+	aliases map[string][]string,
+) {
 	for _, id := range sortedClaimIDs(ledger) {
 		claim := ledger.Claims[id]
 		if !evidenceWithinSeq(claim.Seq, asOfSeq) {
@@ -175,8 +198,7 @@ func collectClaimsIntoEDB(edb *evalEDB, onto EffectiveOntology, ledger SpaceLedg
 			continue
 		}
 		args := canonicalClaimArgs(claim, mentions)
-		key := CanonicalFactKey(claim.Predicate, args)
-		edb.factMeta[key] = factMeta{predicate: claim.Predicate, args: args}
+		storeClaimArgsInEDB(edb, claim, args, nil)
 		if !IsClaimActive(ledger, claim.ID, asOfSeq) {
 			continue
 		}
@@ -184,15 +206,83 @@ func collectClaimsIntoEDB(edb *evalEDB, onto EffectiveOntology, ledger SpaceLedg
 		if len(roots) == 0 {
 			continue
 		}
-		switch claim.Polarity {
-		case PolarityPositive:
-			atom := buildFactAtom(claim.Predicate, args)
-			mergeRootsInto(edb.edbPosRoots, atom.String(), roots)
-			edb.store.Add(atom)
-		case PolarityNegative:
-			mergeRootsInto(edb.negRootsByFactKey, key, roots)
+		storeClaimArgsInEDB(edb, claim, args, roots)
+		storeClaimAliasVariants(edb, claim, args, roots, ledger, aliases)
+	}
+}
+
+func storeClaimAliasVariants(
+	edb *evalEDB,
+	claim Claim,
+	args, roots []string,
+	ledger SpaceLedger,
+	aliases map[string][]string,
+) {
+	variants := aliasArgVariants(args, aliases, &claim)
+	for i := 1; i < len(variants); i++ {
+		storeClaimArgsInEDB(edb, claim, variants[i], roots)
+	}
+	if raw := claimLocalAliasArgs(claim, ledger); len(raw) > 0 && !slices.Equal(raw, args) {
+		storeClaimArgsInEDB(edb, claim, raw, roots)
+	}
+}
+
+func aliasArgVariants(
+	base []string,
+	aliases map[string][]string,
+	claim *Claim,
+) [][]string {
+	variants := [][]string{slices.Clone(base)}
+	for i, arg := range base {
+		members := aliases[arg]
+		if len(members) == 0 || (claim != nil && claimArgIsScalar(*claim, i)) {
+			continue
+		}
+		next := make([][]string, 0, len(variants)*len(members))
+		for _, variant := range variants {
+			for _, member := range members {
+				cloned := slices.Clone(variant)
+				cloned[i] = member
+				next = append(next, cloned)
+			}
+		}
+		variants = next
+	}
+	return variants
+}
+
+func storeClaimArgsInEDB(edb *evalEDB, claim Claim, args, roots []string) {
+	key := CanonicalFactKey(claim.Predicate, args)
+	edb.factMeta[key] = factMeta{predicate: claim.Predicate, args: args}
+	if len(roots) == 0 {
+		return
+	}
+	switch claim.Polarity {
+	case PolarityPositive:
+		atom := buildFactAtom(claim.Predicate, args)
+		mergeRootsInto(edb.edbPosRoots, atom.String(), roots)
+		edb.store.Add(atom)
+	case PolarityNegative:
+		mergeRootsInto(edb.negRootsByFactKey, key, roots)
+	}
+}
+
+func claimLocalAliasArgs(claim Claim, ledger SpaceLedger) []string {
+	changed := false
+	args := make([]string, len(claim.ArgMentionIDs))
+	for i, raw := range claim.ArgMentionIDs {
+		args[i] = raw
+		if claimArgIsScalar(claim, i) {
+			continue
+		}
+		if mention, ok := ledger.Mentions[raw]; ok && !evidenceIsBlank(mention.HoistedAnchor) {
+			changed = true
 		}
 	}
+	if !changed {
+		return nil
+	}
+	return args
 }
 
 func canonicalClaimArgs(claim Claim, mentions MentionResolution) []string {
@@ -211,17 +301,22 @@ func canonicalClaimArgs(claim Claim, mentions MentionResolution) []string {
 	return args
 }
 
-func collectBaselineIntoEDB(edb *evalEDB, baseline []BaselineFact) {
+func collectBaselineIntoEDB(
+	edb *evalEDB,
+	baseline []BaselineFact,
+	aliases map[string][]string,
+) {
 	for _, fact := range baseline {
 		if len(fact.RootObsIDs) == 0 {
 			continue
 		}
-		args := slices.Clone(fact.Args)
-		key := CanonicalFactKey(fact.Predicate, args)
-		edb.factMeta[key] = factMeta{predicate: fact.Predicate, args: args}
-		atom := buildFactAtom(fact.Predicate, args)
-		mergeRootsInto(edb.edbPosRoots, atom.String(), fact.RootObsIDs)
-		edb.store.Add(atom)
+		for _, args := range aliasArgVariants(fact.Args, aliases, nil) {
+			key := CanonicalFactKey(fact.Predicate, args)
+			edb.factMeta[key] = factMeta{predicate: fact.Predicate, args: args}
+			atom := buildFactAtom(fact.Predicate, args)
+			mergeRootsInto(edb.edbPosRoots, atom.String(), fact.RootObsIDs)
+			edb.store.Add(atom)
+		}
 	}
 }
 
