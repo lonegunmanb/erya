@@ -1,0 +1,50 @@
+# AGENTS.md — `erya` Workspace Rules
+
+This repository implements **`erya` (`尔雅`)** (`github.com/lonegunmanb/erya`) — The Machine's dynamic ontology registry, hierarchical epistemic evidence ledger, and low-power Mangle reasoning service. All human and AI contributors MUST follow `.specify/memory/constitution.md` (`v0.1.0`) and the operational rules below.
+
+## 1. Sources of Truth
+
+1. **Engineering Governance**: `.specify/memory/constitution.md` (`v0.1.0` binding principles and quality gates).
+2. **System Architecture & Frozen Contracts**: `docs/architecture-contract.md` (L0–L3 standalone layers, zero `sofa` coupling, Space Tree + upward hoisting + `RO`/`RW` write-through symlinks + `<5ms` entity graph preview, Wikipedia-style 3-gear directory `AgentMode` + revision history + batch Agent rollback + security-trimmed `SearchProjection` SPI, 3 Dapr Actors, Go-AST-to-Go/TLA+ dual codegen, unified cognitive event stream, and L3 delivery sequence).
+3. **Stage 1 Frozen Blueprints & Directional Roadmap**:
+   - **Stage 1 (Active — L0 Formal & Actor Runtime Toolchain)**: `docs/stage1/README.md` and `docs/stage1/001-*.md` through `docs/stage1/008-*.md` (MUST be read and followed verbatim before running `/speckit-specify` or `/speckit-plan` on any Stage 1 slice).
+   - **Future Directional Roadmap**: `docs/roadmap.md` (intentionally unnumbered after Stage 1 so urgent tasks or stages can be inserted flexibly; do NOT pre-create `docs/stage2/`+ directories until explicitly initiated).
+4. **Active Feature Contracts**: `specs/<###-feature>/` (`spec.md`, `plan.md`, `research.md`, `data-model.md`, `contracts/`, `tasks.md`).
+
+## 2. Pre-Task Investigation & Anti-Monolith Sizing (NON-NEGOTIABLE)
+
+- **Investigate Before Deciding**: Always inspect upstream libraries (`codeberg.org/TauCeti/mangle-go`, `dapr/go-sdk`, `modelcontextprotocol/go-sdk`, `go-chi/chi/v5`, `spf13/cobra`, `golang.org/x/tools`) via `go doc` or `golang-gopls` before scoping a spec or writing code so existing library capabilities are used directly rather than re-invented.
+- **Reject Oversized Slices (`slice-sizing` `SWU <= 12`)**: Refuse monolithic specs, plans, or tasks that bundle two Actors, mix TLA+ model changes with broad server/CLI wiring, or exceed `SWU = 12`. Split any `SWU > 12` scope before running `/speckit-specify` or writing code.
+
+## 3. Directory, Packaging & L3 Ordering Rules (NON-NEGOTIABLE)
+
+- **`cmd/` Contains ONLY `cmd/erya`**: `cmd/erya` is the sole user-facing shippable binary (`erya server`, `erya mcp stdio`, `erya events watch`, and domain subcommands).
+- **Internal Tooling Lives Under `tools/`**: Developer-only tools (`tools/specgen`, `tools/hookspurity`, `tools/tla/tla2tools.jar`) MUST live under `tools/` and be invoked via `go run ./tools/...` or `go test`, never placed under `cmd/`.
+- **Zero `sofa` Coupling**: `erya` owns its independent Actors (`SpaceActor`, `SpaceCatalogActor`, `EventJournalActor`) and its independent control plane. Never import `github.com/lonegunmanb/sofa/...`.
+- **Strict L3 Delivery Order**:
+  1. **REST + WebSocket API (`internal/server`)**
+  2. **`erya` CLI (`cmd/erya` + `internal/cli`)** — delivered immediately after REST+WS so agents and humans operate `erya` via the real CLI
+  3. **MCP Server + SEP-3415 Events (`internal/mcpserver` + `erya mcp stdio`)**
+  4. **WebUI (`web/`) — HARD GATE**: Do NOT scaffold or write `web/` frontend code until the user completes and approves the UI design using **Google Stitch**.
+
+## 4. Spec-Driven Development (GitHub Spec Kit)
+
+- **No Spec, No Code**: Never write or modify production Go (or future Vue) code without an active feature specification and plan under `specs/<###-feature>/`.
+- **Workspace Skills** (`.agents/skills/`):
+  - `speckit-constitution`, `speckit-specify`, `speckit-clarify`, `speckit-plan`, `speckit-tasks`, `speckit-analyze`, `speckit-implement`, `speckit-converge`
+  - `slice-sizing` — SWU quantitative effort estimation & split-gating
+  - `adversarial-testing` — Red-First TDD & 5-axis epistemic counterexample matrix
+  - `golang-gopls`, `golang-refactoring`, `golang-cli`, `golang-spf13-cobra`, `golang-spf13-viper`
+- **Tooling Paths (Windows)**:
+  - Specify CLI: `C:\Users\hezijie\.local\bin\specify.exe`
+  - Helper scripts: `.specify/scripts/powershell/*.ps1`
+
+## 5. Mandatory TDD, Adversarial Matrix & Formal TLC Verification
+
+- **Red → Green → Refactor + Adversarial Matrix**: Every slice MUST write failing tests first and include a consolidated `Test<Feature>_Adversarial` table covering applicable axes from `.agents/skills/adversarial-testing/SKILL.md`.
+- **Two-Tier Test Strategy**:
+  - **Tier 1 — Fast Deterministic Tests (`go test -race -count=1 ./...`)**: Zero external processes/network/containers; exercises `internal/domain` and generated Actors on `MemHarness` + `NewTurnLockedInvoker`.
+  - **Tier 2 — Real-Dependency Integration Tests (`//go:build integration`)**: Exercises real `daprhost` (`scheduler + daprd`), SQLite/PostgreSQL stores, HTTP/WS/MCP wire streams, and `erya` CLI pipes.
+- **Model-First TLA+ & `proofs.lock.json` Cache Discipline**:
+  - Every timing/concurrency Actor protocol MUST be defined in `contracts/actors/*_spec.go` and verified via `tools/specgen` + containerized TLC before merge.
+  - Rely on `verification/tla/generated/proofs.lock.json` LF-normalized SHA-256 caching so unchanged models skip TLC in 0s; **NEVER pass `--force` by default** unless explicitly requested.
