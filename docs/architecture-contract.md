@@ -31,7 +31,7 @@ flowchart TB
     end
 
     subgraph L1["L1: 纯确定性认知与空间领域核 (internal/domain, tools/hookspurity 守护)"]
-        DOM["动态词表校验 + 2P-Set 撤回树 & Agent 批次批量回退 + CitesObsIDs 独立根折叠<br/>ScopedMention 可逆聚类 + mangle-go v0.7.0 & provenance 四态求值<br/><5ms 实体关联图(超节点折叠)与 LCA 上提评估 + PrincipleCard/双主体权限纯裁决"]
+        DOM["动态词表校验 + 2P-Set 撤回树 & Agent 批次批量回退 + CitesObsIDs 独立根折叠<br/>ScopedMention 可逆聚类 + mangle-go v0.7.0 & provenance 五态求值<br/><5ms 实体关联图(超节点折叠)与 LCA 上提评估 + PrincipleCard/双主体权限纯裁决"]
     end
 
     subgraph L0["L0: 受控 Actor 运行时与双端形式化工具链 (Stage 1)"]
