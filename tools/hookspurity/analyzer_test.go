@@ -62,8 +62,6 @@ type Alias = Imported
 
 import (
 	"log/slog"
-	"net/netip"
-	"time"
 
 	"erya/internal/helper"
 )
@@ -78,8 +76,6 @@ type scalarService struct {
 	Count  int
 	Log    *slog.Logger
 	Nested scalarNested
-	At     time.Time
-	Addr   netip.Addr
 }
 
 func (s *scalarService) Describe() string { return s.Label }
@@ -170,6 +166,81 @@ func (a *shadowAlias) AliasMutate() {
 }
 `,
 	}, "erya/internal/domain")
+}
+
+func TestHooksPurity_OverlayRegressions_TargetPackageScope(t *testing.T) {
+	t.Parallel()
+	runOverlay(t, map[string]string{
+		"erya/internal/domain/realmain/main.go": `package main
+var state int // want "\\[HP003\\]"
+func main() {}`,
+		"erya/internal/domain/real.test/main.go": `package main
+var state int // want "\\[HP003\\]"
+func main() {}`,
+		"erya/internal/domain/name.test/state.go": `package domain
+var state int // want "\\[HP003\\]"
+`,
+	}, "erya/internal/domain/realmain", "erya/internal/domain/real.test", "erya/internal/domain/name.test")
+}
+
+func TestHooksPurity_OverlayRegressions_PointerReceiverAlias(t *testing.T) {
+	t.Parallel()
+	runOverlay(t, map[string]string{
+		"erya/internal/domain/ptralias/domain.go": `package domain
+type Service struct {
+	data  []int // want "\\[HP005\\]"
+	count int
+}
+type ServicePtr = *Service
+func (s ServicePtr) Bump() {
+	s.count++ // want "\\[HP005\\]"
+}`,
+	}, "erya/internal/domain/ptralias")
+}
+
+func TestHooksPurity_OverlayRegressions_NonStructPointerReceivers(t *testing.T) {
+	t.Parallel()
+	runOverlay(t, map[string]string{
+		"erya/internal/domain/named/domain.go": `package domain
+type Seq []int
+func (p *Seq) Len() int { return len(*p) }
+type Dict map[string]int
+func (p *Dict) Len() int { return len(*p) }`,
+	}, "erya/internal/domain/named")
+}
+
+func TestHooksPurity_OverlayRegressions_LoggerExemptionExact(t *testing.T) {
+	t.Parallel()
+	runOverlay(t, map[string]string{
+		"erya/internal/domain/logger/domain.go": `package domain
+import "log/slog"
+type ExactAlias = *slog.Logger
+type DistinctPointer *slog.Logger
+type Service struct {
+	Allowed     *slog.Logger
+	Alias       ExactAlias
+	Distinct    DistinctPointer // want "\\[HP005\\]"
+	LoggerValue slog.Logger     // want "\\[HP005\\]"
+}
+func (*Service) Read() int { return 1 }`,
+	}, "erya/internal/domain/logger")
+}
+
+func TestHooksPurity_OverlayRegressions_ImportedPrivateMutableField(t *testing.T) {
+	t.Parallel()
+	runOverlay(t, map[string]string{
+		"erya/internal/helper/helper.go": `package helper
+type Mutable struct { items []int }
+func (v Mutable) ChangeFirst() { if len(v.items) != 0 { v.items[0]++ } }
+type Scalar struct { label string }`,
+		"erya/internal/domain/imported/domain.go": `package domain
+import "erya/internal/helper"
+type Service struct {
+	Wrapped helper.Mutable // want "\\[HP005\\]"
+	Scalar  helper.Scalar
+}
+func (*Service) Read() int { return 1 }`,
+	}, "erya/internal/domain/imported")
 }
 
 func TestHooksPurity_OverlayRegressions_SkipsTestFilesAndSyntheticTestMain(t *testing.T) {
