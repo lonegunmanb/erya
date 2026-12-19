@@ -3,11 +3,14 @@ module github.com/lonegunmanb/erya
 go 1.27.3
 
 require (
+	codeberg.org/TauCeti/mangle-go v0.7.0
 	github.com/dapr/go-sdk v1.16.0
 	golang.org/x/tools v0.54.0
 )
 
 require (
+	bitbucket.org/creachadair/stringset v0.0.14 // indirect
+	github.com/antlr4-go/antlr/v4 v4.13.1 // indirect
 	github.com/cenkalti/backoff/v4 v4.3.0 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/dapr/dapr v1.19.0 // indirect
@@ -22,6 +25,8 @@ require (
 	go.opentelemetry.io/otel v1.45.0 // indirect
 	go.opentelemetry.io/otel/metric v1.45.0 // indirect
 	go.opentelemetry.io/otel/trace v1.45.0 // indirect
+	go.uber.org/multierr v1.11.0 // indirect
+	golang.org/x/exp v0.0.0-20260611194520-c48552f49976 // indirect
 	golang.org/x/mod v0.44.0 // indirect
 	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
