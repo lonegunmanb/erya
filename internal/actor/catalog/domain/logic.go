@@ -439,6 +439,8 @@ func mapDomainErrCode(err error) string {
 		return "NOT_FOUND"
 	case errors.Is(err, domaincore.ErrInvalidSpacePath):
 		return "INVALID_SPACE_PATH"
+	case errors.Is(err, domaincore.ErrSpaceAlreadyExists):
+		return "SPACE_ALREADY_EXISTS"
 	case errors.Is(err, domaincore.ErrStaleSymlinkEpoch):
 		return "STALE_EPOCH"
 	default:
