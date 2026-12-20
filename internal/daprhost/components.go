@@ -183,7 +183,7 @@ func generateAPIToken() (string, error) {
 
 func writeManifests(cfg hostConfig) error {
 	componentsDir := filepath.Join(cfg.stateDir, "components")
-	if err := os.MkdirAll(componentsDir, 0o755); err != nil {
+	if err := os.MkdirAll(componentsDir, 0o750); err != nil {
 		return fmt.Errorf("daprhost: create components directory: %w", err)
 	}
 	slashStateDir := filepath.ToSlash(cfg.stateDir)

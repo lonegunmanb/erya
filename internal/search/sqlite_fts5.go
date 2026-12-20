@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"unicode"
 
@@ -172,20 +173,36 @@ func (b *SQLiteFTS5Backend) LoadCheckpoint(ctx context.Context) (ProjectionCheck
 	if err != nil {
 		return ProjectionCheckpoint{}, fmt.Errorf("load projection checkpoint: %w", err)
 	}
+	epochValue, err := int64ToUint64Checked("journal_epoch", epoch)
+	if err != nil {
+		return ProjectionCheckpoint{}, fmt.Errorf("load projection checkpoint: %w", err)
+	}
+	cursorValue, err := int64ToUint64Checked("last_cursor", cursor)
+	if err != nil {
+		return ProjectionCheckpoint{}, fmt.Errorf("load projection checkpoint: %w", err)
+	}
 	return ProjectionCheckpoint{
-		JournalEpoch: uint64(epoch),
-		LastCursor:   uint64(cursor),
+		JournalEpoch: epochValue,
+		LastCursor:   cursorValue,
 	}, nil
 }
 
 func (b *SQLiteFTS5Backend) SaveCheckpoint(ctx context.Context, cp ProjectionCheckpoint) error {
-	_, err := b.db.ExecContext(
+	epoch, err := uint64ToInt64Checked("journal_epoch", cp.JournalEpoch)
+	if err != nil {
+		return fmt.Errorf("save projection checkpoint: %w", err)
+	}
+	cursor, err := uint64ToInt64Checked("last_cursor", cp.LastCursor)
+	if err != nil {
+		return fmt.Errorf("save projection checkpoint: %w", err)
+	}
+	_, err = b.db.ExecContext(
 		ctx,
 		`INSERT INTO projection_checkpoint (id, journal_epoch, last_cursor) VALUES (1, ?, ?)
 		 ON CONFLICT(id) DO UPDATE SET
 		   journal_epoch = excluded.journal_epoch,
 		   last_cursor = excluded.last_cursor`,
-		int64(cp.JournalEpoch), int64(cp.LastCursor),
+		epoch, cursor,
 	)
 	if err != nil {
 		return fmt.Errorf("save projection checkpoint: %w", err)
@@ -224,6 +241,14 @@ func (b *SQLiteFTS5Backend) Query(ctx context.Context, q SearchQuery) (SearchRes
 }
 
 func upsertDocumentTx(ctx context.Context, tx *sql.Tx, doc SearchDocument) error {
+	revID, err := nullableUint64(doc.RevID)
+	if err != nil {
+		return fmt.Errorf("insert meta doc %q: %w", doc.DocID, err)
+	}
+	updatedCursor, err := uint64ToInt64Checked("updated_cursor", doc.UpdatedCursor)
+	if err != nil {
+		return fmt.Errorf("insert meta doc %q: %w", doc.DocID, err)
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM documents_fts WHERE doc_id = ?`, doc.DocID); err != nil {
 		return fmt.Errorf("delete fts doc %q: %w", doc.DocID, err)
 	}
@@ -236,7 +261,7 @@ func upsertDocumentTx(ctx context.Context, tx *sql.Tx, doc SearchDocument) error
 		 (doc_id, space_path, kind, entity_id, title, body, rev_id, updated_cursor)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 		doc.DocID, doc.SpacePath, string(doc.Kind), doc.EntityID, doc.Title, doc.Body,
-		nullableUint64(doc.RevID), int64(doc.UpdatedCursor),
+		revID, updatedCursor,
 	); err != nil {
 		return fmt.Errorf("insert meta doc %q: %w", doc.DocID, err)
 	}
@@ -250,11 +275,25 @@ func upsertDocumentTx(ctx context.Context, tx *sql.Tx, doc SearchDocument) error
 	return nil
 }
 
-func nullableUint64(v uint64) any {
-	if v == 0 {
-		return nil
+func int64ToUint64Checked(field string, value int64) (uint64, error) {
+	if value < 0 {
+		return 0, fmt.Errorf("sqlite fts5 %s must be non-negative: %d", field, value)
 	}
-	return int64(v)
+	return uint64(value), nil
+}
+
+func uint64ToInt64Checked(field string, value uint64) (int64, error) {
+	if value > math.MaxInt64 {
+		return 0, fmt.Errorf("sqlite fts5 %s exceeds signed 64-bit range: %d", field, value)
+	}
+	return int64(value), nil
+}
+
+func nullableUint64(v uint64) (any, error) {
+	if v == 0 {
+		return nil, nil
+	}
+	return uint64ToInt64Checked("rev_id", v)
 }
 
 func deleteSpaceDocumentsTx(ctx context.Context, tx *sql.Tx, spacePath string) error {

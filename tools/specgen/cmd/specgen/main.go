@@ -67,11 +67,11 @@ func run(args []string, stderr io.Writer) int {
 			_, _ = fmt.Fprintf(stderr, "specgen: generate TLA: %v\n", err)
 			return 1
 		}
-		files := map[string][]byte{
+		tlaFiles := map[string][]byte{
 			moduleName + ".tla": tlaBytes,
 			moduleName + ".cfg": cfgBytes,
 		}
-		if err := emitFiles(flags.tlaOut, files, "TLA", flags.check); err != nil {
+		if err := emitFiles(flags.tlaOut, tlaFiles, "TLA", flags.check); err != nil {
 			_, _ = fmt.Fprintf(stderr, "specgen: %v\n", err)
 			return 1
 		}
@@ -180,7 +180,10 @@ func emitFiles(dir string, files map[string][]byte, kind string, check bool) err
 	if check {
 		return checkFiles(dir, files, kind)
 	}
-	return writeFiles(dir, files)
+	if kind == "TLA" {
+		return writeTLAFiles(dir, files)
+	}
+	return writePrivateFiles(dir, files)
 }
 
 func sortedNames(files map[string][]byte) []string {
@@ -192,11 +195,29 @@ func sortedNames(files map[string][]byte) []string {
 	return names
 }
 
-func writeFiles(dir string, files map[string][]byte) error {
+func writePrivateFiles(dir string, files map[string][]byte) error {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return err
+	}
+	for _, name := range sortedNames(files) {
+		if err := os.WriteFile(filepath.Join(dir, name), files[name], 0o600); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// writeTLAFiles stores generated TLC model/config inputs using the baseline
+// creation modes; existing caller-supplied directories and files retain their
+// mode and ownership. Container verification stages dedicated readable copies
+// inside tlcrunner only after the container runtime branch is selected.
+func writeTLAFiles(dir string, files map[string][]byte) error {
+	//nolint:gosec // G301: fresh TLC output directories keep the documented baseline 0755 layout; existing directories keep their mode and container inputs are staged separately.
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
 	for _, name := range sortedNames(files) {
+		//nolint:gosec // G306: fresh TLC model/config files keep the documented baseline 0644 layout; existing files keep their mode and container inputs are staged separately.
 		if err := os.WriteFile(filepath.Join(dir, name), files[name], 0o644); err != nil {
 			return err
 		}
@@ -207,6 +228,7 @@ func writeFiles(dir string, files map[string][]byte) error {
 func checkFiles(dir string, files map[string][]byte, kind string) error {
 	var drift []string
 	for _, name := range sortedNames(files) {
+		//nolint:gosec // G304: name comes from the internally generated file set and is joined to the output directory.
 		got, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {

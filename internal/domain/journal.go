@@ -133,7 +133,7 @@ func AppendJournalBatch(
 }
 
 func trimJournalCapacity(j JournalState) JournalState {
-	if len(j.Records) <= j.MaxCapacity {
+	if j.MaxCapacity <= 0 || len(j.Records) <= j.MaxCapacity {
 		return j
 	}
 	cut := len(j.Records) - j.MaxCapacity
