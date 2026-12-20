@@ -83,9 +83,10 @@ func (a AgentCeiling) Clone() AgentCeiling {
 }
 
 type CatalogState struct {
-	Spaces        map[string]SpaceNode    `json:"spaces"`
-	AgentCeilings map[string]AgentCeiling `json:"agent_ceilings,omitempty"`
-	Symlinks      map[string]SymlinkDef   `json:"symlinks,omitempty"`
+	Spaces           map[string]SpaceNode        `json:"spaces"`
+	AgentCeilings    map[string]AgentCeiling     `json:"agent_ceilings,omitempty"`
+	Symlinks         map[string]SymlinkDef       `json:"symlinks,omitempty"`
+	EntityFootprints map[string][]FootprintEntry `json:"entity_footprints,omitempty"`
 }
 
 func (c CatalogState) Clone() CatalogState {
@@ -101,7 +102,11 @@ func (c CatalogState) Clone() CatalogState {
 	for id, def := range c.Symlinks {
 		symlinks[id] = cloneSymlinkDef(def)
 	}
-	return CatalogState{Spaces: spaces, AgentCeilings: ceilings, Symlinks: symlinks}
+	footprints := make(map[string][]FootprintEntry, len(c.EntityFootprints))
+	for entityID, entries := range c.EntityFootprints {
+		footprints[entityID] = slices.Clone(entries)
+	}
+	return CatalogState{Spaces: spaces, AgentCeilings: ceilings, Symlinks: symlinks, EntityFootprints: footprints}
 }
 
 func NewBootstrapCatalogState(rootAdminUserID string) (CatalogState, error) {

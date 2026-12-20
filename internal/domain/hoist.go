@@ -22,13 +22,19 @@ type HoistResult struct {
 
 func BuildChildBaselineSnapshot(ancestorOntologies []OntologyLayer, ancestor SpaceState) ([]BaselineFact, error) {
 	onto := ResolveEffectiveOntology(ancestorOntologies, ancestor.Ontology, nil, "")
-	nativeBaseline := cloneBaselineFacts(ancestor.InheritedBaseline)
-	snap, err := EvaluateSpace(onto, nativeBaseline, ancestor.Ledger, EvalOptions{})
+	nativeBaseline := make([]BaselineFact, 0, len(ancestor.InheritedBaseline))
+	for _, fact := range ancestor.InheritedBaseline {
+		if _, ok := onto.Terms[fact.Predicate]; !ok {
+			continue
+		}
+		nativeBaseline = append(nativeBaseline, withBaselineRoleMetadata(onto, fact))
+	}
+	snap, err := EvaluateSpace(onto, cloneBaselineFacts(nativeBaseline), ancestor.Ledger, EvalOptions{})
 	if err != nil {
 		return nil, err
 	}
 	out, index := make([]BaselineFact, 0), make(map[string]int)
-	for _, fact := range ancestor.InheritedBaseline {
+	for _, fact := range nativeBaseline {
 		mergeBaselineFact(&out, index, fact)
 	}
 	anchors := collectHoistedAnchors(ancestor.Ledger)
@@ -36,12 +42,13 @@ func BuildChildBaselineSnapshot(ancestorOntologies []OntologyLayer, ancestor Spa
 		if fact.Status != StatusSupported || !baselineFactExportable(onto, fact, anchors) {
 			continue
 		}
-		mergeBaselineFact(&out, index, BaselineFact{
+		exported := BaselineFact{
 			Predicate:   fact.Predicate,
 			Args:        slices.Clone(fact.Args),
 			RootObsIDs:  slices.Clone(fact.SupportingRootObsIDs),
 			OriginSpace: ancestor.SpacePath,
-		})
+		}
+		mergeBaselineFact(&out, index, withBaselineRoleMetadata(onto, exported))
 	}
 	sortBaselineFacts(out)
 	return out, nil
@@ -102,6 +109,14 @@ func PlanAndApplyHoist(
 	nextChild.InheritedBaseline = mergeChildBaseline(
 		ancestor.SpacePath, child.SpacePath, exported, child.InheritedBaseline,
 	)
+	nextAncestor.Adjacency = RebuildSpaceAdjacency(
+		ResolveEffectiveOntology(ancestorParentOntologies, nextAncestor.Ontology, nil, ""), nextAncestor,
+	)
+	childOnto := footprintOntology(nextChild)
+	destOnto := ResolveEffectiveOntology(ancestorParentOntologies, nextAncestor.Ontology, nil, "")
+	mergeMissingTerms(&destOnto, footprintOntology(nextAncestor))
+	mergeMissingTerms(&childOnto, destOnto)
+	nextChild.Adjacency = RebuildSpaceAdjacency(childOnto, nextChild)
 	return nextChild, nextAncestor, HoistResult{
 		Outcome:       applyRes.Outcome,
 		ExportedFacts: cloneBaselineFacts(exported),
@@ -468,12 +483,18 @@ func mergeBaselineFact(out *[]BaselineFact, index map[string]int, fact BaselineF
 		roots := slices.Concat((*out)[idx].RootObsIDs, fact.RootObsIDs)
 		slices.Sort(roots)
 		(*out)[idx].RootObsIDs = slices.Compact(roots)
+		if len((*out)[idx].EntityRoleIndexes) == 0 && len(fact.EntityRoleIndexes) > 0 {
+			(*out)[idx].EntityRoleIndexes = slices.Clone(fact.EntityRoleIndexes)
+			(*out)[idx].EntityRoleKinds = slices.Clone(fact.EntityRoleKinds)
+		}
 		return
 	}
 	index[key] = len(*out)
 	cloned := fact
 	cloned.Args = slices.Clone(fact.Args)
 	cloned.RootObsIDs = slices.Clone(fact.RootObsIDs)
+	cloned.EntityRoleIndexes = slices.Clone(fact.EntityRoleIndexes)
+	cloned.EntityRoleKinds = slices.Clone(fact.EntityRoleKinds)
 	*out = append(*out, cloned)
 }
 

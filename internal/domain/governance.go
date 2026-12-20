@@ -829,6 +829,7 @@ func finalizeSpaceEvaluation(
 	caseID string,
 ) (SpaceState, []string, []string, []string, error) {
 	onto := mutationEffectiveOntology(ancestors, state, caseID)
+	mergeMissingTerms(&onto, footprintOntology(state))
 	snap, err := EvaluateSpace(onto, EffectiveBaselineFacts(state), state.Ledger, EvalOptions{})
 	if err != nil {
 		return state, nil, nil, nil, err
@@ -841,5 +842,6 @@ func finalizeSpaceEvaluation(
 	slices.Sort(flagged)
 	slices.Sort(reopened)
 	slices.Sort(superseded)
+	state.Adjacency = RebuildSpaceAdjacency(onto, state)
 	return state, flagged, reopened, superseded, nil
 }

@@ -17,10 +17,12 @@ const (
 
 // BaselineFact carries read-only facts inherited from an ancestor space's PublicBaseline or pushed via symlink projection.
 type BaselineFact struct {
-	Predicate   string   `json:"predicate"`
-	Args        []string `json:"args"`
-	RootObsIDs  []string `json:"root_obs_ids"`
-	OriginSpace string   `json:"origin_space"`
+	Predicate         string   `json:"predicate"`
+	Args              []string `json:"args"`
+	RootObsIDs        []string `json:"root_obs_ids"`
+	OriginSpace       string   `json:"origin_space"`
+	EntityRoleIndexes []int    `json:"entity_role_indexes,omitempty"`
+	EntityRoleKinds   []string `json:"entity_role_kinds,omitempty"`
 }
 
 type GroundedFact struct {

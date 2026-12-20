@@ -83,7 +83,23 @@ func SplitLeafSpace(
 	if err := migrateTombstonesAndAdvanceSeq(ctx); err != nil {
 		return LeafSplitResult{}, err
 	}
+	refreshLeafSplitAdjacency(ctx)
 	return buildLeafSplitResult(ctx), nil
+}
+
+func refreshLeafSplitAdjacency(ctx *leafSplitContext) {
+	sharedLayers := make([]OntologyLayer, 0, len(ctx.ancestorOntologies))
+	sharedLayers = append(sharedLayers, ctx.ancestorOntologies...)
+	ctx.sharedAncestor.Adjacency = RebuildSpaceAdjacency(
+		ResolveEffectiveOntology(sharedLayers, ctx.sharedAncestor.Ontology, nil, ""), ctx.sharedAncestor,
+	)
+	for _, targetPath := range ctx.plan.targets {
+		target := ctx.targets[targetPath]
+		// Targets can be nested below intermediate branches whose ontology is not
+		// part of this call; invalidate so preview rebuilds with the full chain.
+		target.Adjacency = AdjacencyIndex{}
+		ctx.targets[targetPath] = target
+	}
 }
 
 func normalizeLeafTargets(

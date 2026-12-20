@@ -253,12 +253,13 @@ func BuildSymlinkProjection(
 		if !symlinkPredicateAllowed(hostOnto, link, fact) {
 			continue
 		}
-		out = append(out, BaselineFact{
+		projected := BaselineFact{
 			Predicate:   fact.Predicate,
 			Args:        slices.Clone(fact.Args),
 			RootObsIDs:  slices.Clone(fact.SupportingRootObsIDs),
 			OriginSpace: host.SpacePath,
-		})
+		}
+		out = append(out, withBaselineRoleMetadata(hostOnto, projected))
 	}
 	return out, nil
 }
@@ -316,6 +317,7 @@ func symlinkFactSensitivity(link SymlinkDef, fact GroundedFact) SensitivityTier 
 
 func ApplySymlinkProjection(via SpaceState, linkID string, facts []BaselineFact) SpaceState {
 	next := via.Clone()
+	next.Adjacency = AdjacencyIndex{}
 	if len(facts) == 0 {
 		delete(next.SymlinkProjections, linkID)
 		return next
@@ -358,6 +360,8 @@ func UnlinkSymlink(
 	nextVia.Inquiries = inquiries
 	nextVia.Receipts = receipts
 	slices.Sort(flagged)
+	nextVia.Adjacency = RebuildSpaceAdjacency(viaOnto, nextVia)
+	nextCat = SyncCatalogFootprint(nextCat, nextVia)
 	return nextCat, nextVia, flagged, nil
 }
 

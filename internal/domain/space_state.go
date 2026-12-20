@@ -17,6 +17,7 @@ type SpaceState struct {
 	NextSeq            uint64                     `json:"next_seq"`
 	NextRevID          uint64                     `json:"next_rev_id"`
 	NextPendingID      uint64                     `json:"next_pending_id"`
+	Adjacency          AdjacencyIndex             `json:"adjacency,omitempty"`
 }
 
 func NewSpaceState(spacePath string) (SpaceState, error) {
@@ -70,6 +71,7 @@ func (s SpaceState) Clone() SpaceState {
 		NextSeq:            s.NextSeq,
 		NextRevID:          s.NextRevID,
 		NextPendingID:      s.NextPendingID,
+		Adjacency:          s.Adjacency.Clone(),
 	}
 }
 
@@ -99,6 +101,8 @@ func cloneBaselineFacts(in []BaselineFact) []BaselineFact {
 	for i, fact := range in {
 		fact.Args = slices.Clone(fact.Args)
 		fact.RootObsIDs = slices.Clone(fact.RootObsIDs)
+		fact.EntityRoleIndexes = slices.Clone(fact.EntityRoleIndexes)
+		fact.EntityRoleKinds = slices.Clone(fact.EntityRoleKinds)
 		out[i] = fact
 	}
 	return out
