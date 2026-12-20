@@ -1,6 +1,13 @@
 {
   "version": 1,
   "proofs": {
+    "EventJournal": {
+      "spec_name": "EventJournal",
+      "sha256": "b2ca341e3c0ba628fdbf6adc6d1241a9d878ee7229d7f5c03de986d9ec3d6b03",
+      "states_generated": 13873,
+      "distinct_states": 624,
+      "verified_at_utc": "2026-12-20T00:48:39Z"
+    },
     "WorkerTicket": {
       "spec_name": "WorkerTicket",
       "sha256": "b62b2579b678d48de3e177877de38eaf58a5c8a25c3add15ad77aa67f4acb78c",

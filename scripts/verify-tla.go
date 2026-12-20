@@ -87,23 +87,27 @@ func discoverSpecs(root string) ([]string, error) {
 		filepath.Join(root, "tools", "specgen", "testdata"),
 		filepath.Join(root, "contracts", "actors"),
 	} {
-		entries, err := os.ReadDir(dir)
-		if errors.Is(err, fs.ErrNotExist) {
+		if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
 			continue
-		}
-		if err != nil {
-			return nil, fmt.Errorf("read spec directory %s: %w", dir, err)
+		} else if err != nil {
+			return nil, fmt.Errorf("stat spec directory %s: %w", dir, err)
 		}
 		var matches []string
-		for _, entry := range entries {
-			if entry.IsDir() || !strings.HasSuffix(entry.Name(), "_spec.go") {
-				continue
+		if err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
 			}
-			matches = append(matches, filepath.Join(dir, entry.Name()))
+			if !d.IsDir() && strings.HasSuffix(d.Name(), "_spec.go") {
+				matches = append(matches, path)
+			}
+			return nil
+		}); err != nil {
+			return nil, fmt.Errorf("walk spec directory %s: %w", dir, err)
 		}
 		sort.Strings(matches)
 		specs = append(specs, matches...)
 	}
+	sort.Strings(specs)
 	if len(specs) == 0 {
 		return nil, errors.New("no actor spec files found to verify")
 	}
