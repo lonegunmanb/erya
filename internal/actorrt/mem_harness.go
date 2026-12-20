@@ -195,12 +195,19 @@ func (m *MemStateManager) SaveCount() int {
 }
 
 type MemReminderScheduler struct {
-	mu        sync.Mutex
-	reminders map[string]map[string]struct{}
+	mu               sync.Mutex
+	reminders        map[string]map[string]struct{}
+	failNextRegister error
 }
 
 func NewMemReminderScheduler() *MemReminderScheduler {
 	return &MemReminderScheduler{reminders: make(map[string]map[string]struct{})}
+}
+
+func (s *MemReminderScheduler) FailNextRegister(err error) {
+	s.mu.Lock()
+	s.failNextRegister = err
+	s.mu.Unlock()
 }
 
 func reminderActorKey(actorType, actorID string) string {
@@ -210,6 +217,11 @@ func reminderActorKey(actorType, actorID string) string {
 func (s *MemReminderScheduler) RegisterReminder(_ context.Context, actorType, actorID, reminderName string, _, _ time.Duration) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.failNextRegister != nil {
+		err := s.failNextRegister
+		s.failNextRegister = nil
+		return err
+	}
 	if s.reminders == nil {
 		s.reminders = make(map[string]map[string]struct{})
 	}

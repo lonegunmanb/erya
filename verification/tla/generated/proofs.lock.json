@@ -8,19 +8,26 @@
       "distinct_states": 15,
       "verified_at_utc": "2026-12-20T01:10:11Z"
     },
+    "Space": {
+      "spec_name": "Space",
+      "sha256": "b0cc5abe3ad72998b1a43bb1324fc33e7eeb1b6c7e2be11955cd0b9adfd149fe",
+      "states_generated": 23987548,
+      "distinct_states": 2736004,
+      "verified_at_utc": "2026-12-20T05:23:04Z"
+    },
     "SpaceCatalog": {
       "spec_name": "SpaceCatalog",
-      "sha256": "f5f2f466c2b38be49cd10a317883f10a71a4ff48d6693cf082731a9f1867c05d",
-      "states_generated": 8683590,
+      "sha256": "ae27843afbc7a9d344452c8186434d773367ec298ea4219138b3191be8d6b5d2",
+      "states_generated": 8968982,
       "distinct_states": 997978,
-      "verified_at_utc": "2026-12-20T02:40:32Z"
+      "verified_at_utc": "2026-12-20T05:09:33Z"
     },
     "WorkerTicket": {
       "spec_name": "WorkerTicket",
-      "sha256": "23df21c669aaa9ec0c0579014040ebabe7b01df04abc54851673791568145459",
-      "states_generated": 31585,
-      "distinct_states": 5584,
-      "verified_at_utc": "2026-12-20T01:52:26Z"
+      "sha256": "1abefa8579f2826988a39012a11762130808a486406d5e7315fd9163e5ff5dfc",
+      "states_generated": 61489,
+      "distinct_states": 10768,
+      "verified_at_utc": "2026-12-20T05:23:06Z"
     }
   }
 }

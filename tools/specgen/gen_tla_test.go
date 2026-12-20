@@ -302,6 +302,91 @@ func TestGenerateTLA_DurableReminderDeadlineSemantics(t *testing.T) {
 	sanyCheckModel(t, "WorkerTicket.tla", fixtureTLA)
 }
 
+func TestGenerateTLA_DroppedWakeRetryModel(t *testing.T) {
+	actionBlock := func(t *testing.T, model, header string) string {
+		t.Helper()
+		start := strings.Index(model, header)
+		if start < 0 {
+			t.Fatalf("generated model missing %s", header)
+		}
+		rest := model[start:]
+		if end := strings.Index(rest, "\n\n"); end >= 0 {
+			return rest[:end]
+		}
+		return rest
+	}
+
+	t.Run("reminder alone cannot arm wake entry and drops recover through strong fairness", func(t *testing.T) {
+		ir := tlaTestLoadFixture(t)
+		tlaBytes, _, err := specgen.GenerateTLA(ir, specgen.TLAGenOptions{})
+		if err != nil {
+			t.Fatalf("GenerateTLA: %v", err)
+		}
+		model := string(tlaBytes)
+		entry := actionBlock(t, model, "Dispatch_Entry ==")
+		if !strings.Contains(entry, "(sf_wake_Dispatch = TRUE)") {
+			t.Fatalf("Dispatch_Entry must require a delivered wake:\n%s", entry)
+		}
+		if strings.Contains(entry, `"ticket-poll" \in reminders`) {
+			t.Fatalf("Dispatch_Entry must not accept reminder registration as wake delivery:\n%s", entry)
+		}
+		drop := actionBlock(t, model, "DropWake_Dispatch ==")
+		if !strings.Contains(drop, "(sf_wake_Dispatch = TRUE)") ||
+			!strings.Contains(drop, `(deadline_ticket_poll /= "none")`) ||
+			!strings.Contains(drop, "(ENABLED Dispatch_Entry)") ||
+			!strings.Contains(drop, "(sf_wake_Dispatch' = FALSE)") {
+			t.Fatalf("DropWake_Dispatch must model a lost wake while a durable retry deadline exists:\n%s", drop)
+		}
+		if next := actionBlock(t, model, "Next =="); !strings.Contains(next, "\\/ DropWake_Dispatch") {
+			t.Fatalf("Next must include DropWake_Dispatch:\n%s", next)
+		}
+		spec := actionBlock(t, model, "Spec ==")
+		if !strings.Contains(spec, "SF_vars(Dispatch_Entry)") {
+			t.Fatalf("wake-guarded Dispatch_Entry must use strong fairness:\n%s", spec)
+		}
+		if strings.Contains(spec, "WF_vars(Dispatch_Entry)") {
+			t.Fatalf("wake-guarded Dispatch_Entry must not be only weakly fair:\n%s", spec)
+		}
+		if strings.Contains(model, "WF_vars(DropWake_Dispatch)") ||
+			strings.Contains(model, "SF_vars(DropWake_Dispatch)") {
+			t.Fatal("environment DropWake action must not be fair")
+		}
+	})
+
+	t.Run("space host write is reachable during wake coalescing", func(t *testing.T) {
+		ir, err := specgen.LoadAndValidate("../../contracts/actors/space/space_spec.go")
+		if err != nil {
+			t.Fatalf("LoadAndValidate space spec: %v", err)
+		}
+		tlaBytes, _, err := specgen.GenerateTLA(ir, specgen.TLAGenOptions{})
+		if err != nil {
+			t.Fatalf("GenerateTLA space: %v", err)
+		}
+		model := string(tlaBytes)
+		rpc := actionBlock(t, model, "ApplyMutation_RPC ==")
+		idx := strings.Index(rpc, "(projection_queue' = Append(projection_queue,")
+		if idx < 0 {
+			t.Fatalf("ApplyMutation_RPC missing projection enqueue branch:\n%s", rpc)
+		}
+		windowStart := idx - 700
+		if windowStart < 0 {
+			windowStart = 0
+		}
+		window := rpc[windowStart:idx]
+		if strings.Contains(window, "sf_wake_DispatchProjection = FALSE") {
+			t.Fatalf("host projection write must stay enabled while wake coalescing is pending:\n%s", rpc[windowStart:idx+200])
+		}
+		drop := actionBlock(t, model, "DropWake_DispatchProjection ==")
+		if !strings.Contains(drop, `(deadline_space_proj_retry /= "none")`) ||
+			!strings.Contains(drop, "(ENABLED DispatchProjection_Entry)") {
+			t.Fatalf("drop wake must require the durable space-proj-retry deadline and enabled consumer:\n%s", drop)
+		}
+		if spec := actionBlock(t, model, "Spec =="); !strings.Contains(spec, "SF_vars(DispatchProjection_Entry)") {
+			t.Fatalf("Space DispatchProjection_Entry must be strongly fair:\n%s", spec)
+		}
+	})
+}
+
 func TestGenerateTLA_ExplicitReminderRPCDisabledAfterExpiry(t *testing.T) {
 	src, err := os.ReadFile(filepath.Join("testdata", "worker_ticket_spec.go"))
 	if err != nil {
@@ -635,7 +720,7 @@ func TestGenTLA_Adversarial(t *testing.T) {
 					"WF_vars(Dispatch_Stage2)",
 					"WF_vars(Dispatch_Stage3)",
 					"WF_vars(Dispatch_Stage4)",
-					"WF_vars(Dispatch_Entry)",
+					"SF_vars(Dispatch_Entry)",
 					"WF_vars(FireReminder_ticket_poll)",
 				} {
 					if !strings.Contains(tla, fair) {

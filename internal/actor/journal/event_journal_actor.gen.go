@@ -81,7 +81,7 @@ func (a *EventJournalActor) AppendBatch(ctx context.Context, req AppendBatchReq)
 			}
 			nextCtrl.SeenMsgIDs = actorrt.SeqAppend(nextCtrl.SeenMsgIDs, req.MessageID)
 			dirty = true
-			nextCtrl.Cursor = (prevCtrl.Cursor + 1)
+			nextCtrl.Cursor = (nextCtrl.Cursor + 1)
 			dirty = true
 			if dirty {
 				workEnv.Control = nextCtrl
@@ -174,7 +174,7 @@ func (a *EventJournalActor) RotateEpoch(ctx context.Context, req RotateEpochReq)
 		dirty = true
 		switch outcome {
 		case RotateDone:
-			nextCtrl.Epoch = (prevCtrl.Epoch + 1)
+			nextCtrl.Epoch = (nextCtrl.Epoch + 1)
 			dirty = true
 			if dirty {
 				workEnv.Control = nextCtrl

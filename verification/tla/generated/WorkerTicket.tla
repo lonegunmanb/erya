@@ -26,13 +26,31 @@ Init ==
     /\ sf_wake_Dispatch = FALSE
 
 Submit_RPC ==
-    (sf_Submit_pc = "IDLE") /\ (sf_Dispatch_pc = "IDLE") /\ (sf_wake_Dispatch = FALSE) /\ (((\E v_sf_Submit_ticket_id \in {"t1", "t2"} : (((Len(queue) < MaxQueue)) /\ ((~((\E i \in DOMAIN queue : queue[i] = v_sf_Submit_ticket_id)) /\ (in_flight /= v_sf_Submit_ticket_id))) /\ ((v_sf_Submit_ticket_id /= "none")) /\ (UNCHANGED phase) /\ (UNCHANGED in_flight) /\ (queue' = Append(queue, v_sf_Submit_ticket_id)) /\ (UNCHANGED outbox) /\ (UNCHANGED network) /\ (UNCHANGED reminders) /\ (UNCHANGED deadline_ticket_poll) /\ (sf_Submit_pc' = "STAGE_1") /\ (UNCHANGED sf_Dispatch_pc) /\ (UNCHANGED sf_Dispatch_head) /\ (UNCHANGED sf_Dispatch_ok) /\ (UNCHANGED sf_Dispatch_err) /\ (sf_wake_Dispatch' = TRUE))) \/ (\E v_sf_Submit_ticket_id \in {"t1", "t2"} : (((Len(queue) < MaxQueue)) /\ ((~((\E i \in DOMAIN queue : queue[i] = v_sf_Submit_ticket_id)) /\ (in_flight /= v_sf_Submit_ticket_id))) /\ (UNCHANGED phase) /\ (UNCHANGED in_flight) /\ (UNCHANGED queue) /\ (UNCHANGED outbox) /\ (UNCHANGED network) /\ (UNCHANGED reminders) /\ (UNCHANGED deadline_ticket_poll) /\ (sf_Submit_pc' = "IDLE") /\ (UNCHANGED sf_Dispatch_pc) /\ (UNCHANGED sf_Dispatch_head) /\ (UNCHANGED sf_Dispatch_ok) /\ (UNCHANGED sf_Dispatch_err) /\ (UNCHANGED sf_wake_Dispatch)))))
+    (sf_Submit_pc = "IDLE") /\ (sf_Dispatch_pc = "IDLE") /\ (((\E v_sf_Submit_ticket_id \in {"t1", "t2"} : (((Len(queue) < MaxQueue)) /\ ((~((\E i \in DOMAIN queue : queue[i] = v_sf_Submit_ticket_id)) /\ (in_flight /= v_sf_Submit_ticket_id))) /\ ((v_sf_Submit_ticket_id /= "none")) /\ (UNCHANGED phase) /\ (UNCHANGED in_flight) /\ (queue' = Append(queue, v_sf_Submit_ticket_id)) /\ (UNCHANGED outbox) /\ (UNCHANGED network) /\ (UNCHANGED reminders) /\ (UNCHANGED deadline_ticket_poll) /\ (sf_Submit_pc' = "STAGE_1") /\ (UNCHANGED sf_Dispatch_pc) /\ (UNCHANGED sf_Dispatch_head) /\ (UNCHANGED sf_Dispatch_ok) /\ (UNCHANGED sf_Dispatch_err) /\ (sf_wake_Dispatch' = TRUE))) \/ (\E v_sf_Submit_ticket_id \in {"t1", "t2"} : (((Len(queue) < MaxQueue)) /\ ((~((\E i \in DOMAIN queue : queue[i] = v_sf_Submit_ticket_id)) /\ (in_flight /= v_sf_Submit_ticket_id))) /\ ((sf_wake_Dispatch = FALSE)) /\ (UNCHANGED phase) /\ (UNCHANGED in_flight) /\ (UNCHANGED queue) /\ (UNCHANGED outbox) /\ (UNCHANGED network) /\ (UNCHANGED reminders) /\ (UNCHANGED deadline_ticket_poll) /\ (sf_Submit_pc' = "IDLE") /\ (UNCHANGED sf_Dispatch_pc) /\ (UNCHANGED sf_Dispatch_head) /\ (UNCHANGED sf_Dispatch_ok) /\ (UNCHANGED sf_Dispatch_err) /\ (UNCHANGED sf_wake_Dispatch)))))
 
 Submit_Stage1 ==
     (sf_Submit_pc = "STAGE_1") /\ (((UNCHANGED phase) /\ (UNCHANGED in_flight) /\ (UNCHANGED queue) /\ (UNCHANGED outbox) /\ (UNCHANGED network) /\ (UNCHANGED reminders) /\ (UNCHANGED deadline_ticket_poll) /\ (sf_Submit_pc' = "IDLE") /\ (UNCHANGED sf_Dispatch_pc) /\ (UNCHANGED sf_Dispatch_head) /\ (UNCHANGED sf_Dispatch_ok) /\ (UNCHANGED sf_Dispatch_err) /\ (UNCHANGED sf_wake_Dispatch)))
 
 Dispatch_Entry ==
-    (sf_Dispatch_pc = "IDLE") /\ ((sf_wake_Dispatch = TRUE) \/ ("ticket-poll" \in reminders)) /\ (((((((phase = "IDLE") /\ (in_flight = "none")) /\ (Len(queue) > 0))) /\ ((deadline_ticket_poll /= "expired")) /\ (phase' = "RUNNING") /\ (in_flight' = Head(queue)) /\ (queue' = Tail(queue)) /\ (UNCHANGED outbox) /\ (UNCHANGED network) /\ (reminders' = ((reminders) \cup {"ticket-poll"})) /\ (deadline_ticket_poll' = (IF (deadline_ticket_poll = "none") THEN "armed" ELSE deadline_ticket_poll)) /\ (UNCHANGED sf_Submit_pc) /\ (sf_Dispatch_pc' = "STAGE_1") /\ (sf_Dispatch_head' = Head(queue)) /\ (UNCHANGED sf_Dispatch_ok) /\ (UNCHANGED sf_Dispatch_err) /\ (sf_wake_Dispatch' = FALSE)) \/ (((((phase = "IDLE") /\ (in_flight = "none")) /\ (Len(queue) > 0))) /\ ((deadline_ticket_poll /= "expired")) /\ (phase' = "RUNNING") /\ (in_flight' = Head(queue)) /\ (queue' = Tail(queue)) /\ (UNCHANGED outbox) /\ (UNCHANGED network) /\ (reminders' = reminders) /\ (deadline_ticket_poll' = (IF (deadline_ticket_poll = "none") THEN "armed" ELSE deadline_ticket_poll)) /\ (UNCHANGED sf_Submit_pc) /\ (sf_Dispatch_pc' = "STAGE_1") /\ (sf_Dispatch_head' = Head(queue)) /\ (UNCHANGED sf_Dispatch_ok) /\ (UNCHANGED sf_Dispatch_err) /\ (sf_wake_Dispatch' = FALSE))))
+    (sf_Dispatch_pc = "IDLE") /\ (sf_wake_Dispatch = TRUE) /\ (((((((phase = "IDLE") /\ (in_flight = "none")) /\ (Len(queue) > 0))) /\ ((deadline_ticket_poll /= "expired")) /\ (phase' = "RUNNING") /\ (in_flight' = Head(queue)) /\ (queue' = Tail(queue)) /\ (UNCHANGED outbox) /\ (UNCHANGED network) /\ (reminders' = ((reminders) \cup {"ticket-poll"})) /\ (deadline_ticket_poll' = (IF (deadline_ticket_poll = "none") THEN "armed" ELSE deadline_ticket_poll)) /\ (UNCHANGED sf_Submit_pc) /\ (sf_Dispatch_pc' = "STAGE_1") /\ (sf_Dispatch_head' = Head(queue)) /\ (UNCHANGED sf_Dispatch_ok) /\ (UNCHANGED sf_Dispatch_err) /\ (sf_wake_Dispatch' = FALSE)) \/ (((((phase = "IDLE") /\ (in_flight = "none")) /\ (Len(queue) > 0))) /\ ((deadline_ticket_poll /= "expired")) /\ (phase' = "RUNNING") /\ (in_flight' = Head(queue)) /\ (queue' = Tail(queue)) /\ (UNCHANGED outbox) /\ (UNCHANGED network) /\ (reminders' = reminders) /\ (deadline_ticket_poll' = (IF (deadline_ticket_poll = "none") THEN "armed" ELSE deadline_ticket_poll)) /\ (UNCHANGED sf_Submit_pc) /\ (sf_Dispatch_pc' = "STAGE_1") /\ (sf_Dispatch_head' = Head(queue)) /\ (UNCHANGED sf_Dispatch_ok) /\ (UNCHANGED sf_Dispatch_err) /\ (sf_wake_Dispatch' = FALSE))))
+
+Dispatch_WakeDrain ==
+    /\ (sf_wake_Dispatch = TRUE)
+    /\ (sf_Dispatch_pc = "IDLE")
+    /\ (~((((((phase = "IDLE") /\ (in_flight = "none")) /\ (Len(queue) > 0))))))
+    /\ (UNCHANGED phase)
+    /\ (UNCHANGED in_flight)
+    /\ (UNCHANGED queue)
+    /\ (UNCHANGED outbox)
+    /\ (UNCHANGED network)
+    /\ (UNCHANGED reminders)
+    /\ (UNCHANGED deadline_ticket_poll)
+    /\ (UNCHANGED sf_Submit_pc)
+    /\ (UNCHANGED sf_Dispatch_pc)
+    /\ (UNCHANGED sf_Dispatch_head)
+    /\ (UNCHANGED sf_Dispatch_ok)
+    /\ (UNCHANGED sf_Dispatch_err)
+    /\ (sf_wake_Dispatch' = FALSE)
 
 Dispatch_Stage1 ==
     (sf_Dispatch_pc = "STAGE_1") /\ ((\E v_sf_Dispatch_ok \in BOOLEAN : (\E v_sf_Dispatch_err \in BOOLEAN : ((UNCHANGED phase) /\ (UNCHANGED in_flight) /\ (UNCHANGED queue) /\ (UNCHANGED outbox) /\ (UNCHANGED network) /\ (UNCHANGED reminders) /\ (UNCHANGED deadline_ticket_poll) /\ (UNCHANGED sf_Submit_pc) /\ (sf_Dispatch_pc' = "STAGE_2") /\ (UNCHANGED sf_Dispatch_head) /\ (sf_Dispatch_ok' = v_sf_Dispatch_ok) /\ (sf_Dispatch_err' = v_sf_Dispatch_err) /\ (UNCHANGED sf_wake_Dispatch)))))
@@ -154,6 +172,24 @@ ReconcileExpiredReminder_ticket_poll ==
     /\ (UNCHANGED sf_Dispatch_err)
     /\ (sf_wake_Dispatch' = TRUE)
 
+DropWake_Dispatch ==
+    /\ (sf_wake_Dispatch = TRUE)
+    /\ (deadline_ticket_poll /= "none")
+    /\ (ENABLED Dispatch_Entry)
+    /\ (UNCHANGED phase)
+    /\ (UNCHANGED in_flight)
+    /\ (UNCHANGED queue)
+    /\ (UNCHANGED outbox)
+    /\ (UNCHANGED network)
+    /\ (UNCHANGED reminders)
+    /\ (UNCHANGED deadline_ticket_poll)
+    /\ (UNCHANGED sf_Submit_pc)
+    /\ (UNCHANGED sf_Dispatch_pc)
+    /\ (UNCHANGED sf_Dispatch_head)
+    /\ (UNCHANGED sf_Dispatch_ok)
+    /\ (UNCHANGED sf_Dispatch_err)
+    /\ (sf_wake_Dispatch' = FALSE)
+
 AllInternalIdle ==
     /\ (Len(outbox) = 0)
     /\ (network = {})
@@ -171,6 +207,7 @@ Next ==
     \/ Submit_RPC
     \/ Submit_Stage1
     \/ Dispatch_Entry
+    \/ Dispatch_WakeDrain
     \/ Dispatch_Stage1
     \/ Dispatch_Stage2
     \/ Dispatch_Stage3
@@ -182,6 +219,7 @@ Next ==
     \/ ElapseReminder_ticket_poll
     \/ RearmReminder_ticket_poll
     \/ ReconcileExpiredReminder_ticket_poll
+    \/ DropWake_Dispatch
     \/ QuiescentIdle
 
 Spec ==
@@ -190,7 +228,6 @@ Spec ==
     /\ WF_vars(AckHeadOutbox)
     /\ WF_vars(SettleNetworkMsg)
     /\ WF_vars(Submit_Stage1)
-    /\ WF_vars(Dispatch_Entry)
     /\ WF_vars(Dispatch_Stage1)
     /\ WF_vars(Dispatch_Stage2)
     /\ WF_vars(Dispatch_Stage3)
@@ -199,6 +236,8 @@ Spec ==
     /\ WF_vars(ElapseReminder_ticket_poll)
     /\ WF_vars(RearmReminder_ticket_poll)
     /\ WF_vars(ReconcileExpiredReminder_ticket_poll)
+    /\ SF_vars(Dispatch_Entry)
+    /\ SF_vars(Dispatch_WakeDrain)
 
 TypeOK ==
     /\ (phase \in {"IDLE", "RUNNING"})

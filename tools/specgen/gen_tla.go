@@ -223,6 +223,7 @@ type tlaSymPath struct {
 	terminated bool
 	emitCount  int
 	zeroReq    bool
+	skipBounds bool
 }
 
 func (p *tlaSymPath) clone() *tlaSymPath {
@@ -232,6 +233,7 @@ func (p *tlaSymPath) clone() *tlaSymPath {
 		terminated: p.terminated,
 		emitCount:  p.emitCount,
 		zeroReq:    p.zeroReq,
+		skipBounds: p.skipBounds,
 	}
 	if p.env != nil {
 		out.env = make(map[string]string, len(p.env))
@@ -290,6 +292,8 @@ type tlaGen struct {
 	varByName         map[string]*tlaVar
 	actionOps         []string
 	actionFairOps     []string
+	strongFairOps     []string
+	dropOpNames       []string
 	envOpNames        []string
 	fireOpNames       []string
 	deadlineOpNames   []string
@@ -1846,8 +1850,8 @@ func (g *tlaGen) renderActions(b *strings.Builder) {
 			if deadlineVar, tracked := g.deadlineVarByName[act.ReminderName]; tracked && act.ReminderName != "" {
 				guards = append(guards, fmt.Sprintf("(%s /= %s)", deadlineVar, tlaQuote("expired")))
 			}
-			formula := g.buildStageFormula(meta, 0, stage0, true, false, false)
-			writef(b, "%s ==\n    %s\n\n", opName, tlaCombineFormula(guards, formula))
+			formula := g.buildRPCFormula(meta, stage0, guards)
+			writef(b, "%s ==\n    %s\n\n", opName, formula)
 			g.actionOps = append(g.actionOps, opName)
 			if meta.wakeVar != nil {
 				drainName := act.Name + "_WakeDrain"
@@ -1858,7 +1862,7 @@ func (g *tlaGen) renderActions(b *strings.Builder) {
 				drain := g.buildStageFormula(meta, 0, stage0, false, true, true)
 				writef(b, "%s ==\n    %s\n\n", drainName, tlaCombineFormula(guards, drain))
 				g.actionOps = append(g.actionOps, drainName)
-				g.actionFairOps = append(g.actionFairOps, drainName)
+				g.appendWakeDrainFairOp(drainName, meta)
 			}
 		case TriggerWake:
 			opName := act.Name + "_Entry"
@@ -1866,14 +1870,28 @@ func (g *tlaGen) renderActions(b *strings.Builder) {
 			formula := g.buildStageFormula(meta, 0, stage0, false, true, true)
 			writef(b, "%s ==\n    %s\n\n", opName, tlaCombineFormula(guards, formula))
 			g.actionOps = append(g.actionOps, opName)
-			g.actionFairOps = append(g.actionFairOps, opName)
+			g.appendEntryFairOp(opName, meta)
+			if meta.wakeVar != nil {
+				drainName := act.Name + "_WakeDrain"
+				drainGuards := []string{fmt.Sprintf("(%s = TRUE)", meta.wakeVar.name)}
+				if meta.pcVar != nil {
+					drainGuards = append(drainGuards, fmt.Sprintf("(%s = %s)", meta.pcVar.name, tlaQuote("IDLE")))
+				}
+				if pre := g.stagePrecondition(meta, stage0); pre != "" {
+					drainGuards = append(drainGuards, fmt.Sprintf("(~(%s))", pre))
+				}
+				drainItems := append(append([]string(nil), drainGuards...), g.envAssignItems(map[string]string{meta.wakeVar.name: "FALSE"})...)
+				tlaWriteOp(b, drainName, drainItems)
+				g.actionOps = append(g.actionOps, drainName)
+				g.appendWakeDrainFairOp(drainName, meta)
+			}
 		default:
 			opName := act.Name + "_Entry"
 			guards := g.entryGuards(meta)
 			formula := g.buildStageFormula(meta, 0, stage0, false, true, true)
 			writef(b, "%s ==\n    %s\n\n", opName, tlaCombineFormula(guards, formula))
 			g.actionOps = append(g.actionOps, opName)
-			g.actionFairOps = append(g.actionFairOps, opName)
+			g.appendEntryFairOp(opName, meta)
 		}
 		for k := 1; k < len(act.Stages); k++ {
 			opName := fmt.Sprintf("%s_Stage%d", act.Name, k)
@@ -1895,11 +1913,34 @@ func (g *tlaGen) externalRPCGuards() []string {
 		if m.pcVar != nil {
 			guards = append(guards, fmt.Sprintf("(%s = %s)", m.pcVar.name, tlaQuote("IDLE")))
 		}
-		if m.wakeVar != nil {
-			guards = append(guards, fmt.Sprintf("(%s = FALSE)", m.wakeVar.name))
-		}
 	}
 	return guards
+}
+
+func (g *tlaGen) appendEntryFairOp(opName string, meta *tlaActionMeta) {
+	if meta.wakeVar != nil {
+		// A queued wake may be transiently dropped by the environment; strong
+		// fairness is required so repeated wake losses cannot starve dispatch.
+		g.strongFairOps = append(g.strongFairOps, opName)
+		return
+	}
+	g.actionFairOps = append(g.actionFairOps, opName)
+}
+
+func (g *tlaGen) hasDroppableWake(meta *tlaActionMeta) bool {
+	if meta.wakeVar == nil || meta.act.ReminderName == "" {
+		return false
+	}
+	_, tracked := g.deadlineVarByName[meta.act.ReminderName]
+	return tracked
+}
+
+func (g *tlaGen) appendWakeDrainFairOp(opName string, meta *tlaActionMeta) {
+	if g.hasDroppableWake(meta) {
+		g.strongFairOps = append(g.strongFairOps, opName)
+		return
+	}
+	g.actionFairOps = append(g.actionFairOps, opName)
 }
 
 func (g *tlaGen) entryGuards(meta *tlaActionMeta) []string {
@@ -1908,11 +1949,9 @@ func (g *tlaGen) entryGuards(meta *tlaActionMeta) []string {
 		guards = append(guards, fmt.Sprintf("(%s = %s)", meta.pcVar.name, tlaQuote("IDLE")))
 	}
 	if meta.wakeVar != nil {
-		if meta.act.ReminderName != "" {
-			guards = append(guards, fmt.Sprintf("((%s = TRUE) \\/ (%s \\in reminders))", meta.wakeVar.name, tlaQuote(meta.act.ReminderName)))
-		} else {
-			guards = append(guards, fmt.Sprintf("(%s = TRUE)", meta.wakeVar.name))
-		}
+		// Reminder registration alone is insufficient: only a delivered wake or
+		// FireReminder after deadline expiry may arm the entry action.
+		guards = append(guards, fmt.Sprintf("(%s = TRUE)", meta.wakeVar.name))
 	} else if meta.act.ReminderName != "" {
 		guards = append(guards, fmt.Sprintf("(%s \\in reminders)", tlaQuote(meta.act.ReminderName)))
 	}
@@ -1926,6 +1965,88 @@ func tlaCombineFormula(guards []string, formula string) string {
 	parts := append([]string(nil), guards...)
 	parts = append(parts, "("+formula+")")
 	return strings.Join(parts, " /\\ ")
+}
+
+func (g *tlaGen) buildRPCFormula(meta *tlaActionMeta, stage *StageIR, guards []string) string {
+	p := &tlaSymPath{env: map[string]string{}}
+	for _, rv := range meta.reqOrder {
+		bname := "v_" + rv.name
+		p.binders = append(p.binders, tlaBinder{name: bname, domain: rv.domain.expr()})
+		p.setEnv(rv.name, bname)
+	}
+	paths := g.execStage(meta, 0, stage, []*tlaSymPath{p})
+	var wakeGuards []string
+	for _, m := range g.metaOrder {
+		if m.wakeVar != nil {
+			wakeGuards = append(wakeGuards, fmt.Sprintf("(%s = FALSE)", m.wakeVar.name))
+		}
+	}
+	for _, path := range paths {
+		if !g.pathTriggersWake(meta, path) {
+			path.guards = append(path.guards, wakeGuards...)
+		}
+	}
+	formula := g.renderPaths(meta, paths)
+	return tlaCombineFormula(guards, formula)
+}
+
+func (g *tlaGen) pathTriggersWake(meta *tlaActionMeta, p *tlaSymPath) bool {
+	for _, m := range g.metaOrder {
+		if m.wakeVar != nil && p.env[m.wakeVar.name] == "TRUE" {
+			return true
+		}
+	}
+	if meta.pcVar == nil {
+		return false
+	}
+	pc := p.env[meta.pcVar.name]
+	if pc == "" || pc == tlaQuote("IDLE") {
+		return false
+	}
+	stageIdx := 1
+	if _, err := fmt.Sscanf(pc, `"STAGE_%d"`, &stageIdx); err != nil {
+		return true
+	}
+	for k := stageIdx; k < len(meta.act.Stages); k++ {
+		stage := &meta.act.Stages[k]
+		if stage.Cut == CutWakeSelf {
+			return true
+		}
+		for _, st := range stage.Stmts {
+			if st.Kind == StmtWakeSelf {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (g *tlaGen) stagePrecondition(meta *tlaActionMeta, stage *StageIR) string {
+	p := &tlaSymPath{env: map[string]string{}, zeroReq: true, skipBounds: true}
+	for _, rv := range meta.reqOrder {
+		zero := tlaZeroLiteral(rv.domain)
+		if meta.reqLater[rv.reqName] {
+			p.guards = append(p.guards, fmt.Sprintf("(%s = %s)", rv.name, zero))
+		} else {
+			p.setEnv(rv.name, zero)
+		}
+	}
+	paths := g.execStmts(meta, stage.Stmts, []*tlaSymPath{p})
+	conds := make([]string, 0, len(paths))
+	for _, path := range paths {
+		guards := make([]string, 0, len(path.guards))
+		for _, guard := range path.guards {
+			guards = append(guards, "("+guard+")")
+		}
+		if len(guards) == 0 {
+			return ""
+		}
+		conds = append(conds, "("+strings.Join(guards, " /\\ ")+")")
+	}
+	if len(conds) == 0 {
+		return "FALSE"
+	}
+	return strings.Join(conds, " \\/ ")
 }
 
 func (g *tlaGen) buildStageFormula(meta *tlaActionMeta, stageIdx int, stage *StageIR, bindReq, clearWake, zeroReq bool) string {
@@ -2381,7 +2502,7 @@ func (g *tlaGen) execStmtEmit(meta *tlaActionMeta, p *tlaSymPath, st *StmtIR) []
 		return []*tlaSymPath{p}
 	}
 	p.emitCount++
-	if _, ok := g.bounds["MaxOutbox"]; ok {
+	if _, ok := g.bounds["MaxOutbox"]; ok && !p.skipBounds {
 		p.guards = append(p.guards, fmt.Sprintf("(Len(outbox) + %d <= MaxOutbox)", p.emitCount))
 	}
 	old := tlaCurrentVar(p.env, "outbox")
@@ -2545,6 +2666,28 @@ func (g *tlaGen) renderEnvActions(b *strings.Builder) {
 	for _, reminder := range g.deadlineReminders {
 		g.renderDeadlineActions(b, reminder)
 	}
+	for _, meta := range g.metaOrder {
+		if meta.wakeVar == nil || meta.act.ReminderName == "" {
+			continue
+		}
+		deadlineVar, tracked := g.deadlineVarByName[meta.act.ReminderName]
+		if !tracked {
+			continue
+		}
+		dropName := "DropWake_" + meta.act.Name
+		wakeOp := meta.act.Name + "_Entry"
+		if meta.act.Trigger == TriggerRPC {
+			wakeOp = meta.act.Name + "_WakeDrain"
+		}
+		dropItems := []string{
+			fmt.Sprintf("(%s = TRUE)", meta.wakeVar.name),
+			fmt.Sprintf("(%s /= %s)", deadlineVar, tlaQuote("none")),
+			fmt.Sprintf("(ENABLED %s)", wakeOp),
+		}
+		dropItems = append(dropItems, g.envAssignItems(map[string]string{meta.wakeVar.name: "FALSE"})...)
+		tlaWriteOp(b, dropName, dropItems)
+		g.dropOpNames = append(g.dropOpNames, dropName)
+	}
 	g.fairOpNames = append(g.fairOpNames, "AckHeadOutbox", "SettleNetworkMsg")
 	g.fairOpNames = append(g.fairOpNames, g.actionFairOps...)
 	g.fairOpNames = append(g.fairOpNames, g.fireOpNames...)
@@ -2660,6 +2803,9 @@ func (g *tlaGen) renderNext(b *strings.Builder) {
 	for _, name := range g.deadlineOpNames {
 		writef(b, "    \\/ %s\n", name)
 	}
+	for _, name := range g.dropOpNames {
+		writef(b, "    \\/ %s\n", name)
+	}
 	writeStr(b, "    \\/ QuiescentIdle\n\n")
 }
 
@@ -2669,6 +2815,9 @@ func (g *tlaGen) renderSpec(b *strings.Builder) {
 	writeStr(b, "    /\\ [][Next]_vars\n")
 	for _, name := range g.fairOpNames {
 		writef(b, "    /\\ WF_vars(%s)\n", name)
+	}
+	for _, name := range g.strongFairOps {
+		writef(b, "    /\\ SF_vars(%s)\n", name)
 	}
 	writeStr(b, "\n")
 }

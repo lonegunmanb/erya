@@ -38,7 +38,7 @@
 - `SpaceOutboxTransformer(ctrl space.SpaceCtrl, dom space.SpaceDomain, env protocol.OutboxEnvelope) protocol.OutboxEnvelope`：
   - 当 `env.TargetMethod == "AppendBatch"`：直接读取 `dom.LastEvents` 封装为 `journal.AppendBatchReq{MessageID: env.MessageID, Events: dom.LastEvents}`；
   - 当 `env.TargetMethod == "SyncFootprint"`：封装为 `catalog.SyncFootprintReq{SpacePath: dom.State.SpacePath, SpaceState: dom.State.Clone()}`；
-  - 当 `env.TargetMethod == "ReceiveProjection"`：从 `dom.PendingProjections[env.TargetActorID]` 取出经 `domain.BuildSymlinkProjection` 脱敏过滤后的 `PendingProjPayload`（**切勿用 `domain.EffectiveBaselineFacts`，那只含入站事实！**），并**直接读取落账后 `ctrl.RevisionEpoch`**（而非 `env.Payload["rev_epoch"]`）封装为 `space.ReceiveProjReq{SpacePath: env.TargetActorID, LinkID: proj.LinkID, Epoch: ctrl.RevisionEpoch, Facts: proj.Facts}`。
+  - 当 `env.TargetMethod == "ReceiveProjection"`：按 `dom.PendingProjections[viaSpace][linkID]` 两级映射取出经 `domain.BuildSymlinkProjection` 脱敏过滤后的 `PendingProjPayload`（同一 via 可并存多个 LinkID 快照，不得假设每 via 只有一份）（**切勿用 `domain.EffectiveBaselineFacts`，那只含入站事实！**），并**直接读取落账后 `ctrl.RevisionEpoch`**（而非 `env.Payload["rev_epoch"]`）封装为 `space.ReceiveProjReq{SpacePath: env.TargetActorID, LinkID: proj.LinkID, Epoch: ctrl.RevisionEpoch, Facts: proj.Facts}`。
 
 ---
 

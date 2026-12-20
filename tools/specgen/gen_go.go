@@ -1340,22 +1340,14 @@ func (s *stmtGen) emitCut(b *strings.Builder, level int, stage *StageIR) error {
 		writeLine(b, level, "%s := %s", condName, cond)
 	}
 	if stage.CutStmt != nil {
-		switch stage.CutStmt.Kind {
-		case StmtScheduleReminder:
-			if stage.CutStmt.Expr == nil {
-				return fmt.Errorf("specgen: SCHEDULE_REMINDER %q missing ttl", stage.CutStmt.ReminderName)
-			}
-			ttl, err := s.expr(*stage.CutStmt.Expr)
-			if err != nil {
+		if hasGuard {
+			writeLine(b, level, "if %s {", condName)
+			if err := s.emitCutDeadlineMutation(b, level+1, stage.CutStmt); err != nil {
 				return err
 			}
-			writeLine(b, level, "if a.rt.ArmReminderDeadline(&workEnv, %s, %s) {", strconv.Quote(stage.CutStmt.ReminderName), ttl)
-			writeLine(b, level+1, "dirty = true")
 			writeLine(b, level, "}")
-		case StmtCancelReminder:
-			writeLine(b, level, "if a.rt.ClearReminderDeadline(&workEnv, %s) {", strconv.Quote(stage.CutStmt.ReminderName))
-			writeLine(b, level+1, "dirty = true")
-			writeLine(b, level, "}")
+		} else if err := s.emitCutDeadlineMutation(b, level, stage.CutStmt); err != nil {
+			return err
 		}
 	}
 	s.emitSaveIfDirty(b, level)
@@ -1372,6 +1364,27 @@ func (s *stmtGen) emitCut(b *strings.Builder, level int, stage *StageIR) error {
 		return nil
 	}
 	return s.emitCutAction(b, level, stage.CutStmt)
+}
+
+func (s *stmtGen) emitCutDeadlineMutation(b *strings.Builder, level int, st *StmtIR) error {
+	switch st.Kind {
+	case StmtScheduleReminder:
+		if st.Expr == nil {
+			return fmt.Errorf("specgen: SCHEDULE_REMINDER %q missing ttl", st.ReminderName)
+		}
+		ttl, err := s.expr(*st.Expr)
+		if err != nil {
+			return err
+		}
+		writeLine(b, level, "if a.rt.ArmReminderDeadline(&workEnv, %s, %s) {", strconv.Quote(st.ReminderName), ttl)
+		writeLine(b, level+1, "dirty = true")
+		writeLine(b, level, "}")
+	case StmtCancelReminder:
+		writeLine(b, level, "if a.rt.ClearReminderDeadline(&workEnv, %s) {", strconv.Quote(st.ReminderName))
+		writeLine(b, level+1, "dirty = true")
+		writeLine(b, level, "}")
+	}
+	return nil
 }
 
 func (s *stmtGen) emitSaveIfDirty(b *strings.Builder, level int) {
@@ -1463,15 +1476,6 @@ func (s *stmtGen) emitScheduleReminder(b *strings.Builder, level int, st *StmtIR
 	if err != nil {
 		return err
 	}
-	fields := actionAssignedCtrlFields(s.act)
-	fieldExpr := "[]string{}"
-	if len(fields) > 0 {
-		quoted := make([]string, 0, len(fields))
-		for _, f := range fields {
-			quoted = append(quoted, strconv.Quote(f))
-		}
-		fieldExpr = "[]string{" + strings.Join(quoted, ", ") + "}"
-	}
 	writeLine(b, level, "if sched := a.rt.Config().ReminderScheduler; sched != nil {")
 	writeLine(b, level+1, "ttl, hasDeadline := a.rt.ReminderRemaining(workEnv, %s)", strconv.Quote(st.ReminderName))
 	writeLine(b, level+1, "if !hasDeadline {")
@@ -1483,32 +1487,88 @@ func (s *stmtGen) emitScheduleReminder(b *strings.Builder, level int, st *StmtIR
 	writeLine(b, level+3, "return nil, dispatchErr")
 	writeLine(b, level+2, "}")
 	writeLine(b, level+1, "} else if regErr := sched.RegisterReminder(ctx, a.rt.Config().ActorType, a.ID(), %s, ttl, ttl); regErr != nil {", strconv.Quote(st.ReminderName))
-	writeLine(b, level+2, "compCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)")
-	writeLine(b, level+2, "a.turnMu.Lock()")
-	writeLine(b, level+2, "current, loadErr := a.rt.LoadEnvelope(compCtx, sm, default%s, default%s)", s.g.ir.CtrlType, s.g.ir.DomainType)
-	writeLine(b, level+2, "var rollbackErr error")
-	writeLine(b, level+2, "if loadErr != nil {")
-	writeLine(b, level+3, "rollbackErr = loadErr")
-	writeLine(b, level+2, "} else {")
-	writeLine(b, level+3, "nextEnv, changed, compErr := a.rt.CompensateReminderRegistration(current, env, workEnv, %s, %s)", strconv.Quote(st.ReminderName), fieldExpr)
-	writeLine(b, level+3, "if compErr != nil {")
-	writeLine(b, level+4, "rollbackErr = compErr")
-	writeLine(b, level+3, "} else if changed {")
-	writeLine(b, level+4, "rollbackErr = a.rt.SaveAtomic(compCtx, sm, a.ID(), %s, nextEnv)", strconv.Quote("Rollback"+s.act.Name))
-	writeLine(b, level+4, "a.rt.ClearReminderRegisteredIf(%s, workEnv.ReminderDeadlines[%s])", strconv.Quote(st.ReminderName), strconv.Quote(st.ReminderName))
-	writeLine(b, level+3, "}")
-	writeLine(b, level+2, "}")
-	writeLine(b, level+2, "a.turnMu.Unlock()")
-	writeLine(b, level+2, "cancel()")
-	writeLine(b, level+2, "if rollbackErr != nil {")
-	writeLine(b, level+3, "return nil, fmt.Errorf(\"specgen: register reminder %s failed: %%w (rollback: %%v)\", regErr, rollbackErr)", st.ReminderName)
-	writeLine(b, level+2, "}")
-	writeLine(b, level+2, "return nil, regErr")
+	if actionHasEmit(s.act) {
+		writeLine(b, level+2, "// The state mutation, outboxes, and durable retry deadline are already committed.")
+		writeLine(b, level+2, "// Keep them intact so reconcileReminders can retry registration later.")
+		writeLine(b, level+2, "_ = regErr")
+		writeLine(b, level+2, "a.rt.ClearReminderRegisteredIf(%s, workEnv.ReminderDeadlines[%s])", strconv.Quote(st.ReminderName), strconv.Quote(st.ReminderName))
+	} else {
+		fields := actionAssignedCtrlFields(s.act)
+		fieldExpr := "[]string{}"
+		if len(fields) > 0 {
+			quoted := make([]string, 0, len(fields))
+			for _, f := range fields {
+				quoted = append(quoted, strconv.Quote(f))
+			}
+			fieldExpr = "[]string{" + strings.Join(quoted, ", ") + "}"
+		}
+		writeLine(b, level+2, "compCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)")
+		writeLine(b, level+2, "a.turnMu.Lock()")
+		writeLine(b, level+2, "current, loadErr := a.rt.LoadEnvelope(compCtx, sm, default%s, default%s)", s.g.ir.CtrlType, s.g.ir.DomainType)
+		writeLine(b, level+2, "var rollbackErr error")
+		writeLine(b, level+2, "if loadErr != nil {")
+		writeLine(b, level+3, "rollbackErr = loadErr")
+		writeLine(b, level+2, "} else {")
+		writeLine(b, level+3, "nextEnv, changed, compErr := a.rt.CompensateReminderRegistration(current, env, workEnv, %s, %s)", strconv.Quote(st.ReminderName), fieldExpr)
+		writeLine(b, level+3, "if compErr != nil {")
+		writeLine(b, level+4, "rollbackErr = compErr")
+		writeLine(b, level+3, "} else if changed {")
+		writeLine(b, level+4, "rollbackErr = a.rt.SaveAtomic(compCtx, sm, a.ID(), %s, nextEnv)", strconv.Quote("Rollback"+s.act.Name))
+		writeLine(b, level+4, "a.rt.ClearReminderRegisteredIf(%s, workEnv.ReminderDeadlines[%s])", strconv.Quote(st.ReminderName), strconv.Quote(st.ReminderName))
+		writeLine(b, level+3, "}")
+		writeLine(b, level+2, "}")
+		writeLine(b, level+2, "a.turnMu.Unlock()")
+		writeLine(b, level+2, "cancel()")
+		writeLine(b, level+2, "if rollbackErr != nil {")
+		writeLine(b, level+3, "return nil, fmt.Errorf(\"specgen: register reminder %s failed: %%w (rollback: %%v)\", regErr, rollbackErr)", st.ReminderName)
+		writeLine(b, level+2, "}")
+		writeLine(b, level+2, "return nil, regErr")
+	}
 	writeLine(b, level+1, "} else {")
 	writeLine(b, level+2, "a.rt.MarkReminderRegistered(%s, workEnv.ReminderDeadlines[%s])", strconv.Quote(st.ReminderName), strconv.Quote(st.ReminderName))
 	writeLine(b, level+1, "}")
 	writeLine(b, level, "}")
 	return nil
+}
+
+func actionHasEmit(act *ActionIR) bool {
+	var stack []*StmtIR
+	for i := range act.Stages {
+		for j := range act.Stages[i].Stmts {
+			stack = append(stack, &act.Stages[i].Stmts[j])
+		}
+	}
+	for len(stack) > 0 {
+		st := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if st == nil {
+			continue
+		}
+		if st.Kind == StmtEmit {
+			return true
+		}
+		stack = appendChildStmts(stack, st)
+	}
+	return false
+}
+
+func appendChildStmts(stack []*StmtIR, st *StmtIR) []*StmtIR {
+	switch st.Kind {
+	case StmtIf:
+		for i := range st.ThenStmts {
+			stack = append(stack, &st.ThenStmts[i])
+		}
+		for i := range st.ElseStmts {
+			stack = append(stack, &st.ElseStmts[i])
+		}
+	case StmtDomainEvalSwitch:
+		for i := range st.Cases {
+			for j := range st.Cases[i].Stmts {
+				stack = append(stack, &st.Cases[i].Stmts[j])
+			}
+		}
+	}
+	return stack
 }
 
 func actionAssignedCtrlFields(act *ActionIR) []string {
@@ -1615,10 +1675,7 @@ func (s *stmtGen) emitFlush(b *strings.Builder, level int) {
 }
 
 func (s *stmtGen) ctrlRef(field string) string {
-	if kind, ok := s.g.ctrlKinds[field]; ok && kind != FieldScalar {
-		return "nextCtrl." + field
-	}
-	return "prevCtrl." + field
+	return "nextCtrl." + field
 }
 
 func (s *stmtGen) expr(e ExprIR) (string, error) {

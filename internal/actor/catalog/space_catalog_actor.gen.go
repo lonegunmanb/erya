@@ -82,7 +82,7 @@ func (a *SpaceCatalogActor) ApplyCatalogCommand(ctx context.Context, req Catalog
 		dirty = true
 		switch outcome {
 		case CmdCommitted:
-			nextCtrl.Epoch = (prevCtrl.Epoch + 1)
+			nextCtrl.Epoch = (nextCtrl.Epoch + 1)
 			dirty = true
 			{
 				payload := map[string]any{"space_path": req.SpacePath}
@@ -109,7 +109,7 @@ func (a *SpaceCatalogActor) ApplyCatalogCommand(ctx context.Context, req Catalog
 			}
 			return lastDomResp, nil
 		case CmdCommittedUnlink:
-			nextCtrl.Epoch = (prevCtrl.Epoch + 1)
+			nextCtrl.Epoch = (nextCtrl.Epoch + 1)
 			dirty = true
 			{
 				payload := map[string]any{"space_path": req.SpacePath}
@@ -256,7 +256,7 @@ func (a *SpaceCatalogActor) BeginCoordination(ctx context.Context, req BeginCoor
 		dirty = true
 		switch outcome {
 		case CoordStarted:
-			if !(((prevCtrl.Phase == CoordIdle) && (prevCtrl.InFlightOp == "none")) && (req.OpID != "none")) {
+			if !(((nextCtrl.Phase == CoordIdle) && (nextCtrl.InFlightOp == "none")) && (req.OpID != "none")) {
 				a.turnMu.Unlock()
 				return nil, actorrt.ErrBranchContractViolation
 			}
@@ -265,7 +265,7 @@ func (a *SpaceCatalogActor) BeginCoordination(ctx context.Context, req BeginCoor
 			nextCtrl.InFlightOp = req.OpID
 			dirty = true
 		case CoordBusy:
-			if !(prevCtrl.Phase == CoordCoordinating) {
+			if !(nextCtrl.Phase == CoordCoordinating) {
 				a.turnMu.Unlock()
 				return nil, actorrt.ErrBranchContractViolation
 			}
@@ -393,11 +393,11 @@ func (a *SpaceCatalogActor) FinishCoordination(ctx context.Context, req FinishCo
 	dirty := false
 	var lastDomResp *FinishCoordResp
 	_ = lastDomResp
-	if !(prevCtrl.Phase == CoordCoordinating) {
+	if !(nextCtrl.Phase == CoordCoordinating) {
 		a.turnMu.Unlock()
 		return nil, actorrt.ErrGuardRejected
 	}
-	op := prevCtrl.InFlightOp
+	op := nextCtrl.InFlightOp
 	{
 		domCopy, cloneErr := actorrt.CloneDomain(workEnv.Domain)
 		if cloneErr != nil {

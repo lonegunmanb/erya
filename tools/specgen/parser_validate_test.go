@@ -1026,6 +1026,37 @@ func TestSpecParser_QC010_SpecReceiverAndReminderBinding(t *testing.T) {
 	})
 }
 
+func TestValidateIR_Spec005AllowsSymlinkProjectionSelfEmit(t *testing.T) {
+	t.Parallel()
+	t.Run("allows SpaceActor projection self emit", func(t *testing.T) {
+		t.Parallel()
+		ir, err := specgen.LoadAndValidate("../../contracts/actors/space/space_spec.go")
+		if err != nil {
+			t.Fatalf("LoadAndValidate(space spec): %v", err)
+		}
+		if ir.ActorType != "SpaceActor" {
+			t.Fatalf("actor type = %q, want SpaceActor", ir.ActorType)
+		}
+	})
+	t.Run("rejects same-boundary projection self emit for another actor type", func(t *testing.T) {
+		t.Parallel()
+		src := replaceOnce(t, canonicalSpec, `s.WakeSelf("Dispatch", "ticket_queued")`,
+			`s.Emit("SYMLINK_PROJECTION", "WorkerTicketActor", "t1", "ReceiveProjection", "via_space", "t1")`)
+		file := writeTempSpec(t, src)
+		_, err := specgen.LoadAndValidate(file)
+		assertSpecDiag(t, file, err, "SPEC005",
+			lineOf(t, src, `s.Emit("SYMLINK_PROJECTION", "WorkerTicketActor"`))
+	})
+	t.Run("rejects non-projection self emit", func(t *testing.T) {
+		t.Parallel()
+		src := replaceOnce(t, canonicalSpec, `s.Emit("SPACE_TO_JOURNAL", "EventJournalActor"`,
+			`s.Emit("SPACE_TO_JOURNAL", "WorkerTicketActor"`)
+		file := writeTempSpec(t, src)
+		_, err := specgen.LoadAndValidate(file)
+		assertSpecDiag(t, file, err, "SPEC005", lineOf(t, src, `s.Emit("SPACE_TO_JOURNAL", "WorkerTicketActor"`))
+	})
+}
+
 func findAction(t *testing.T, ir *specgen.ActorSpecIR, name string) *specgen.ActionIR {
 	t.Helper()
 	for i := range ir.Actions {
