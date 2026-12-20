@@ -77,7 +77,7 @@ func PreviewEntityGraph(
 	}
 	builder := newGraphBuilder(cat, spaces, principal, visibleFootprints, req)
 	visibleSpaces := uniqueFootprintSpaces(visibleFootprints)
-	rec, err := recommendHoist(cat, visibleSpaces, restrictedCount)
+	rec, err := recommendHoist(cat, principal, visibleSpaces, restrictedCount)
 	if err != nil {
 		return GraphPreviewResp{}, err
 	}
@@ -131,7 +131,12 @@ type hoistAdvice struct {
 	recommendation   HoistRecommendation
 }
 
-func recommendHoist(cat CatalogState, visibleSpaces []string, restrictedCount int) (hoistAdvice, error) {
+func recommendHoist(
+	cat CatalogState,
+	principal protocol.CallerPrincipal,
+	visibleSpaces []string,
+	restrictedCount int,
+) (hoistAdvice, error) {
 	if restrictedCount > 0 {
 		return hoistAdvice{recommendation: RecommendBlockedByPermissions}, nil
 	}
@@ -142,17 +147,25 @@ func recommendHoist(cat CatalogState, visibleSpaces []string, restrictedCount in
 	if err != nil {
 		return hoistAdvice{}, fmt.Errorf("graph preview: %w", err)
 	}
-	affected := countAffectedSiblings(cat, lca, visibleSpaces)
+	affected := countAffectedSiblings(cat, principal, lca, visibleSpaces)
 	if lca == "/" && affected >= 3 {
 		return hoistAdvice{lca: lca, affectedSiblings: affected, recommendation: RecommendCreateSymlink}, nil
 	}
 	return hoistAdvice{lca: lca, affectedSiblings: affected, recommendation: RecommendHoistToLCA}, nil
 }
 
-func countAffectedSiblings(cat CatalogState, lca string, visibleSpaces []string) int {
+func countAffectedSiblings(
+	cat CatalogState,
+	principal protocol.CallerPrincipal,
+	lca string,
+	visibleSpaces []string,
+) int {
 	count := 0
 	for spacePath := range cat.Spaces {
-		if IsStrictAncestor(lca, spacePath) && !slices.Contains(visibleSpaces, spacePath) {
+		if !IsStrictAncestor(lca, spacePath) || slices.Contains(visibleSpaces, spacePath) {
+			continue
+		}
+		if perm, err := EffectivePermissions(cat, principal, spacePath); err == nil && perm.Has(PermRead) {
 			count++
 		}
 	}

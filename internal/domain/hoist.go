@@ -67,6 +67,9 @@ func prepareHoistMutation(
 	if err := validateHoistRequest(req); err != nil {
 		return WriteMutation{}, nil, err
 	}
+	if err := checkHoistRestrictedFootprints(cat, req.CanonicalEntityID, principal); err != nil {
+		return WriteMutation{}, nil, err
+	}
 	if err := checkHoistEntryGate(cat, child, principal); err != nil {
 		return WriteMutation{}, nil, err
 	}
@@ -164,6 +167,20 @@ func validateHoistRequest(req HoistEntityReq) error {
 	if evidenceIsBlank(req.CanonicalEntityID) || evidenceIsBlank(req.Summary) ||
 		!isValidScopedMentionID(req.GlobalAnchorID) {
 		return fmt.Errorf("%w: missing or malformed hoist request", ErrInvalidHoistTarget)
+	}
+	return nil
+}
+
+func checkHoistRestrictedFootprints(
+	cat CatalogState,
+	entityID string,
+	principal protocol.CallerPrincipal,
+) error {
+	for _, footprint := range cat.EntityFootprints[entityID] {
+		perm, err := EffectivePermissions(cat, principal, footprint.SpacePath)
+		if err != nil || !perm.Has(PermRead) {
+			return fmt.Errorf("%w: hoist entity has inaccessible references", ErrPermissionDenied)
+		}
 	}
 	return nil
 }
