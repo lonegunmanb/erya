@@ -9,8 +9,9 @@ This repository implements **`erya` (`尔雅`)** (`github.com/lonegunmanb/erya`)
 3. **Stage Blueprints & Directional Roadmap**:
    - **Stage 1 (Completed — L0 Formal & Actor Runtime Toolchain)**: `docs/stage1/README.md` and `docs/stage1/001-*.md` through `docs/stage1/008-*.md`.
    - **Stage 2 (Completed — L1 Pure Deterministic Epistemic, Space Tree & Wikipedia Governance Kernel)**: `docs/stage2/README.md` and `docs/stage2/009-*.md` through `docs/stage2/016-*.md`.
-   - **Stage 3 (Active — L2 TLA+ Model-First Dapr Actors, `--compose` Verification & Cluster Host)**: `docs/stage3/README.md` and `docs/stage3/017-*.md` through `docs/stage3/021-*.md` (MUST be read and followed verbatim before running `/speckit-specify` or `/speckit-plan` on any Stage 3 slice).
-   - **Future Directional Roadmap**: `docs/roadmap.md` (intentionally unnumbered after Stage 3 so urgent tasks or stages can be inserted flexibly; do NOT pre-create `docs/stage4/`+ directories until explicitly initiated).
+   - **Stage 3 (Completed — L2 TLA+ Model-First Dapr Actors, `--compose` Verification & Cluster Host)**: `docs/stage3/README.md` and `docs/stage3/017-*.md` through `docs/stage3/021-*.md`.
+   - **Stage 4 (Active — L3-1 REST + WebSocket Control Plane, Native Cursor Event Streams & `SearchProjection` SPI)**: `docs/stage4/README.md` and `docs/stage4/022-*.md` through `docs/stage4/026-*.md` (MUST be read and followed verbatim before running `/speckit-specify` or `/speckit-plan` on any Stage 4 slice).
+   - **Future Directional Roadmap**: `docs/roadmap.md` (intentionally unnumbered after Stage 4 so urgent tasks or stages can be inserted flexibly; do NOT pre-create `docs/stage5/`+ directories until explicitly initiated).
 4. **Active Feature Contracts**: `specs/<###-feature>/` (`spec.md`, `plan.md`, `research.md`, `data-model.md`, `contracts/`, `tasks.md`).
 
 ## 2. Pre-Task Investigation & Anti-Monolith Sizing (NON-NEGOTIABLE)
