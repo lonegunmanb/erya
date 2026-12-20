@@ -1,0 +1,537 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/lonegunmanb/erya/internal/actor/catalog"
+	"github.com/lonegunmanb/erya/internal/actor/space"
+	"github.com/lonegunmanb/erya/internal/domain"
+	"github.com/lonegunmanb/erya/internal/protocol"
+)
+
+type spaceServer struct {
+	client *ActorClient
+}
+
+type spaceMutationRequest struct {
+	SpacePath            string               `json:"space_path"`
+	ViaSymlinkLinkID     string               `json:"via_symlink_link_id,omitempty"`
+	ExpectedSymlinkEpoch uint64               `json:"expected_symlink_epoch,omitempty"`
+	Summary              string               `json:"summary"`
+	Mutation             domain.WriteMutation `json:"mutation"`
+}
+
+type reviewPendingRequest struct {
+	SpacePath string `json:"space_path"`
+	Approve   bool   `json:"approve"`
+	Comment   string `json:"comment"`
+}
+
+type rollbackBotRequest struct {
+	SpacePath string                 `json:"space_path"`
+	Req       domain.BotRollbackReq `json:"req"`
+}
+
+type spaceQueryRequest struct {
+	SpacePath     string              `json:"space_path"`
+	Kind          space.QueryKind     `json:"kind"`
+	CaseID        string              `json:"case_id,omitempty"`
+	EvalOpts      domain.EvalOptions  `json:"eval_opts,omitempty"`
+	FromRevID     uint64              `json:"from_rev_id,omitempty"`
+	ToRevID       uint64              `json:"to_rev_id,omitempty"`
+	CandidateRule *domain.RuleDef     `json:"candidate_rule,omitempty"`
+	MaskAfterSeq  uint64              `json:"mask_after_seq,omitempty"`
+}
+
+type hoistRequest struct {
+	ChildSpacePath    string                `json:"child_space_path"`
+	AncestorSpacePath string                `json:"ancestor_space_path"`
+	OpID              string                `json:"op_id"`
+	Hoist             domain.HoistEntityReq `json:"hoist"`
+}
+
+func newSpaceHandlers(client *ActorClient) *spaceServer {
+	return &spaceServer{client: client}
+}
+
+func (s *spaceServer) handleApplyMutation(w http.ResponseWriter, r *http.Request) {
+	principal, ok := principalFromRequest(w, r)
+	if !ok {
+		return
+	}
+	var req spaceMutationRequest
+	if !decodeOrFail(w, r, &req, "space_path", "summary", "mutation") {
+		return
+	}
+	norm, err := domain.NormalizeSpacePath(req.SpacePath)
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "INVALID_SPACE_PATH", "invalid space_path")
+		return
+	}
+	snapshot, err := s.client.GetCatalogSnapshot(r.Context(), catalog.GetCatalogReq{})
+	if err != nil {
+		writeInternalError(w)
+		return
+	}
+	applyReq, err := buildMutationRequest(norm, principal, snapshot.Catalog, req)
+	if err != nil {
+		writeDomainRejection(w, err)
+		return
+	}
+	ancestors, err := s.client.CollectAncestorOntologies(r.Context(), snapshot.Catalog, applyReq.SpacePath)
+	if err != nil {
+		writeInternalError(w)
+		return
+	}
+	applyReq.Catalog = snapshot.Catalog
+	applyReq.AncestorOntologies = ancestors
+	resp, err := s.client.ApplySpaceMutation(r.Context(), applyReq)
+	if err != nil {
+		writeInternalError(w)
+		return
+	}
+	if !resp.Accepted {
+		writeSpaceRejected(w, resp.ErrorCode)
+		return
+	}
+	status := http.StatusOK
+	if resp.Result.Outcome == domain.OutcomeQueuedForReview {
+		status = http.StatusAccepted
+	}
+	WriteJSON(w, status, resp)
+}
+
+func buildMutationRequest(
+	normSpacePath string,
+	principal protocol.CallerPrincipal,
+	cat domain.CatalogState,
+	req spaceMutationRequest,
+) (space.ApplyMutationReq, error) {
+	out := space.ApplyMutationReq{
+		SpacePath: normSpacePath,
+		Principal: principal,
+		Summary:   req.Summary,
+		Mutation:  req.Mutation,
+	}
+	if req.ViaSymlinkLinkID != "" {
+		link, err := domain.ResolveWriteThroughTarget(
+			cat, normSpacePath, req.ViaSymlinkLinkID, req.ExpectedSymlinkEpoch, principal,
+		)
+		if err != nil {
+			return out, err
+		}
+		out.SpacePath = link.HostSpacePath
+		out.ViaSymlink = link.ViaSpacePath
+		out.NotifyViaSpace = link.ViaSpacePath
+		out.NotifyLinkID = link.LinkID
+		return out, nil
+	}
+	if link, ok := firstActiveHostSymlink(cat, normSpacePath); ok {
+		out.NotifyViaSpace = link.ViaSpacePath
+		out.NotifyLinkID = link.LinkID
+	}
+	return out, nil
+}
+
+func firstActiveHostSymlink(cat domain.CatalogState, hostPath string) (domain.SymlinkDef, bool) {
+	ids := make([]string, 0, len(cat.Symlinks))
+	for id := range cat.Symlinks {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	for _, id := range ids {
+		link := cat.Symlinks[id]
+		if link.Active && link.HostSpacePath == hostPath {
+			return link, true
+		}
+	}
+	return domain.SymlinkDef{}, false
+}
+
+func (s *spaceServer) handleReviewPending(w http.ResponseWriter, r *http.Request) {
+	principal, ok := principalFromRequest(w, r)
+	if !ok {
+		return
+	}
+	var req reviewPendingRequest
+	if !decodeOrFail(w, r, &req, "space_path", "approve", "comment") {
+		return
+	}
+	if !principal.IsHumanGovernanceAuthorized() {
+		WriteError(w, http.StatusForbidden, "GOVERNANCE_HUMAN_ONLY", "human reviewer required")
+		return
+	}
+	norm, err := domain.NormalizeSpacePath(req.SpacePath)
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "INVALID_SPACE_PATH", "invalid space_path")
+		return
+	}
+	if strings.TrimSpace(req.Comment) == "" {
+		WriteError(w, http.StatusBadRequest, "REVIEW_COMMENT_REQUIRED", "review comment is required")
+		return
+	}
+	snapshot, err := s.client.GetCatalogSnapshot(r.Context(), catalog.GetCatalogReq{})
+	if err != nil {
+		writeInternalError(w)
+		return
+	}
+	ancestors, err := s.client.CollectAncestorOntologies(r.Context(), snapshot.Catalog, norm)
+	if err != nil {
+		writeInternalError(w)
+		return
+	}
+	resp, err := s.client.ReviewPending(r.Context(), space.ReviewPendingReq{
+		SpacePath:          norm,
+		Catalog:            snapshot.Catalog,
+		AncestorOntologies: ancestors,
+		Reviewer:           principal,
+		PendingID:          chi.URLParam(r, "pendingID"),
+		Approve:            req.Approve,
+		Comment:            req.Comment,
+	})
+	if err != nil {
+		writeInternalError(w)
+		return
+	}
+	if !resp.Accepted {
+		writeSpaceRejected(w, resp.ErrorCode)
+		return
+	}
+	WriteJSON(w, http.StatusOK, resp)
+}
+
+func (s *spaceServer) handleRollbackBot(w http.ResponseWriter, r *http.Request) {
+	principal, ok := principalFromRequest(w, r)
+	if !ok {
+		return
+	}
+	var req rollbackBotRequest
+	if !decodeOrFail(w, r, &req, "space_path", "req") {
+		return
+	}
+	if !principal.IsHumanGovernanceAuthorized() {
+		WriteError(w, http.StatusForbidden, "GOVERNANCE_HUMAN_ONLY", "human administrator required")
+		return
+	}
+	norm, err := domain.NormalizeSpacePath(req.SpacePath)
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "INVALID_SPACE_PATH", "invalid space_path")
+		return
+	}
+	snapshot, err := s.client.GetCatalogSnapshot(r.Context(), catalog.GetCatalogReq{})
+	if err != nil {
+		writeInternalError(w)
+		return
+	}
+	ancestors, err := s.client.CollectAncestorOntologies(r.Context(), snapshot.Catalog, norm)
+	if err != nil {
+		writeInternalError(w)
+		return
+	}
+	resp, err := s.client.RollbackBotBatch(r.Context(), space.RollbackBotReq{
+		SpacePath:          norm,
+		Catalog:            snapshot.Catalog,
+		AncestorOntologies: ancestors,
+		Admin:              principal,
+		Req:                req.Req,
+	})
+	if err != nil {
+		writeInternalError(w)
+		return
+	}
+	if !resp.Accepted {
+		writeSpaceRejected(w, resp.ErrorCode)
+		return
+	}
+	WriteJSON(w, http.StatusOK, resp)
+}
+
+func (s *spaceServer) handleQuerySpace(w http.ResponseWriter, r *http.Request) {
+	principal, ok := principalFromRequest(w, r)
+	if !ok {
+		return
+	}
+	var req spaceQueryRequest
+	if !decodeOrFail(w, r, &req, "space_path", "kind") {
+		return
+	}
+	norm, err := domain.NormalizeSpacePath(req.SpacePath)
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "INVALID_SPACE_PATH", "invalid space_path")
+		return
+	}
+	if !validQueryKind(req.Kind) {
+		WriteError(w, http.StatusBadRequest, "INVALID_INPUT", "invalid query kind")
+		return
+	}
+	snapshot, err := s.client.GetCatalogSnapshot(r.Context(), catalog.GetCatalogReq{})
+	if err != nil {
+		writeInternalError(w)
+		return
+	}
+	if !callerCanRead(snapshot.Catalog, principal, norm) {
+		WriteError(w, http.StatusForbidden, "PERMISSION_DENIED", "read permission required")
+		return
+	}
+	ancestors, err := s.client.CollectAncestorOntologies(r.Context(), snapshot.Catalog, norm)
+	if err != nil {
+		writeInternalError(w)
+		return
+	}
+	resp, err := s.client.QuerySpace(r.Context(), space.QuerySpaceReq{
+		SpacePath:          norm,
+		Kind:               req.Kind,
+		AncestorOntologies: ancestors,
+		CaseID:             req.CaseID,
+		EvalOpts:           req.EvalOpts,
+		FromRevID:          req.FromRevID,
+		ToRevID:            req.ToRevID,
+		CandidateRule:      req.CandidateRule,
+		MaskAfterSeq:       req.MaskAfterSeq,
+	})
+	if err != nil {
+		writeQueryFailure(w, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, resp)
+}
+
+func validQueryKind(kind space.QueryKind) bool {
+	switch kind {
+	case space.QueryEvalSnapshot, space.QueryRevisionDiff, space.QueryReplayRule, space.QueryRawState:
+		return true
+	default:
+		return false
+	}
+}
+
+func callerCanRead(
+	cat domain.CatalogState,
+	principal protocol.CallerPrincipal,
+	spacePath string,
+) bool {
+	perm, err := domain.EffectivePermissions(cat, principal, spacePath)
+	return err == nil && perm.Has(domain.PermRead)
+}
+
+func writeQueryFailure(w http.ResponseWriter, err error) {
+	if errors.Is(err, domain.ErrInvalidMangleRule) {
+		WriteError(w, http.StatusBadRequest, "INVALID_MANGLE_RULE", "invalid mangle rule")
+		return
+	}
+	if errors.Is(err, domain.ErrRevisionNotFound) {
+		WriteError(w, http.StatusNotFound, "REVISION_NOT_FOUND", "revision not found")
+		return
+	}
+	writeInternalError(w)
+}
+
+func (s *spaceServer) handleHoist(w http.ResponseWriter, r *http.Request) {
+	principal, ok := principalFromRequest(w, r)
+	if !ok {
+		return
+	}
+	var req hoistRequest
+	if !decodeOrFail(w, r, &req,
+		"child_space_path", "ancestor_space_path", "op_id", "hoist") {
+		return
+	}
+	childPath, ancestorPath, ok := resolveHoistPaths(w, req.ChildSpacePath, req.AncestorSpacePath)
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	coord, err := s.client.BeginCoordination(ctx, catalog.BeginCoordReq{
+		OpID: req.OpID, Actor: principal, SpacePath: childPath,
+	})
+	if err != nil {
+		writeInternalError(w)
+		return
+	}
+	if !coord.Started {
+		WriteError(w, http.StatusConflict, "COORDINATION_BUSY", "coordination already in progress")
+		return
+	}
+	finished := false
+	defer func() {
+		if !finished {
+			_, _ = s.client.FinishCoordination(context.WithoutCancel(ctx), catalog.FinishCoordReq{
+				OpID: req.OpID, Abort: true,
+			})
+		}
+	}()
+	resp, status, code := s.executeHoist(ctx, principal, childPath, ancestorPath, req)
+	if code != "" {
+		writeSpaceRejected(w, code)
+		return
+	}
+	if status == http.StatusOK {
+		finished = true
+	}
+	WriteJSON(w, status, resp)
+}
+
+func resolveHoistPaths(w http.ResponseWriter, childRaw, ancestorRaw string) (string, string, bool) {
+	childPath, err := domain.NormalizeSpacePath(childRaw)
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "INVALID_SPACE_PATH", "invalid child_space_path")
+		return "", "", false
+	}
+	ancestorPath, err := domain.NormalizeSpacePath(ancestorRaw)
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "INVALID_SPACE_PATH", "invalid ancestor_space_path")
+		return "", "", false
+	}
+	if childPath == ancestorPath || domain.IsStrictAncestor(childPath, ancestorPath) {
+		WriteError(w, http.StatusForbidden, "DEMOTION_FORBIDDEN", "downward hoist is forbidden")
+		return "", "", false
+	}
+	if !domain.IsStrictAncestor(ancestorPath, childPath) {
+		WriteError(w, http.StatusBadRequest, "INVALID_INPUT", "ancestor must strictly contain child")
+		return "", "", false
+	}
+	return childPath, ancestorPath, true
+}
+
+func (s *spaceServer) executeHoist(
+	ctx context.Context,
+	principal protocol.CallerPrincipal,
+	childPath, ancestorPath string,
+	req hoistRequest,
+) (*space.ApplyMutationResp, int, string) {
+	snapshot, err := s.client.GetCatalogSnapshot(ctx, catalog.GetCatalogReq{})
+	if err != nil {
+		return nil, 0, "INTERNAL_ERROR"
+	}
+	childState, err := s.rawState(ctx, childPath)
+	if err != nil {
+		return nil, 0, "INTERNAL_ERROR"
+	}
+	ancestorState, err := s.rawState(ctx, ancestorPath)
+	if err != nil {
+		return nil, 0, "INTERNAL_ERROR"
+	}
+	ancestors, err := s.client.CollectAncestorOntologies(ctx, snapshot.Catalog, ancestorPath)
+	if err != nil {
+		return nil, 0, "INTERNAL_ERROR"
+	}
+	if _, _, _, err := domain.PlanAndApplyHoist(
+		snapshot.Catalog, ancestors, childState, ancestorState, principal, req.Hoist,
+	); err != nil {
+		_, code := domainRejection(err)
+		return nil, 0, code
+	}
+	mut, err := domain.BuildHoistAncestorMutation(
+		snapshot.Catalog, childState, ancestorState, principal, req.Hoist,
+	)
+	if err != nil {
+		_, code := domainRejection(err)
+		return nil, 0, code
+	}
+	resp, err := s.client.ApplySpaceMutation(ctx, space.ApplyMutationReq{
+		SpacePath:          ancestorPath,
+		Catalog:            snapshot.Catalog,
+		AncestorOntologies: ancestors,
+		Principal:          principal,
+		Summary:            req.Hoist.Summary,
+		Mutation:           mut,
+	})
+	if err != nil {
+		return nil, 0, "INTERNAL_ERROR"
+	}
+	if !resp.Accepted {
+		return nil, 0, resp.ErrorCode
+	}
+	if resp.Result.Outcome == domain.OutcomeQueuedForReview {
+		return resp, http.StatusAccepted, ""
+	}
+	if resp.Result.Outcome != domain.OutcomeCommitted {
+		return nil, 0, "INTERNAL_ERROR"
+	}
+	finishResp, err := s.client.FinishCoordination(ctx, catalog.FinishCoordReq{
+		OpID:        req.OpID,
+		Abort:       false,
+		OldHostPath: childPath,
+		NewHostPath: ancestorPath,
+		OldEntityID: req.Hoist.CanonicalEntityID,
+		NewAnchorID: req.Hoist.GlobalAnchorID,
+	})
+	if err != nil || !finishResp.Finished || finishResp.Aborted {
+		return nil, 0, "INTERNAL_ERROR"
+	}
+	return resp, http.StatusOK, ""
+}
+
+func (s *spaceServer) rawState(ctx context.Context, spacePath string) (domain.SpaceState, error) {
+	resp, err := s.client.QuerySpace(ctx, space.QuerySpaceReq{
+		SpacePath: spacePath,
+		Kind:      space.QueryRawState,
+	})
+	if err != nil {
+		return domain.SpaceState{}, err
+	}
+	if resp.State == nil {
+		return domain.SpaceState{}, errors.New("server: missing raw space state")
+	}
+	return *resp.State, nil
+}
+
+func writeSpaceRejected(w http.ResponseWriter, code string) {
+	status := statusForErrorCode(code)
+	if status == http.StatusInternalServerError {
+		writeInternalError(w)
+		return
+	}
+	WriteError(w, status, code, "space request rejected")
+}
+
+func writeDomainRejection(w http.ResponseWriter, err error) {
+	status, code := domainRejection(err)
+	if status == http.StatusInternalServerError {
+		writeInternalError(w)
+		return
+	}
+	WriteError(w, status, code, "space request rejected")
+}
+
+func domainRejection(err error) (int, string) {
+	switch {
+	case errors.Is(err, domain.ErrInvalidSpacePath):
+		return http.StatusBadRequest, "INVALID_SPACE_PATH"
+	case errors.Is(err, domain.ErrSymlinkReadOnly):
+		return http.StatusForbidden, "SYMLINK_READ_ONLY"
+	case errors.Is(err, domain.ErrStaleSymlinkEpoch):
+		return http.StatusConflict, "STALE_EPOCH"
+	case errors.Is(err, domain.ErrAgentModeReadOnly):
+		return http.StatusForbidden, "AGENT_MODE_READ_ONLY"
+	case errors.Is(err, domain.ErrGovernanceHumanOnly), errors.Is(err, domain.ErrPermissionDenied):
+		return http.StatusForbidden, "PERMISSION_DENIED"
+	case errors.Is(err, domain.ErrDemotionForbidden):
+		return http.StatusForbidden, "DEMOTION_FORBIDDEN"
+	case errors.Is(err, domain.ErrSpaceNotFound):
+		return http.StatusNotFound, "SPACE_NOT_FOUND"
+	case errors.Is(err, domain.ErrPendingNotFound):
+		return http.StatusNotFound, "PENDING_NOT_FOUND"
+	case errors.Is(err, domain.ErrRevisionNotFound):
+		return http.StatusNotFound, "REVISION_NOT_FOUND"
+	case errors.Is(err, domain.ErrReviewCommentEmpty):
+		return http.StatusBadRequest, "REVIEW_COMMENT_REQUIRED"
+	case errors.Is(err, domain.ErrEmptyMutation):
+		return http.StatusBadRequest, "EMPTY_MUTATION"
+	case errors.Is(err, domain.ErrInvalidSymlink):
+		return http.StatusBadRequest, "INVALID_SYMLINK"
+	case errors.Is(err, domain.ErrInvalidHoistTarget):
+		return http.StatusBadRequest, "INVALID_INPUT"
+	case errors.Is(err, domain.ErrInvalidMangleRule):
+		return http.StatusBadRequest, "INVALID_MANGLE_RULE"
+	case errors.Is(err, domain.ErrInvalidClaim), errors.Is(err, domain.ErrInvalidMention):
+		return http.StatusBadRequest, "INVALID_INPUT"
+	default:
+		return http.StatusInternalServerError, "INTERNAL_ERROR"
+	}
+}

@@ -54,6 +54,54 @@ func BuildChildBaselineSnapshot(ancestorOntologies []OntologyLayer, ancestor Spa
 	return out, nil
 }
 
+func prepareHoistMutation(
+	cat CatalogState,
+	child SpaceState,
+	ancestor SpaceState,
+	principal protocol.CallerPrincipal,
+	req HoistEntityReq,
+) (WriteMutation, []string, error) {
+	if err := validateHoistTarget(child.SpacePath, ancestor.SpacePath); err != nil {
+		return WriteMutation{}, nil, err
+	}
+	if err := validateHoistRequest(req); err != nil {
+		return WriteMutation{}, nil, err
+	}
+	if err := checkHoistEntryGate(cat, child, principal); err != nil {
+		return WriteMutation{}, nil, err
+	}
+	mentions := ResolveCanonicalMentions(child.Ledger, 0)
+	members, canonical, err := resolveHoistCluster(child.Ledger, mentions, req.CanonicalEntityID)
+	if err != nil {
+		return WriteMutation{}, nil, err
+	}
+	entityKind, surface, err := hoistMentionIdentity(child.Ledger, req.CanonicalEntityID, members, req.GlobalAnchorID)
+	if err != nil {
+		return WriteMutation{}, nil, err
+	}
+	mut, err := buildHoistMutation(
+		child, ancestor.SpacePath, ancestor.Ledger, req, members,
+		canonical, entityKind, surface, mentions, principal,
+	)
+	if err != nil {
+		return WriteMutation{}, nil, err
+	}
+	return mut, members, nil
+}
+
+// BuildHoistAncestorMutation builds the ancestor-space WriteMutation for a hoist
+// after validating the hoist target, request shape, and entry gates.
+func BuildHoistAncestorMutation(
+	cat CatalogState,
+	child SpaceState,
+	ancestor SpaceState,
+	principal protocol.CallerPrincipal,
+	req HoistEntityReq,
+) (WriteMutation, error) {
+	mut, _, err := prepareHoistMutation(cat, child, ancestor, principal, req)
+	return mut, err
+}
+
 func PlanAndApplyHoist(
 	cat CatalogState,
 	ancestorParentOntologies []OntologyLayer,
@@ -62,28 +110,7 @@ func PlanAndApplyHoist(
 	principal protocol.CallerPrincipal,
 	req HoistEntityReq,
 ) (SpaceState, SpaceState, HoistResult, error) {
-	if err := validateHoistTarget(child.SpacePath, ancestor.SpacePath); err != nil {
-		return child, ancestor, HoistResult{}, err
-	}
-	if err := validateHoistRequest(req); err != nil {
-		return child, ancestor, HoistResult{}, err
-	}
-	if err := checkHoistEntryGate(cat, child, principal); err != nil {
-		return child, ancestor, HoistResult{}, err
-	}
-	mentions := ResolveCanonicalMentions(child.Ledger, 0)
-	members, canonical, err := resolveHoistCluster(child.Ledger, mentions, req.CanonicalEntityID)
-	if err != nil {
-		return child, ancestor, HoistResult{}, err
-	}
-	entityKind, surface, err := hoistMentionIdentity(child.Ledger, req.CanonicalEntityID, members, req.GlobalAnchorID)
-	if err != nil {
-		return child, ancestor, HoistResult{}, err
-	}
-	mut, err := buildHoistMutation(
-		child, ancestor.SpacePath, ancestor.Ledger, req, members,
-		canonical, entityKind, surface, mentions, principal,
-	)
+	mut, members, err := prepareHoistMutation(cat, child, ancestor, principal, req)
 	if err != nil {
 		return child, ancestor, HoistResult{}, err
 	}
