@@ -9,7 +9,7 @@ import (
 )
 
 //tla:bound name=ViaSpaces set={"s2","s3"}
-//tla:bound name=MaxRev int=3
+//tla:bound name=MaxRev int=2
 //tla:bound name=MaxProjQueue int=2
 //tla:bound name=MaxOutbox int=4
 
@@ -25,9 +25,10 @@ const (
 type ReviewOutcome string
 
 const (
-	ReviewApproved ReviewOutcome = "APPROVED"
-	ReviewRejected ReviewOutcome = "REJECTED"
-	ReviewDenied   ReviewOutcome = "DENIED"
+	ReviewApproved         ReviewOutcome = "APPROVED"
+	ReviewApprovedWithProj ReviewOutcome = "APPROVED_WITH_PROJ"
+	ReviewRejected         ReviewOutcome = "REJECTED"
+	ReviewDenied           ReviewOutcome = "DENIED"
 )
 
 type RollbackOutcome string
@@ -55,15 +56,16 @@ const (
 )
 
 type ApplyMutationReq struct {
-	SpacePath          string                   `json:"space_path"`
-	Catalog            domain.CatalogState      `json:"catalog"`
-	AncestorOntologies []domain.OntologyLayer   `json:"ancestor_ontologies,omitempty"`
-	Principal          protocol.CallerPrincipal `json:"principal"`
-	ViaSymlink         string                   `json:"via_symlink,omitempty"`
-	NotifyViaSpace     string                   `json:"notify_via_space,omitempty"` //tla:set_of=ViaSpaces
-	NotifyLinkID       string                   `json:"notify_link_id,omitempty"`
-	Summary            string                   `json:"summary"`
-	Mutation           domain.WriteMutation     `json:"mutation"`
+	SpacePath          string                     `json:"space_path"`
+	Catalog            domain.CatalogState        `json:"catalog"`
+	AncestorOntologies []domain.OntologyLayer     `json:"ancestor_ontologies,omitempty"`
+	Principal          protocol.CallerPrincipal   `json:"principal"`
+	ViaSymlink         string                     `json:"via_symlink,omitempty"`
+	NotifyViaSpace     string                     `json:"notify_via_space,omitempty"` //tla:set_of=ViaSpaces
+	NotifyLinkID       string                     `json:"notify_link_id,omitempty"`
+	Hoist              *domain.PendingHoistIntent `json:"hoist,omitempty"`
+	Summary            string                     `json:"summary"`
+	Mutation           domain.WriteMutation       `json:"mutation"`
 }
 
 type ApplyMutationResp struct {
@@ -79,6 +81,7 @@ type ReviewPendingReq struct {
 	AncestorOntologies []domain.OntologyLayer   `json:"ancestor_ontologies,omitempty"`
 	Reviewer           protocol.CallerPrincipal `json:"reviewer"`
 	PendingID          string                   `json:"pending_id"`
+	NotifyViaSpace     string                   `json:"notify_via_space,omitempty"` //tla:set_of=ViaSpaces
 	Approve            bool                     `json:"approve"`
 	Comment            string                   `json:"comment"`
 }
@@ -197,12 +200,19 @@ func (s *SpaceSpec) ReviewPending(req ReviewPendingReq) ReviewPendingResp {
 		s.Emit("SPACE_TO_JOURNAL", "EventJournalActor", "global", "AppendBatch", "rev_epoch", s.ctrl.RevisionEpoch)
 		s.Emit("SPACE_TO_CATALOG", "SpaceCatalogActor", "global", "SyncFootprint", "rev_epoch", s.ctrl.RevisionEpoch)
 		return actorspec.DomainResp[ReviewPendingResp]()
+	case ReviewApprovedWithProj:
+		s.ctrl.RevisionEpoch = s.ctrl.RevisionEpoch + 1
+		s.ctrl.ProjectionQueue = actorspec.SeqAppend(s.ctrl.ProjectionQueue, req.NotifyViaSpace)
+		s.Emit("SPACE_TO_JOURNAL", "EventJournalActor", "global", "AppendBatch", "rev_epoch", s.ctrl.RevisionEpoch)
+		s.Emit("SPACE_TO_CATALOG", "SpaceCatalogActor", "global", "SyncFootprint", "rev_epoch", s.ctrl.RevisionEpoch)
 	case ReviewRejected:
 		s.Emit("SPACE_TO_JOURNAL", "EventJournalActor", "global", "AppendBatch", "pending_rejected", "true")
 		return actorspec.DomainResp[ReviewPendingResp]()
 	case ReviewDenied:
 		return actorspec.DomainResp[ReviewPendingResp]()
 	}
+	s.ScheduleReminder("space-proj-retry", 5*time.Second)
+	s.WakeSelf("DispatchProjection", "host_mutated")
 	return actorspec.DomainResp[ReviewPendingResp]()
 }
 

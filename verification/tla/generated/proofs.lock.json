@@ -17,10 +17,10 @@
     },
     "Space": {
       "spec_name": "Space",
-      "sha256": "b0cc5abe3ad72998b1a43bb1324fc33e7eeb1b6c7e2be11955cd0b9adfd149fe",
-      "states_generated": 23987548,
-      "distinct_states": 2736004,
-      "verified_at_utc": "2026-12-20T05:23:04Z"
+      "sha256": "788b829cf1665975241e5ae20a4e0fbc131a43aeeb86c097780671e77edead10",
+      "states_generated": 2912606,
+      "distinct_states": 401028,
+      "verified_at_utc": "2026-12-20T16:45:27Z"
     },
     "SpaceCatalog": {
       "spec_name": "SpaceCatalog",

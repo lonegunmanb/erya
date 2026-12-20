@@ -118,6 +118,13 @@ func (c *MemCluster) Space(spacePath string) *space.SpaceActor {
 	return c.spaceHarness.GetOrActivate(id)
 }
 
+// SpaceStateManager exposes the in-memory state manager for a space actor.
+func (c *MemCluster) SpaceStateManager(spacePath string) *actorrt.MemStateManager {
+	id := normalizeSpaceActorID(spacePath)
+	c.track(spaceActorType, id)
+	return c.spaceHarness.StateManager(id)
+}
+
 // WaitOutboxDrained polls active actor envelopes until every outbox and
 // projection queue is empty for several consecutive ticks.
 func (c *MemCluster) WaitOutboxDrained(timeout time.Duration) error {

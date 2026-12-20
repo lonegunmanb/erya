@@ -169,19 +169,25 @@ func ResolveWriteThroughTarget(
 	expectedEpoch uint64,
 	caller protocol.CallerPrincipal,
 ) (SymlinkDef, error) {
-	link, ok := cat.Symlinks[linkID]
-	if !ok {
-		return SymlinkDef{}, fmt.Errorf("%w: link %q not found", ErrInvalidSymlink, linkID)
-	}
-	if !link.Active {
-		return SymlinkDef{}, fmt.Errorf("%w: link %q is inactive", ErrStaleSymlinkEpoch, linkID)
-	}
 	via, err := NormalizeSpacePath(viaSpacePath)
 	if err != nil {
 		return SymlinkDef{}, err
 	}
+	link, ok := cat.Symlinks[linkID]
+	if !ok {
+		if !symlinkSpaceObservable(cat, caller, via) {
+			return SymlinkDef{}, fmt.Errorf("%w: link %q is not observable", ErrPermissionDenied, linkID)
+		}
+		return SymlinkDef{}, fmt.Errorf("%w: link %q not found", ErrInvalidSymlink, linkID)
+	}
+	if !symlinkEndpointObservable(cat, caller, link) {
+		return SymlinkDef{}, fmt.Errorf("%w: link %q is not observable", ErrPermissionDenied, linkID)
+	}
 	if link.ViaSpacePath != via {
 		return SymlinkDef{}, fmt.Errorf("%w: link %q is not mounted at %q", ErrInvalidSymlink, linkID, via)
+	}
+	if !link.Active {
+		return SymlinkDef{}, fmt.Errorf("%w: link %q is inactive", ErrStaleSymlinkEpoch, linkID)
 	}
 	if err := validateWriteThroughLink(link); err != nil {
 		return SymlinkDef{}, err
@@ -193,6 +199,20 @@ func ResolveWriteThroughTarget(
 		return SymlinkDef{}, err
 	}
 	return cloneSymlinkDef(link), nil
+}
+
+func symlinkEndpointObservable(
+	cat CatalogState,
+	caller protocol.CallerPrincipal,
+	link SymlinkDef,
+) bool {
+	return symlinkSpaceObservable(cat, caller, link.HostSpacePath) &&
+		symlinkSpaceObservable(cat, caller, link.ViaSpacePath)
+}
+
+func symlinkSpaceObservable(cat CatalogState, caller protocol.CallerPrincipal, path string) bool {
+	perm, err := EffectivePermissions(cat, caller, path)
+	return err == nil && (perm.Has(PermRead) || perm.Has(PermGovern))
 }
 
 func validateWriteThroughLink(link SymlinkDef) error {

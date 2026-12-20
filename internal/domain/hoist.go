@@ -76,6 +76,9 @@ func PlanAndApplyHoist(
 	if err != nil {
 		return child, ancestor, HoistResult{}, err
 	}
+	if err := checkHoistRestrictedFootprints(cat, principal, req, canonical, members); err != nil {
+		return child, ancestor, HoistResult{}, err
+	}
 	entityKind, surface, err := hoistMentionIdentity(child.Ledger, req.CanonicalEntityID, members, req.GlobalAnchorID)
 	if err != nil {
 		return child, ancestor, HoistResult{}, err
@@ -94,7 +97,7 @@ func PlanAndApplyHoist(
 		return child, ancestor, HoistResult{}, err
 	}
 	if applyRes.Outcome == OutcomeQueuedForReview {
-		attachHoistPendingOrigin(&nextAncestor, applyRes.Pending, child.SpacePath)
+		attachHoistPendingOrigin(&nextAncestor, applyRes.Pending, child.SpacePath, req)
 		return child, nextAncestor, HoistResult{
 			Outcome:         OutcomeQueuedForReview,
 			AncestorPending: applyRes.Pending,
@@ -121,6 +124,38 @@ func PlanAndApplyHoist(
 		Outcome:       applyRes.Outcome,
 		ExportedFacts: cloneBaselineFacts(exported),
 	}, nil
+}
+
+// BuildHoistAncestorMutation builds the write mutation that exports selected
+// child claims to an ancestor space. Authorization and entry-gate checks are
+// performed by PlanAndApplyHoist.
+func BuildHoistAncestorMutation(
+	child SpaceState,
+	ancestor SpaceState,
+	principal protocol.CallerPrincipal,
+	req HoistEntityReq,
+) (WriteMutation, error) {
+	if err := validateHoistTarget(child.SpacePath, ancestor.SpacePath); err != nil {
+		return WriteMutation{}, err
+	}
+	if err := validateHoistRequest(req); err != nil {
+		return WriteMutation{}, err
+	}
+	mentions := ResolveCanonicalMentions(child.Ledger, 0)
+	members, canonical, err := resolveHoistCluster(child.Ledger, mentions, req.CanonicalEntityID)
+	if err != nil {
+		return WriteMutation{}, err
+	}
+	entityKind, surface, err := hoistMentionIdentity(
+		child.Ledger, req.CanonicalEntityID, members, req.GlobalAnchorID,
+	)
+	if err != nil {
+		return WriteMutation{}, err
+	}
+	return buildHoistMutation(
+		child, ancestor.SpacePath, ancestor.Ledger, req,
+		members, canonical, entityKind, surface, mentions, principal,
+	)
 }
 
 func validateHoistTarget(childPath, ancestorPath string) error {
@@ -158,24 +193,44 @@ func checkHoistEntryGate(cat CatalogState, child SpaceState, principal protocol.
 	return nil
 }
 
+func checkHoistRestrictedFootprints(
+	cat CatalogState,
+	principal protocol.CallerPrincipal,
+	req HoistEntityReq,
+	canonical string,
+	members []string,
+) error {
+	keys := []string{req.CanonicalEntityID, req.GlobalAnchorID, canonical}
+	keys = append(keys, members...)
+	for _, key := range keys {
+		if key == "" {
+			continue
+		}
+		for _, entry := range cat.EntityFootprints[key] {
+			perm, err := EffectivePermissions(cat, principal, entry.SpacePath)
+			if err != nil || !perm.Has(PermRead) {
+				return fmt.Errorf("%w: hoist blocked by restricted references", ErrPermissionDenied)
+			}
+		}
+	}
+	return nil
+}
+
 func attachHoistPendingOrigin(
 	nextAncestor *SpaceState,
 	pending *PendingRevision,
 	fromSpace string,
+	req HoistEntityReq,
 ) {
 	if pending == nil {
 		return
 	}
-	pending.FromSpace = fromSpace
-	for i := range nextAncestor.PendingQueue {
-		if nextAncestor.PendingQueue[i].ID != pending.ID {
-			continue
-		}
-		item := nextAncestor.PendingQueue[i]
-		item.FromSpace = fromSpace
-		nextAncestor.PendingQueue[i] = item
-		return
-	}
+	AttachPendingContext(nextAncestor, pending, pending.NotifyViaSpace, pending.NotifyLinkID,
+		&PendingHoistIntent{
+			FromSpace: fromSpace,
+			EntityID:  req.CanonicalEntityID,
+			AnchorID:  req.GlobalAnchorID,
+		})
 }
 
 func authorizeHoistSource(cat CatalogState, sourcePath string, principal protocol.CallerPrincipal) error {

@@ -44,16 +44,68 @@ type ReviewAnnotation struct {
 }
 
 type PendingRevision struct {
-	ID         string                   `json:"id"`
-	SpacePath  string                   `json:"space_path"`
-	ViaSymlink string                   `json:"via_symlink,omitempty"`
-	FromSpace  string                   `json:"from_space,omitempty"`
-	Author     protocol.CallerPrincipal `json:"author"`
-	Summary    string                   `json:"summary"`
-	Mutation   WriteMutation            `json:"mutation"`
-	QueuedSeq  uint64                   `json:"queued_seq"`
-	Status     PendingStatus            `json:"status"`
-	Annotation *ReviewAnnotation        `json:"annotation,omitempty"`
+	ID             string                   `json:"id"`
+	SpacePath      string                   `json:"space_path"`
+	ViaSymlink     string                   `json:"via_symlink,omitempty"`
+	FromSpace      string                   `json:"from_space,omitempty"`
+	NotifyViaSpace string                   `json:"notify_via_space,omitempty"`
+	NotifyLinkID   string                   `json:"notify_link_id,omitempty"`
+	Hoist          *PendingHoistIntent      `json:"hoist,omitempty"`
+	Author         protocol.CallerPrincipal `json:"author"`
+	Summary        string                   `json:"summary"`
+	Mutation       WriteMutation            `json:"mutation"`
+	QueuedSeq      uint64                   `json:"queued_seq"`
+	Status         PendingStatus            `json:"status"`
+	Annotation     *ReviewAnnotation        `json:"annotation,omitempty"`
+}
+
+// PendingHoistIntent records the typed origin of a hoist that awaits review so
+// approval can complete the catalog symlink redirect idempotently.
+type PendingHoistIntent struct {
+	FromSpace string `json:"from_space"`
+	EntityID  string `json:"entity_id"`
+	AnchorID  string `json:"anchor_id"`
+}
+
+func clonePendingHoistIntent(in *PendingHoistIntent) *PendingHoistIntent {
+	if in == nil {
+		return nil
+	}
+	copied := *in
+	return &copied
+}
+
+// AttachPendingContext persists the write-through notification identity and
+// typed hoist intent on both the pending result and its stored queue entry.
+func AttachPendingContext(
+	state *SpaceState,
+	pending *PendingRevision,
+	viaSpace, linkID string,
+	hoist *PendingHoistIntent,
+) {
+	if pending == nil {
+		return
+	}
+	pending.NotifyViaSpace = viaSpace
+	pending.NotifyLinkID = linkID
+	if hoist != nil {
+		copied := clonePendingHoistIntent(hoist)
+		pending.Hoist = copied
+		if copied.FromSpace != "" {
+			pending.FromSpace = copied.FromSpace
+		}
+	}
+	if state == nil {
+		return
+	}
+	for i := range state.PendingQueue {
+		if state.PendingQueue[i].ID != pending.ID {
+			continue
+		}
+		updated := clonePendingRevision(*pending)
+		state.PendingQueue[i] = updated
+		return
+	}
 }
 
 type Revision struct {
@@ -152,5 +204,6 @@ func clonePendingRevision(p PendingRevision) PendingRevision {
 	out := p
 	out.Mutation = cloneWriteMutation(p.Mutation)
 	out.Annotation = cloneReviewAnnotation(p.Annotation)
+	out.Hoist = clonePendingHoistIntent(p.Hoist)
 	return out
 }

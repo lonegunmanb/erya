@@ -21,9 +21,10 @@ const (
 type ReviewOutcome string
 
 const (
-	ReviewApproved ReviewOutcome = "APPROVED"
-	ReviewRejected ReviewOutcome = "REJECTED"
-	ReviewDenied   ReviewOutcome = "DENIED"
+	ReviewApproved         ReviewOutcome = "APPROVED"
+	ReviewApprovedWithProj ReviewOutcome = "APPROVED_WITH_PROJ"
+	ReviewRejected         ReviewOutcome = "REJECTED"
+	ReviewDenied           ReviewOutcome = "DENIED"
 )
 
 type RollbackOutcome string
@@ -72,15 +73,16 @@ func cloneSpaceCtrl(in SpaceCtrl) SpaceCtrl {
 }
 
 type ApplyMutationReq struct {
-	SpacePath          string                   `json:"space_path"`
-	Catalog            domain.CatalogState      `json:"catalog"`
-	AncestorOntologies []domain.OntologyLayer   `json:"ancestor_ontologies,omitempty"`
-	Principal          protocol.CallerPrincipal `json:"principal"`
-	ViaSymlink         string                   `json:"via_symlink,omitempty"`
-	NotifyViaSpace     string                   `json:"notify_via_space,omitempty"` //tla:set_of=ViaSpaces
-	NotifyLinkID       string                   `json:"notify_link_id,omitempty"`
-	Summary            string                   `json:"summary"`
-	Mutation           domain.WriteMutation     `json:"mutation"`
+	SpacePath          string                     `json:"space_path"`
+	Catalog            domain.CatalogState        `json:"catalog"`
+	AncestorOntologies []domain.OntologyLayer     `json:"ancestor_ontologies,omitempty"`
+	Principal          protocol.CallerPrincipal   `json:"principal"`
+	ViaSymlink         string                     `json:"via_symlink,omitempty"`
+	NotifyViaSpace     string                     `json:"notify_via_space,omitempty"` //tla:set_of=ViaSpaces
+	NotifyLinkID       string                     `json:"notify_link_id,omitempty"`
+	Hoist              *domain.PendingHoistIntent `json:"hoist,omitempty"`
+	Summary            string                     `json:"summary"`
+	Mutation           domain.WriteMutation       `json:"mutation"`
 }
 
 type ApplyMutationResp struct {
@@ -96,6 +98,7 @@ type ReviewPendingReq struct {
 	AncestorOntologies []domain.OntologyLayer   `json:"ancestor_ontologies,omitempty"`
 	Reviewer           protocol.CallerPrincipal `json:"reviewer"`
 	PendingID          string                   `json:"pending_id"`
+	NotifyViaSpace     string                   `json:"notify_via_space,omitempty"` //tla:set_of=ViaSpaces
 	Approve            bool                     `json:"approve"`
 	Comment            string                   `json:"comment"`
 }

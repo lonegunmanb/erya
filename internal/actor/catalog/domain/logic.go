@@ -50,6 +50,13 @@ func (l *Logic) DecideCatalogCommand(ctrl catalog.CatalogCtrl, dom catalog.Catal
 	if err != nil {
 		return dom, "", nil, err
 	}
+	if req.Kind == catalog.CmdUnlinkSymlink && ctrl.Phase == catalog.CoordCoordinating {
+		return base, catalog.CmdRejected, &catalog.CatalogCommandResp{
+			Accepted:  false,
+			ErrorCode: "COORDINATION_BUSY",
+			Epoch:     ctrl.Epoch,
+		}, nil
+	}
 	next, outcome, ev, err := applyCatalogCommand(base, req)
 	if err != nil {
 		return base, catalog.CmdRejected, &catalog.CatalogCommandResp{
