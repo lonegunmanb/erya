@@ -12,6 +12,7 @@ import (
 //tla:bound name=MaxRev int=3
 //tla:bound name=MaxProjQueue int=2
 //tla:bound name=MaxOutbox int=4
+//tla:bound name=MaxRefresh int=1
 
 type MutOutcome string
 
@@ -187,8 +188,9 @@ type QuerySpaceResp struct {
 }
 
 type SpaceCtrl struct {
-	RevisionEpoch   uint64   //erya:default=0 //tla:bound=MaxRev
-	ProjectionQueue []string //tla:seq //tla:bound=MaxProjQueue
+	RevisionEpoch       uint64   //erya:default=0 //tla:bound=MaxRev
+	ProjectionQueue     []string //tla:seq //tla:bound=MaxProjQueue
+	ProjectionRefreshes uint64   //erya:default=0 //tla:bound=MaxRefresh
 }
 
 type SpaceDomainLogic interface {
@@ -298,6 +300,7 @@ func (s *SpaceSpec) RefreshProjection(req RefreshProjReq) RefreshProjResp {
 	s.Require(s.ctrl.RevisionEpoch >= 1)
 	switch actorspec.Eval(s.dom.DecideRefreshProjection(req)) {
 	case RefreshQueued:
+		s.ctrl.ProjectionRefreshes = s.ctrl.ProjectionRefreshes + 1
 		s.ctrl.ProjectionQueue = actorspec.SeqAppend(s.ctrl.ProjectionQueue, req.NotifyViaSpace)
 	case RefreshSkipped:
 		return actorspec.DomainResp[RefreshProjResp]()

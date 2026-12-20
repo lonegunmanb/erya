@@ -67,13 +67,15 @@ const (
 )
 
 type SpaceCtrl struct {
-	RevisionEpoch   uint64
-	ProjectionQueue []string
+	RevisionEpoch       uint64
+	ProjectionQueue     []string
+	ProjectionRefreshes uint64
 }
 
 func defaultSpaceCtrl() SpaceCtrl {
 	return SpaceCtrl{
-		RevisionEpoch: 0,
+		RevisionEpoch:       0,
+		ProjectionRefreshes: 0,
 	}
 }
 

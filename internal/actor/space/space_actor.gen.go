@@ -771,6 +771,8 @@ func (a *SpaceActor) RefreshProjection(ctx context.Context, req RefreshProjReq) 
 		dirty = true
 		switch outcome {
 		case RefreshQueued:
+			nextCtrl.ProjectionRefreshes = (nextCtrl.ProjectionRefreshes + 1)
+			dirty = true
 			nextCtrl.ProjectionQueue = actorrt.SeqAppend(nextCtrl.ProjectionQueue, req.NotifyViaSpace)
 			dirty = true
 		case RefreshSkipped:
@@ -842,7 +844,7 @@ func (a *SpaceActor) RefreshProjection(ctx context.Context, req RefreshProjReq) 
 			if loadErr != nil {
 				rollbackErr = loadErr
 			} else {
-				nextEnv, changed, compErr := a.rt.CompensateReminderRegistration(current, env, workEnv, "space-proj-retry", []string{"ProjectionQueue"})
+				nextEnv, changed, compErr := a.rt.CompensateReminderRegistration(current, env, workEnv, "space-proj-retry", []string{"ProjectionQueue", "ProjectionRefreshes"})
 				if compErr != nil {
 					rollbackErr = compErr
 				} else if changed {
