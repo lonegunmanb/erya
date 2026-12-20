@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/lonegunmanb/erya/tools/specgen"
 	"github.com/lonegunmanb/erya/tools/tla2tools"
 )
 
@@ -42,14 +43,21 @@ func run(force bool) error {
 		return fmt.Errorf("chdir %s: %w", root, err)
 	}
 
-	jarPath := filepath.Join(root, "tools", "tla", "tla2tools.jar")
-	if err := tla2tools.Ensure(context.Background(), jarPath, os.Stdout); err != nil {
-		return fmt.Errorf("ensure tla2tools.jar: %w", err)
-	}
-
 	specs, err := discoverSpecs(root)
 	if err != nil {
 		return err
+	}
+	composes, err := discoverComposes(root)
+	if err != nil {
+		return err
+	}
+	if err := specgen.PreflightModuleNames(specs, composes); err != nil {
+		return err
+	}
+
+	jarPath := filepath.Join(root, "tools", "tla", "tla2tools.jar")
+	if err := tla2tools.Ensure(context.Background(), jarPath, os.Stdout); err != nil {
+		return fmt.Errorf("ensure tla2tools.jar: %w", err)
 	}
 
 	outDir := filepath.Join(root, "verification", "tla", "generated")
@@ -75,6 +83,12 @@ func run(force bool) error {
 	for _, spec := range specs {
 		fmt.Fprintf(os.Stdout, "specgen: generating TLA+ for %s\n", spec)
 		if err := verifySpec(bin, spec, outDir, lockFile, jarPath, force); err != nil {
+			return err
+		}
+	}
+	for _, compose := range composes {
+		fmt.Fprintf(os.Stdout, "specgen: generating compose TLA+ for %s\n", compose)
+		if err := verifyCompose(bin, compose, outDir, lockFile, jarPath, force); err != nil {
 			return err
 		}
 	}
@@ -112,6 +126,36 @@ func discoverSpecs(root string) ([]string, error) {
 		return nil, errors.New("no actor spec files found to verify")
 	}
 	return specs, nil
+}
+
+func discoverComposes(root string) ([]string, error) {
+	pattern := filepath.Join(root, "contracts", "actors", "*_compose.go")
+	matches, err := filepath.Glob(pattern)
+	if err != nil {
+		return nil, fmt.Errorf("glob compose files: %w", err)
+	}
+	sort.Strings(matches)
+	return matches, nil
+}
+
+func verifyCompose(bin, compose, outDir, lockFile, jarPath string, force bool) error {
+	if err := runChecked(bin, "--compose", compose, "--tla-out", outDir); err != nil {
+		return err
+	}
+	if err := runChecked(bin, "--compose", compose, "--tla-out", outDir, "--check"); err != nil {
+		return err
+	}
+	args := []string{
+		"--compose", compose,
+		"--tla-out", outDir,
+		"--verify",
+		"--lock-file", lockFile,
+		"--jar", jarPath,
+	}
+	if force {
+		args = append(args, "--force")
+	}
+	return runChecked(bin, args...)
 }
 
 func verifySpec(bin, spec, outDir, lockFile, jarPath string, force bool) error {

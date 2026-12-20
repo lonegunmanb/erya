@@ -1,6 +1,13 @@
 {
   "version": 1,
   "proofs": {
+    "EryaCluster": {
+      "spec_name": "EryaCluster",
+      "sha256": "103b8457723745298139a803d9cac65b33b573feb7f6a83257da0e7a444caf5d",
+      "states_generated": 2403,
+      "distinct_states": 513,
+      "verified_at_utc": "2026-12-20T08:52:51Z"
+    },
     "EventJournal": {
       "spec_name": "EventJournal",
       "sha256": "a1b1c574dc42db5f6d82276701f94545b583df09ba68d36c5bf43984dc0aa85c",

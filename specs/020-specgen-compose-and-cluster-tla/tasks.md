@@ -1,0 +1,22 @@
+# Tasks — Slice 020 `specgen --compose` & `EryaCluster`
+
+- [x] T020-01 Create frozen `contracts/actors/erya_cluster_compose.go` with `//erya:compose`, three `//erya:member`, and five `//erya:channel` directives.
+- [x] T020-02 Implement `tools/specgen/compose.go` (`ComposeIR`, `ComposeActorRef`, `ComposeChannel`, `LoadAndValidateCompose`) with `[SPEC007]` fail-closed diagnostics, member spec loading, emit cross-validation, and non-query RPC target-method validation.
+- [x] T020-03 Implement `tools/specgen/gen_compose_tla.go` (`GenerateComposeTLA`) with bounded per-channel outbox/acked/delivered state, cluster in-flight budget, journal cursor/via epoch tracking, fairness, `QuiescentIdle`, safety invariants, liveness properties, and zero-`CONSTRAINT` cfg.
+- [x] T020-04 Extend `tools/specgen/cmd/specgen/main.go` with `--compose <path>` supporting `--tla-out`, `--check`, `--verify`, `--lock-file`, `--jar`, and `--force`.
+- [x] T020-05 Wire compose discovery and verification into pure-Go `scripts/verify-tla.go` for `contracts/actors/*_compose.go` (user override of blueprint `verify-tla.ps1`).
+- [x] T020-06 Generate `verification/tla/generated/EryaCluster.tla` and `.cfg` via `specgen --compose` and update `verification/tla/generated/proofs.lock.json` via incremental `go run ./scripts/verify-tla.go`.
+- [x] T020-07 Add `tools/specgen/compose_test.go` with `TestCompose_EryaClusterPassesRealTLCAndLockCache`, `TestCompose_GeneratedTLAMatchesCommittedSpec`, `TestCompose_NegativeControlBrokenAckFailsTLC`, and `TestCompose_Adversarial`.
+- [x] T020-08 Confirm parallel sibling isolation: zero creates/modifications under `internal/actorhost/` or `specs/021-*`.
+- [x] T020-09 Run targeted compose tests and `go run ./scripts/check-go-quality.go` to green.
+- [x] T020-10 Write `/.sofa/artifacts/summary.md` with `## Production Wiring` and `## Rerun & Compat Tests`.
+- [x] T020-11 Repair QC-001/QC-002 model: add `space_revision` + per-channel obligations, bound `TotalOutstanding` over outboxes only, separate `ProgressSteps`/`StutterSteps`, add composite `WF_vars(ProgressSteps)`, and make `LiveCrossActorPipelineConverges` require commit plus full obligation/delivery/ack/projection settlement.
+- [x] T020-12 Repair QC-003/QC-006 parser: scan only actual Go line-comment tokens via `go/scanner` (ignore block comments/strings) and validate normalized TLA channel-ID collisions with line-accurate `[SPEC007]`.
+- [x] T020-13 Repair QC-004 runner: preflight module-name uniqueness across discovered actor specs and compose contracts in `scripts/verify-tla.go` before writing any generated file or proof lock entry.
+- [x] T020-14 Repair QC-005 tests: default compose TLC checks to a supported container runtime (`docker`/`podman`, explicit env override only), and add missing-projection-dispatch negative control plus inactive-directive/normalized-collision tests.
+- [x] T020-15 Regenerate `EryaCluster.{tla,cfg}` and `proofs.lock.json` (2,403 generated / 513 distinct states) and re-run all quality gates.
+- [x] T020-16 Repair QC-002/QC-007 contract and liveness: require `EryaCluster` direct Space-to-journal and via-space projection channels in both `LoadAndValidateCompose` and `GenerateComposeTLA`, and require positive per-channel settlement (`acked = delivered > 0`) in `AllAckedDelivered`/`PipelineConverged`/`LiveCrossActorPipelineConverges`.
+- [x] T020-17 Repair QC-002/QC-007 negative controls: add `suppressedJournalObligation` and `suppressedProjectionObligation` real-TLC liveness mutations plus source-omission and generator fail-closed tests.
+- [x] T020-18 Repair QC-008 preflight: extract `specgen.PreflightModuleNames` comparing module output basenames case-insensitively, reject `Space` vs `space` before writes while naming both source paths, and add regression test plus production verifier check.
+- [x] T020-19 Repair QC-009 test runtime selection: make `composeRuntimeBin` probe `docker`/`podman` image availability for the pinned TLC image (falling back to Podman when Docker lacks the image) while retaining explicit `ERYA_TLC_RUNTIME` override and no host-Java default.
+- [x] T020-20 Regenerate `EryaCluster.{tla,cfg}` and `proofs.lock.json` (2,403 generated / 513 distinct states, sha256 `103b8457...`) and re-run all quality gates.
