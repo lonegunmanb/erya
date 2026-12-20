@@ -11,7 +11,7 @@
 
 ## Phase 2: Pinned Toolchain Fetch
 
-- [x] T003 Create `scripts/fetch-tla2tools.ps1` with pinned URL/SHA-256, idempotent local verification (zero network), `.tmp` download verification, mismatch delete+throw, and atomic move.
+- [x] T003 Create `scripts/fetch-tla2tools.go` with pinned URL/SHA-256, idempotent local verification (zero network), `.tmp` download verification, mismatch delete+throw, and atomic move.
 
 ## Phase 3: TLC Runner & Lock Cache
 

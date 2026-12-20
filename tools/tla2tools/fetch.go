@@ -10,10 +10,13 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	getter "github.com/hashicorp/go-getter/v2"
 )
 
 const (
@@ -29,25 +32,35 @@ const (
 	tempPattern     = "tla2tools-*.tmp"
 	tempFileMode    = 0o644
 	dirMode         = 0o755
+	// metadataSource is a synthetic go-getter source that carries only the
+	// pinned checksum metadata; the literal configured HTTP locator is applied
+	// to the request by locatorGetter immediately before HttpGetter runs.
+	metadataSource = "https://erya-tla2tools.invalid/tla2tools.jar"
 )
 
-// EnsurePinnedJar ensures jarPath exists and matches PinnedSHA256, downloading
-// from ERYA_TLA2TOOLS_URL (or PinnedURL) when the jar is absent or corrupted.
-func EnsurePinnedJar(ctx context.Context, jarPath string, out io.Writer) error {
+// Ensure ensures jarPath exists and matches PinnedSHA256, downloading from
+// ERYA_TLA2TOOLS_URL (or PinnedURL) via go-getter when the jar is absent or
+// corrupted.
+func Ensure(ctx context.Context, jarPath string, out io.Writer) error {
 	if strings.TrimSpace(jarPath) == "" {
 		return errors.New("tla2tools: jar path is required")
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	url := strings.TrimSpace(os.Getenv(URLEnvVar))
-	if url == "" {
-		url = PinnedURL
+	downloadURL := strings.TrimSpace(os.Getenv(URLEnvVar))
+	if downloadURL == "" {
+		downloadURL = PinnedURL
 	}
-	return ensureJar(ctx, jarPath, url, PinnedSHA256, out)
+	return ensureJar(ctx, jarPath, downloadURL, PinnedSHA256, out)
 }
 
-func ensureJar(ctx context.Context, jarPath, url, expectedSHA string, out io.Writer) error {
+// EnsurePinnedJar is a backward-compatible alias for Ensure.
+func EnsurePinnedJar(ctx context.Context, jarPath string, out io.Writer) error {
+	return Ensure(ctx, jarPath, out)
+}
+
+func ensureJar(ctx context.Context, jarPath, downloadURL, expectedSHA string, out io.Writer) error {
 	existingSHA, err := fileSHA256(jarPath)
 	switch {
 	case err == nil && existingSHA == expectedSHA:
@@ -66,40 +79,141 @@ func ensureJar(ctx context.Context, jarPath, url, expectedSHA string, out io.Wri
 		return fmt.Errorf("create %s: %w", filepath.Dir(jarPath), err)
 	}
 
-	tmp, err := os.CreateTemp(filepath.Dir(jarPath), tempPattern)
+	tmpPath, cleanup, err := tempJarPath(filepath.Dir(jarPath))
 	if err != nil {
-		return fmt.Errorf("create temp jar: %w", err)
-	}
-	tmpPath := tmp.Name()
-	installed := false
-	defer func() {
-		_ = tmp.Close()
-		if !installed {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-
-	if err := downloadTo(ctx, url, tmp); err != nil {
 		return err
 	}
-	if err := tmp.Chmod(tempFileMode); err != nil {
+	defer cleanup()
+
+	if err := fetchJar(ctx, downloadURL, tmpPath, expectedSHA); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmpPath, tempFileMode); err != nil {
 		return fmt.Errorf("chmod temp jar: %w", err)
 	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("close temp jar: %w", err)
-	}
-	downloadedSHA, err := fileSHA256(tmpPath)
-	if err != nil {
-		return fmt.Errorf("hash temp jar: %w", err)
-	}
-	if downloadedSHA != expectedSHA {
-		return fmt.Errorf("tla2tools.jar SHA-256 mismatch: expected %s, got %s", expectedSHA, downloadedSHA)
+	if err := verifyFileSHA256(tmpPath, expectedSHA); err != nil {
+		return err
 	}
 	if err := os.Rename(tmpPath, jarPath); err != nil {
 		return fmt.Errorf("install %s: %w", jarPath, err)
 	}
-	installed = true
 	logf(out, "tla2tools.jar downloaded and verified (SHA-256 OK)")
+	return nil
+}
+
+func tempJarPath(dir string) (string, func(), error) {
+	tmp, err := os.CreateTemp(dir, tempPattern)
+	if err != nil {
+		return "", nil, fmt.Errorf("create temp jar: %w", err)
+	}
+	tmpPath := tmp.Name()
+	if closeErr := tmp.Close(); closeErr != nil {
+		_ = os.Remove(tmpPath)
+		return "", nil, fmt.Errorf("close temp jar: %w", closeErr)
+	}
+	return tmpPath, func() { _ = os.Remove(tmpPath) }, nil
+}
+
+func fetchJar(ctx context.Context, rawURL, dst, expectedSHA string) error {
+	locator, err := parseDownloadURL(rawURL)
+	if err != nil {
+		return err
+	}
+	transport := &http.Transport{Proxy: http.ProxyFromEnvironment}
+	defer transport.CloseIdleConnections()
+	httpGetter := &getter.HttpGetter{
+		Client:                &http.Client{Transport: transport, Timeout: downloadTimeout},
+		DoNotCheckHeadFirst:   true,
+		ReadTimeout:           downloadTimeout,
+		XTerraformGetDisabled: true,
+	}
+	getterImpl := &locatorGetter{HttpGetter: httpGetter, locator: locator}
+	client := &getter.Client{
+		Decompressors: map[string]getter.Decompressor{},
+		Getters:       []getter.Getter{getterImpl},
+	}
+	if _, err := client.Get(ctx, &getter.Request{
+		Src:     checksumMetadataSource(expectedSHA),
+		Dst:     dst,
+		GetMode: getter.ModeFile,
+	}); err != nil {
+		return wrapFetchError(rawURL, expectedSHA, err)
+	}
+	return nil
+}
+
+// locatorGetter keeps go-getter's source metadata (the pinned checksum)
+// separate from the literal configured HTTP locator. Swapping the parsed URL
+// in place preserves reserved query keys, double slashes, and archive-like
+// filename suffixes that go-getter would otherwise interpret as magic source
+// syntax.
+type locatorGetter struct {
+	*getter.HttpGetter
+	locator *url.URL
+}
+
+func (g *locatorGetter) Get(ctx context.Context, req *getter.Request) error {
+	if err := g.useLiteralLocator(req); err != nil {
+		return err
+	}
+	return g.HttpGetter.Get(ctx, req)
+}
+
+func (g *locatorGetter) GetFile(ctx context.Context, req *getter.Request) error {
+	if err := g.useLiteralLocator(req); err != nil {
+		return err
+	}
+	return g.HttpGetter.GetFile(ctx, req)
+}
+
+func (g *locatorGetter) useLiteralLocator(req *getter.Request) error {
+	target := req.URL()
+	if target == nil {
+		return errors.New("tla2tools: go-getter request has no URL")
+	}
+	*target = *g.locator
+	return nil
+}
+
+func parseDownloadURL(rawURL string) (*url.URL, error) {
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" {
+		return nil, errors.New("tla2tools: download URL is required")
+	}
+	locator, err := url.Parse(trimmed)
+	if err != nil {
+		return nil, fmt.Errorf("tla2tools: parse download URL %q: %w", trimmed, err)
+	}
+	if locator.Scheme != "http" && locator.Scheme != "https" {
+		return nil, fmt.Errorf("tla2tools: download URL %q must use http or https", trimmed)
+	}
+	if locator.Host == "" {
+		return nil, fmt.Errorf("tla2tools: download URL %q is missing a host", trimmed)
+	}
+	return locator, nil
+}
+
+func checksumMetadataSource(expectedSHA string) string {
+	return metadataSource + "?checksum=sha256:" + expectedSHA
+}
+
+func wrapFetchError(rawURL, expectedSHA string, err error) error {
+	var checksumErr *getter.ChecksumError
+	if errors.As(err, &checksumErr) {
+		return fmt.Errorf("tla2tools.jar SHA-256 mismatch: expected %s, got %s",
+			expectedSHA, hex.EncodeToString(checksumErr.Actual))
+	}
+	return fmt.Errorf("download %s: %w", rawURL, err)
+}
+
+func verifyFileSHA256(path, expectedSHA string) error {
+	actualSHA, err := fileSHA256(path)
+	if err != nil {
+		return fmt.Errorf("hash temp jar: %w", err)
+	}
+	if actualSHA != expectedSHA {
+		return fmt.Errorf("tla2tools.jar SHA-256 mismatch: expected %s, got %s", expectedSHA, actualSHA)
+	}
 	return nil
 }
 
@@ -114,33 +228,6 @@ func fileSHA256(path string) (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(hash.Sum(nil)), nil
-}
-
-func downloadTo(ctx context.Context, url string, dst io.Writer) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return fmt.Errorf("build request for %s: %w", url, err)
-	}
-	transport := &http.Transport{Proxy: http.ProxyFromEnvironment}
-	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport, Timeout: downloadTimeout}
-	resp, err := client.Do(req)
-	if err != nil {
-		return fmt.Errorf("download %s: %w", url, err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		_ = resp.Body.Close()
-		return fmt.Errorf("download %s: unexpected HTTP status %s", url, resp.Status)
-	}
-	_, copyErr := io.Copy(dst, resp.Body)
-	closeErr := resp.Body.Close()
-	if copyErr != nil {
-		return fmt.Errorf("write downloaded jar: %w", copyErr)
-	}
-	if closeErr != nil {
-		return fmt.Errorf("close download body: %w", closeErr)
-	}
-	return nil
 }
 
 func logf(out io.Writer, msg string) {

@@ -19,7 +19,7 @@
 //     - go test -tags=with_tla -count=1 ./internal/actorrt/... (when trace_tla.go exists)
 //     - go test -tags=integration -count=1 ./... (when --with-integration or ERYA_WITH_INTEGRATION=1)
 //  4. On-demand formal TLA+ proofs:
-//     - Triggers scripts/verify-tla.ps1 (relying on proofs.lock.json cache unless --force-tla)
+//     - Triggers scripts/verify-tla.go (relying on proofs.lock.json cache unless --force-tla)
 //     whenever formal specs/codegen/tlcrunner changed vs base branch or proofs.lock.json is absent.
 package main
 
@@ -139,7 +139,7 @@ func run(opts options) error {
 
 func ensurePinnedTLA2ToolsJar() error {
 	jarPath := filepath.Join("tools", "tla", "tla2tools.jar")
-	if err := tla2tools.EnsurePinnedJar(context.Background(), jarPath, os.Stderr); err != nil {
+	if err := tla2tools.Ensure(context.Background(), jarPath, os.Stderr); err != nil {
 		return fmt.Errorf("ensure pinned tla2tools.jar: %w", err)
 	}
 	return nil
@@ -856,13 +856,14 @@ func isFormalRelevantPath(rel string) bool {
 		"tools/specgen/",
 		"internal/actorspec/",
 		"internal/tlcrunner/",
+		"tools/tla2tools/",
 		"verification/tla/",
 	} {
 		if strings.HasPrefix(rel, prefix) {
 			return true
 		}
 	}
-	return rel == "scripts/verify-tla.ps1" || rel == "scripts/fetch-tla2tools.ps1"
+	return rel == "scripts/verify-tla.go" || rel == "scripts/fetch-tla2tools.go"
 }
 
 func hasActorSpecs() bool {
@@ -895,19 +896,10 @@ func shouldRunProofs(opts options) (bool, string) {
 	return false, "no formal spec or toolchain changes detected"
 }
 
-func findPowerShell() (string, error) {
-	for _, bin := range []string{"pwsh", "powershell"} {
-		if p, err := exec.LookPath(bin); err == nil {
-			return p, nil
-		}
-	}
-	return "", errors.New("neither pwsh nor powershell found on PATH to run scripts/verify-tla.ps1")
-}
-
 func runProofsOnDemand(env []string, opts options) error {
-	verifyScript := filepath.Join("scripts", "verify-tla.ps1")
+	verifyScript := filepath.Join("scripts", "verify-tla.go")
 	if _, err := os.Stat(verifyScript); os.IsNotExist(err) {
-		fmt.Fprintln(os.Stderr, "check-go-quality: scripts/verify-tla.ps1 not yet present; skipping on-demand TLA+ proof step")
+		fmt.Fprintln(os.Stderr, "check-go-quality: scripts/verify-tla.go not yet present; skipping on-demand TLA+ proof step")
 		return nil
 	}
 
@@ -918,94 +910,16 @@ func runProofsOnDemand(env []string, opts options) error {
 	}
 
 	fmt.Fprintf(os.Stderr, "check-go-quality: running TLA+ proof gate (%s)\n", reason)
-	psBin, err := findPowerShell()
-	if err != nil {
-		if errors.Is(err, exec.ErrNotFound) || strings.Contains(err.Error(), "neither pwsh nor powershell") {
-			fmt.Fprintln(os.Stderr, "check-go-quality: PowerShell unavailable; running native specgen TLA+ proof steps")
-			return runProofsNative(env, opts)
-		}
-		return err
-	}
-	args := []string{"-NoProfile", "-ExecutionPolicy", "Bypass", "-File", verifyScript}
+	args := []string{"run", "./scripts/verify-tla.go"}
 	if opts.forceTLA {
-		args = append(args, "-Force")
+		args = append(args, "--force")
 	}
-
-	cmd := exec.Command(psBin, args...)
+	cmd := exec.Command("go", args...)
 	cmd.Env = env
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	if runErr := cmd.Run(); runErr != nil {
-		return fmt.Errorf("scripts/verify-tla.ps1: %w", runErr)
-	}
-	return nil
-}
-
-func runProofsNative(env []string, opts options) error {
-	var specs []string
-	for _, pattern := range []string{
-		filepath.Join("tools", "specgen", "testdata", "*_spec.go"),
-		filepath.Join("contracts", "actors", "*_spec.go"),
-	} {
-		matches, err := filepath.Glob(pattern)
-		if err != nil {
-			return err
-		}
-		specs = append(specs, matches...)
-	}
-	sort.Strings(specs)
-	if len(specs) == 0 {
-		return errors.New("no actor spec files found to verify")
-	}
-
-	jarPath := filepath.Join("tools", "tla", "tla2tools.jar")
-	if _, err := os.Stat(jarPath); err != nil {
-		return fmt.Errorf("tla2tools.jar missing at %s: %w", jarPath, err)
-	}
-	outDir := filepath.Join("verification", "tla", "generated")
-	if err := os.MkdirAll(outDir, 0o755); err != nil {
-		return err
-	}
-	lockFile := filepath.Join(outDir, "proofs.lock.json")
-
-	tmpDir, err := os.MkdirTemp("", "erya-specgen-*")
-	if err != nil {
-		return err
-	}
-	defer func() { _ = os.RemoveAll(tmpDir) }()
-	bin := filepath.Join(tmpDir, "specgen")
-	if runtime.GOOS == "windows" {
-		bin += ".exe"
-	}
-	if err := runNativeProofCommand(env, "go", "build", "-o", bin, "./tools/specgen/cmd/specgen"); err != nil {
-		return err
-	}
-	for _, spec := range specs {
-		fmt.Fprintf(os.Stderr, "specgen: generating TLA+ for %s\n", spec)
-		if err := runNativeProofCommand(env, bin, "--spec", spec, "--tla-out", outDir); err != nil {
-			return err
-		}
-		if err := runNativeProofCommand(env, bin, "--spec", spec, "--tla-out", outDir, "--check"); err != nil {
-			return err
-		}
-		verifyArgs := []string{"--spec", spec, "--tla-out", outDir, "--verify", "--lock-file", lockFile, "--jar", jarPath}
-		if opts.forceTLA {
-			verifyArgs = append(verifyArgs, "--force")
-		}
-		if err := runNativeProofCommand(env, bin, verifyArgs...); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func runNativeProofCommand(env []string, exe string, args ...string) error {
-	cmd := exec.Command(exe, args...)
-	cmd.Env = env
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("%s %s: %w", exe, strings.Join(args, " "), err)
+		return fmt.Errorf("scripts/verify-tla.go: %w", runErr)
 	}
 	return nil
 }

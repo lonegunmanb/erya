@@ -1,4 +1,4 @@
-# 分片 008：`tools/specgen` TLA+ 后端（`gen_tla.go`）、`verify-tla.ps1` 与 TLC 负控变异验证
+# 分片 008：`tools/specgen` TLA+ 后端（`gen_tla.go`）、`verify-tla.go` 与 TLC 负控变异验证
 
 > **上位规范**：执行本分片前必须完整通读 [README.md](./README.md) 与 [005-specgen-ir-parser-and-validator.md](./005-specgen-ir-parser-and-validator.md)、[006-specgen-go-codegen.md](./006-specgen-go-codegen.md)、[007-tlc-runner-and-lock-cache.md](./007-tlc-runner-and-lock-cache.md)。
 > **前置依赖**：`005`（`ActorSpecIR`）、`006`（`specgen` Go 后端与 CLI）、`007`（`internal/tlcrunner` + `tla2tools.jar`）。
@@ -8,9 +8,9 @@
 
 ## 1. 目标与严格边界（给开发 Agent 的明确指令）
 
-作为 Stage 1 的收官分片，本分片基于 `005` 冻结的 `ActorSpecIR` 与 `007` 已跑通的容器化 `tlcrunner`，交付同源 TLA+ 代码生成器 `tools/specgen/gen_tla.go`、CLI `--tla-out`/`--verify` 串联、一键验证脚本 `scripts/verify-tla.ps1`，并用真实 `tlc2.TLC` 完成**正例穷举通过 + 4 类故意注入并发缺陷的负控变异阻断测试**：
+作为 Stage 1 的收官分片，本分片基于 `005` 冻结的 `ActorSpecIR` 与 `007` 已跑通的容器化 `tlcrunner`，交付同源 TLA+ 代码生成器 `tools/specgen/gen_tla.go`、CLI `--tla-out`/`--verify` 串联、一键验证脚本 `scripts/verify-tla.go`，并用真实 `tlc2.TLC` 完成**正例穷举通过 + 4 类故意注入并发缺陷的负控变异阻断测试**：
 1. **`GenerateTLA(ir *ActorSpecIR, opts TLAGenOptions) ([]byte, []byte, error)`**：同源渲染 `<SpecName>.tla` 与 `<SpecName>.cfg`（严格有穷状态空间、无 `CONSTRAINT` 伪剪枝、具备弱公平性 `WF_vars` 与静默稳态 `QuiescentIdle`）。
-2. **CLI 补完与一键门禁脚本 `scripts/verify-tla.ps1`**：在 `tools/specgen/cmd/specgen/main.go` 接通 `--tla-out`、`--verify`、`--lock-file`、`--force`（默认 `false`！）；提供 `scripts/verify-tla.ps1` 校验生成文件零漂移并执行增量锁验证。
+2. **CLI 补完与一键门禁脚本 `scripts/verify-tla.go`**：在 `tools/specgen/cmd/specgen/main.go` 接通 `--tla-out`、`--verify`、`--lock-file`、`--force`（默认 `false`！）；提供 `scripts/verify-tla.go` 校验生成文件零漂移并执行增量锁验证。
 3. **真实 TLC 负控变异测试（`formal_negative_control_test.go`）**：用事实证明生成的 TLA+ 模型**绝非空洞永真式**——一旦变异删掉跨阶段 `Require` 守卫、删掉 `WakeSelf`、制造阶段卡死或越界入队，真实容器 `tlc2.TLC` 必须 100% 报错抓出反例迹！
 
 ---
@@ -21,7 +21,7 @@
 | :---: | :--- | :--- | :--- |
 | Create | `tools/specgen/gen_tla.go` | `specgen` | `TLAGenOptions`、`GenerateTLA`：从 `ActorSpecIR` 渲染 `<SpecName>.tla` 与 `<SpecName>.cfg` |
 | Modify | `tools/specgen/cmd/specgen/main.go` | `main` | 接入 `--tla-out <dir>`、`--verify`、`--lock-file <path>`、`--jar <path>`、`--force` |
-| Create | `scripts/verify-tla.ps1` | — | 一键检查 `contracts/actors/*_spec.go`（若存在）及参考规约重生成一致性与 `proofs.lock.json` 增量 TLC 门禁 |
+| Create | `scripts/verify-tla.go` | — | 一键检查 `contracts/actors/*_spec.go`（若存在）及参考规约重生成一致性与 `proofs.lock.json` 增量 TLC 门禁 |
 | Create | `tools/specgen/gen_tla_test.go` | `specgen_test` | TLA+ 语法结构渲染单测、`--check` 漂移检测与 `TestGenTLA_Adversarial` |
 | Create | `tools/specgen/formal_negative_control_test.go` | `specgen_test` | 真实容器 `tlc2.TLC` 正例穷举 + `proofs.lock.json` 缓存命中 + **4 类负控变异必败测试** |
 
@@ -78,10 +78,10 @@ func GenerateTLA(ir *ActorSpecIR, opts TLAGenOptions) (tlaBytes []byte, cfgBytes
    - 为避免外部有界队列填满或全部任务正常跑完后 TLC `-deadlock` 误报“无下一步可走”，在 `Next` 末尾加入显式稳态分支：
      `QuiescentIdle == AllInternalIdle /\ (reminders = {}) /\ UNCHANGED vars`
      **妙处**：当系统全部处理完毕进入干净稳态时，`QuiescentIdle` 合法保持不变；而一旦某个多阶段动作卡在 `sf_<act>_pc = "STAGE_1"`（后置阶段守卫永远不满足）或 `sf_wake_<act> = TRUE` 却无法排空，`AllInternalIdle` 为 `FALSE`，`QuiescentIdle` **不启用**，TLC `-deadlock` 就会立刻精准报错抓出卡死状态机！
-6. **`scripts/verify-tla.ps1` 锁缓存铁律**：
-   - 默认参数 `[switch]$Force = $false`（**严禁默认传 `--force`**！）；
-   - 先校验 `tools/tla/tla2tools.jar`（缺失时自动调 `scripts/fetch-tla2tools.ps1`）；
-   - 扫描参考规格与 `contracts/actors/*_spec.go`（若该目录已有文件），依次执行 `--check` 与 `--verify --lock-file verification/tla/generated/proofs.lock.json`（仅在 `$Force` 为真时才附加 `--force`）。
+6. **`scripts/verify-tla.go` 锁缓存铁律**：
+   - 默认 `--force` 为 `false`（**严禁默认传 `--force`**！）；
+   - 先校验 `tools/tla/tla2tools.jar`（缺失时自动调 `scripts/fetch-tla2tools.go`）；
+   - 扫描参考规格与 `contracts/actors/*_spec.go`（若该目录已有文件），依次执行 `--check` 与 `--verify --lock-file verification/tla/generated/proofs.lock.json`（仅在显式传入 `--force` / `-force` 时才附加 `--force`）。
 
 ---
 
@@ -98,8 +98,8 @@ func GenerateTLA(ir *ActorSpecIR, opts TLAGenOptions) (tlaBytes []byte, cfgBytes
    - **变异 4（破坏 `TypeOK` 或分支后置条件）**：在 `CtrlField` 赋非法枚举字面量，断言 **TLC 失败并报 `Invariant TypeOK is violated`**。
 3. `TestGenTLA_Adversarial`：验证生成的 `.cfg` 中**零 `CONSTRAINT` 关键字**、生成的 `.tla` 中**零 `next_outbox_seq` 无界变量**、`--check` 对 TLA+ 文件单字节手工篡改立即返回非零退出码。
 
-```powershell
-pwsh -NoProfile -File ./scripts/fetch-tla2tools.ps1
+```bash
+go run ./scripts/fetch-tla2tools.go
 gofmt -w ./tools/specgen ./internal/tlcrunner
 go vet ./...
 go test -race -count=1 -v ./...

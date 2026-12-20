@@ -61,6 +61,140 @@ func listDir(t *testing.T, dir string) []string {
 	return names
 }
 
+func TestChecksumMetadataSource(t *testing.T) {
+	t.Parallel()
+	want := "https://erya-tla2tools.invalid/tla2tools.jar?checksum=sha256:" + PinnedSHA256
+	if got := checksumMetadataSource(PinnedSHA256); got != want {
+		t.Fatalf("checksumMetadataSource = %q, want %q", got, want)
+	}
+}
+
+func TestParseDownloadURL(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		rawURL  string
+		wantErr bool
+	}{
+		{name: "plain URL", rawURL: "https://example.com/tla2tools.jar"},
+		{name: "query keys", rawURL: "https://example.com/release?checksum=mirror&archive=zip"},
+		{name: "literal double slash", rawURL: "https://example.com/release//v1/tla2tools.jar"},
+		{name: "zip alias", rawURL: "https://example.com/release/tla2tools.zip"},
+		{name: "empty URL", rawURL: "  ", wantErr: true},
+		{name: "unsupported scheme", rawURL: "file:///tmp/tla2tools.jar", wantErr: true},
+		{name: "missing host", rawURL: "https:///tla2tools.jar", wantErr: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := parseDownloadURL(tc.rawURL)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("parseDownloadURL(%q) succeeded, want error", tc.rawURL)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("parseDownloadURL(%q): %v", tc.rawURL, err)
+			}
+		})
+	}
+}
+
+func TestEnsureJar_MirrorURLCompatibility(t *testing.T) {
+	payload := []byte("pinned-mirror-jar-bytes")
+	expectedSHA := fixtureSHA256(payload)
+	tests := []struct {
+		name     string
+		urlPath  func(base string) string
+		validate func(t *testing.T, r *http.Request)
+	}{
+		{
+			name:    "checksum query key preserved",
+			urlPath: func(base string) string { return base + "/release/tla2tools.jar?checksum=mirror-selector" },
+			validate: func(t *testing.T, r *http.Request) {
+				t.Helper()
+				if got := r.URL.Query().Get("checksum"); got != "mirror-selector" {
+					t.Errorf("checksum query = %q, want mirror-selector", got)
+				}
+			},
+		},
+		{
+			name:    "archive query key preserved",
+			urlPath: func(base string) string { return base + "/release/tla2tools.jar?archive=zip" },
+			validate: func(t *testing.T, r *http.Request) {
+				t.Helper()
+				if got := r.URL.Query().Get("archive"); got != "zip" {
+					t.Errorf("archive query = %q, want zip", got)
+				}
+			},
+		},
+		{
+			name:    "literal double slash path preserved",
+			urlPath: func(base string) string { return base + "/release//v1/tla2tools.jar" },
+			validate: func(t *testing.T, r *http.Request) {
+				t.Helper()
+				if r.URL.Path != "/release//v1/tla2tools.jar" {
+					t.Errorf("request path = %q, want literal double slash", r.URL.Path)
+				}
+				if r.RequestURI != "/release//v1/tla2tools.jar" {
+					t.Errorf("request URI = %q, want literal double slash", r.RequestURI)
+				}
+			},
+		},
+		{
+			name:    "zip named alias not decompressed",
+			urlPath: func(base string) string { return base + "/release/tla2tools.jar.zip" },
+			validate: func(t *testing.T, r *http.Request) {
+				t.Helper()
+				if r.URL.Path != "/release/tla2tools.jar.zip" {
+					t.Errorf("request path = %q, want zip alias", r.URL.Path)
+				}
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				tc.validate(t, r)
+				_, _ = w.Write(payload)
+			}))
+			t.Cleanup(srv.Close)
+			jarPath := filepath.Join(t.TempDir(), "tla2tools.jar")
+			if err := ensureJar(context.Background(), jarPath, tc.urlPath(srv.URL), expectedSHA, &bytes.Buffer{}); err != nil {
+				t.Fatalf("ensureJar: %v", err)
+			}
+			got, err := os.ReadFile(jarPath)
+			if err != nil || !bytes.Equal(got, payload) {
+				t.Fatalf("jar = %q, err = %v, want %q", got, err, payload)
+			}
+		})
+	}
+}
+
+func TestEnsureJar_FollowsRelativeRedirect(t *testing.T) {
+	payload := []byte("redirected-jar-bytes")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/start":
+			http.Redirect(w, r, "/final/tla2tools.jar", http.StatusFound)
+		case "/final/tla2tools.jar":
+			_, _ = w.Write(payload)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	jarPath := filepath.Join(t.TempDir(), "tla2tools.jar")
+	if err := ensureJar(context.Background(), jarPath, srv.URL+"/start", fixtureSHA256(payload), &bytes.Buffer{}); err != nil {
+		t.Fatalf("ensureJar: %v", err)
+	}
+	got, err := os.ReadFile(jarPath)
+	if err != nil || !bytes.Equal(got, payload) {
+		t.Fatalf("jar = %q, err = %v, want %q", got, err, payload)
+	}
+}
+
 func TestEnsureJar_ValidExistingJarSkipsHTTP(t *testing.T) {
 	t.Parallel()
 	payload := []byte("pinned-jar-fixture")
@@ -179,7 +313,7 @@ func TestEnsureJar_HTTPErrorStatusRejectedAndCleanedUp(t *testing.T) {
 			if err == nil {
 				t.Fatalf("expected HTTP %d error", status)
 			}
-			if !strings.Contains(err.Error(), "status") {
+			if !strings.Contains(err.Error(), "bad response code") {
 				t.Fatalf("error = %v, want HTTP status detail", err)
 			}
 			if calls.Load() != 1 {
