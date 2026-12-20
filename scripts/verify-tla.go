@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/lonegunmanb/erya/tools/specgen"
 	"github.com/lonegunmanb/erya/tools/tla2tools"
 )
 
@@ -42,14 +43,21 @@ func run(force bool) error {
 		return fmt.Errorf("chdir %s: %w", root, err)
 	}
 
-	jarPath := filepath.Join(root, "tools", "tla", "tla2tools.jar")
-	if err := tla2tools.Ensure(context.Background(), jarPath, os.Stdout); err != nil {
-		return fmt.Errorf("ensure tla2tools.jar: %w", err)
-	}
-
 	specs, err := discoverSpecs(root)
 	if err != nil {
 		return err
+	}
+	composes, err := discoverComposes(root)
+	if err != nil {
+		return err
+	}
+	if err := specgen.PreflightModuleNames(specs, composes); err != nil {
+		return err
+	}
+
+	jarPath := filepath.Join(root, "tools", "tla", "tla2tools.jar")
+	if err := tla2tools.Ensure(context.Background(), jarPath, os.Stdout); err != nil {
+		return fmt.Errorf("ensure tla2tools.jar: %w", err)
 	}
 
 	outDir := filepath.Join(root, "verification", "tla", "generated")
@@ -78,6 +86,12 @@ func run(force bool) error {
 			return err
 		}
 	}
+	for _, compose := range composes {
+		fmt.Fprintf(os.Stdout, "specgen: generating compose TLA+ for %s\n", compose)
+		if err := verifyCompose(bin, compose, outDir, lockFile, jarPath, force); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -87,27 +101,61 @@ func discoverSpecs(root string) ([]string, error) {
 		filepath.Join(root, "tools", "specgen", "testdata"),
 		filepath.Join(root, "contracts", "actors"),
 	} {
-		entries, err := os.ReadDir(dir)
-		if errors.Is(err, fs.ErrNotExist) {
+		if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
 			continue
-		}
-		if err != nil {
-			return nil, fmt.Errorf("read spec directory %s: %w", dir, err)
+		} else if err != nil {
+			return nil, fmt.Errorf("stat spec directory %s: %w", dir, err)
 		}
 		var matches []string
-		for _, entry := range entries {
-			if entry.IsDir() || !strings.HasSuffix(entry.Name(), "_spec.go") {
-				continue
+		if err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
 			}
-			matches = append(matches, filepath.Join(dir, entry.Name()))
+			if !d.IsDir() && strings.HasSuffix(d.Name(), "_spec.go") {
+				matches = append(matches, path)
+			}
+			return nil
+		}); err != nil {
+			return nil, fmt.Errorf("walk spec directory %s: %w", dir, err)
 		}
 		sort.Strings(matches)
 		specs = append(specs, matches...)
 	}
+	sort.Strings(specs)
 	if len(specs) == 0 {
 		return nil, errors.New("no actor spec files found to verify")
 	}
 	return specs, nil
+}
+
+func discoverComposes(root string) ([]string, error) {
+	pattern := filepath.Join(root, "contracts", "actors", "*_compose.go")
+	matches, err := filepath.Glob(pattern)
+	if err != nil {
+		return nil, fmt.Errorf("glob compose files: %w", err)
+	}
+	sort.Strings(matches)
+	return matches, nil
+}
+
+func verifyCompose(bin, compose, outDir, lockFile, jarPath string, force bool) error {
+	if err := runChecked(bin, "--compose", compose, "--tla-out", outDir); err != nil {
+		return err
+	}
+	if err := runChecked(bin, "--compose", compose, "--tla-out", outDir, "--check"); err != nil {
+		return err
+	}
+	args := []string{
+		"--compose", compose,
+		"--tla-out", outDir,
+		"--verify",
+		"--lock-file", lockFile,
+		"--jar", jarPath,
+	}
+	if force {
+		args = append(args, "--force")
+	}
+	return runChecked(bin, args...)
 }
 
 func verifySpec(bin, spec, outDir, lockFile, jarPath string, force bool) error {

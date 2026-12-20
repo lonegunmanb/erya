@@ -1,0 +1,21 @@
+# Tasks — Slice 021 ActorHost: MemCluster & Dapr Integration
+
+- [x] T021-01 Write spec, plan, tasks under `specs/021-actorhost-memcluster-and-dapr-integration/`.
+- [x] T021-02 Write red-first Tier 1 tests in `internal/actorhost/cluster_test.go` (E2E + adversarial matrix).
+- [x] T021-03 Write red-first Tier 2 test in `internal/actorhost/dapr_integration_test.go` (`//go:build integration`).
+- [x] T021-04 Implement outbox transformers in `internal/actorhost/transformers.go`.
+- [x] T021-05 Implement Tier 1 `MemCluster` in `internal/actorhost/mem_cluster.go`.
+- [x] T021-06 Implement Dapr adapters in `internal/actorhost/dapr_adapters.go`.
+- [x] T021-07 Implement Tier 2 `DaprActorHost` in `internal/actorhost/dapr_host.go`.
+- [x] T021-08 Run targeted Tier 1 tests and full `go run ./scripts/check-go-quality.go`.
+- [x] T021-09 Run Tier 2 integration test where Dapr binaries are available (compiled with `-tags integration`; runtime gated on `daprd`/`scheduler` binaries).
+- [x] T021-10 Write `/.sofa/artifacts/summary.md` with `## Production Wiring` and `## Rerun & Compat Tests`.
+- [x] T021-11 QC-001/QC-003: bind actor persistence to the host-owned managed Dapr client via exported actor wrappers and encode canonical slash actor IDs at invocation/reminder boundaries.
+- [x] T021-12 QC-002: wire the host-owned asynchronous `relay.InMemoryBus` as `RelayPublisher` for Catalog, Space, and Journal with ACK/wake delivery and shutdown cleanup.
+- [x] T021-13 QC-004/QC-005/QC-006: preserve enriched outbox payloads across saves, prefer durable catalog `OutboxHistory`, bind dirty projection link IDs during `BeforeSave`, and use link lifecycle epochs for snapshots/tombstone retraction.
+- [x] T021-14 QC-007: cover via-symlink revisions and duplicate replay through the real outbox carry/ACK path; verify managed state, automatic delivery, slash IDs, and cold restart with real Dapr 1.19 binaries.
+- [x] T021-15 QC-008/QC-010: restore the blueprint-mandated `github.com/dapr/go-sdk/service/http` callback service via `daprhttp.NewServiceWithMux` with chi auth middleware and all three actor factories; consolidate the package into the frozen six-file boundary, bind every wrapper state manager to the host-owned managed Dapr client, and explicitly deactivate tracked SDK actor containers on `Stop` for same-process cold restarts.
+- [x] T021-16 QC-009: gate `/actors/*` method/reminder/timer/deactivate callbacks with retryable HTTP 503 + `Retry-After: 1` while `Manager.Client()` is nil, while leaving `/dapr/config` and `/healthz` available; add a startup-gate regression test and rerun Tier 1, real Dapr 1.19 integration, and `check-go-quality.go`.
+- [x] T021-17 QC-011: coordinate callback admission and `Stop` teardown so `/actors/*` admission closes first, admitted callbacks drain while `Manager.Client()` remains valid, and any activation that still reaches state-manager binding without a live client receives a rejecting state manager instead of a nil-client provider (preventing container caching and turn-lock panics).
+- [x] T021-18 QC-012: enforce a process-wide single-host lease acquired before SDK factory registration, reject concurrent `StartDaprActorHost` instances, and release the lease only after callback service stop, manager stop, and tracked SDK actor-container deactivation; cover concurrent rejection and lease release/restart in Tier 1 and Tier 2 tests; rerun Tier 1, real Dapr 1.19 integration, and full `check-go-quality.go`.
+- [x] T021-19 QC-014: retain the single-host lease on the `Stop` timeout path by handing unfinished teardown to an asynchronous finalizer that waits without the caller deadline for admitted callbacks to leave, retries callback service shutdown until complete, runs a final tracked actor-container deactivation, and only then releases the lease; reject replacement `StartDaprActorHost` calls while deferred teardown is active and verify successful lease handoff afterward; rerun Tier 1, real Dapr 1.19 integration, and full `check-go-quality.go`.

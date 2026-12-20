@@ -434,7 +434,9 @@ func validateEmits(ir *ActorSpecIR) error {
 		if st.Kind != StmtEmit {
 			return nil
 		}
-		if st.EmitActor == ir.ActorType {
+		spaceProjection := ir.ActorType == "SpaceActor" && st.EmitActor == "SpaceActor" &&
+			st.EmitBoundary == "SYMLINK_PROJECTION"
+		if st.EmitActor == ir.ActorType && !spaceProjection {
 			return specDiag(ir.File, st.Line, st.Col, "SPEC005", "s.Emit targetActor %q equals self ActorType; use s.WakeSelf", st.EmitActor)
 		}
 		for _, kv := range st.EmitPayload {

@@ -21,14 +21,15 @@ const (
 )
 
 type cliFlags struct {
-	specPath string
-	goOut    string
-	tlaOut   string
-	check    bool
-	verify   bool
-	lockFile string
-	jarPath  string
-	force    bool
+	specPath    string
+	composePath string
+	goOut       string
+	tlaOut      string
+	check       bool
+	verify      bool
+	lockFile    string
+	jarPath     string
+	force       bool
 }
 
 func main() {
@@ -39,6 +40,9 @@ func run(args []string, stderr io.Writer) int {
 	flags, code := parseFlags(args, stderr)
 	if code != 0 {
 		return code
+	}
+	if flags.composePath != "" {
+		return runCompose(flags, stderr)
 	}
 	ir, err := specgen.LoadAndValidate(flags.specPath)
 	if err != nil {
@@ -72,23 +76,50 @@ func run(args []string, stderr io.Writer) int {
 			return 1
 		}
 	}
-	if flags.verify {
-		opts := tlcrunner.Options{
-			SpecName: moduleName,
-			SpecDir:  flags.tlaOut,
-			JarPath:  flags.jarPath,
-			LockFile: flags.lockFile,
-			Force:    flags.force,
-			Workers:  1,
-		}
-		res, err := tlcrunner.Verify(context.Background(), opts)
-		if err != nil {
-			_, _ = fmt.Fprintf(stderr, "specgen: verify TLA: %v\n", err)
-			return 1
-		}
-		_, _ = fmt.Fprintf(stderr, "specgen: verified %s sha256=%s cacheHit=%t distinctStates=%d\n",
-			res.SpecName, res.SHA256, res.CacheHit, res.DistinctStates)
+	return verifyGeneratedTLA(moduleName, flags, stderr)
+}
+
+func runCompose(flags cliFlags, stderr io.Writer) int {
+	ir, err := specgen.LoadAndValidateCompose(flags.composePath)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "specgen: load compose: %v\n", err)
+		return 1
 	}
+	tlaBytes, cfgBytes, err := specgen.GenerateComposeTLA(ir)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "specgen: generate compose TLA: %v\n", err)
+		return 1
+	}
+	files := map[string][]byte{
+		ir.Name + ".tla": tlaBytes,
+		ir.Name + ".cfg": cfgBytes,
+	}
+	if err := emitFiles(flags.tlaOut, files, "TLA", flags.check); err != nil {
+		_, _ = fmt.Fprintf(stderr, "specgen: %v\n", err)
+		return 1
+	}
+	return verifyGeneratedTLA(ir.Name, flags, stderr)
+}
+
+func verifyGeneratedTLA(moduleName string, flags cliFlags, stderr io.Writer) int {
+	if !flags.verify {
+		return 0
+	}
+	opts := tlcrunner.Options{
+		SpecName: moduleName,
+		SpecDir:  flags.tlaOut,
+		JarPath:  flags.jarPath,
+		LockFile: flags.lockFile,
+		Force:    flags.force,
+		Workers:  1,
+	}
+	res, err := tlcrunner.Verify(context.Background(), opts)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "specgen: verify TLA: %v\n", err)
+		return 1
+	}
+	_, _ = fmt.Fprintf(stderr, "specgen: verified %s sha256=%s cacheHit=%t distinctStates=%d\n",
+		res.SpecName, res.SHA256, res.CacheHit, res.DistinctStates)
 	return 0
 }
 
@@ -96,6 +127,7 @@ func parseFlags(args []string, stderr io.Writer) (cliFlags, int) {
 	fs := flag.NewFlagSet("specgen", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	specPath := fs.String("spec", "", "path to the actor spec Go source file")
+	composePath := fs.String("compose", "", "path to the cross-actor compose Go source file")
 	goOut := fs.String("go-out", "", "directory for generated Go files")
 	tlaOut := fs.String("tla-out", "", "directory for generated TLA+ files")
 	check := fs.Bool("check", false, "verify generated files are up to date without writing")
@@ -106,11 +138,24 @@ func parseFlags(args []string, stderr io.Writer) (cliFlags, int) {
 	if err := fs.Parse(args); err != nil {
 		return cliFlags{}, 2
 	}
-	if *specPath == "" {
-		_, _ = fmt.Fprintln(stderr, "specgen: --spec is required")
+	if *specPath == "" && *composePath == "" {
+		_, _ = fmt.Fprintln(stderr, "specgen: --spec or --compose is required")
 		return cliFlags{}, 2
 	}
-	if *goOut == "" && *tlaOut == "" {
+	if *specPath != "" && *composePath != "" {
+		_, _ = fmt.Fprintln(stderr, "specgen: --spec and --compose are mutually exclusive")
+		return cliFlags{}, 2
+	}
+	if *composePath != "" {
+		if *goOut != "" {
+			_, _ = fmt.Fprintln(stderr, "specgen: --compose does not support --go-out")
+			return cliFlags{}, 2
+		}
+		if *tlaOut == "" {
+			_, _ = fmt.Fprintln(stderr, "specgen: --compose requires --tla-out")
+			return cliFlags{}, 2
+		}
+	} else if *goOut == "" && *tlaOut == "" {
 		_, _ = fmt.Fprintln(stderr, "specgen: --go-out or --tla-out is required")
 		return cliFlags{}, 2
 	}
@@ -119,14 +164,15 @@ func parseFlags(args []string, stderr io.Writer) (cliFlags, int) {
 		return cliFlags{}, 2
 	}
 	return cliFlags{
-		specPath: *specPath,
-		goOut:    *goOut,
-		tlaOut:   *tlaOut,
-		check:    *check,
-		verify:   *verify,
-		lockFile: *lockFile,
-		jarPath:  *jarPath,
-		force:    *force,
+		specPath:    *specPath,
+		composePath: *composePath,
+		goOut:       *goOut,
+		tlaOut:      *tlaOut,
+		check:       *check,
+		verify:      *verify,
+		lockFile:    *lockFile,
+		jarPath:     *jarPath,
+		force:       *force,
 	}, 0
 }
 

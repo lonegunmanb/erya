@@ -16,6 +16,7 @@ var (
 	ErrGuardRejected           = errors.New("actorrt: precondition guard rejected")
 	ErrBranchContractViolation = errors.New("actorrt: domain outcome violated BranchRequire contract")
 	ErrUndeclaredOutcome       = errors.New("actorrt: undeclared domain outcome enum value")
+	ErrReminderExpired         = errors.New("actorrt: reminder deadline expired")
 )
 
 type PersistedEnvelope[TCtrl any, TDom any] struct {
@@ -23,6 +24,9 @@ type PersistedEnvelope[TCtrl any, TDom any] struct {
 	Domain        TDom                      `json:"domain"`
 	Outbox        []protocol.OutboxEnvelope `json:"outbox,omitempty"`
 	NextOutboxSeq uint64                    `json:"next_outbox_seq,omitempty"`
+	// ReminderDeadlines stores absolute Unix-nano deadlines for scheduled reminders
+	// so retries, contention, and cold activation preserve the original expiry.
+	ReminderDeadlines map[string]int64 `json:"reminder_deadlines,omitempty"`
 }
 
 // CloneDomain returns a deep copy of dom, preferring a domain Clone method over JSON round-tripping.
@@ -53,6 +57,13 @@ func detachEnvelope[TCtrl any, TDom any](env PersistedEnvelope[TCtrl, TDom]) Per
 		}
 	}
 	env.Outbox = outbox
+	if len(env.ReminderDeadlines) > 0 {
+		deadlines := make(map[string]int64, len(env.ReminderDeadlines))
+		for k, v := range env.ReminderDeadlines {
+			deadlines[k] = v
+		}
+		env.ReminderDeadlines = deadlines
+	}
 	return env
 }
 

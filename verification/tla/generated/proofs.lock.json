@@ -1,12 +1,40 @@
 {
   "version": 1,
   "proofs": {
+    "EryaCluster": {
+      "spec_name": "EryaCluster",
+      "sha256": "103b8457723745298139a803d9cac65b33b573feb7f6a83257da0e7a444caf5d",
+      "states_generated": 2403,
+      "distinct_states": 513,
+      "verified_at_utc": "2026-12-20T08:52:51Z"
+    },
+    "EventJournal": {
+      "spec_name": "EventJournal",
+      "sha256": "a1b1c574dc42db5f6d82276701f94545b583df09ba68d36c5bf43984dc0aa85c",
+      "states_generated": 62,
+      "distinct_states": 15,
+      "verified_at_utc": "2026-12-20T01:10:11Z"
+    },
+    "Space": {
+      "spec_name": "Space",
+      "sha256": "b0cc5abe3ad72998b1a43bb1324fc33e7eeb1b6c7e2be11955cd0b9adfd149fe",
+      "states_generated": 23987548,
+      "distinct_states": 2736004,
+      "verified_at_utc": "2026-12-20T05:23:04Z"
+    },
+    "SpaceCatalog": {
+      "spec_name": "SpaceCatalog",
+      "sha256": "ae27843afbc7a9d344452c8186434d773367ec298ea4219138b3191be8d6b5d2",
+      "states_generated": 8968982,
+      "distinct_states": 997978,
+      "verified_at_utc": "2026-12-20T05:09:33Z"
+    },
     "WorkerTicket": {
       "spec_name": "WorkerTicket",
-      "sha256": "b62b2579b678d48de3e177877de38eaf58a5c8a25c3add15ad77aa67f4acb78c",
-      "states_generated": 15169,
-      "distinct_states": 3096,
-      "verified_at_utc": "2026-12-19T15:53:08Z"
+      "sha256": "1abefa8579f2826988a39012a11762130808a486406d5e7315fd9163e5ff5dfc",
+      "states_generated": 61489,
+      "distinct_states": 10768,
+      "verified_at_utc": "2026-12-20T05:23:06Z"
     }
   }
 }

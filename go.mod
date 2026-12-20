@@ -5,6 +5,7 @@ go 1.27.3
 require (
 	codeberg.org/TauCeti/mangle-go v0.7.0
 	github.com/dapr/go-sdk v1.16.0
+	github.com/go-chi/chi/v5 v5.3.2
 	github.com/hashicorp/go-getter/v2 v2.2.6
 	golang.org/x/tools v0.54.0
 )
