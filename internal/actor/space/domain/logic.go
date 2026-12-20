@@ -191,7 +191,7 @@ func (l *Logic) DecideRefreshProjection(
 	if err != nil {
 		return dom, space.RefreshRejected, &space.RefreshProjResp{Accepted: false, ErrorCode: mapDomainErrCode(err)}, nil
 	}
-	if req.NotifyViaSpace == "" || req.NotifyLinkID == "" {
+	if ctrl.RevisionEpoch == 0 || req.NotifyViaSpace == "" || req.NotifyLinkID == "" {
 		return dom, space.RefreshSkipped, &space.RefreshProjResp{Accepted: true}, nil
 	}
 	link, ok := req.Catalog.Symlinks[req.NotifyLinkID]

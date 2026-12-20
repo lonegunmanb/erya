@@ -295,6 +295,7 @@ func (s *SpaceSpec) ReceiveProjection(req ReceiveProjReq) ReceiveProjResp {
 
 //erya:rpc trigger=rpc
 func (s *SpaceSpec) RefreshProjection(req RefreshProjReq) RefreshProjResp {
+	s.Require(s.ctrl.RevisionEpoch >= 1)
 	switch actorspec.Eval(s.dom.DecideRefreshProjection(req)) {
 	case RefreshQueued:
 		s.ctrl.ProjectionQueue = actorspec.SeqAppend(s.ctrl.ProjectionQueue, req.NotifyViaSpace)

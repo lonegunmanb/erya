@@ -24,10 +24,10 @@
     },
     "SpaceCatalog": {
       "spec_name": "SpaceCatalog",
-      "sha256": "ae27843afbc7a9d344452c8186434d773367ec298ea4219138b3191be8d6b5d2",
-      "states_generated": 8968982,
-      "distinct_states": 997978,
-      "verified_at_utc": "2026-12-20T05:09:33Z"
+      "sha256": "f9dae0723d5b38e7b4ee02df9e8283c55eb3f29b2433e901560c020adb4878eb",
+      "states_generated": 86421956,
+      "distinct_states": 7646126,
+      "verified_at_utc": "2026-12-20T19:03:42Z"
     },
     "WorkerTicket": {
       "spec_name": "WorkerTicket",

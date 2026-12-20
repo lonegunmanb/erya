@@ -751,6 +751,10 @@ func (a *SpaceActor) RefreshProjection(ctx context.Context, req RefreshProjReq) 
 	dirty := false
 	var lastDomResp *RefreshProjResp
 	_ = lastDomResp
+	if !(nextCtrl.RevisionEpoch >= 1) {
+		a.turnMu.Unlock()
+		return nil, actorrt.ErrGuardRejected
+	}
 	{
 		domCopy, cloneErr := actorrt.CloneDomain(workEnv.Domain)
 		if cloneErr != nil {
