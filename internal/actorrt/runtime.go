@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"sync"
 	"time"
@@ -23,6 +24,14 @@ type FallbackHandler struct {
 	DeliverOutbox func(ctx context.Context, env protocol.OutboxEnvelope) protocol.AckVerdict
 }
 
+type OutboxMessageBinder interface {
+	BindOutboxMessage(messageID string)
+}
+
+type OutboxAckReclaimer interface {
+	ReclaimOutbox(messageID string)
+}
+
 type Config[TCtrl any, TDom any] struct {
 	ActorType         string
 	Boundary          protocol.HandoffBoundary
@@ -37,12 +46,15 @@ type Config[TCtrl any, TDom any] struct {
 	BeforeSave        func(ctx context.Context, env *PersistedEnvelope[TCtrl, TDom]) error
 	AfterCommit       func(ctx context.Context)
 	AfterSaveError    func(ctx context.Context, env *PersistedEnvelope[TCtrl, TDom], err error)
+	Clock             func() time.Time
 }
 
 type Runtime[TCtrl any, TDom any] struct {
 	cfg      Config[TCtrl, TDom]
 	saveMu   sync.Mutex
 	lastSave []byte
+	liveMu   sync.Mutex
+	live     map[string]int64
 }
 
 func NewRuntime[TCtrl any, TDom any](cfg Config[TCtrl, TDom]) *Runtime[TCtrl, TDom] {
@@ -91,8 +103,12 @@ func (r *Runtime[TCtrl, TDom]) StageOutbox(env *PersistedEnvelope[TCtrl, TDom], 
 		return err
 	}
 	env.NextOutboxSeq++
+	messageID := fmt.Sprintf("%s:%s:%d", r.cfg.ActorType, actorID, env.NextOutboxSeq)
+	if binder, ok := any(&env.Domain).(OutboxMessageBinder); ok {
+		binder.BindOutboxMessage(messageID)
+	}
 	env.Outbox = append(env.Outbox, protocol.OutboxEnvelope{
-		MessageID:       fmt.Sprintf("%s:%s:%d", r.cfg.ActorType, actorID, env.NextOutboxSeq),
+		MessageID:       messageID,
 		Boundary:        boundary,
 		SenderActorType: r.cfg.ActorType,
 		SenderActorID:   actorID,
@@ -113,6 +129,11 @@ func (r *Runtime[TCtrl, TDom]) SaveAtomic(ctx context.Context, sm actor.StateMan
 		if err := r.cfg.BeforeSave(ctx, &nextEnv); err != nil {
 			r.failSave(ctx, sm, &nextEnv, err)
 			return err
+		}
+	}
+	if r.cfg.TransformOutgoing != nil {
+		for i := range nextEnv.Outbox {
+			nextEnv.Outbox[i] = r.cfg.TransformOutgoing(nextEnv.Control, nextEnv.Domain, nextEnv.Outbox[i])
 		}
 	}
 	raw, err := json.Marshal(nextEnv)
@@ -163,9 +184,6 @@ func (r *Runtime[TCtrl, TDom]) FlushHeadOutbox(ctx context.Context, turnMu *sync
 		return nil
 	}
 	head := env.Outbox[0]
-	if r.cfg.TransformOutgoing != nil {
-		head = r.cfg.TransformOutgoing(env.Control, env.Domain, head)
-	}
 	turnMu.Unlock()
 
 	r.afterCommit(ctx)
@@ -252,6 +270,9 @@ func (r *Runtime[TCtrl, TDom]) ackClear(ctx context.Context, turnMu *sync.Mutex,
 		return &protocol.AckOutboxResp{Cleared: false, Empty: empty}, nil
 	}
 	wasHead := idx == 0
+	if reclaimer, ok := any(&env.Domain).(OutboxAckReclaimer); ok {
+		reclaimer.ReclaimOutbox(messageID)
+	}
 	env.Outbox = slices.Delete(env.Outbox, idx, idx+1)
 	remaining := len(env.Outbox)
 	if err := r.SaveAtomic(ctx, sm, actorID, "AckOutbox", env); err != nil {
@@ -306,4 +327,161 @@ func (r *Runtime[TCtrl, TDom]) afterCommit(ctx context.Context) {
 	if r.cfg.AfterCommit != nil {
 		r.cfg.AfterCommit(ctx)
 	}
+}
+
+func (r *Runtime[TCtrl, TDom]) now() time.Time {
+	if r.cfg.Clock != nil {
+		return r.cfg.Clock()
+	}
+	return time.Now()
+}
+
+func (r *Runtime[TCtrl, TDom]) ArmReminderDeadline(env *PersistedEnvelope[TCtrl, TDom], name string, ttl time.Duration) bool {
+	if _, exists := env.ReminderDeadlines[name]; exists {
+		return false
+	}
+	deadlines := make(map[string]int64, len(env.ReminderDeadlines)+1)
+	for existing, deadline := range env.ReminderDeadlines {
+		deadlines[existing] = deadline
+	}
+	deadlines[name] = r.now().Add(ttl).UnixNano()
+	env.ReminderDeadlines = deadlines
+	return true
+}
+
+func (r *Runtime[TCtrl, TDom]) ClearReminderDeadline(env *PersistedEnvelope[TCtrl, TDom], name string) bool {
+	if _, exists := env.ReminderDeadlines[name]; !exists {
+		return false
+	}
+	if len(env.ReminderDeadlines) == 1 {
+		env.ReminderDeadlines = nil
+		return true
+	}
+	deadlines := make(map[string]int64, len(env.ReminderDeadlines)-1)
+	for existing, deadline := range env.ReminderDeadlines {
+		if existing != name {
+			deadlines[existing] = deadline
+		}
+	}
+	env.ReminderDeadlines = deadlines
+	return true
+}
+
+type reminderDispatchKey struct{}
+
+func WithReminderDispatch(ctx context.Context) context.Context {
+	return context.WithValue(ctx, reminderDispatchKey{}, true)
+}
+
+func IsReminderDispatch(ctx context.Context) bool {
+	_, ok := ctx.Value(reminderDispatchKey{}).(bool)
+	return ok
+}
+
+func (r *Runtime[TCtrl, TDom]) ReminderRemaining(env PersistedEnvelope[TCtrl, TDom], name string) (time.Duration, bool) {
+	deadline, ok := env.ReminderDeadlines[name]
+	if !ok {
+		return 0, false
+	}
+	return time.Unix(0, deadline).Sub(r.now()), true
+}
+
+// PendingReminderDurations returns each persisted reminder with its remaining duration.
+func (r *Runtime[TCtrl, TDom]) PendingReminderDurations(env PersistedEnvelope[TCtrl, TDom]) map[string]time.Duration {
+	out := make(map[string]time.Duration, len(env.ReminderDeadlines))
+	for name, deadline := range env.ReminderDeadlines {
+		out[name] = time.Unix(0, deadline).Sub(r.now())
+	}
+	return out
+}
+
+// MarkReminderRegistered records that the scheduler acknowledged a reminder for
+// the given absolute Unix-nano deadline on this actor activation.
+func (r *Runtime[TCtrl, TDom]) MarkReminderRegistered(name string, deadline int64) {
+	r.liveMu.Lock()
+	if r.live == nil {
+		r.live = make(map[string]int64)
+	}
+	r.live[name] = deadline
+	r.liveMu.Unlock()
+}
+
+// ReminderRegistered reports whether the scheduler already acknowledged the
+// reminder for exactly this persisted deadline on this actor activation.
+func (r *Runtime[TCtrl, TDom]) ReminderRegistered(name string, deadline int64) bool {
+	r.liveMu.Lock()
+	defer r.liveMu.Unlock()
+	got, ok := r.live[name]
+	return ok && got == deadline
+}
+
+// ClearReminderRegistered forgets any acknowledged live reminder state.
+func (r *Runtime[TCtrl, TDom]) ClearReminderRegistered(name string) {
+	r.liveMu.Lock()
+	delete(r.live, name)
+	r.liveMu.Unlock()
+}
+
+// ClearReminderRegisteredIf forgets acknowledged live reminder state only when
+// it still belongs to the given persisted deadline, preserving a successor
+// lease's scheduler acknowledgement.
+func (r *Runtime[TCtrl, TDom]) ClearReminderRegisteredIf(name string, deadline int64) {
+	r.liveMu.Lock()
+	if r.live != nil && r.live[name] == deadline {
+		delete(r.live, name)
+	}
+	r.liveMu.Unlock()
+}
+
+// CompensateReminderRegistration reverts only the control fields and reminder
+// deadline changed by a failed reminder-armed action, and only while the
+// current persisted envelope still matches that action's post-state (lease
+// fencing). Concurrent domain mutations, outbox entries, and sequence numbers
+// are preserved.
+func (r *Runtime[TCtrl, TDom]) CompensateReminderRegistration(
+	current, preEnv, postEnv PersistedEnvelope[TCtrl, TDom],
+	reminderName string,
+	fields []string,
+) (PersistedEnvelope[TCtrl, TDom], bool, error) {
+	curCtrl := reflect.ValueOf(current.Control)
+	preCtrl := reflect.ValueOf(preEnv.Control)
+	postCtrl := reflect.ValueOf(postEnv.Control)
+	if curCtrl.Kind() != reflect.Struct || preCtrl.Kind() != reflect.Struct || postCtrl.Kind() != reflect.Struct {
+		return current, false, fmt.Errorf("actorrt: control type must be a struct")
+	}
+	for _, field := range fields {
+		curField := curCtrl.FieldByName(field)
+		postField := postCtrl.FieldByName(field)
+		preField := preCtrl.FieldByName(field)
+		if !curField.IsValid() || !postField.IsValid() || !preField.IsValid() {
+			return current, false, fmt.Errorf("actorrt: unknown control field %q", field)
+		}
+		if !curField.CanInterface() || !postField.CanInterface() {
+			return current, false, fmt.Errorf("actorrt: unexported control field %q", field)
+		}
+		if !reflect.DeepEqual(curField.Interface(), postField.Interface()) {
+			return current, false, nil
+		}
+	}
+	postDeadline, postHas := postEnv.ReminderDeadlines[reminderName]
+	preDeadline, preHas := preEnv.ReminderDeadlines[reminderName]
+	deadlineChanged := postHas && (!preHas || preDeadline != postDeadline)
+	if deadlineChanged {
+		curDeadline, curHas := current.ReminderDeadlines[reminderName]
+		if !curHas || curDeadline != postDeadline {
+			return current, false, nil
+		}
+	}
+	next := detachEnvelope(current)
+	nextCtrl := reflect.ValueOf(&next.Control).Elem()
+	for _, field := range fields {
+		nextCtrl.FieldByName(field).Set(preCtrl.FieldByName(field))
+	}
+	if deadlineChanged {
+		delete(next.ReminderDeadlines, reminderName)
+		if len(next.ReminderDeadlines) == 0 {
+			next.ReminderDeadlines = nil
+		}
+	}
+	return next, true, nil
 }

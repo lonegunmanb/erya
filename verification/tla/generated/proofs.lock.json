@@ -3,17 +3,24 @@
   "proofs": {
     "EventJournal": {
       "spec_name": "EventJournal",
-      "sha256": "b2ca341e3c0ba628fdbf6adc6d1241a9d878ee7229d7f5c03de986d9ec3d6b03",
-      "states_generated": 13873,
-      "distinct_states": 624,
-      "verified_at_utc": "2026-12-20T00:48:39Z"
+      "sha256": "a1b1c574dc42db5f6d82276701f94545b583df09ba68d36c5bf43984dc0aa85c",
+      "states_generated": 62,
+      "distinct_states": 15,
+      "verified_at_utc": "2026-12-20T01:10:11Z"
+    },
+    "SpaceCatalog": {
+      "spec_name": "SpaceCatalog",
+      "sha256": "f5f2f466c2b38be49cd10a317883f10a71a4ff48d6693cf082731a9f1867c05d",
+      "states_generated": 8683590,
+      "distinct_states": 997978,
+      "verified_at_utc": "2026-12-20T02:40:32Z"
     },
     "WorkerTicket": {
       "spec_name": "WorkerTicket",
-      "sha256": "b62b2579b678d48de3e177877de38eaf58a5c8a25c3add15ad77aa67f4acb78c",
-      "states_generated": 15169,
-      "distinct_states": 3096,
-      "verified_at_utc": "2026-12-19T15:53:08Z"
+      "sha256": "23df21c669aaa9ec0c0579014040ebabe7b01df04abc54851673791568145459",
+      "states_generated": 31585,
+      "distinct_states": 5584,
+      "verified_at_utc": "2026-12-20T01:52:26Z"
     }
   }
 }

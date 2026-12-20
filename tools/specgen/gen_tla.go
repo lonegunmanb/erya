@@ -174,9 +174,10 @@ func sortedStringKeys(m map[string]bool) []string {
 }
 
 type tlaVar struct {
-	name   string
-	domain *tlaDomain
-	init   string
+	name    string
+	domain  *tlaDomain
+	init    string
+	reqName string
 }
 
 type tlaCtrlInfo struct {
@@ -194,15 +195,21 @@ type tlaLocalDecl struct {
 }
 
 type tlaActionMeta struct {
-	act         *ActionIR
-	reqByName   map[string]*tlaVar
-	reqOrder    []*tlaVar
-	localByName map[string]*tlaVar
-	localOrder  []*tlaVar
-	localDecls  []tlaLocalDecl
-	pcVar       *tlaVar
-	wakeVar     *tlaVar
+	act          *ActionIR
+	reqByName    map[string]*tlaVar
+	reqOrder     []*tlaVar
+	reqBound     map[string]bool
+	reqRefs      map[string]bool
+	reqLater     map[string]bool
+	collectLater bool
+	localByName  map[string]*tlaVar
+	localOrder   []*tlaVar
+	localDecls   []tlaLocalDecl
+	pcVar        *tlaVar
+	wakeVar      *tlaVar
 }
+
+const tlaUnusedInputValue = "__unused__"
 
 type tlaBinder struct {
 	name   string
@@ -215,6 +222,7 @@ type tlaSymPath struct {
 	binders    []tlaBinder
 	terminated bool
 	emitCount  int
+	zeroReq    bool
 }
 
 func (p *tlaSymPath) clone() *tlaSymPath {
@@ -223,6 +231,7 @@ func (p *tlaSymPath) clone() *tlaSymPath {
 		binders:    append([]tlaBinder(nil), p.binders...),
 		terminated: p.terminated,
 		emitCount:  p.emitCount,
+		zeroReq:    p.zeroReq,
 	}
 	if p.env != nil {
 		out.env = make(map[string]string, len(p.env))
@@ -256,34 +265,37 @@ type tlaFireAction struct {
 }
 
 type tlaGen struct {
-	ir             *ActorSpecIR
-	module         string
-	bounds         map[string]BoundIR
-	enums          map[string]EnumIR
-	allStrings     map[string]bool
-	ctrlByField    map[string]*tlaCtrlInfo
-	ctrlOrder      []*tlaCtrlInfo
-	metas          map[string]*tlaActionMeta
-	metaOrder      []*tlaActionMeta
-	wakeTargets    map[string]bool
-	reminders      []string
-	reminderOwners map[string]string
-	fireActions    []tlaFireAction
-	emits          []*tlaEmitSite
-	hasEmits       bool
-	outboxMsg      string
-	outboxVar      *tlaVar
-	networkVar     *tlaVar
-	remindersVar   *tlaVar
-	vars           []*tlaVar
-	varByName      map[string]*tlaVar
-	actionOps      []string
-	actionFairOps  []string
-	envOpNames     []string
-	fireOpNames    []string
-	fairOpNames    []string
-	maxSpecInt     int
-	err            error
+	ir                *ActorSpecIR
+	module            string
+	bounds            map[string]BoundIR
+	enums             map[string]EnumIR
+	allStrings        map[string]bool
+	ctrlByField       map[string]*tlaCtrlInfo
+	ctrlOrder         []*tlaCtrlInfo
+	metas             map[string]*tlaActionMeta
+	metaOrder         []*tlaActionMeta
+	wakeTargets       map[string]bool
+	reminders         []string
+	reminderOwners    map[string]string
+	deadlineReminders []string
+	deadlineVarByName map[string]string
+	fireActions       []tlaFireAction
+	emits             []*tlaEmitSite
+	hasEmits          bool
+	outboxMsg         string
+	outboxVar         *tlaVar
+	networkVar        *tlaVar
+	remindersVar      *tlaVar
+	vars              []*tlaVar
+	varByName         map[string]*tlaVar
+	actionOps         []string
+	actionFairOps     []string
+	envOpNames        []string
+	fireOpNames       []string
+	deadlineOpNames   []string
+	fairOpNames       []string
+	maxSpecInt        int
+	err               error
 }
 
 // GenerateTLA renders <ModuleName>.tla and <ModuleName>.cfg from ir.
@@ -312,16 +324,17 @@ func GenerateTLA(ir *ActorSpecIR, opts TLAGenOptions) (tlaBytes []byte, cfgBytes
 
 func newTLAGen(ir *ActorSpecIR, module string) (*tlaGen, error) {
 	g := &tlaGen{
-		ir:             ir,
-		module:         module,
-		bounds:         map[string]BoundIR{},
-		enums:          map[string]EnumIR{},
-		allStrings:     map[string]bool{},
-		ctrlByField:    map[string]*tlaCtrlInfo{},
-		metas:          map[string]*tlaActionMeta{},
-		wakeTargets:    map[string]bool{},
-		reminderOwners: map[string]string{},
-		varByName:      map[string]*tlaVar{},
+		ir:                ir,
+		module:            module,
+		bounds:            map[string]BoundIR{},
+		enums:             map[string]EnumIR{},
+		allStrings:        map[string]bool{},
+		ctrlByField:       map[string]*tlaCtrlInfo{},
+		metas:             map[string]*tlaActionMeta{},
+		wakeTargets:       map[string]bool{},
+		reminderOwners:    map[string]string{},
+		deadlineVarByName: map[string]string{},
+		varByName:         map[string]*tlaVar{},
 	}
 	g.registerBaseStrings()
 	if err := g.validateTLAIR(); err != nil {
@@ -334,13 +347,14 @@ func newTLAGen(ir *ActorSpecIR, module string) (*tlaGen, error) {
 	if err := g.buildActionMetas(); err != nil {
 		return nil, err
 	}
+	g.collectRequestRefs()
 	g.runDomainFixpoint()
 	g.fallbackDomains()
 	g.buildEmitSites()
+	g.collectReminders()
 	if err := g.finishVars(); err != nil {
 		return nil, err
 	}
-	g.collectReminders()
 	return g, nil
 }
 
@@ -716,6 +730,9 @@ func (g *tlaGen) buildActionMeta(act *ActionIR) (*tlaActionMeta, error) {
 	meta := &tlaActionMeta{
 		act:         act,
 		reqByName:   map[string]*tlaVar{},
+		reqBound:    map[string]bool{},
+		reqRefs:     map[string]bool{},
+		reqLater:    map[string]bool{},
 		localByName: map[string]*tlaVar{},
 	}
 	if len(act.Stages) > 1 {
@@ -760,17 +777,101 @@ func (g *tlaGen) buildRequestVars(meta *tlaActionMeta) error {
 		var dom *tlaDomain
 		if f.Bound != "" {
 			dom = g.boundDomain(g.bounds[f.Bound])
+			meta.reqBound[f.Name] = true
 		} else {
 			dom = g.domainFromGoType(f.GoType)
 		}
 		v := &tlaVar{
-			name:   "sf_" + meta.act.Name + "_" + snakeCase(f.Name),
-			domain: dom,
+			name:    "sf_" + meta.act.Name + "_" + snakeCase(f.Name),
+			domain:  dom,
+			reqName: f.Name,
 		}
 		meta.reqByName[f.Name] = v
 		meta.reqOrder = append(meta.reqOrder, v)
 	}
 	return nil
+}
+
+// collectRequestRefs marks request fields that TLA-translated expressions
+// actually read. Unreferenced rich Go business fields (Principals, mutations,
+// events) must stay opaque singletons instead of expanding to all string
+// literals, which would otherwise multiply TLC's state space combinatorially.
+func (g *tlaGen) collectRequestRefs() {
+	for _, meta := range g.metaOrder {
+		for si := range meta.act.Stages {
+			meta.collectLater = si > 0
+			stage := &meta.act.Stages[si]
+			collectStmtRequestRefs(meta, stage.Stmts)
+			if stage.CutGuard != nil {
+				collectExprRequestRefs(meta, *stage.CutGuard)
+			}
+			if stage.CutStmt != nil {
+				collectStmtRequestRefs(meta, []StmtIR{*stage.CutStmt})
+			}
+		}
+		meta.collectLater = false
+	}
+}
+
+func collectStmtRequestRefs(meta *tlaActionMeta, stmts []StmtIR) {
+	for i := range stmts {
+		st := &stmts[i]
+		switch st.Kind {
+		case StmtRequire, StmtAssignCtrl, StmtSetAdd, StmtSetDel, StmtLocalVar:
+			if st.Expr != nil {
+				collectExprRequestRefs(meta, *st.Expr)
+			}
+		case StmtMapSet:
+			if st.KeyExpr != nil {
+				collectExprRequestRefs(meta, *st.KeyExpr)
+			}
+			if st.Expr != nil {
+				collectExprRequestRefs(meta, *st.Expr)
+			}
+		case StmtEmit:
+			if st.EmitIDExpr != nil {
+				collectExprRequestRefs(meta, *st.EmitIDExpr)
+			}
+			for _, kv := range st.EmitPayload {
+				collectExprRequestRefs(meta, kv.Val)
+			}
+		case StmtIf:
+			if st.Expr != nil {
+				collectExprRequestRefs(meta, *st.Expr)
+			}
+			collectStmtRequestRefs(meta, st.ThenStmts)
+			collectStmtRequestRefs(meta, st.ElseStmts)
+		case StmtDomainEvalSwitch:
+			for j := range st.Cases {
+				for _, req := range st.Cases[j].BranchRequires {
+					collectExprRequestRefs(meta, req)
+				}
+				collectStmtRequestRefs(meta, st.Cases[j].Stmts)
+			}
+		}
+	}
+}
+
+func collectExprRequestRefs(meta *tlaActionMeta, e ExprIR) {
+	if e.Kind == ExprReqField && e.Ident != "" {
+		if _, ok := meta.reqByName[e.Ident]; ok {
+			meta.reqRefs[e.Ident] = true
+			if meta.collectLater {
+				meta.reqLater[e.Ident] = true
+			}
+		}
+	}
+	for _, a := range e.Args {
+		collectExprRequestRefs(meta, a)
+	}
+	keys := make([]string, 0, len(e.Fields))
+	for k := range e.Fields {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		collectExprRequestRefs(meta, e.Fields[k])
+	}
 }
 
 func (g *tlaGen) collectLocals(meta *tlaActionMeta) error {
@@ -1305,7 +1406,14 @@ func (g *tlaGen) fallbackDomains() {
 		g.fillEmptyStrings(info.v.domain)
 	}
 	for _, meta := range g.metaOrder {
-		for _, v := range meta.reqOrder {
+		for name, v := range meta.reqByName {
+			if meta.reqBound[name] {
+				continue
+			}
+			if !meta.reqRefs[name] {
+				v.domain = newStringDomain(tlaUnusedInputValue)
+				continue
+			}
 			g.fillEmptyStrings(v.domain)
 		}
 		for _, v := range meta.localOrder {
@@ -1412,51 +1520,76 @@ func (g *tlaGen) finishVars() error {
 	g.outboxVar = &tlaVar{name: "outbox", init: "<<>>"}
 	g.networkVar = &tlaVar{name: "network", init: "{}"}
 	g.remindersVar = &tlaVar{name: "reminders", init: "{}"}
-	addVar := func(v *tlaVar) error {
-		if v == nil {
-			return nil
-		}
-		if _, exists := g.varByName[v.name]; exists {
-			return fmt.Errorf("specgen: duplicate TLA state variable %q", v.name)
-		}
-		g.varByName[v.name] = v
-		g.vars = append(g.vars, v)
-		return nil
-	}
 	for _, info := range g.ctrlOrder {
 		if err := g.initCtrlVar(info); err != nil {
 			return err
 		}
-		if err := addVar(info.v); err != nil {
+		if err := g.addVar(info.v); err != nil {
 			return err
 		}
 	}
 	for _, v := range []*tlaVar{g.outboxVar, g.networkVar, g.remindersVar} {
-		if err := addVar(v); err != nil {
+		if err := g.addVar(v); err != nil {
 			return err
 		}
 	}
+	if err := g.addDeadlineVars(); err != nil {
+		return err
+	}
 	for _, meta := range g.metaOrder {
-		if err := addVar(meta.pcVar); err != nil {
-			return err
-		}
-		for _, v := range meta.reqOrder {
-			v.init = v.domain.defaultValue()
-			if err := addVar(v); err != nil {
-				return err
-			}
-		}
-		for _, v := range meta.localOrder {
-			v.init = v.domain.defaultValue()
-			if err := addVar(v); err != nil {
-				return err
-			}
-		}
-		if err := addVar(meta.wakeVar); err != nil {
+		if err := g.addMetaVars(meta); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func (g *tlaGen) addVar(v *tlaVar) error {
+	if v == nil {
+		return nil
+	}
+	if _, exists := g.varByName[v.name]; exists {
+		return fmt.Errorf("specgen: duplicate TLA state variable %q", v.name)
+	}
+	g.varByName[v.name] = v
+	g.vars = append(g.vars, v)
+	return nil
+}
+
+func (g *tlaGen) addDeadlineVars() error {
+	for _, r := range g.deadlineReminders {
+		v := &tlaVar{
+			name:   g.deadlineVarByName[r],
+			domain: newStringDomain("none", "armed", "expired"),
+			init:   tlaQuote("none"),
+		}
+		if err := g.addVar(v); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (g *tlaGen) addMetaVars(meta *tlaActionMeta) error {
+	if err := g.addVar(meta.pcVar); err != nil {
+		return err
+	}
+	for _, v := range meta.reqOrder {
+		if !meta.reqLater[v.reqName] {
+			continue
+		}
+		v.init = v.domain.defaultValue()
+		if err := g.addVar(v); err != nil {
+			return err
+		}
+	}
+	for _, v := range meta.localOrder {
+		v.init = v.domain.defaultValue()
+		if err := g.addVar(v); err != nil {
+			return err
+		}
+	}
+	return g.addVar(meta.wakeVar)
 }
 
 func (g *tlaGen) initCtrlVar(info *tlaCtrlInfo) error {
@@ -1515,35 +1648,79 @@ func scalarCtrlInit(f CtrlFieldIR, info *tlaCtrlInfo) (string, error) {
 }
 
 func (g *tlaGen) collectReminders() {
-	reminderSet := map[string]bool{}
-	for _, meta := range g.metaOrder {
-		if meta.act.ReminderName != "" {
-			reminderSet[meta.act.ReminderName] = true
-			if _, exists := g.reminderOwners[meta.act.ReminderName]; !exists {
-				g.reminderOwners[meta.act.ReminderName] = meta.act.Name
-			}
-		}
-		for si := range meta.act.Stages {
-			_ = tlaWalkStmts(meta.act.Stages[si].Stmts, func(st *StmtIR) error {
-				if (st.Kind == StmtScheduleReminder || st.Kind == StmtCancelReminder) && st.ReminderName != "" {
-					reminderSet[st.ReminderName] = true
-				}
-				return nil
-			})
-			if c := meta.act.Stages[si].CutStmt; c != nil &&
-				(c.Kind == StmtScheduleReminder || c.Kind == StmtCancelReminder) && c.ReminderName != "" {
-				reminderSet[c.ReminderName] = true
-			}
-		}
-	}
+	reminderSet, scheduledSet := g.scanReminderMentions()
 	if g.ir.AckReminderName != "" {
 		reminderSet[g.ir.AckReminderName] = true
 	}
-	g.reminders = make([]string, 0, len(reminderSet))
-	for r := range reminderSet {
-		g.reminders = append(g.reminders, r)
+	g.reminders = sortedStringSet(reminderSet)
+	g.deadlineReminders = sortedStringSet(scheduledSet)
+	g.assignDeadlineVarNames()
+	g.buildFireActions()
+}
+
+func (g *tlaGen) scanReminderMentions() (map[string]bool, map[string]bool) {
+	reminderSet := map[string]bool{}
+	scheduledSet := map[string]bool{}
+	for _, meta := range g.metaOrder {
+		g.recordActionReminder(meta, reminderSet)
+		for si := range meta.act.Stages {
+			stage := meta.act.Stages[si]
+			_ = tlaWalkStmts(stage.Stmts, func(st *StmtIR) error {
+				g.noteReminderMention(st.Kind, st.ReminderName, reminderSet, scheduledSet)
+				return nil
+			})
+			if stage.CutStmt != nil {
+				g.noteReminderMention(stage.CutStmt.Kind, stage.CutStmt.ReminderName, reminderSet, scheduledSet)
+			}
+		}
 	}
-	sort.Strings(g.reminders)
+	return reminderSet, scheduledSet
+}
+
+func (g *tlaGen) recordActionReminder(meta *tlaActionMeta, reminderSet map[string]bool) {
+	name := meta.act.ReminderName
+	if name == "" {
+		return
+	}
+	reminderSet[name] = true
+	if _, exists := g.reminderOwners[name]; !exists {
+		g.reminderOwners[name] = meta.act.Name
+	}
+}
+
+func (g *tlaGen) noteReminderMention(kind StmtKind, name string, reminderSet, scheduledSet map[string]bool) {
+	if name == "" || (kind != StmtScheduleReminder && kind != StmtCancelReminder) {
+		return
+	}
+	reminderSet[name] = true
+	if kind == StmtScheduleReminder {
+		scheduledSet[name] = true
+	}
+}
+
+func sortedStringSet(set map[string]bool) []string {
+	out := make([]string, 0, len(set))
+	for v := range set {
+		out = append(out, v)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (g *tlaGen) assignDeadlineVarNames() {
+	used := map[string]bool{}
+	for _, r := range g.deadlineReminders {
+		base := "deadline_" + tlaSanitizeIdent(r)
+		name := base
+		for i := 2; used[name]; i++ {
+			name = fmt.Sprintf("%s_%d", base, i)
+		}
+		used[name] = true
+		g.deadlineVarByName[r] = name
+	}
+}
+
+func (g *tlaGen) buildFireActions() {
 	used := map[string]bool{}
 	for _, r := range g.reminders {
 		owner, ok := g.reminderOwners[r]
@@ -1665,8 +1842,12 @@ func (g *tlaGen) renderActions(b *strings.Builder) {
 		switch act.Trigger {
 		case TriggerRPC:
 			opName := act.Name + "_RPC"
-			formula := g.buildStageFormula(meta, 0, stage0, true, false)
-			writef(b, "%s ==\n    %s\n\n", opName, tlaCombineFormula(g.externalRPCGuards(), formula))
+			guards := g.externalRPCGuards()
+			if deadlineVar, tracked := g.deadlineVarByName[act.ReminderName]; tracked && act.ReminderName != "" {
+				guards = append(guards, fmt.Sprintf("(%s /= %s)", deadlineVar, tlaQuote("expired")))
+			}
+			formula := g.buildStageFormula(meta, 0, stage0, true, false, false)
+			writef(b, "%s ==\n    %s\n\n", opName, tlaCombineFormula(guards, formula))
 			g.actionOps = append(g.actionOps, opName)
 			if meta.wakeVar != nil {
 				drainName := act.Name + "_WakeDrain"
@@ -1674,7 +1855,7 @@ func (g *tlaGen) renderActions(b *strings.Builder) {
 				if meta.pcVar != nil {
 					guards = append(guards, fmt.Sprintf("(%s = %s)", meta.pcVar.name, tlaQuote("IDLE")))
 				}
-				drain := g.buildStageFormula(meta, 0, stage0, false, true)
+				drain := g.buildStageFormula(meta, 0, stage0, false, true, true)
 				writef(b, "%s ==\n    %s\n\n", drainName, tlaCombineFormula(guards, drain))
 				g.actionOps = append(g.actionOps, drainName)
 				g.actionFairOps = append(g.actionFairOps, drainName)
@@ -1682,14 +1863,14 @@ func (g *tlaGen) renderActions(b *strings.Builder) {
 		case TriggerWake:
 			opName := act.Name + "_Entry"
 			guards := g.entryGuards(meta)
-			formula := g.buildStageFormula(meta, 0, stage0, false, true)
+			formula := g.buildStageFormula(meta, 0, stage0, false, true, true)
 			writef(b, "%s ==\n    %s\n\n", opName, tlaCombineFormula(guards, formula))
 			g.actionOps = append(g.actionOps, opName)
 			g.actionFairOps = append(g.actionFairOps, opName)
 		default:
 			opName := act.Name + "_Entry"
 			guards := g.entryGuards(meta)
-			formula := g.buildStageFormula(meta, 0, stage0, false, true)
+			formula := g.buildStageFormula(meta, 0, stage0, false, true, true)
 			writef(b, "%s ==\n    %s\n\n", opName, tlaCombineFormula(guards, formula))
 			g.actionOps = append(g.actionOps, opName)
 			g.actionFairOps = append(g.actionFairOps, opName)
@@ -1700,7 +1881,7 @@ func (g *tlaGen) renderActions(b *strings.Builder) {
 			if meta.pcVar != nil {
 				guards = append(guards, fmt.Sprintf("(%s = %s)", meta.pcVar.name, tlaQuote(fmt.Sprintf("STAGE_%d", k))))
 			}
-			formula := g.buildStageFormula(meta, k, &act.Stages[k], false, false)
+			formula := g.buildStageFormula(meta, k, &act.Stages[k], false, false, false)
 			writef(b, "%s ==\n    %s\n\n", opName, tlaCombineFormula(guards, formula))
 			g.actionOps = append(g.actionOps, opName)
 			g.actionFairOps = append(g.actionFairOps, opName)
@@ -1747,7 +1928,7 @@ func tlaCombineFormula(guards []string, formula string) string {
 	return strings.Join(parts, " /\\ ")
 }
 
-func (g *tlaGen) buildStageFormula(meta *tlaActionMeta, stageIdx int, stage *StageIR, bindReq, clearWake bool) string {
+func (g *tlaGen) buildStageFormula(meta *tlaActionMeta, stageIdx int, stage *StageIR, bindReq, clearWake, zeroReq bool) string {
 	p := &tlaSymPath{env: map[string]string{}}
 	if clearWake && meta.wakeVar != nil {
 		p.setEnv(meta.wakeVar.name, "FALSE")
@@ -1758,9 +1939,39 @@ func (g *tlaGen) buildStageFormula(meta *tlaActionMeta, stageIdx int, stage *Sta
 			p.binders = append(p.binders, tlaBinder{name: bname, domain: rv.domain.expr()})
 			p.setEnv(rv.name, bname)
 		}
+	} else if zeroReq {
+		p.zeroReq = true
+		for _, rv := range meta.reqOrder {
+			zero := tlaZeroLiteral(rv.domain)
+			if meta.reqLater[rv.reqName] {
+				p.guards = append(p.guards, fmt.Sprintf("(%s = %s)", rv.name, zero))
+			} else {
+				p.setEnv(rv.name, zero)
+			}
+		}
 	}
 	paths := g.execStage(meta, stageIdx, stage, []*tlaSymPath{p})
 	return g.renderPaths(meta, paths)
+}
+
+func tlaZeroLiteral(d *tlaDomain) string {
+	if d == nil {
+		return `""`
+	}
+	switch d.kind {
+	case domBool:
+		return "FALSE"
+	case domInt:
+		return "0"
+	case domSeq:
+		return "<<>>"
+	case domSet:
+		return "{}"
+	case domMap:
+		return d.defaultValue()
+	default:
+		return `""`
+	}
 }
 
 func (g *tlaGen) execStage(meta *tlaActionMeta, stageIdx int, stage *StageIR, paths []*tlaSymPath) []*tlaSymPath {
@@ -1774,6 +1985,7 @@ func (g *tlaGen) execStage(meta *tlaActionMeta, stageIdx int, stage *StageIR, pa
 		if p.terminated {
 			if meta.pcVar != nil {
 				p.setEnv(meta.pcVar.name, tlaQuote("IDLE"))
+				g.resetLiveRequestVars(meta, p)
 			}
 			out = append(out, p)
 			continue
@@ -1785,11 +1997,22 @@ func (g *tlaGen) execStage(meta *tlaActionMeta, stageIdx int, stage *StageIR, pa
 					next = fmt.Sprintf("STAGE_%d", stageIdx+1)
 				}
 				cp.setEnv(meta.pcVar.name, tlaQuote(next))
+				if next == "IDLE" {
+					g.resetLiveRequestVars(meta, cp)
+				}
 			}
 			out = append(out, cp)
 		}
 	}
 	return out
+}
+
+func (g *tlaGen) resetLiveRequestVars(meta *tlaActionMeta, p *tlaSymPath) {
+	for _, v := range meta.reqOrder {
+		if meta.reqLater[v.reqName] {
+			p.setEnv(v.name, v.domain.defaultValue())
+		}
+	}
 }
 
 func (g *tlaGen) stageGuards(meta *tlaActionMeta, stage *StageIR) []string {
@@ -1986,14 +2209,12 @@ func (g *tlaGen) execStmt(meta *tlaActionMeta, p *tlaSymPath, st *StmtIR) []*tla
 		return []*tlaSymPath{p}
 	case StmtScheduleReminder:
 		if st.ReminderName != "" {
-			old := tlaCurrentVar(p.env, "reminders")
-			p.setEnv("reminders", fmt.Sprintf("((%s) \\cup {%s})", old, tlaQuote(st.ReminderName)))
+			return g.scheduleReminderPaths(p, st.ReminderName)
 		}
 		return []*tlaSymPath{p}
 	case StmtCancelReminder:
 		if st.ReminderName != "" {
-			old := tlaCurrentVar(p.env, "reminders")
-			p.setEnv("reminders", fmt.Sprintf("((%s) \\ {%s})", old, tlaQuote(st.ReminderName)))
+			return []*tlaSymPath{g.cancelReminderPath(p, st.ReminderName)}
 		}
 		return []*tlaSymPath{p}
 	case StmtReturn:
@@ -2023,12 +2244,136 @@ func (g *tlaGen) execStmtDomainEvalSwitch(meta *tlaActionMeta, p *tlaSymPath, st
 	for i := range st.Cases {
 		c := &st.Cases[i]
 		cp := p.clone()
+		impossible := false
 		for _, req := range c.BranchRequires {
+			if cp.zeroReq {
+				if val, ok := tlaEvalZeroExpr(meta, req); ok {
+					if b, isBool := val.(bool); isBool {
+						if !b {
+							impossible = true
+							break
+						}
+						continue
+					}
+				}
+			}
 			cp.guards = append(cp.guards, g.translateExpr(meta, cp.env, req))
+		}
+		if impossible {
+			continue
 		}
 		out = append(out, g.execStmts(meta, c.Stmts, []*tlaSymPath{cp})...)
 	}
 	return out
+}
+
+func tlaZeroReqValue(v *tlaVar) any {
+	if v == nil || v.domain == nil {
+		return ""
+	}
+	switch v.domain.kind {
+	case domBool:
+		return false
+	case domInt:
+		return int64(0)
+	default:
+		return ""
+	}
+}
+
+func tlaEvalZeroExpr(meta *tlaActionMeta, e ExprIR) (any, bool) {
+	switch e.Kind {
+	case ExprLitString:
+		return e.StrVal, true
+	case ExprLitBool:
+		return e.BoolVal, true
+	case ExprLitInt:
+		return e.IntVal, true
+	case ExprEnumConst:
+		if e.StrVal != "" {
+			return e.StrVal, true
+		}
+		return e.Ident, true
+	case ExprReqField:
+		if meta == nil || meta.reqLater[e.Ident] {
+			return nil, false
+		}
+		v, ok := meta.reqByName[e.Ident]
+		if !ok {
+			return nil, false
+		}
+		return tlaZeroReqValue(v), true
+	case ExprUnary:
+		if e.Op != "!" || len(e.Args) != 1 {
+			return nil, false
+		}
+		val, ok := tlaEvalZeroExpr(meta, e.Args[0])
+		if !ok {
+			return nil, false
+		}
+		b, ok := val.(bool)
+		if !ok {
+			return nil, false
+		}
+		return !b, true
+	case ExprBinary:
+		if len(e.Args) != 2 {
+			return nil, false
+		}
+		left, ok := tlaEvalZeroExpr(meta, e.Args[0])
+		if !ok {
+			return nil, false
+		}
+		right, ok := tlaEvalZeroExpr(meta, e.Args[1])
+		if !ok {
+			return nil, false
+		}
+		return tlaEvalZeroBinary(e.Op, left, right)
+	default:
+		return nil, false
+	}
+}
+
+func tlaEvalZeroBinary(op string, left, right any) (any, bool) {
+	switch op {
+	case "&&", "||":
+		lb, lok := left.(bool)
+		rb, rok := right.(bool)
+		if !lok || !rok {
+			return nil, false
+		}
+		if op == "&&" {
+			return lb && rb, true
+		}
+		return lb || rb, true
+	case "==", "!=":
+		eq, ok := tlaConstEqual(left, right)
+		if !ok {
+			return nil, false
+		}
+		if op == "==" {
+			return eq, true
+		}
+		return !eq, true
+	default:
+		return nil, false
+	}
+}
+
+func tlaConstEqual(left, right any) (bool, bool) {
+	switch lv := left.(type) {
+	case string:
+		rv, ok := right.(string)
+		return lv == rv, ok
+	case bool:
+		rv, ok := right.(bool)
+		return lv == rv, ok
+	case int64:
+		rv, ok := right.(int64)
+		return lv == rv, ok
+	default:
+		return false, false
+	}
 }
 
 func (g *tlaGen) execStmtEmit(meta *tlaActionMeta, p *tlaSymPath, st *StmtIR) []*tlaSymPath {
@@ -2080,8 +2425,42 @@ func (g *tlaGen) bindEffects(meta *tlaActionMeta, p *tlaSymPath, st *StmtIR) {
 	}
 }
 
+func (g *tlaGen) scheduleReminderPaths(p *tlaSymPath, name string) []*tlaSymPath {
+	oldRem := tlaCurrentVar(p.env, "reminders")
+	deadlineVar, tracked := g.deadlineVarByName[name]
+	if !tracked {
+		q := p.clone()
+		q.setEnv("reminders", fmt.Sprintf("((%s) \\cup {%s})", oldRem, tlaQuote(name)))
+		return []*tlaSymPath{q}
+	}
+	oldDeadline := tlaCurrentVar(p.env, deadlineVar)
+	nextDeadline := fmt.Sprintf("(IF (%s = %s) THEN %s ELSE %s)",
+		oldDeadline, tlaQuote("none"), tlaQuote("armed"), oldDeadline)
+	// Scheduling passes guard against renewal after expiry; both registration
+	// success and missing-reminder failure persist the same absolute deadline.
+	guard := fmt.Sprintf("(%s /= %s)", oldDeadline, tlaQuote("expired"))
+	registered := p.clone()
+	registered.guards = append(registered.guards, guard)
+	registered.setEnv(deadlineVar, nextDeadline)
+	registered.setEnv("reminders", fmt.Sprintf("((%s) \\cup {%s})", oldRem, tlaQuote(name)))
+	missing := p.clone()
+	missing.guards = append(missing.guards, guard)
+	missing.setEnv(deadlineVar, nextDeadline)
+	missing.setEnv("reminders", oldRem)
+	return []*tlaSymPath{registered, missing}
+}
+
+func (g *tlaGen) cancelReminderPath(p *tlaSymPath, name string) *tlaSymPath {
+	oldRem := tlaCurrentVar(p.env, "reminders")
+	p.setEnv("reminders", fmt.Sprintf("((%s) \\ {%s})", oldRem, tlaQuote(name)))
+	if deadlineVar, tracked := g.deadlineVarByName[name]; tracked {
+		p.setEnv(deadlineVar, tlaQuote("none"))
+	}
+	return p
+}
+
 func (g *tlaGen) applyCut(meta *tlaActionMeta, stage *StageIR, p *tlaSymPath) []*tlaSymPath {
-	apply := func(q *tlaSymPath) *tlaSymPath {
+	apply := func(q *tlaSymPath) []*tlaSymPath {
 		switch stage.Cut {
 		case CutEndOfTurn:
 		case CutWakeSelf:
@@ -2092,31 +2471,28 @@ func (g *tlaGen) applyCut(meta *tlaActionMeta, stage *StageIR, p *tlaSymPath) []
 			}
 		case CutScheduleReminder:
 			if stage.CutStmt != nil && stage.CutStmt.ReminderName != "" {
-				old := tlaCurrentVar(q.env, "reminders")
-				q.setEnv("reminders", fmt.Sprintf("((%s) \\cup {%s})", old, tlaQuote(stage.CutStmt.ReminderName)))
+				return g.scheduleReminderPaths(q, stage.CutStmt.ReminderName)
 			}
 		case CutCancelReminder:
 			if stage.CutStmt != nil && stage.CutStmt.ReminderName != "" {
-				old := tlaCurrentVar(q.env, "reminders")
-				q.setEnv("reminders", fmt.Sprintf("((%s) \\ {%s})", old, tlaQuote(stage.CutStmt.ReminderName)))
+				return []*tlaSymPath{g.cancelReminderPath(q, stage.CutStmt.ReminderName)}
 			}
 		case CutEffectsCall:
 			if stage.CutStmt != nil {
 				g.bindEffects(meta, q, stage.CutStmt)
 			}
 		}
-		return q
+		return []*tlaSymPath{q}
 	}
 	if stage.CutGuard != nil {
 		cond := g.translateExpr(meta, p.env, *stage.CutGuard)
 		tp := p.clone()
 		tp.guards = append(tp.guards, "("+cond+")")
-		tp = apply(tp)
 		fp := p.clone()
 		fp.guards = append(fp.guards, "(~("+cond+"))")
-		return []*tlaSymPath{tp, fp}
+		return append(apply(tp), fp)
 	}
-	return []*tlaSymPath{apply(p)}
+	return apply(p)
 }
 
 func (g *tlaGen) renderEnvActions(b *strings.Builder) {
@@ -2146,6 +2522,9 @@ func (g *tlaGen) renderEnvActions(b *strings.Builder) {
 	for _, fa := range g.fireActions {
 		owner := g.metas[fa.owner]
 		var guards []string
+		if deadlineVar, tracked := g.deadlineVarByName[fa.reminder]; tracked {
+			guards = append(guards, fmt.Sprintf("(%s = %s)", deadlineVar, tlaQuote("expired")))
+		}
 		guards = append(guards, fmt.Sprintf("(%s \\in reminders)", tlaQuote(fa.reminder)))
 		if owner != nil {
 			if owner.pcVar != nil {
@@ -2163,9 +2542,72 @@ func (g *tlaGen) renderEnvActions(b *strings.Builder) {
 		fireItems = append(fireItems, g.envAssignItems(assigns)...)
 		tlaWriteOp(b, fa.opName, fireItems)
 	}
+	for _, reminder := range g.deadlineReminders {
+		g.renderDeadlineActions(b, reminder)
+	}
 	g.fairOpNames = append(g.fairOpNames, "AckHeadOutbox", "SettleNetworkMsg")
 	g.fairOpNames = append(g.fairOpNames, g.actionFairOps...)
 	g.fairOpNames = append(g.fairOpNames, g.fireOpNames...)
+	g.fairOpNames = append(g.fairOpNames, g.deadlineOpNames...)
+}
+
+func (g *tlaGen) renderDeadlineActions(b *strings.Builder, reminder string) {
+	deadlineVar, tracked := g.deadlineVarByName[reminder]
+	if !tracked {
+		return
+	}
+	ownerName, ok := g.reminderOwners[reminder]
+	if !ok {
+		return
+	}
+	owner := g.metas[ownerName]
+	if owner == nil {
+		return
+	}
+	suffix := strings.TrimPrefix(deadlineVar, "deadline_")
+	expired := tlaQuote("expired")
+	elapseName := "ElapseReminder_" + suffix
+	elapseItems := []string{
+		fmt.Sprintf("(%s = %s)", deadlineVar, tlaQuote("armed")),
+	}
+	elapseItems = append(elapseItems, g.envAssignItems(map[string]string{deadlineVar: expired})...)
+	tlaWriteOp(b, elapseName, elapseItems)
+	g.deadlineOpNames = append(g.deadlineOpNames, elapseName)
+
+	ownerGuards := func() []string {
+		var guards []string
+		if owner.pcVar != nil {
+			guards = append(guards, fmt.Sprintf("(%s = %s)", owner.pcVar.name, tlaQuote("IDLE")))
+		}
+		if owner.wakeVar != nil {
+			guards = append(guards, fmt.Sprintf("(%s = FALSE)", owner.wakeVar.name))
+		}
+		return guards
+	}
+	rearmName := "RearmReminder_" + suffix
+	rearmItems := []string{
+		fmt.Sprintf("(%s = %s)", deadlineVar, tlaQuote("armed")),
+		fmt.Sprintf("(~(%s \\in reminders))", tlaQuote(reminder)),
+	}
+	rearmItems = append(rearmItems, ownerGuards()...)
+	rearmItems = append(rearmItems, g.envAssignItems(map[string]string{
+		"reminders": fmt.Sprintf("((reminders) \\cup {%s})", tlaQuote(reminder)),
+	})...)
+	tlaWriteOp(b, rearmName, rearmItems)
+	g.deadlineOpNames = append(g.deadlineOpNames, rearmName)
+
+	if owner.wakeVar == nil {
+		return
+	}
+	reconcileName := "ReconcileExpiredReminder_" + suffix
+	reconcileItems := []string{
+		fmt.Sprintf("(%s = %s)", deadlineVar, expired),
+		fmt.Sprintf("(~(%s \\in reminders))", tlaQuote(reminder)),
+	}
+	reconcileItems = append(reconcileItems, ownerGuards()...)
+	reconcileItems = append(reconcileItems, g.envAssignItems(map[string]string{owner.wakeVar.name: "TRUE"})...)
+	tlaWriteOp(b, reconcileName, reconcileItems)
+	g.deadlineOpNames = append(g.deadlineOpNames, reconcileName)
 }
 
 func (g *tlaGen) envAssignItems(assigns map[string]string) []string {
@@ -2193,11 +2635,15 @@ func (g *tlaGen) renderIdlePredicates(b *strings.Builder) {
 		}
 	}
 	tlaWriteOp(b, "AllInternalIdle", idle)
-	tlaWriteOp(b, "QuiescentIdle", []string{
+	quiescent := []string{
 		"(AllInternalIdle)",
 		"(reminders = {})",
-		"(UNCHANGED vars)",
-	})
+	}
+	for _, reminder := range g.deadlineReminders {
+		quiescent = append(quiescent, fmt.Sprintf("(%s = %s)", g.deadlineVarByName[reminder], tlaQuote("none")))
+	}
+	quiescent = append(quiescent, "(UNCHANGED vars)")
+	tlaWriteOp(b, "QuiescentIdle", quiescent)
 }
 
 func (g *tlaGen) renderNext(b *strings.Builder) {
@@ -2209,6 +2655,9 @@ func (g *tlaGen) renderNext(b *strings.Builder) {
 	writeStr(b, "    \\/ AckHeadOutbox\n")
 	writeStr(b, "    \\/ SettleNetworkMsg\n")
 	for _, name := range g.fireOpNames {
+		writef(b, "    \\/ %s\n", name)
+	}
+	for _, name := range g.deadlineOpNames {
 		writef(b, "    \\/ %s\n", name)
 	}
 	writeStr(b, "    \\/ QuiescentIdle\n\n")
