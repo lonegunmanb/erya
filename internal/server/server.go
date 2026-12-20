@@ -6,12 +6,14 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/lonegunmanb/erya/internal/relay"
+	"github.com/lonegunmanb/erya/internal/search"
 )
 
 // Options configures the REST control-plane server.
 type Options struct {
 	Authenticator     PrincipalAuthenticator
 	EventPollInterval time.Duration
+	SearchBackend     search.ProjectionBackend
 }
 
 // Server hosts the L3 control-plane HTTP API.
@@ -29,6 +31,7 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 	spaces := newSpaceHandlers(client)
 	graph := newGraphHandlers(client)
 	events := newEventServer(client, opts.EventPollInterval)
+	searchHandlers := newSearchHandlers(client, opts.SearchBackend)
 	router := chi.NewRouter()
 	router.Get("/healthz", handleHealthz)
 	router.Route("/api/v1", func(r chi.Router) {
@@ -50,6 +53,7 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 		r.Get("/events/poll", events.handlePoll)
 		r.Get("/events/stream", events.handleStream)
 		r.Get("/ws", events.handleWebSocket)
+		r.Get("/search", searchHandlers.handleSearch)
 	})
 	return &Server{handler: router}, nil
 }
