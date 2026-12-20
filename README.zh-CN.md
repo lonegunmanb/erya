@@ -6,7 +6,7 @@
 
 不同于仅存聊天摘要/向量的记忆库或编译期写死的静态知识图谱，`erya` 是一个**纯确定性、零运行时大模型调用的认识论状态机**，专为跨越数年的人机（Human + Agents）协同维护知识而设计：每一条声明都锚定在不可篡改的原始观测与可逆提及之上，多家媒体的同源转载会自动穿透折叠回真实的独立目击者，证词撤回能精准撤下失去支撑的推论、保留独立事实并自动列出需复查的历史决策；在组织与治理上，借鉴**文件系统软链接**与**维基百科（MediaWiki）**的修订、保护与回退机制，并以 **TLA+ 形式化验证先行的 Dapr Actor** 保障分布式时序安全。
 
-> **当前状态**：**Stage 1**（`001`–`008`，L0 受控 Actor 运行时与 Go-AST-to-Go/TLA+ 双端形式化工具链）**已全部完工**；**Stage 2**（`009`–`016`，L1 纯确定性认知、空间目录树与维基治理领域核 `internal/domain`，每片严格 `SWU <= 12`）8 份保姆级微切片蓝图已冻结，采用 Spec Kit（SDD）与红灯先行 TDD 逐片推进。
+> **当前状态**：**Stage 1**（`001`–`008`，L0 受控 Actor 运行时与双端 TLA+ 工具链）与 **Stage 2**（`009`–`016`，L1 纯确定性认知、空间目录树与维基治理领域核）**已全部完工**；**Stage 3**（`017`–`021`，L2 TLA+ 模型先行的三大核心 Dapr Actor、`--compose` 跨 Actor 联合证明与 `internal/actorhost` 集群宿主，每片严格 `SWU <= 12`）5 份保姆级微切片蓝图已冻结，采用 Spec Kit（SDD）与红灯先行 TDD 逐片推进。
 
 ---
 
@@ -42,9 +42,10 @@
 - [项目宪章 (`v0.1.0`)](./.specify/memory/constitution.md) — 核心认识论、空间治理、形式化安全与微切片原则。
 - [工作区工程规范 (`AGENTS.md`)](./AGENTS.md) — Spec Kit 工作流、`cmd/erya` 与 `tools/` 物理隔离、TDD 与五轴对抗测试门禁。
 - [总体架构与冻结契约](./docs/architecture-contract.md) — L0–L3 架构、空间树与软链接、维基式治理、三大 Actor 拓扑与统一认知事件目录。
-- [演进路线图](./docs/roadmap.md) — 已完工 Stage 1、当前冻结 Stage 2 微切片表与弹性后续演进方向。
+- [演进路线图](./docs/roadmap.md) — 已完工 Stage 1–2、当前冻结 Stage 3 微切片表与弹性后续演进方向。
 - [Stage 1 微切片蓝图 (`docs/stage1/`，已完工)](./docs/stage1/README.md) — `001`–`008` L0 基础设施与形式化工具链分片规格。
-- [Stage 2 保姆级微切片蓝图 (`docs/stage2/`，当前阶段)](./docs/stage2/README.md) — `009`–`016` L1 领域核完整规格（空间树与双主体权限、动态本体与原则卡、`2P-Set` 证据账本与可逆提及、`mangle-go`+`provenance` 五态推理与撤回波及、三档 `AgentMode`/批注队列/故障 Agent 批量回退、单向上提/叶空间拆分/`RO`/`RW` 软链接投影、`< 5ms` 实体关联图预览与 `JournalState` 事件状态核）。
+- [Stage 2 微切片蓝图 (`docs/stage2/`，已完工)](./docs/stage2/README.md) — `009`–`016` L1 纯确定性认知、空间目录树与维基治理领域核分片规格。
+- [Stage 3 保姆级微切片蓝图 (`docs/stage3/`，当前阶段)](./docs/stage3/README.md) — `017`–`021` L2 三大核心 Dapr Actor（`EventJournalActor`、`SpaceCatalogActor`、`SpaceActor`）、`specgen --compose` 跨 Actor 联合 TLA+ 验证与 `internal/actorhost` 双模式集群宿主完整规格。
 
 ---
 

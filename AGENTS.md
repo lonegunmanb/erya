@@ -8,8 +8,9 @@ This repository implements **`erya` (`尔雅`)** (`github.com/lonegunmanb/erya`)
 2. **System Architecture & Frozen Contracts**: `docs/architecture-contract.md` (L0–L3 standalone layers, zero `sofa` coupling, Space Tree + upward hoisting + `RO`/`RW` write-through symlinks + `<5ms` entity graph preview, Wikipedia-style 3-gear directory `AgentMode` + revision history + batch Agent rollback + security-trimmed `SearchProjection` SPI, 3 Dapr Actors, Go-AST-to-Go/TLA+ dual codegen, unified cognitive event stream, and L3 delivery sequence).
 3. **Stage Blueprints & Directional Roadmap**:
    - **Stage 1 (Completed — L0 Formal & Actor Runtime Toolchain)**: `docs/stage1/README.md` and `docs/stage1/001-*.md` through `docs/stage1/008-*.md`.
-   - **Stage 2 (Active — L1 Pure Deterministic Epistemic, Space Tree & Wikipedia Governance Kernel)**: `docs/stage2/README.md` and `docs/stage2/009-*.md` through `docs/stage2/016-*.md` (MUST be read and followed verbatim before running `/speckit-specify` or `/speckit-plan` on any Stage 2 slice).
-   - **Future Directional Roadmap**: `docs/roadmap.md` (intentionally unnumbered after Stage 2 so urgent tasks or stages can be inserted flexibly; do NOT pre-create `docs/stage3/`+ directories until explicitly initiated).
+   - **Stage 2 (Completed — L1 Pure Deterministic Epistemic, Space Tree & Wikipedia Governance Kernel)**: `docs/stage2/README.md` and `docs/stage2/009-*.md` through `docs/stage2/016-*.md`.
+   - **Stage 3 (Active — L2 TLA+ Model-First Dapr Actors, `--compose` Verification & Cluster Host)**: `docs/stage3/README.md` and `docs/stage3/017-*.md` through `docs/stage3/021-*.md` (MUST be read and followed verbatim before running `/speckit-specify` or `/speckit-plan` on any Stage 3 slice).
+   - **Future Directional Roadmap**: `docs/roadmap.md` (intentionally unnumbered after Stage 3 so urgent tasks or stages can be inserted flexibly; do NOT pre-create `docs/stage4/`+ directories until explicitly initiated).
 4. **Active Feature Contracts**: `specs/<###-feature>/` (`spec.md`, `plan.md`, `research.md`, `data-model.md`, `contracts/`, `tasks.md`).
 
 ## 2. Pre-Task Investigation & Anti-Monolith Sizing (NON-NEGOTIABLE)

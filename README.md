@@ -6,7 +6,7 @@
 
 Unlike vector-only chat memory stores or static compile-time knowledge graphs, Erya is a **deterministic, zero-LLM epistemic state machine** built for multi-year human-and-agent collaboration: every claim is anchored to immutable source observations and reversible mentions, multi-outlet reposts collapse to their true independent root witnesses, retractions cleanly withdraw invalidated inferences while preserving unaffected facts and flagging dependent decisions for review, and spaces/permissions scale like an enterprise Wikipedia with hierarchical directories and formal TLA+-verified Dapr Actors.
 
-> **Status**: **Stage 1** (`001`–`008`, L0 model-driven Dapr Actor runtime & Go-AST-to-Go/TLA+ formal verification toolchain) is **complete**; **Stage 2** (`009`–`016`, L1 pure deterministic epistemic, Space Tree & Wikipedia-style governance domain kernel) blueprints are frozen and ready for slice-by-slice Spec-Driven Development (Spec Kit).
+> **Status**: **Stage 1** (`001`–`008`, L0 Actor runtime & dual Go/TLA+ toolchain) and **Stage 2** (`009`–`016`, L1 pure deterministic epistemic, Space Tree & Wikipedia-style governance kernel) are **complete**; **Stage 3** (`017`–`021`, L2 TLA+ model-first Dapr Actors, `--compose` cross-Actor verification & `internal/actorhost`) blueprints are frozen and ready for slice-by-slice Spec-Driven Development (Spec Kit).
 
 ---
 
@@ -42,9 +42,10 @@ Unlike vector-only chat memory stores or static compile-time knowledge graphs, E
 - [Constitution (`v0.1.0`)](./.specify/memory/constitution.md) — Binding epistemic, governance, formal verification, and minimalism principles.
 - [Workspace Engineering Rules (`AGENTS.md`)](./AGENTS.md) — SDD workflow, `cmd/erya` vs `tools/` boundary, TDD & adversarial matrix gates.
 - [Architecture Contract](./docs/architecture-contract.md) — Frozen L0–L3 architecture, Space Tree & Symlink rules, Wikipedia-style governance, Dapr Actor topology, and unified cognitive event catalogue.
-- [Roadmap](./docs/roadmap.md) — Completed Stage 1, active Stage 2 micro-slice table, and flexible directional roadmap.
+- [Roadmap](./docs/roadmap.md) — Completed Stages 1–2, active Stage 3 micro-slice table, and flexible directional roadmap.
 - [Stage 1 Blueprints (`docs/stage1/`, Completed)](./docs/stage1/README.md) — Slices `001`–`008` (L0 purity linter, protocol envelopes, controlled Actor runtime, relay bus, `daprhost`, `specgen` Go/TLA+ dual compiler, and containerized TLC runner).
-- [Stage 2 Blueprints (`docs/stage2/`, Active)](./docs/stage2/README.md) — Babysitter-grade specifications for slices `009`–`016` (L1 Space Tree & dual-principal authz, dynamic ontology & `PrincipleCard`s, `2P-Set` evidence ledger & reversible mentions, `mangle-go` + `provenance` 5-state evaluator, 3-gear `AgentMode` + `Bot Rollback`, upward `Hoist` / leaf split / `RO`/`RW` symlinks, `< 5ms` super-node-folded graph preview, and cognitive event journal state).
+- [Stage 2 Blueprints (`docs/stage2/`, Completed)](./docs/stage2/README.md) — Slices `009`–`016` (L1 Space Tree & dual-principal authz, dynamic ontology & `PrincipleCard`s, `2P-Set` evidence ledger & reversible mentions, `mangle-go` + `provenance` 5-state evaluator, 3-gear `AgentMode` + `Bot Rollback`, upward `Hoist` / leaf split / `RO`/`RW` symlinks, `< 5ms` super-node-folded graph preview, and cognitive event journal state).
+- [Stage 3 Blueprints (`docs/stage3/`, Active)](./docs/stage3/README.md) — Babysitter-grade specifications for slices `017`–`021` (L2 `EventJournalActor`, `SpaceCatalogActor`, `SpaceActor`, `specgen --compose` cross-Actor TLA+ verification, and `internal/actorhost` `MemCluster` + `daprhost` SQLite integration).
 
 ---
 
