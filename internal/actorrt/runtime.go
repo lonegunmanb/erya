@@ -50,11 +50,12 @@ type Config[TCtrl any, TDom any] struct {
 }
 
 type Runtime[TCtrl any, TDom any] struct {
-	cfg      Config[TCtrl, TDom]
-	saveMu   sync.Mutex
-	lastSave []byte
-	liveMu   sync.Mutex
-	live     map[string]int64
+	cfg         Config[TCtrl, TDom]
+	saveMu      sync.Mutex
+	lastSave    []byte
+	transformed map[string]struct{}
+	liveMu      sync.Mutex
+	live        map[string]int64
 }
 
 func NewRuntime[TCtrl any, TDom any](cfg Config[TCtrl, TDom]) *Runtime[TCtrl, TDom] {
@@ -93,8 +94,19 @@ func (r *Runtime[TCtrl, TDom]) LoadEnvelope(ctx context.Context, sm actor.StateM
 	}
 	r.saveMu.Lock()
 	r.lastSave = raw
+	r.transformed = outboxIDSet(env.Outbox)
 	r.saveMu.Unlock()
 	return env, nil
+}
+
+func outboxIDSet(outbox []protocol.OutboxEnvelope) map[string]struct{} {
+	seen := make(map[string]struct{}, len(outbox))
+	for i := range outbox {
+		if outbox[i].MessageID != "" {
+			seen[outbox[i].MessageID] = struct{}{}
+		}
+	}
+	return seen
 }
 
 func (r *Runtime[TCtrl, TDom]) StageOutbox(env *PersistedEnvelope[TCtrl, TDom], actorID string, boundary protocol.HandoffBoundary, targetActor, targetID, targetMethod string, payload any) error {
@@ -133,6 +145,9 @@ func (r *Runtime[TCtrl, TDom]) SaveAtomic(ctx context.Context, sm actor.StateMan
 	}
 	if r.cfg.TransformOutgoing != nil {
 		for i := range nextEnv.Outbox {
+			if _, ok := r.transformed[nextEnv.Outbox[i].MessageID]; ok {
+				continue
+			}
 			nextEnv.Outbox[i] = r.cfg.TransformOutgoing(nextEnv.Control, nextEnv.Domain, nextEnv.Outbox[i])
 		}
 	}
@@ -142,6 +157,7 @@ func (r *Runtime[TCtrl, TDom]) SaveAtomic(ctx context.Context, sm actor.StateMan
 		return err
 	}
 	if r.cfg.SkipUnchangedSave && bytes.Equal(raw, r.lastSave) {
+		r.transformed = outboxIDSet(nextEnv.Outbox)
 		return nil
 	}
 	if err := sm.Set(ctx, KeyActorEnvelope, nextEnv); err != nil {
@@ -153,6 +169,7 @@ func (r *Runtime[TCtrl, TDom]) SaveAtomic(ctx context.Context, sm actor.StateMan
 		return err
 	}
 	r.lastSave = raw
+	r.transformed = outboxIDSet(nextEnv.Outbox)
 	EmitTransitionTrace(r.cfg.ActorType, actorID, action, nextEnv.Control, len(nextEnv.Outbox))
 	return nil
 }

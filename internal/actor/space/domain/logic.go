@@ -304,6 +304,14 @@ func stageProjection(
 		Epoch:  link.Epoch,
 		Facts:  facts,
 	}
+	if nextDom.DispatchedProjections != nil {
+		if byVia := nextDom.DispatchedProjections[req.NotifyViaSpace]; byVia != nil {
+			delete(byVia, link.LinkID)
+			if len(byVia) == 0 {
+				delete(nextDom.DispatchedProjections, req.NotifyViaSpace)
+			}
+		}
+	}
 	queued := 0
 	for _, via := range ctrl.ProjectionQueue {
 		if via == req.NotifyViaSpace {
