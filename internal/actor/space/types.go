@@ -17,6 +17,9 @@ type SpaceDomain struct {
 	LastEvents         []domain.CognitiveEvent                  `json:"last_events,omitempty"`
 	PendingProjections map[string]map[string]PendingProjPayload `json:"pending_projections,omitempty"` // key = viaSpacePath -> linkID
 	LinkEpochs         map[string]uint64                        `json:"link_epochs,omitempty"`         // key = linkID, last observed catalog generation
+	// UnlinkedLinks tombstones links whose unlink projection has been applied
+	// so late non-unlink projections for the same link fail closed as stale.
+	UnlinkedLinks map[string]uint64 `json:"unlinked_links,omitempty"` // key = linkID, unlink epoch
 	// DispatchedProjections records which dirty link snapshots have already
 	// been staged for delivery per via space so every dirty link is dispatched
 	// exactly once until a newer snapshot marks it dirty again.
@@ -29,6 +32,12 @@ func (d SpaceDomain) Clone() SpaceDomain {
 		out.LinkEpochs = make(map[string]uint64, len(d.LinkEpochs))
 		for linkID, epoch := range d.LinkEpochs {
 			out.LinkEpochs[linkID] = epoch
+		}
+	}
+	if d.UnlinkedLinks != nil {
+		out.UnlinkedLinks = make(map[string]uint64, len(d.UnlinkedLinks))
+		for linkID, epoch := range d.UnlinkedLinks {
+			out.UnlinkedLinks[linkID] = epoch
 		}
 	}
 	if d.LastEvents != nil {

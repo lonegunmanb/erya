@@ -196,6 +196,9 @@ func ResolveWriteThroughTarget(
 }
 
 func validateWriteThroughLink(link SymlinkDef) error {
+	if link.ApprovedByUser == "" {
+		return fmt.Errorf("%w: link %q lacks user approval", ErrInvalidSymlink, link.LinkID)
+	}
 	switch link.Mode {
 	case SymlinkRO:
 		return fmt.Errorf("%w: link %q", ErrSymlinkReadOnly, link.LinkID)
@@ -240,6 +243,9 @@ func BuildSymlinkProjection(
 ) ([]BaselineFact, error) {
 	if !link.Active {
 		return nil, fmt.Errorf("%w: link %q is inactive", ErrStaleSymlinkEpoch, link.LinkID)
+	}
+	if link.ApprovedByUser == "" {
+		return nil, fmt.Errorf("%w: link %q is not user-approved", ErrInvalidSymlink, link.LinkID)
 	}
 	snap, err := EvaluateSpace(hostOnto, EffectiveBaselineFacts(host), host.Ledger, EvalOptions{})
 	if err != nil {

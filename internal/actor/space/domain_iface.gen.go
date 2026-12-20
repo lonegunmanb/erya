@@ -21,9 +21,10 @@ const (
 type ReviewOutcome string
 
 const (
-	ReviewApproved ReviewOutcome = "APPROVED"
-	ReviewRejected ReviewOutcome = "REJECTED"
-	ReviewDenied   ReviewOutcome = "DENIED"
+	ReviewApproved         ReviewOutcome = "APPROVED"
+	ReviewApprovedWithProj ReviewOutcome = "APPROVED_WITH_PROJ"
+	ReviewRejected         ReviewOutcome = "REJECTED"
+	ReviewDenied           ReviewOutcome = "DENIED"
 )
 
 type RollbackOutcome string
@@ -79,6 +80,14 @@ type ApplyMutationReq struct {
 	ViaSymlink         string                   `json:"via_symlink,omitempty"`
 	NotifyViaSpace     string                   `json:"notify_via_space,omitempty"` //tla:set_of=ViaSpaces
 	NotifyLinkID       string                   `json:"notify_link_id,omitempty"`
+	FromSpace          string                   `json:"from_space,omitempty"`
+	HoistOpID          string                   `json:"hoist_op_id,omitempty"`
+	HoistOldHostPath   string                   `json:"hoist_old_host_path,omitempty"`
+	HoistNewHostPath   string                   `json:"hoist_new_host_path,omitempty"`
+	HoistOldEntityID   string                   `json:"hoist_old_entity_id,omitempty"`
+	HoistNewAnchorID   string                   `json:"hoist_new_anchor_id,omitempty"`
+	ViaSymlinkLinkID   string                   `json:"via_symlink_link_id,omitempty"`
+	ExpectedLinkEpoch  uint64                   `json:"expected_link_epoch,omitempty"`
 	Summary            string                   `json:"summary"`
 	Mutation           domain.WriteMutation     `json:"mutation"`
 }
@@ -98,6 +107,8 @@ type ReviewPendingReq struct {
 	PendingID          string                   `json:"pending_id"`
 	Approve            bool                     `json:"approve"`
 	Comment            string                   `json:"comment"`
+	NotifyViaSpace     string                   `json:"notify_via_space,omitempty"` //tla:set_of=ViaSpaces
+	NotifyLinkID       string                   `json:"notify_link_id,omitempty"`
 }
 
 type ReviewPendingResp struct {

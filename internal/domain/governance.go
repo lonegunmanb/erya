@@ -44,6 +44,19 @@ type BotRollbackResult struct {
 	ReopenedInquiries  []string  `json:"reopened_inquiries,omitempty"`
 }
 
+// PendingOrigin carries provenance and write-through projection metadata that
+// must survive persistence when a mutation is queued for human review.
+type PendingOrigin struct {
+	FromSpace        string
+	NotifyViaSpace   string
+	NotifyLinkID     string
+	HoistOpID        string
+	HoistOldHostPath string
+	HoistNewHostPath string
+	HoistOldEntityID string
+	HoistNewAnchorID string
+}
+
 func ApplySpaceMutation(
 	cat CatalogState,
 	ancestorOntologies []OntologyLayer,
@@ -53,6 +66,21 @@ func ApplySpaceMutation(
 	summary string,
 	mut WriteMutation,
 ) (SpaceState, ApplyResult, error) {
+	return ApplySpaceMutationWithOrigin(
+		cat, ancestorOntologies, state, principal, viaSymlink, summary, mut, PendingOrigin{},
+	)
+}
+
+func ApplySpaceMutationWithOrigin(
+	cat CatalogState,
+	ancestorOntologies []OntologyLayer,
+	state SpaceState,
+	principal protocol.CallerPrincipal,
+	viaSymlink string,
+	summary string,
+	mut WriteMutation,
+	origin PendingOrigin,
+) (SpaceState, ApplyResult, error) {
 	if mut.IsEmpty() {
 		return state, ApplyResult{}, fmt.Errorf("%w: space %q", ErrEmptyMutation, state.SpacePath)
 	}
@@ -60,7 +88,7 @@ func ApplySpaceMutation(
 		return state, ApplyResult{}, err
 	}
 	if principal.Kind == protocol.PrincipalAgent {
-		return applyAgentSpaceMutation(cat, ancestorOntologies, state, principal, viaSymlink, summary, mut)
+		return applyAgentSpaceMutation(cat, ancestorOntologies, state, principal, viaSymlink, summary, mut, origin)
 	}
 	return applyDirectSpaceMutation(ancestorOntologies, state, principal, viaSymlink, summary, mut)
 }
@@ -99,6 +127,7 @@ func applyAgentSpaceMutation(
 	viaSymlink string,
 	summary string,
 	mut WriteMutation,
+	origin PendingOrigin,
 ) (SpaceState, ApplyResult, error) {
 	if viaSymlink != "" {
 		mode, err := EffectiveAgentMode(cat, viaSymlink)
@@ -125,7 +154,7 @@ func applyAgentSpaceMutation(
 		return state, ApplyResult{}, err
 	}
 	if hostMode == AgentModeReviewRequired {
-		next, result := enqueuePendingRevision(state, principal, viaSymlink, summary, mut)
+		next, result := enqueuePendingRevision(state, principal, viaSymlink, summary, mut, origin)
 		return next, result, nil
 	}
 	result := ApplyResult{
@@ -144,6 +173,7 @@ func enqueuePendingRevision(
 	viaSymlink string,
 	summary string,
 	mut WriteMutation,
+	origin PendingOrigin,
 ) (SpaceState, ApplyResult) {
 	next := state.Clone()
 	pendingNum := next.NextPendingID
@@ -157,14 +187,22 @@ func enqueuePendingRevision(
 	}
 	next.NextSeq = seq + 1
 	pending := PendingRevision{
-		ID:         fmt.Sprintf("pend-%d", pendingNum),
-		SpacePath:  next.SpacePath,
-		ViaSymlink: viaSymlink,
-		Author:     principal,
-		Summary:    summary,
-		Mutation:   cloneWriteMutation(mut),
-		QueuedSeq:  seq,
-		Status:     PendingQueued,
+		ID:               fmt.Sprintf("pend-%d", pendingNum),
+		SpacePath:        next.SpacePath,
+		ViaSymlink:       viaSymlink,
+		FromSpace:        origin.FromSpace,
+		NotifyViaSpace:   origin.NotifyViaSpace,
+		NotifyLinkID:     origin.NotifyLinkID,
+		HoistOpID:        origin.HoistOpID,
+		HoistOldHostPath: origin.HoistOldHostPath,
+		HoistNewHostPath: origin.HoistNewHostPath,
+		HoistOldEntityID: origin.HoistOldEntityID,
+		HoistNewAnchorID: origin.HoistNewAnchorID,
+		Author:           principal,
+		Summary:          summary,
+		Mutation:         cloneWriteMutation(mut),
+		QueuedSeq:        seq,
+		Status:           PendingQueued,
 	}
 	next.PendingQueue = append(next.PendingQueue, clonePendingRevision(pending))
 	resultPending := clonePendingRevision(pending)

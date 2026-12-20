@@ -278,6 +278,7 @@ func TestVerify_LocalJavaFallback(t *testing.T) {
 }
 
 func TestTLCRunner_Adversarial(t *testing.T) {
+	t.Setenv("ERYA_TLC_RUNTIME", "")
 	jarPath := ensurePinnedJar(t)
 	pinned := tlcrunner.PinnedTLA2ToolsSHA256
 	ctx := context.Background()

@@ -222,6 +222,10 @@ func (s *catalogServer) handleUnlinkSymlink(w http.ResponseWriter, r *http.Reque
 		writeCommandRejected(w, resp.ErrorCode)
 		return
 	}
+	if err := s.fenceHostUnlink(r.Context(), principal, link); err != nil {
+		writeInternalError(w)
+		return
+	}
 	WriteJSON(w, http.StatusOK, resp)
 }
 

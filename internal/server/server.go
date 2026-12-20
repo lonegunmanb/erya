@@ -26,6 +26,8 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 		return nil, err
 	}
 	handlers := newCatalogHandlers(client)
+	spaces := newSpaceHandlers(client)
+	graph := newGraphHandlers(client)
 	events := newEventServer(client, opts.EventPollInterval)
 	router := chi.NewRouter()
 	router.Get("/healthz", handleHealthz)
@@ -39,6 +41,12 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 		r.Put("/agents/ceilings", handlers.handleSetAgentCeiling)
 		r.Post("/symlinks", handlers.handleRegisterSymlink)
 		r.Delete("/symlinks/{linkID}", handlers.handleUnlinkSymlink)
+		r.Post("/spaces/mutations", spaces.handleApplyMutation)
+		r.Post("/spaces/pending/{pendingID}/review", spaces.handleReviewPending)
+		r.Post("/spaces/rollback-bot", spaces.handleRollbackBot)
+		r.Post("/spaces/query", spaces.handleQuerySpace)
+		r.Post("/spaces/hoist", spaces.handleHoist)
+		r.Post("/entities/preview", graph.handlePreview)
 		r.Get("/events/poll", events.handlePoll)
 		r.Get("/events/stream", events.handleStream)
 		r.Get("/ws", events.handleWebSocket)

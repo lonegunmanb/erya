@@ -347,6 +347,27 @@ func (a *SpaceActor) ReviewPending(ctx context.Context, req ReviewPendingReq) (*
 				return &ReviewPendingResp{}, nil
 			}
 			return lastDomResp, nil
+		case ReviewApprovedWithProj:
+			nextCtrl.RevisionEpoch = (nextCtrl.RevisionEpoch + 1)
+			dirty = true
+			nextCtrl.ProjectionQueue = actorrt.SeqAppend(nextCtrl.ProjectionQueue, req.NotifyViaSpace)
+			dirty = true
+			{
+				payload := map[string]any{"rev_epoch": nextCtrl.RevisionEpoch}
+				if err := a.rt.StageOutbox(&workEnv, a.ID(), protocol.HandoffBoundary("SPACE_TO_JOURNAL"), "EventJournalActor", "global", "AppendBatch", payload); err != nil {
+					a.turnMu.Unlock()
+					return nil, err
+				}
+				dirty = true
+			}
+			{
+				payload := map[string]any{"rev_epoch": nextCtrl.RevisionEpoch}
+				if err := a.rt.StageOutbox(&workEnv, a.ID(), protocol.HandoffBoundary("SPACE_TO_CATALOG"), "SpaceCatalogActor", "global", "SyncFootprint", payload); err != nil {
+					a.turnMu.Unlock()
+					return nil, err
+				}
+				dirty = true
+			}
 		case ReviewRejected:
 			{
 				payload := map[string]any{"pending_rejected": "true"}
@@ -394,6 +415,96 @@ func (a *SpaceActor) ReviewPending(ctx context.Context, req ReviewPendingReq) (*
 			return nil, fmt.Errorf("%w: %v", actorrt.ErrUndeclaredOutcome, outcome)
 		}
 	}
+	if a.rt.ArmReminderDeadline(&workEnv, "space-proj-retry", 5*time.Second) {
+		dirty = true
+	}
+	if dirty {
+		workEnv.Control = nextCtrl
+		if err := a.rt.SaveAtomic(ctx, sm, a.ID(), "ReviewPending", workEnv); err != nil {
+			a.turnMu.Unlock()
+			return nil, err
+		}
+		dirty = false
+	}
+	a.turnMu.Unlock()
+	if sched := a.rt.Config().ReminderScheduler; sched != nil {
+		ttl, hasDeadline := a.rt.ReminderRemaining(workEnv, "space-proj-retry")
+		if !hasDeadline {
+			ttl = 5 * time.Second
+		}
+		if ttl <= 0 {
+			a.rt.ClearReminderRegistered("space-proj-retry")
+			if dispatchErr := a.DispatchReminder(ctx, "space-proj-retry"); dispatchErr != nil {
+				return nil, dispatchErr
+			}
+		} else if regErr := sched.RegisterReminder(ctx, a.rt.Config().ActorType, a.ID(), "space-proj-retry", ttl, ttl); regErr != nil {
+			// The state mutation, outboxes, and durable retry deadline are already committed.
+			// Keep them intact so reconcileReminders can retry registration later.
+			_ = regErr
+			a.rt.ClearReminderRegisteredIf("space-proj-retry", workEnv.ReminderDeadlines["space-proj-retry"])
+		} else {
+			a.rt.MarkReminderRegistered("space-proj-retry", workEnv.ReminderDeadlines["space-proj-retry"])
+		}
+	}
+	a.turnMu.Lock()
+	{
+		reloaded, reloadErr := a.rt.LoadEnvelope(ctx, sm, defaultSpaceCtrl, defaultSpaceDomain)
+		if reloadErr != nil {
+			a.turnMu.Unlock()
+			return nil, reloadErr
+		}
+		env = reloaded
+	}
+	prevCtrl = env.Control
+	nextCtrl = cloneSpaceCtrl(prevCtrl)
+	workEnv = env
+	dirty = false
+	if dirty {
+		workEnv.Control = nextCtrl
+		if err := a.rt.SaveAtomic(ctx, sm, a.ID(), "ReviewPending", workEnv); err != nil {
+			a.turnMu.Unlock()
+			return nil, err
+		}
+		dirty = false
+	}
+	a.turnMu.Unlock()
+	if a.rt.Config().RelayPublisher != nil {
+		a.rt.PublishWake(ctx, a.ID(), "DispatchProjection", "host_mutated")
+	} else {
+		a.sfMu.Lock()
+		a.sfLoop_DispatchProjection = true
+		a.sfMu.Unlock()
+		defer a.drainWakeLoop(ctx)
+	}
+	a.turnMu.Lock()
+	{
+		reloaded, reloadErr := a.rt.LoadEnvelope(ctx, sm, defaultSpaceCtrl, defaultSpaceDomain)
+		if reloadErr != nil {
+			a.turnMu.Unlock()
+			return nil, reloadErr
+		}
+		env = reloaded
+	}
+	prevCtrl = env.Control
+	nextCtrl = cloneSpaceCtrl(prevCtrl)
+	workEnv = env
+	dirty = false
+	if dirty {
+		workEnv.Control = nextCtrl
+		if err := a.rt.SaveAtomic(ctx, sm, a.ID(), "ReviewPending", workEnv); err != nil {
+			a.turnMu.Unlock()
+			return nil, err
+		}
+		dirty = false
+	}
+	a.turnMu.Unlock()
+	if err := a.flushOutbox(ctx, sm); err != nil {
+		return nil, err
+	}
+	if lastDomResp == nil {
+		return &ReviewPendingResp{}, nil
+	}
+	return lastDomResp, nil
 }
 
 func (a *SpaceActor) RollbackBotBatch(ctx context.Context, req RollbackBotReq) (*RollbackBotResp, error) {

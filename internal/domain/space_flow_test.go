@@ -1694,3 +1694,46 @@ func TestSymlink_MountedFactNotRepublishedAsNativeBaseline(t *testing.T) {
 		t.Fatalf("mounted fact status for subscriber inference = %s, want SUPPORTED", got)
 	}
 }
+
+func TestSymlink_ApprovedWriteThroughAndProjectionHardening(t *testing.T) {
+	t.Parallel()
+	cat, admin := gov013BaseCatalog(t)
+	for _, path := range []string{"/china", "/china/pudong", "/overseas", "/overseas/sg"} {
+		cat = mustCreateSpace(t, cat, admin, path, newModePtr(domain.AgentModeAutopilot), false)
+	}
+	cat.Symlinks["link-unapproved"] = domain.SymlinkDef{
+		LinkID: "link-unapproved", HostSpacePath: "/china/pudong",
+		ViaSpacePath: "/overseas/sg", EntityID: "person:zhang",
+		Mode: domain.SymlinkRW, Active: true, Epoch: 1, ApprovedByUser: "",
+	}
+	if _, err := domain.ResolveWriteThroughTarget(
+		cat, "/overseas/sg", "link-unapproved", 1, admin,
+	); !errors.Is(err, domain.ErrInvalidSymlink) {
+		t.Fatalf("unapproved write-through error = %v, want ErrInvalidSymlink", err)
+	}
+	host := sfNewState(t, "/china/pudong")
+	host.Ontology = sfRootLayer(t).Clone()
+	hostOnto := domain.ResolveEffectiveOntology(nil, host.Ontology, nil, "")
+	if _, err := domain.BuildSymlinkProjection(
+		hostOnto, host, cat.Symlinks["link-unapproved"],
+	); !errors.Is(err, domain.ErrInvalidSymlink) {
+		t.Fatalf("unapproved projection error = %v, want ErrInvalidSymlink", err)
+	}
+	delete(cat.Symlinks, "link-unapproved")
+	var err error
+	cat, err = domain.RegisterSymlink(cat, admin, domain.SymlinkDef{
+		LinkID: "link-approved", HostSpacePath: "/china/pudong",
+		ViaSpacePath: "/overseas/sg", EntityID: "person:zhang",
+		Mode: domain.SymlinkRW, AllowedPredicates: []string{"public_note"}, Epoch: 1,
+	})
+	if err != nil {
+		t.Fatalf("RegisterSymlink: %v", err)
+	}
+	link, err := domain.ResolveWriteThroughTarget(cat, "/overseas/sg", "link-approved", 1, admin)
+	if err != nil {
+		t.Fatalf("ResolveWriteThroughTarget: %v", err)
+	}
+	if link.Epoch != 1 || link.ViaSpacePath != "/overseas/sg" || link.HostSpacePath != "/china/pudong" {
+		t.Fatalf("resolved link = %+v", link)
+	}
+}
