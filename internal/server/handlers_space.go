@@ -33,19 +33,19 @@ type reviewPendingRequest struct {
 }
 
 type rollbackBotRequest struct {
-	SpacePath string                 `json:"space_path"`
+	SpacePath string                `json:"space_path"`
 	Req       domain.BotRollbackReq `json:"req"`
 }
 
 type spaceQueryRequest struct {
-	SpacePath     string              `json:"space_path"`
-	Kind          space.QueryKind     `json:"kind"`
-	CaseID        string              `json:"case_id,omitempty"`
-	EvalOpts      domain.EvalOptions  `json:"eval_opts,omitempty"`
-	FromRevID     uint64              `json:"from_rev_id,omitempty"`
-	ToRevID       uint64              `json:"to_rev_id,omitempty"`
-	CandidateRule *domain.RuleDef     `json:"candidate_rule,omitempty"`
-	MaskAfterSeq  uint64              `json:"mask_after_seq,omitempty"`
+	SpacePath     string             `json:"space_path"`
+	Kind          space.QueryKind    `json:"kind"`
+	CaseID        string             `json:"case_id,omitempty"`
+	EvalOpts      domain.EvalOptions `json:"eval_opts,omitempty"`
+	FromRevID     uint64             `json:"from_rev_id,omitempty"`
+	ToRevID       uint64             `json:"to_rev_id,omitempty"`
+	CandidateRule *domain.RuleDef    `json:"candidate_rule,omitempty"`
+	MaskAfterSeq  uint64             `json:"mask_after_seq,omitempty"`
 }
 
 type hoistRequest struct {
