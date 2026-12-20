@@ -1577,3 +1577,27 @@ func TestSpaceActor_ProjectionQueueRetryDurability(t *testing.T) {
 		}
 	})
 }
+
+func TestSpaceActor_UnlinkEpochFenceTombstone(t *testing.T) {
+	f := newSpaceFixture(t)
+	first := receiveProjection(t, f, 2, nil, true)
+	if !first.Accepted {
+		t.Fatalf("unlink projection = %+v, want accepted", first)
+	}
+	lateSame := receiveProjection(t, f, 2, []domain.BaselineFact{{
+		Predicate: "public_flag", Args: []string{"person:zhang"},
+	}}, false)
+	if lateSame.Accepted || !lateSame.StaleEpoch {
+		t.Fatalf("same-epoch post-unlink projection = %+v, want stale rejection", lateSame)
+	}
+	lateNewer := receiveProjection(t, f, 3, []domain.BaselineFact{{
+		Predicate: "public_flag", Args: []string{"person:zhang"},
+	}}, false)
+	if lateNewer.Accepted || !lateNewer.StaleEpoch {
+		t.Fatalf("newer non-unlink projection = %+v, want stale rejection", lateNewer)
+	}
+	env := f.envelope("/overseas/sg")
+	if _, ok := env.Domain.State.SymlinkProjections["link:sg"]; ok {
+		t.Fatalf("unlink tombstone resurrected projection: %+v", env.Domain.State.SymlinkProjections)
+	}
+}

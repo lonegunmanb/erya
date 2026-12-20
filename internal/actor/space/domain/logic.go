@@ -24,13 +24,26 @@ func (l *Logic) DecideApplyMutation(
 	if err != nil {
 		return dom, space.MutRejected, rejectedMutationResp(err), nil
 	}
+	if writeThroughFenceRejected(base, req) {
+		return dom, space.MutRejected, rejectedMutationResp(domaincore.ErrStaleSymlinkEpoch), nil
+	}
 	prevSnap, err := snapshotState(req.AncestorOntologies, base.State, req.Mutation.CaseID, domaincore.EvalOptions{})
 	if err != nil {
 		return dom, space.MutRejected, rejectedMutationResp(err), nil
 	}
-	nextState, result, err := domaincore.ApplySpaceMutation(
+	nextState, result, err := domaincore.ApplySpaceMutationWithOrigin(
 		req.Catalog, req.AncestorOntologies, base.State, req.Principal,
 		req.ViaSymlink, req.Summary, req.Mutation,
+		domaincore.PendingOrigin{
+			FromSpace:        req.FromSpace,
+			NotifyViaSpace:   req.NotifyViaSpace,
+			NotifyLinkID:     req.NotifyLinkID,
+			HoistOpID:        req.HoistOpID,
+			HoistOldHostPath: req.HoistOldHostPath,
+			HoistNewHostPath: req.HoistNewHostPath,
+			HoistOldEntityID: req.HoistOldEntityID,
+			HoistNewAnchorID: req.HoistNewAnchorID,
+		},
 	)
 	if err != nil {
 		return dom, space.MutRejected, rejectedMutationResp(err), nil
@@ -45,7 +58,12 @@ func (l *Logic) DecideApplyMutation(
 	nextDom.LastEvents = events
 	outcome := applyOutcome(result.Outcome)
 	if result.Outcome == domaincore.OutcomeCommitted {
-		outcome = stageProjection(req, ctrl, &nextDom, nextState)
+		if stageProjection(
+			req.Catalog, req.AncestorOntologies, req.NotifyViaSpace, req.NotifyLinkID,
+			ctrl, &nextDom, nextState,
+		) {
+			outcome = space.MutCommittedWithProj
+		}
 	}
 	return nextDom, outcome, &space.ApplyMutationResp{
 		Accepted: result.Outcome != domaincore.OutcomeRejected,
@@ -59,7 +77,6 @@ func (l *Logic) DecideReviewPending(
 	dom space.SpaceDomain,
 	req space.ReviewPendingReq,
 ) (space.SpaceDomain, space.ReviewOutcome, *space.ReviewPendingResp, error) {
-	_ = ctrl
 	base, err := initializeSpace(dom, req.SpacePath)
 	if err != nil {
 		return dom, space.ReviewDenied, rejectedReviewResp(err), nil
@@ -88,11 +105,30 @@ func (l *Logic) DecideReviewPending(
 	if outcome == space.ReviewDenied {
 		return dom, outcome, &space.ReviewPendingResp{Accepted: false}, nil
 	}
+	if outcome == space.ReviewApproved {
+		pending, ok := findPendingRevision(base.State.PendingQueue, req.PendingID)
+		if ok && pending.NotifyViaSpace == req.NotifyViaSpace && pending.NotifyLinkID == req.NotifyLinkID &&
+			stageProjection(
+				req.Catalog, req.AncestorOntologies, req.NotifyViaSpace, req.NotifyLinkID,
+				ctrl, &nextDom, nextState,
+			) {
+			outcome = space.ReviewApprovedWithProj
+		}
+	}
 	return nextDom, outcome, &space.ReviewPendingResp{
 		Accepted: true,
 		Result:   result,
 		Events:   events,
 	}, nil
+}
+
+func findPendingRevision(queue []domaincore.PendingRevision, pendingID string) (domaincore.PendingRevision, bool) {
+	for _, pending := range queue {
+		if pending.ID == pendingID {
+			return pending, true
+		}
+	}
+	return domaincore.PendingRevision{}, false
 }
 
 func (l *Logic) DecideRollbackBot(
@@ -150,6 +186,11 @@ func (l *Logic) DecideReceiveProjection(
 	if req.Epoch > 0 && req.Epoch < lastEpoch {
 		return dom, space.ProjStale, &space.ReceiveProjResp{Accepted: false, StaleEpoch: true}, nil
 	}
+	if !req.Unlinked {
+		if _, tombstoned := base.UnlinkedLinks[req.LinkID]; tombstoned {
+			return dom, space.ProjStale, &space.ReceiveProjResp{Accepted: false, StaleEpoch: true}, nil
+		}
+	}
 	nextState := base.State
 	if req.Unlinked {
 		nextState = nextState.Clone()
@@ -164,6 +205,14 @@ func (l *Logic) DecideReceiveProjection(
 	}
 	nextDom := base.Clone()
 	nextDom.State = reconciled
+	if req.Unlinked {
+		if nextDom.UnlinkedLinks == nil {
+			nextDom.UnlinkedLinks = make(map[string]uint64)
+		}
+		if req.Epoch > nextDom.UnlinkedLinks[req.LinkID] {
+			nextDom.UnlinkedLinks[req.LinkID] = req.Epoch
+		}
+	}
 	if req.Epoch > lastEpoch {
 		if nextDom.LinkEpochs == nil {
 			nextDom.LinkEpochs = make(map[string]uint64)
@@ -272,32 +321,34 @@ func snapshotState(
 }
 
 func stageProjection(
-	req space.ApplyMutationReq,
+	cat domaincore.CatalogState,
+	ancestors []domaincore.OntologyLayer,
+	notifyViaSpace, notifyLinkID string,
 	ctrl space.SpaceCtrl,
 	nextDom *space.SpaceDomain,
 	state domaincore.SpaceState,
-) space.MutOutcome {
-	if req.NotifyViaSpace == "" || req.NotifyLinkID == "" {
-		return space.MutCommitted
+) bool {
+	if notifyViaSpace == "" || notifyLinkID == "" {
+		return false
 	}
-	link, ok := req.Catalog.Symlinks[req.NotifyLinkID]
-	if !ok {
-		removePendingProjection(nextDom, req.NotifyViaSpace, req.NotifyLinkID)
-		return space.MutCommitted
+	link, ok := cat.Symlinks[notifyLinkID]
+	if !ok || !link.Active || link.ApprovedByUser == "" {
+		removePendingProjection(nextDom, notifyViaSpace, notifyLinkID)
+		return false
 	}
-	hostOnto := effectiveOntology(req.AncestorOntologies, state, "")
+	hostOnto := effectiveOntology(ancestors, state, "")
 	facts, err := domaincore.BuildSymlinkProjection(hostOnto, state, link)
 	if err != nil {
-		removePendingProjection(nextDom, req.NotifyViaSpace, req.NotifyLinkID)
-		return space.MutCommitted
+		removePendingProjection(nextDom, notifyViaSpace, notifyLinkID)
+		return false
 	}
 	if nextDom.PendingProjections == nil {
 		nextDom.PendingProjections = make(map[string]map[string]space.PendingProjPayload)
 	}
-	byLink := nextDom.PendingProjections[req.NotifyViaSpace]
+	byLink := nextDom.PendingProjections[notifyViaSpace]
 	if byLink == nil {
 		byLink = make(map[string]space.PendingProjPayload)
-		nextDom.PendingProjections[req.NotifyViaSpace] = byLink
+		nextDom.PendingProjections[notifyViaSpace] = byLink
 	}
 	byLink[link.LinkID] = space.PendingProjPayload{
 		LinkID: link.LinkID,
@@ -305,23 +356,20 @@ func stageProjection(
 		Facts:  facts,
 	}
 	if nextDom.DispatchedProjections != nil {
-		if byVia := nextDom.DispatchedProjections[req.NotifyViaSpace]; byVia != nil {
+		if byVia := nextDom.DispatchedProjections[notifyViaSpace]; byVia != nil {
 			delete(byVia, link.LinkID)
 			if len(byVia) == 0 {
-				delete(nextDom.DispatchedProjections, req.NotifyViaSpace)
+				delete(nextDom.DispatchedProjections, notifyViaSpace)
 			}
 		}
 	}
 	queued := 0
 	for _, via := range ctrl.ProjectionQueue {
-		if via == req.NotifyViaSpace {
+		if via == notifyViaSpace {
 			queued++
 		}
 	}
-	if queued >= len(byLink) {
-		return space.MutCommitted
-	}
-	return space.MutCommittedWithProj
+	return queued < len(byLink)
 }
 
 func removePendingProjection(nextDom *space.SpaceDomain, via, linkID string) {

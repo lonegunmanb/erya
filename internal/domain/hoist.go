@@ -54,6 +54,55 @@ func BuildChildBaselineSnapshot(ancestorOntologies []OntologyLayer, ancestor Spa
 	return out, nil
 }
 
+// HoistAncestorMutation carries the validated ancestor-space write mutation
+// produced for a single upward hoist operation.
+type HoistAncestorMutation struct {
+	Mutation          WriteMutation `json:"mutation"`
+	Members           []string      `json:"members,omitempty"`
+	CanonicalEntityID string        `json:"canonical_entity_id"`
+}
+
+// BuildHoistAncestorMutation validates a hoist request and builds the write
+// mutation that must be applied to the ancestor SpaceActor.
+func BuildHoistAncestorMutation(
+	cat CatalogState,
+	child SpaceState,
+	ancestor SpaceState,
+	principal protocol.CallerPrincipal,
+	req HoistEntityReq,
+) (HoistAncestorMutation, error) {
+	if err := validateHoistTarget(child.SpacePath, ancestor.SpacePath); err != nil {
+		return HoistAncestorMutation{}, err
+	}
+	if err := validateHoistRequest(req); err != nil {
+		return HoistAncestorMutation{}, err
+	}
+	if err := checkHoistEntryGate(cat, child, principal); err != nil {
+		return HoistAncestorMutation{}, err
+	}
+	mentions := ResolveCanonicalMentions(child.Ledger, 0)
+	members, canonical, err := resolveHoistCluster(child.Ledger, mentions, req.CanonicalEntityID)
+	if err != nil {
+		return HoistAncestorMutation{}, err
+	}
+	entityKind, surface, err := hoistMentionIdentity(child.Ledger, req.CanonicalEntityID, members, req.GlobalAnchorID)
+	if err != nil {
+		return HoistAncestorMutation{}, err
+	}
+	mut, err := buildHoistMutation(
+		child, ancestor.SpacePath, ancestor.Ledger, req, members,
+		canonical, entityKind, surface, mentions, principal,
+	)
+	if err != nil {
+		return HoistAncestorMutation{}, err
+	}
+	return HoistAncestorMutation{
+		Mutation:          mut,
+		Members:           members,
+		CanonicalEntityID: canonical,
+	}, nil
+}
+
 func PlanAndApplyHoist(
 	cat CatalogState,
 	ancestorParentOntologies []OntologyLayer,
@@ -62,33 +111,12 @@ func PlanAndApplyHoist(
 	principal protocol.CallerPrincipal,
 	req HoistEntityReq,
 ) (SpaceState, SpaceState, HoistResult, error) {
-	if err := validateHoistTarget(child.SpacePath, ancestor.SpacePath); err != nil {
-		return child, ancestor, HoistResult{}, err
-	}
-	if err := validateHoistRequest(req); err != nil {
-		return child, ancestor, HoistResult{}, err
-	}
-	if err := checkHoistEntryGate(cat, child, principal); err != nil {
-		return child, ancestor, HoistResult{}, err
-	}
-	mentions := ResolveCanonicalMentions(child.Ledger, 0)
-	members, canonical, err := resolveHoistCluster(child.Ledger, mentions, req.CanonicalEntityID)
-	if err != nil {
-		return child, ancestor, HoistResult{}, err
-	}
-	entityKind, surface, err := hoistMentionIdentity(child.Ledger, req.CanonicalEntityID, members, req.GlobalAnchorID)
-	if err != nil {
-		return child, ancestor, HoistResult{}, err
-	}
-	mut, err := buildHoistMutation(
-		child, ancestor.SpacePath, ancestor.Ledger, req, members,
-		canonical, entityKind, surface, mentions, principal,
-	)
+	plan, err := BuildHoistAncestorMutation(cat, child, ancestor, principal, req)
 	if err != nil {
 		return child, ancestor, HoistResult{}, err
 	}
 	nextAncestor, applyRes, err := ApplySpaceMutation(
-		cat, ancestorParentOntologies, ancestor, principal, "", req.Summary, mut,
+		cat, ancestorParentOntologies, ancestor, principal, "", req.Summary, plan.Mutation,
 	)
 	if err != nil {
 		return child, ancestor, HoistResult{}, err
@@ -101,7 +129,7 @@ func PlanAndApplyHoist(
 		}, nil
 	}
 	nextChild := child.Clone()
-	applyHoistAnchorToChild(&nextChild, members, req.GlobalAnchorID)
+	applyHoistAnchorToChild(&nextChild, plan.Members, req.GlobalAnchorID)
 	exported, err := BuildChildBaselineSnapshot(ancestorParentOntologies, nextAncestor)
 	if err != nil {
 		return child, ancestor, HoistResult{}, err

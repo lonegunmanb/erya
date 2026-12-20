@@ -94,6 +94,11 @@ func NewMemCluster(bootstrapAdminUserID string) (*MemCluster, error) {
 	return c, nil
 }
 
+// Invoker returns the turn-locked actor invoker shared by all hosted actors.
+func (c *MemCluster) Invoker() relay.ActorInvoker {
+	return c.invoker
+}
+
 // Catalog returns the singleton SpaceCatalogActor instance.
 func (c *MemCluster) Catalog() *catalog.SpaceCatalogActor {
 	c.track(catalogActorType, globalActorID)
