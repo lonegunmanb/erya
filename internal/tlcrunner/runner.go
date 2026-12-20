@@ -272,9 +272,15 @@ func runTLC(ctx context.Context, kind, execPath string, opts Options, image stri
 			return "", fmt.Errorf("create TLC metadata directory: %w", err)
 		}
 		defer func() { _ = os.RemoveAll(metadir) }()
+		javaTmp, err := os.MkdirTemp("", "erya-tlc-java-*")
+		if err != nil {
+			return "", fmt.Errorf("create TLC java temp directory: %w", err)
+		}
+		defer func() { _ = os.RemoveAll(javaTmp) }()
 
 		args := []string{
 			"-XX:+UseParallelGC",
+			"-Djava.io.tmpdir=" + javaTmp,
 			"-cp", absJar,
 			"tlc2.TLC",
 			"-cleanup",
