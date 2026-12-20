@@ -32,7 +32,6 @@ func NewSpaceCatalogActor(cfg actorrt.Config[CatalogCtrl, CatalogDomain], logic 
 	if cfg.AckReminderName == "" {
 		cfg.AckReminderName = "catalog-outbox-ack"
 	}
-	cfg.RepairControl = repairCatalogCtrl
 	return &SpaceCatalogActor{
 		rt:    actorrt.NewRuntime(cfg),
 		logic: logic,
@@ -108,6 +107,41 @@ func (a *SpaceCatalogActor) ApplyCatalogCommand(ctx context.Context, req Catalog
 				return &CatalogCommandResp{}, nil
 			}
 			return lastDomResp, nil
+		case CmdCommittedSymlink:
+			nextCtrl.Epoch = (nextCtrl.Epoch + 1)
+			dirty = true
+			{
+				payload := map[string]any{"space_path": req.SpacePath}
+				if err := a.rt.StageOutbox(&workEnv, a.ID(), protocol.HandoffBoundary("SPACE_TO_JOURNAL"), "EventJournalActor", "global", "AppendBatch", payload); err != nil {
+					a.turnMu.Unlock()
+					return nil, err
+				}
+				dirty = true
+			}
+			{
+				payload := map[string]any{"space_path": req.SpacePath}
+				if err := a.rt.StageOutbox(&workEnv, a.ID(), protocol.HandoffBoundary("CATALOG_TO_SPACE"), "SpaceActor", req.SpacePath, "ApplyLinkFence", payload); err != nil {
+					a.turnMu.Unlock()
+					return nil, err
+				}
+				dirty = true
+			}
+			if dirty {
+				workEnv.Control = nextCtrl
+				if err := a.rt.SaveAtomic(ctx, sm, a.ID(), "ApplyCatalogCommand", workEnv); err != nil {
+					a.turnMu.Unlock()
+					return nil, err
+				}
+				dirty = false
+			}
+			a.turnMu.Unlock()
+			if err := a.flushOutbox(ctx, sm); err != nil {
+				return nil, err
+			}
+			if lastDomResp == nil {
+				return &CatalogCommandResp{}, nil
+			}
+			return lastDomResp, nil
 		case CmdCommittedUnlink:
 			nextCtrl.Epoch = (nextCtrl.Epoch + 1)
 			dirty = true
@@ -122,6 +156,14 @@ func (a *SpaceCatalogActor) ApplyCatalogCommand(ctx context.Context, req Catalog
 			{
 				payload := map[string]any{"space_path": req.ViaSpacePath}
 				if err := a.rt.StageOutbox(&workEnv, a.ID(), protocol.HandoffBoundary("CATALOG_TO_SPACE"), "SpaceActor", req.ViaSpacePath, "ReceiveProjection", payload); err != nil {
+					a.turnMu.Unlock()
+					return nil, err
+				}
+				dirty = true
+			}
+			{
+				payload := map[string]any{"space_path": req.SpacePath}
+				if err := a.rt.StageOutbox(&workEnv, a.ID(), protocol.HandoffBoundary("CATALOG_TO_SPACE"), "SpaceActor", req.SpacePath, "ApplyLinkFence", payload); err != nil {
 					a.turnMu.Unlock()
 					return nil, err
 				}
@@ -430,6 +472,39 @@ func (a *SpaceCatalogActor) FinishCoordination(ctx context.Context, req FinishCo
 				}
 				dirty = true
 			}
+		case CoordCommittedRedirect:
+			if !(((req.OpID != "") && !(req.Abort)) && (req.NewHostPath != "")) {
+				a.turnMu.Unlock()
+				return nil, actorrt.ErrBranchContractViolation
+			}
+			nextCtrl.Phase = CoordIdle
+			dirty = true
+			nextCtrl.InFlightOp = "none"
+			dirty = true
+			{
+				payload := map[string]any{"op_id": op}
+				if err := a.rt.StageOutbox(&workEnv, a.ID(), protocol.HandoffBoundary("SPACE_TO_JOURNAL"), "EventJournalActor", "global", "AppendBatch", payload); err != nil {
+					a.turnMu.Unlock()
+					return nil, err
+				}
+				dirty = true
+			}
+			{
+				payload := map[string]any{"space_path": req.OldHostPath}
+				if err := a.rt.StageOutbox(&workEnv, a.ID(), protocol.HandoffBoundary("CATALOG_TO_SPACE"), "SpaceActor", req.OldHostPath, "ApplyLinkFence", payload); err != nil {
+					a.turnMu.Unlock()
+					return nil, err
+				}
+				dirty = true
+			}
+			{
+				payload := map[string]any{"space_path": req.NewHostPath}
+				if err := a.rt.StageOutbox(&workEnv, a.ID(), protocol.HandoffBoundary("CATALOG_TO_SPACE"), "SpaceActor", req.NewHostPath, "ApplyLinkFence", payload); err != nil {
+					a.turnMu.Unlock()
+					return nil, err
+				}
+				dirty = true
+			}
 		case CoordAborted:
 			if !((req.OpID == "") || req.Abort) {
 				a.turnMu.Unlock()
@@ -494,7 +569,7 @@ func (a *SpaceCatalogActor) FinishCoordination(ctx context.Context, req FinishCo
 func (a *SpaceCatalogActor) GetCatalogSnapshot(ctx context.Context, req GetCatalogReq) (*GetCatalogResp, error) {
 	a.turnMu.Lock()
 	sm := a.GetStateManager()
-	env, err := a.rt.LoadEnvelope(ctx, sm, defaultCatalogCtrl, defaultCatalogDomain)
+	env, err := a.rt.LoadEnvelopeReadOnly(ctx, sm, defaultCatalogCtrl, defaultCatalogDomain)
 	a.turnMu.Unlock()
 	if err != nil {
 		return nil, err

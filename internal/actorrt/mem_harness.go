@@ -22,6 +22,7 @@ type MemStateManager struct {
 	deleted   map[string]bool
 	failNext  error
 	saveCount int
+	version   uint64
 }
 
 func newMemStateManager() *MemStateManager {
@@ -61,12 +62,14 @@ func (m *MemStateManager) Add(_ context.Context, stateName string, value any) er
 	if m.deleted[stateName] {
 		delete(m.deleted, stateName)
 		m.staged[stateName] = raw
+		m.version++
 		return nil
 	}
 	if _, ok := m.committed[stateName]; ok {
 		return fmt.Errorf("actorrt: duplicate state: %s", stateName)
 	}
 	m.staged[stateName] = raw
+	m.version++
 	return nil
 }
 
@@ -95,6 +98,27 @@ func (m *MemStateManager) Get(_ context.Context, stateName string, reply any) er
 	return json.Unmarshal(copied, reply)
 }
 
+// RawState returns the persisted JSON bytes for stateName without decoding them.
+func (m *MemStateManager) RawState(_ context.Context, stateName string) ([]byte, bool, error) {
+	if stateName == "" {
+		return nil, false, errors.New("actorrt: state name can't be empty")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.ensureLocked()
+	if m.deleted[stateName] {
+		return nil, false, nil
+	}
+	raw, ok := m.staged[stateName]
+	if !ok {
+		raw, ok = m.committed[stateName]
+	}
+	if !ok {
+		return nil, false, nil
+	}
+	return slices.Clone(raw), true, nil
+}
+
 func (m *MemStateManager) Set(ctx context.Context, stateName string, value any) error {
 	return m.SetWithTTL(ctx, stateName, value, 0)
 }
@@ -115,6 +139,7 @@ func (m *MemStateManager) SetWithTTL(_ context.Context, stateName string, value 
 	m.ensureLocked()
 	m.staged[stateName] = raw
 	delete(m.deleted, stateName)
+	m.version++
 	return nil
 }
 
@@ -127,12 +152,14 @@ func (m *MemStateManager) Remove(_ context.Context, stateName string) error {
 	m.ensureLocked()
 	if _, staged := m.staged[stateName]; staged {
 		delete(m.staged, stateName)
+		m.version++
 		if _, committed := m.committed[stateName]; !committed {
 			return nil
 		}
 	}
 	if _, committed := m.committed[stateName]; committed {
 		m.deleted[stateName] = true
+		m.version++
 	}
 	return nil
 }
@@ -163,11 +190,14 @@ func (m *MemStateManager) Save(_ context.Context) error {
 		m.failNext = nil
 		return err
 	}
-	for key, raw := range m.staged {
-		m.committed[key] = slices.Clone(raw)
-	}
-	for key := range m.deleted {
-		delete(m.committed, key)
+	if len(m.staged) > 0 || len(m.deleted) > 0 {
+		for key, raw := range m.staged {
+			m.committed[key] = slices.Clone(raw)
+		}
+		for key := range m.deleted {
+			delete(m.committed, key)
+		}
+		m.version++
 	}
 	m.staged = make(map[string][]byte)
 	m.deleted = make(map[string]bool)
@@ -178,8 +208,28 @@ func (m *MemStateManager) Save(_ context.Context) error {
 func (m *MemStateManager) Flush(_ context.Context) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if len(m.staged) > 0 || len(m.deleted) > 0 {
+		m.version++
+	}
 	m.staged = make(map[string][]byte)
 	m.deleted = make(map[string]bool)
+}
+
+func (m *MemStateManager) stateVersion(_ context.Context, stateName string) (uint64, bool, error) {
+	if stateName == "" {
+		return 0, false, errors.New("actorrt: state name can't be empty")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.ensureLocked()
+	if m.deleted[stateName] {
+		return m.version, false, nil
+	}
+	if _, ok := m.staged[stateName]; ok {
+		return m.version, true, nil
+	}
+	_, ok := m.committed[stateName]
+	return m.version, ok, nil
 }
 
 func (m *MemStateManager) FailNextSave(err error) {

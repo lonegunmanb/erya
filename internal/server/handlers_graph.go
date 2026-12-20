@@ -31,7 +31,7 @@ func (s *spaceServer) handlePreviewEntityGraph(w http.ResponseWriter, r *http.Re
 		writeEntityNotFound(w)
 		return
 	}
-	states, err := s.readableSpaceStates(r.Context(), readable)
+	states, err := s.readableSpaceStates(r.Context(), snapshot.Catalog, readable)
 	if err != nil {
 		writeInternalError(w)
 		return
@@ -68,13 +68,19 @@ func readableFootprintSpaces(
 
 func (s *spaceServer) readableSpaceStates(
 	ctx context.Context,
+	cat domain.CatalogState,
 	spacePaths []string,
 ) (map[string]domain.SpaceState, error) {
 	states := make(map[string]domain.SpaceState, len(spacePaths))
 	for _, path := range spacePaths {
+		ancestors, err := s.client.CollectAncestorOntologies(ctx, cat, path)
+		if err != nil {
+			return nil, err
+		}
 		resp, err := s.client.QuerySpace(ctx, space.QuerySpaceReq{
-			SpacePath: path,
-			Kind:      space.QueryRawState,
+			SpacePath:          path,
+			Kind:               space.QueryPreviewState,
+			AncestorOntologies: ancestors,
 		})
 		if err != nil {
 			return nil, err

@@ -159,7 +159,9 @@ func (i *memInvoker) InvokeActor(
 		return i.invokeJournal(ctx, actorID, method, jsonPayload)
 	case "SpaceActor":
 		i.mu.Lock()
-		i.projections = append(i.projections, bytes.Clone(jsonPayload))
+		if method == "ReceiveProjection" {
+			i.projections = append(i.projections, bytes.Clone(jsonPayload))
+		}
 		i.projectionCalls = append(i.projectionCalls, catalogProjectionCall{
 			ActorID: actorID,
 			Method:  method,
@@ -311,13 +313,16 @@ func (i *memInvoker) projectionSnapshot() [][]byte {
 func (i *memInvoker) projectionCallSnapshot() []catalogProjectionCall {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	out := make([]catalogProjectionCall, len(i.projectionCalls))
-	for idx, call := range i.projectionCalls {
-		out[idx] = catalogProjectionCall{
+	out := make([]catalogProjectionCall, 0, len(i.projectionCalls))
+	for _, call := range i.projectionCalls {
+		if call.Method != "ReceiveProjection" {
+			continue
+		}
+		out = append(out, catalogProjectionCall{
 			ActorID: call.ActorID,
 			Method:  call.Method,
 			Payload: bytes.Clone(call.Payload),
-		}
+		})
 	}
 	return out
 }

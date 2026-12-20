@@ -389,6 +389,16 @@ func newHoistClaims(ancestorLedger SpaceLedger, claims []Claim) []Claim {
 	return out
 }
 
+// HoistAppliedToState reports positive evidence that an ancestor already
+// committed the deterministic hoist anchor for childPath.
+func HoistAppliedToState(state SpaceState, req HoistEntityReq, childPath string) bool {
+	if _, ok := state.Ledger.Observations[hoistObservationID(req, childPath)]; !ok {
+		return false
+	}
+	_, anchorOccurred := state.Ledger.Mentions[req.GlobalAnchorID]
+	return anchorOccurred
+}
+
 func hoistObservationID(req HoistEntityReq, childPath string) string {
 	ids := slices.Clone(req.SelectedClaimIDs)
 	slices.Sort(ids)

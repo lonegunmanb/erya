@@ -41,6 +41,21 @@ const (
 	ProjStale   ReceiveProjOutcome = "STALE"
 )
 
+type RefreshProjOutcome string
+
+const (
+	RefreshQueued   RefreshProjOutcome = "QUEUED"
+	RefreshSkipped  RefreshProjOutcome = "SKIPPED"
+	RefreshRejected RefreshProjOutcome = "REJECTED"
+)
+
+type LinkFenceOutcome string
+
+const (
+	FenceApplied  LinkFenceOutcome = "APPLIED"
+	FenceRejected LinkFenceOutcome = "REJECTED"
+)
+
 type QueryKind string
 
 const (
@@ -48,6 +63,7 @@ const (
 	QueryRevisionDiff QueryKind = "REVISION_DIFF"
 	QueryReplayRule   QueryKind = "REPLAY_RULE"
 	QueryRawState     QueryKind = "RAW_STATE"
+	QueryPreviewState QueryKind = "PREVIEW_STATE"
 )
 
 type SpaceCtrl struct {
@@ -59,10 +75,6 @@ func defaultSpaceCtrl() SpaceCtrl {
 	return SpaceCtrl{
 		RevisionEpoch: 0,
 	}
-}
-
-func repairSpaceCtrl(c *SpaceCtrl) {
-	_ = c
 }
 
 func cloneSpaceCtrl(in SpaceCtrl) SpaceCtrl {
@@ -77,8 +89,11 @@ type ApplyMutationReq struct {
 	AncestorOntologies []domain.OntologyLayer   `json:"ancestor_ontologies,omitempty"`
 	Principal          protocol.CallerPrincipal `json:"principal"`
 	ViaSymlink         string                   `json:"via_symlink,omitempty"`
+	ViaLinkID          string                   `json:"via_link_id,omitempty"`
+	ExpectedLinkEpoch  uint64                   `json:"expected_link_epoch,omitempty"`
 	NotifyViaSpace     string                   `json:"notify_via_space,omitempty"` //tla:set_of=ViaSpaces
 	NotifyLinkID       string                   `json:"notify_link_id,omitempty"`
+	Hoist              *domain.PendingHoist     `json:"hoist,omitempty"`
 	Summary            string                   `json:"summary"`
 	Mutation           domain.WriteMutation     `json:"mutation"`
 }
@@ -143,6 +158,29 @@ type ReceiveProjResp struct {
 	FlaggedReceiptIDs []string `json:"flagged_receipt_ids,omitempty"`
 }
 
+type RefreshProjReq struct {
+	SpacePath          string                 `json:"space_path"`
+	Catalog            domain.CatalogState    `json:"catalog"`
+	AncestorOntologies []domain.OntologyLayer `json:"ancestor_ontologies,omitempty"`
+	NotifyViaSpace     string                 `json:"notify_via_space,omitempty"` //tla:set_of=ViaSpaces
+	NotifyLinkID       string                 `json:"notify_link_id,omitempty"`
+}
+
+type RefreshProjResp struct {
+	Accepted  bool   `json:"accepted"`
+	ErrorCode string `json:"error_code,omitempty"`
+	Queued    bool   `json:"queued,omitempty"`
+}
+
+type LinkFenceReq struct {
+	SpacePath string                  `json:"space_path"`
+	Links     []domain.LinkFenceState `json:"links,omitempty"`
+}
+
+type LinkFenceResp struct {
+	Accepted bool `json:"accepted"`
+}
+
 type QuerySpaceReq struct {
 	SpacePath          string                 `json:"space_path"`
 	Kind               QueryKind              `json:"kind"`
@@ -172,5 +210,7 @@ type SpaceDomainLogic interface {
 	DecideReviewPending(ctrl SpaceCtrl, dom SpaceDomain, req ReviewPendingReq) (SpaceDomain, ReviewOutcome, *ReviewPendingResp, error)
 	DecideRollbackBot(ctrl SpaceCtrl, dom SpaceDomain, req RollbackBotReq) (SpaceDomain, RollbackOutcome, *RollbackBotResp, error)
 	DecideReceiveProjection(ctrl SpaceCtrl, dom SpaceDomain, req ReceiveProjReq) (SpaceDomain, ReceiveProjOutcome, *ReceiveProjResp, error)
+	DecideRefreshProjection(ctrl SpaceCtrl, dom SpaceDomain, req RefreshProjReq) (SpaceDomain, RefreshProjOutcome, *RefreshProjResp, error)
+	DecideApplyLinkFence(ctrl SpaceCtrl, dom SpaceDomain, req LinkFenceReq) (SpaceDomain, LinkFenceOutcome, *LinkFenceResp, error)
 	QuerySpace(ctrl SpaceCtrl, dom SpaceDomain, req QuerySpaceReq) (*QuerySpaceResp, error)
 }

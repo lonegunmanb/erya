@@ -35,9 +35,10 @@ const (
 type CmdOutcome string
 
 const (
-	CmdCommitted       CmdOutcome = "COMMITTED"
-	CmdCommittedUnlink CmdOutcome = "COMMITTED_UNLINK"
-	CmdRejected        CmdOutcome = "REJECTED"
+	CmdCommitted        CmdOutcome = "COMMITTED"
+	CmdCommittedSymlink CmdOutcome = "COMMITTED_SYMLINK"
+	CmdCommittedUnlink  CmdOutcome = "COMMITTED_UNLINK"
+	CmdRejected         CmdOutcome = "REJECTED"
 )
 
 type FootprintOutcome string
@@ -56,8 +57,9 @@ const (
 type CoordFinishOutcome string
 
 const (
-	CoordCommitted CoordFinishOutcome = "COMMITTED"
-	CoordAborted   CoordFinishOutcome = "ABORTED"
+	CoordCommitted         CoordFinishOutcome = "COMMITTED"
+	CoordCommittedRedirect CoordFinishOutcome = "COMMITTED_REDIRECT"
+	CoordAborted           CoordFinishOutcome = "ABORTED"
 )
 
 type CatalogCommandReq struct {
@@ -105,8 +107,8 @@ type BeginCoordResp struct {
 type FinishCoordReq struct {
 	OpID        string `json:"op_id"` //tla:set_of=Ops
 	Abort       bool   `json:"abort,omitempty"`
-	OldHostPath string `json:"old_host_path,omitempty"`
-	NewHostPath string `json:"new_host_path,omitempty"`
+	OldHostPath string `json:"old_host_path,omitempty"` //tla:set_of=Spaces
+	NewHostPath string `json:"new_host_path,omitempty"` //tla:set_of=Spaces
 	OldEntityID string `json:"old_entity_id,omitempty"`
 	NewAnchorID string `json:"new_anchor_id,omitempty"`
 }
@@ -160,10 +162,16 @@ func (s *SpaceCatalogSpec) ApplyCatalogCommand(req CatalogCommandReq) CatalogCom
 		s.ctrl.Epoch = s.ctrl.Epoch + 1
 		s.Emit("SPACE_TO_JOURNAL", "EventJournalActor", "global", "AppendBatch", "space_path", req.SpacePath)
 		return actorspec.DomainResp[CatalogCommandResp]()
+	case CmdCommittedSymlink:
+		s.ctrl.Epoch = s.ctrl.Epoch + 1
+		s.Emit("SPACE_TO_JOURNAL", "EventJournalActor", "global", "AppendBatch", "space_path", req.SpacePath)
+		s.Emit("CATALOG_TO_SPACE", "SpaceActor", req.SpacePath, "ApplyLinkFence", "space_path", req.SpacePath)
+		return actorspec.DomainResp[CatalogCommandResp]()
 	case CmdCommittedUnlink:
 		s.ctrl.Epoch = s.ctrl.Epoch + 1
 		s.Emit("SPACE_TO_JOURNAL", "EventJournalActor", "global", "AppendBatch", "space_path", req.SpacePath)
 		s.Emit("CATALOG_TO_SPACE", "SpaceActor", req.ViaSpacePath, "ReceiveProjection", "space_path", req.ViaSpacePath)
+		s.Emit("CATALOG_TO_SPACE", "SpaceActor", req.SpacePath, "ApplyLinkFence", "space_path", req.SpacePath)
 		return actorspec.DomainResp[CatalogCommandResp]()
 	case CmdRejected:
 		return actorspec.DomainResp[CatalogCommandResp]()
@@ -206,6 +214,13 @@ func (s *SpaceCatalogSpec) FinishCoordination(req FinishCoordReq) FinishCoordRes
 		s.ctrl.Phase = CoordIdle
 		s.ctrl.InFlightOp = "none"
 		s.Emit("SPACE_TO_JOURNAL", "EventJournalActor", "global", "AppendBatch", "op_id", op)
+	case CoordCommittedRedirect:
+		s.BranchRequire(req.OpID != "" && !req.Abort && req.NewHostPath != "")
+		s.ctrl.Phase = CoordIdle
+		s.ctrl.InFlightOp = "none"
+		s.Emit("SPACE_TO_JOURNAL", "EventJournalActor", "global", "AppendBatch", "op_id", op)
+		s.Emit("CATALOG_TO_SPACE", "SpaceActor", req.OldHostPath, "ApplyLinkFence", "space_path", req.OldHostPath)
+		s.Emit("CATALOG_TO_SPACE", "SpaceActor", req.NewHostPath, "ApplyLinkFence", "space_path", req.NewHostPath)
 	case CoordAborted:
 		s.BranchRequire(req.OpID == "" || req.Abort)
 		s.ctrl.Phase = CoordIdle

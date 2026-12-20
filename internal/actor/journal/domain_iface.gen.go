@@ -36,10 +36,6 @@ func defaultJournalCtrl() JournalCtrl {
 	}
 }
 
-func repairJournalCtrl(c *JournalCtrl) {
-	_ = c
-}
-
 func cloneJournalCtrl(in JournalCtrl) JournalCtrl {
 	out := in
 	out.SeenMsgIDs = slices.Clone(in.SeenMsgIDs)

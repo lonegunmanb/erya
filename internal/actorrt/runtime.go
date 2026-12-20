@@ -56,6 +56,10 @@ type Runtime[TCtrl any, TDom any] struct {
 	transformed map[string]struct{}
 	liveMu      sync.Mutex
 	live        map[string]int64
+	cacheMu     sync.Mutex
+	cachedEnv   *PersistedEnvelope[TCtrl, TDom]
+	cachedVer   uint64
+	cachedValid bool
 }
 
 func NewRuntime[TCtrl any, TDom any](cfg Config[TCtrl, TDom]) *Runtime[TCtrl, TDom] {
@@ -88,7 +92,12 @@ func (r *Runtime[TCtrl, TDom]) LoadEnvelope(ctx context.Context, sm actor.StateM
 			env.Outbox[i].Payload = nil
 		}
 	}
-	raw, err := json.Marshal(env)
+	var raw []byte
+	if r.cfg.RepairControl != nil {
+		raw, err = json.Marshal(env)
+	} else {
+		raw, err = persistedEnvelopeBytes(ctx, sm, env)
+	}
 	if err != nil {
 		return PersistedEnvelope[TCtrl, TDom]{}, err
 	}
@@ -97,6 +106,68 @@ func (r *Runtime[TCtrl, TDom]) LoadEnvelope(ctx context.Context, sm actor.StateM
 	r.transformed = outboxIDSet(env.Outbox)
 	r.saveMu.Unlock()
 	return env, nil
+}
+
+type stateVersionProvider interface {
+	stateVersion(ctx context.Context, stateName string) (uint64, bool, error)
+}
+
+// LoadEnvelopeReadOnly returns a snapshot envelope for read-only query actions.
+// When the state manager exposes a monotonic version, the decoded envelope is
+// cached until that version changes; callers must not mutate the returned domain.
+func (r *Runtime[TCtrl, TDom]) LoadEnvelopeReadOnly(ctx context.Context, sm actor.StateManagerContext, initCtrl func() TCtrl, initDom func() TDom) (PersistedEnvelope[TCtrl, TDom], error) {
+	if provider, ok := sm.(stateVersionProvider); ok {
+		version, exists, err := provider.stateVersion(ctx, KeyActorEnvelope)
+		if err == nil && exists {
+			r.cacheMu.Lock()
+			if r.cachedValid && r.cachedVer == version && r.cachedEnv != nil {
+				env := *r.cachedEnv
+				r.cacheMu.Unlock()
+				return env, nil
+			}
+			r.cacheMu.Unlock()
+			env, loadErr := r.LoadEnvelope(ctx, sm, initCtrl, initDom)
+			if loadErr != nil {
+				return env, loadErr
+			}
+			afterVersion, afterExists, afterErr := provider.stateVersion(ctx, KeyActorEnvelope)
+			if afterErr == nil && afterExists && afterVersion == version {
+				copyEnv := env
+				r.cacheMu.Lock()
+				r.cachedEnv = &copyEnv
+				r.cachedVer = version
+				r.cachedValid = true
+				r.cacheMu.Unlock()
+			}
+			return env, nil
+		}
+	}
+	return r.LoadEnvelope(ctx, sm, initCtrl, initDom)
+}
+
+func (r *Runtime[TCtrl, TDom]) invalidateReadOnlyCache() {
+	r.cacheMu.Lock()
+	r.cachedEnv = nil
+	r.cachedValid = false
+	r.cacheMu.Unlock()
+}
+
+type rawStateProvider interface {
+	RawState(ctx context.Context, stateName string) ([]byte, bool, error)
+}
+
+func persistedEnvelopeBytes[TCtrl any, TDom any](
+	ctx context.Context,
+	sm actor.StateManagerContext,
+	env PersistedEnvelope[TCtrl, TDom],
+) ([]byte, error) {
+	if provider, ok := sm.(rawStateProvider); ok {
+		raw, found, err := provider.RawState(ctx, KeyActorEnvelope)
+		if err == nil && found {
+			return raw, nil
+		}
+	}
+	return json.Marshal(env)
 }
 
 func outboxIDSet(outbox []protocol.OutboxEnvelope) map[string]struct{} {
@@ -134,6 +205,7 @@ func (r *Runtime[TCtrl, TDom]) StageOutbox(env *PersistedEnvelope[TCtrl, TDom], 
 }
 
 func (r *Runtime[TCtrl, TDom]) SaveAtomic(ctx context.Context, sm actor.StateManagerContext, actorID, action string, nextEnv PersistedEnvelope[TCtrl, TDom]) error {
+	r.invalidateReadOnlyCache()
 	r.saveMu.Lock()
 	defer r.saveMu.Unlock()
 
@@ -175,6 +247,7 @@ func (r *Runtime[TCtrl, TDom]) SaveAtomic(ctx context.Context, sm actor.StateMan
 }
 
 func (r *Runtime[TCtrl, TDom]) failSave(ctx context.Context, sm actor.StateManagerContext, env *PersistedEnvelope[TCtrl, TDom], cause error) {
+	r.invalidateReadOnlyCache()
 	sm.Flush(ctx)
 	invalidateEnvelopeCache(ctx, sm)
 	if r.cfg.AfterSaveError != nil {

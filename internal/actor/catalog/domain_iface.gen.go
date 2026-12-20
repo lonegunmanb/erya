@@ -29,9 +29,10 @@ const (
 type CmdOutcome string
 
 const (
-	CmdCommitted       CmdOutcome = "COMMITTED"
-	CmdCommittedUnlink CmdOutcome = "COMMITTED_UNLINK"
-	CmdRejected        CmdOutcome = "REJECTED"
+	CmdCommitted        CmdOutcome = "COMMITTED"
+	CmdCommittedSymlink CmdOutcome = "COMMITTED_SYMLINK"
+	CmdCommittedUnlink  CmdOutcome = "COMMITTED_UNLINK"
+	CmdRejected         CmdOutcome = "REJECTED"
 )
 
 type FootprintOutcome string
@@ -50,8 +51,9 @@ const (
 type CoordFinishOutcome string
 
 const (
-	CoordCommitted CoordFinishOutcome = "COMMITTED"
-	CoordAborted   CoordFinishOutcome = "ABORTED"
+	CoordCommitted         CoordFinishOutcome = "COMMITTED"
+	CoordCommittedRedirect CoordFinishOutcome = "COMMITTED_REDIRECT"
+	CoordAborted           CoordFinishOutcome = "ABORTED"
 )
 
 type CatalogCtrl struct {
@@ -66,10 +68,6 @@ func defaultCatalogCtrl() CatalogCtrl {
 		InFlightOp: "none",
 		Epoch:      1,
 	}
-}
-
-func repairCatalogCtrl(c *CatalogCtrl) {
-	_ = c
 }
 
 func cloneCatalogCtrl(in CatalogCtrl) CatalogCtrl {
@@ -122,8 +120,8 @@ type BeginCoordResp struct {
 type FinishCoordReq struct {
 	OpID        string `json:"op_id"` //tla:set_of=Ops
 	Abort       bool   `json:"abort,omitempty"`
-	OldHostPath string `json:"old_host_path,omitempty"`
-	NewHostPath string `json:"new_host_path,omitempty"`
+	OldHostPath string `json:"old_host_path,omitempty"` //tla:set_of=Spaces
+	NewHostPath string `json:"new_host_path,omitempty"` //tla:set_of=Spaces
 	OldEntityID string `json:"old_entity_id,omitempty"`
 	NewAnchorID string `json:"new_anchor_id,omitempty"`
 }

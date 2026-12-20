@@ -24,6 +24,9 @@ func (l *Logic) DecideApplyMutation(
 	if err != nil {
 		return dom, space.MutRejected, rejectedMutationResp(err), nil
 	}
+	if err := validateHostLinkFence(base, req); err != nil {
+		return dom, space.MutRejected, rejectedMutationResp(err), nil
+	}
 	prevSnap, err := snapshotState(req.AncestorOntologies, base.State, req.Mutation.CaseID, domaincore.EvalOptions{})
 	if err != nil {
 		return dom, space.MutRejected, rejectedMutationResp(err), nil
@@ -34,6 +37,9 @@ func (l *Logic) DecideApplyMutation(
 	)
 	if err != nil {
 		return dom, space.MutRejected, rejectedMutationResp(err), nil
+	}
+	if result.Outcome == domaincore.OutcomeQueuedForReview && req.Hoist != nil {
+		domaincore.AttachQueuedHoist(&nextState, &result, *req.Hoist)
 	}
 	nextSnap, err := snapshotState(req.AncestorOntologies, nextState, req.Mutation.CaseID, domaincore.EvalOptions{})
 	if err != nil {
@@ -176,6 +182,73 @@ func (l *Logic) DecideReceiveProjection(
 	}, nil
 }
 
+func (l *Logic) DecideRefreshProjection(
+	ctrl space.SpaceCtrl,
+	dom space.SpaceDomain,
+	req space.RefreshProjReq,
+) (space.SpaceDomain, space.RefreshProjOutcome, *space.RefreshProjResp, error) {
+	base, err := initializeSpace(dom, req.SpacePath)
+	if err != nil {
+		return dom, space.RefreshRejected, &space.RefreshProjResp{Accepted: false, ErrorCode: mapDomainErrCode(err)}, nil
+	}
+	if req.NotifyViaSpace == "" || req.NotifyLinkID == "" {
+		return dom, space.RefreshSkipped, &space.RefreshProjResp{Accepted: true}, nil
+	}
+	link, ok := req.Catalog.Symlinks[req.NotifyLinkID]
+	if !ok || !link.Active || link.ViaSpacePath != req.NotifyViaSpace {
+		return dom, space.RefreshSkipped, &space.RefreshProjResp{Accepted: true}, nil
+	}
+	nextDom := base.Clone()
+	outcome := stageLinkProjection(
+		req.AncestorOntologies, ctrl, &nextDom, nextDom.State, link, req.NotifyViaSpace,
+	)
+	if outcome == space.MutCommittedWithProj {
+		return nextDom, space.RefreshQueued, &space.RefreshProjResp{Accepted: true, Queued: true}, nil
+	}
+	return nextDom, space.RefreshSkipped, &space.RefreshProjResp{Accepted: true}, nil
+}
+
+func (l *Logic) DecideApplyLinkFence(
+	ctrl space.SpaceCtrl,
+	dom space.SpaceDomain,
+	rpc space.LinkFenceReq,
+) (space.SpaceDomain, space.LinkFenceOutcome, *space.LinkFenceResp, error) {
+	base, err := initializeSpace(dom, rpc.SpacePath)
+	if err != nil {
+		return dom, space.FenceRejected, &space.LinkFenceResp{Accepted: false}, err
+	}
+	next := base.Clone()
+	if next.LinkFences == nil {
+		next.LinkFences = make(map[string]domaincore.LinkFenceState)
+	}
+	for _, fence := range rpc.Links {
+		if fence.LinkID == "" {
+			continue
+		}
+		if current, ok := next.LinkFences[fence.LinkID]; !ok || fence.Epoch >= current.Epoch {
+			next.LinkFences[fence.LinkID] = fence
+		}
+	}
+	return next, space.FenceApplied, &space.LinkFenceResp{Accepted: true}, nil
+}
+
+func validateHostLinkFence(base space.SpaceDomain, req space.ApplyMutationReq) error {
+	if req.ViaLinkID == "" {
+		return nil
+	}
+	if fence, ok := base.LinkFences[req.ViaLinkID]; ok {
+		if !fence.Active || fence.Epoch != req.ExpectedLinkEpoch || fence.HostSpacePath != base.State.SpacePath {
+			return fmt.Errorf("%w: link %q fence epoch %d active=%t", domaincore.ErrStaleSymlinkEpoch, req.ViaLinkID, fence.Epoch, fence.Active)
+		}
+		return nil
+	}
+	link, ok := req.Catalog.Symlinks[req.ViaLinkID]
+	if !ok || !link.Active || link.Epoch != req.ExpectedLinkEpoch || link.HostSpacePath != base.State.SpacePath {
+		return fmt.Errorf("%w: link %q is not active at epoch %d", domaincore.ErrStaleSymlinkEpoch, req.ViaLinkID, req.ExpectedLinkEpoch)
+	}
+	return nil
+}
+
 func (l *Logic) QuerySpace(
 	ctrl space.SpaceCtrl,
 	dom space.SpaceDomain,
@@ -194,6 +267,9 @@ func (l *Logic) QuerySpace(
 	case space.QueryRawState:
 		clone := state.Clone()
 		return &space.QuerySpaceResp{State: &clone}, nil
+	case space.QueryPreviewState:
+		compact := domaincore.CompactSpaceStateForPreview(req.AncestorOntologies, state)
+		return &space.QuerySpaceResp{State: &compact}, nil
 	case space.QueryEvalSnapshot:
 		onto := effectiveOntology(req.AncestorOntologies, state, req.CaseID)
 		snap, err := domaincore.EvaluateSpace(
@@ -285,19 +361,30 @@ func stageProjection(
 		removePendingProjection(nextDom, req.NotifyViaSpace, req.NotifyLinkID)
 		return space.MutCommitted
 	}
-	hostOnto := effectiveOntology(req.AncestorOntologies, state, "")
+	return stageLinkProjection(req.AncestorOntologies, ctrl, nextDom, state, link, req.NotifyViaSpace)
+}
+
+func stageLinkProjection(
+	ancestors []domaincore.OntologyLayer,
+	ctrl space.SpaceCtrl,
+	nextDom *space.SpaceDomain,
+	state domaincore.SpaceState,
+	link domaincore.SymlinkDef,
+	via string,
+) space.MutOutcome {
+	hostOnto := effectiveOntology(ancestors, state, "")
 	facts, err := domaincore.BuildSymlinkProjection(hostOnto, state, link)
 	if err != nil {
-		removePendingProjection(nextDom, req.NotifyViaSpace, req.NotifyLinkID)
+		removePendingProjection(nextDom, via, link.LinkID)
 		return space.MutCommitted
 	}
 	if nextDom.PendingProjections == nil {
 		nextDom.PendingProjections = make(map[string]map[string]space.PendingProjPayload)
 	}
-	byLink := nextDom.PendingProjections[req.NotifyViaSpace]
+	byLink := nextDom.PendingProjections[via]
 	if byLink == nil {
 		byLink = make(map[string]space.PendingProjPayload)
-		nextDom.PendingProjections[req.NotifyViaSpace] = byLink
+		nextDom.PendingProjections[via] = byLink
 	}
 	byLink[link.LinkID] = space.PendingProjPayload{
 		LinkID: link.LinkID,
@@ -305,16 +392,16 @@ func stageProjection(
 		Facts:  facts,
 	}
 	if nextDom.DispatchedProjections != nil {
-		if byVia := nextDom.DispatchedProjections[req.NotifyViaSpace]; byVia != nil {
+		if byVia := nextDom.DispatchedProjections[via]; byVia != nil {
 			delete(byVia, link.LinkID)
 			if len(byVia) == 0 {
-				delete(nextDom.DispatchedProjections, req.NotifyViaSpace)
+				delete(nextDom.DispatchedProjections, via)
 			}
 		}
 	}
 	queued := 0
-	for _, via := range ctrl.ProjectionQueue {
-		if via == req.NotifyViaSpace {
+	for _, queuedVia := range ctrl.ProjectionQueue {
+		if queuedVia == via {
 			queued++
 		}
 	}

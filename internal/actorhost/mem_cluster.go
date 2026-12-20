@@ -55,6 +55,18 @@ type MemCluster struct {
 
 // NewMemCluster constructs a fully wired in-memory cluster.
 func NewMemCluster(bootstrapAdminUserID string) (*MemCluster, error) {
+	return newMemCluster(bootstrapAdminUserID, nil)
+}
+
+// NewMemClusterWithClock constructs a MemCluster whose actor runtimes read time from clock.
+func NewMemClusterWithClock(bootstrapAdminUserID string, clock func() time.Time) (*MemCluster, error) {
+	if clock == nil {
+		return nil, errors.New("actorhost: nil clock")
+	}
+	return newMemCluster(bootstrapAdminUserID, clock)
+}
+
+func newMemCluster(bootstrapAdminUserID string, clock func() time.Time) (*MemCluster, error) {
 	adminID := strings.TrimSpace(bootstrapAdminUserID)
 	if adminID == "" {
 		adminID = defaultAdminID
@@ -70,6 +82,7 @@ func NewMemCluster(bootstrapAdminUserID string) (*MemCluster, error) {
 			ReminderScheduler: c.catalogHarness.Reminders(),
 			RelayPublisher:    c.pub,
 			TransformOutgoing: CatalogOutboxTransformer,
+			Clock:             clock,
 		}, &catalogdomain.Logic{BootstrapAdminUserID: adminID})
 	})
 	c.journalHarness = actorrt.NewMemHarness(func() *journal.EventJournalActor {
@@ -84,6 +97,7 @@ func NewMemCluster(bootstrapAdminUserID string) (*MemCluster, error) {
 			RelayPublisher:    c.pub,
 			TransformOutgoing: SpaceOutboxTransformer,
 			BeforeSave:        assignSpaceProjectionLink,
+			Clock:             clock,
 		}, &spacedomain.Logic{})
 	})
 	router := &memRouter{cluster: c}
@@ -496,6 +510,20 @@ func invokeSpaceMethod(
 			return nil, err
 		}
 		resp, err := inst.ReceiveProjection(ctx, req)
+		return marshalIfNoErr(resp, err)
+	case "RefreshProjection":
+		var req space.RefreshProjReq
+		if err := decodeRequest(payload, &req); err != nil {
+			return nil, err
+		}
+		resp, err := inst.RefreshProjection(ctx, req)
+		return marshalIfNoErr(resp, err)
+	case "ApplyLinkFence":
+		var req space.LinkFenceReq
+		if err := decodeRequest(payload, &req); err != nil {
+			return nil, err
+		}
+		resp, err := inst.ApplyLinkFence(ctx, req)
 		return marshalIfNoErr(resp, err)
 	case "QuerySpace":
 		var req space.QuerySpaceReq

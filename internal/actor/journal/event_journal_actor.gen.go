@@ -28,7 +28,6 @@ func NewEventJournalActor(cfg actorrt.Config[JournalCtrl, JournalDomain], logic 
 	if cfg.Boundary == "" {
 		cfg.Boundary = protocol.HandoffBoundary("SPACE_TO_JOURNAL")
 	}
-	cfg.RepairControl = repairJournalCtrl
 	return &EventJournalActor{
 		rt:    actorrt.NewRuntime(cfg),
 		logic: logic,
@@ -202,7 +201,7 @@ func (a *EventJournalActor) RotateEpoch(ctx context.Context, req RotateEpochReq)
 func (a *EventJournalActor) PollEvents(ctx context.Context, req PollEventsReq) (*PollEventsResp, error) {
 	a.turnMu.Lock()
 	sm := a.GetStateManager()
-	env, err := a.rt.LoadEnvelope(ctx, sm, defaultJournalCtrl, defaultJournalDomain)
+	env, err := a.rt.LoadEnvelopeReadOnly(ctx, sm, defaultJournalCtrl, defaultJournalDomain)
 	a.turnMu.Unlock()
 	if err != nil {
 		return nil, err

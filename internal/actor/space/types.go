@@ -21,6 +21,9 @@ type SpaceDomain struct {
 	// been staged for delivery per via space so every dirty link is dispatched
 	// exactly once until a newer snapshot marks it dirty again.
 	DispatchedProjections map[string]map[string]bool `json:"dispatched_projections,omitempty"`
+	// LinkFences tracks authoritative catalog link generation state delivered
+	// durably to this space so RW write-through can reject stale epochs at intake.
+	LinkFences map[string]domain.LinkFenceState `json:"link_fences,omitempty"`
 }
 
 func (d SpaceDomain) Clone() SpaceDomain {
@@ -49,6 +52,12 @@ func (d SpaceDomain) Clone() SpaceDomain {
 				}
 			}
 			out.PendingProjections[via] = clonedLinks
+		}
+	}
+	if d.LinkFences != nil {
+		out.LinkFences = make(map[string]domain.LinkFenceState, len(d.LinkFences))
+		for linkID, fence := range d.LinkFences {
+			out.LinkFences[linkID] = fence
 		}
 	}
 	if d.DispatchedProjections != nil {

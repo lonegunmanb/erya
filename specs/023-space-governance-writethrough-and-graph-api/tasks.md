@@ -23,3 +23,9 @@
       `## Rerun & Compat Tests`.
 - [x] T023-11 Harden hoist coordination: idempotent `FinishCoordination` retry/reconcile
       and no abort once ancestor commit succeeds, with fault-injection HTTP tests.
+- [x] T023-12 Resolve QC-001..QC-007 blockers: durable queued hoist provenance and
+      approval-time redirect, review/rollback projection refresh, authoritative link-epoch
+      fencing at host commit, hoist operation reconciliation across RPC/lease failures,
+      restricted-footprint hoist governance, fenced-sibling-safe preview recommendation,
+      compact preview state path for the <5ms target, plus QC-008/009 cleanup and
+      adversarial regression tests.

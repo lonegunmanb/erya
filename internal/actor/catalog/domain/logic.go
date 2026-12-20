@@ -9,6 +9,7 @@ import (
 
 	"github.com/lonegunmanb/erya/internal/actor/catalog"
 	"github.com/lonegunmanb/erya/internal/actor/journal"
+	"github.com/lonegunmanb/erya/internal/actor/space"
 	domaincore "github.com/lonegunmanb/erya/internal/domain"
 	"github.com/lonegunmanb/erya/internal/protocol"
 )
@@ -65,19 +66,8 @@ func (l *Logic) DecideCatalogCommand(ctrl catalog.CatalogCtrl, dom catalog.Catal
 	if err := appendCatalogJournalOutbox(&next, ev); err != nil {
 		return dom, "", nil, err
 	}
-	if outcome == catalog.CmdCommittedUnlink {
-		if next.LastUnlinked == nil {
-			return dom, "", nil, fmt.Errorf("catalog: unlink committed without stored link")
-		}
-		projection := receiveProjectionUnlinkPayload{
-			SpacePath: next.LastUnlinked.ViaSpacePath,
-			LinkID:    next.LastUnlinked.LinkID,
-			Epoch:     next.LastUnlinked.Epoch,
-			Unlinked:  true,
-		}
-		if err := appendCatalogOutbox(&next, "CATALOG_TO_SPACE", "SpaceActor", next.LastUnlinked.ViaSpacePath, "ReceiveProjection", projection); err != nil {
-			return dom, "", nil, err
-		}
+	if err := appendSymlinkFenceOutboxes(&next, outcome, next.State.Symlinks, next.LastUnlinked); err != nil {
+		return dom, "", nil, err
 	}
 	return next, outcome, &catalog.CatalogCommandResp{
 		Accepted: true,
@@ -179,7 +169,7 @@ func applyRegisterSymlink(base catalog.CatalogDomain, req catalog.CatalogCommand
 		Actor:     req.Actor,
 		Summary:   "register symlink " + stored.LinkID,
 	}
-	return next, catalog.CmdCommitted, ev, nil
+	return next, catalog.CmdCommittedSymlink, ev, nil
 }
 
 func unlinkSymlink(base catalog.CatalogDomain, req catalog.CatalogCommandReq) (catalog.CatalogDomain, catalog.CmdOutcome, domaincore.CognitiveEvent, error) {
@@ -319,7 +309,13 @@ func (l *Logic) DecideFinishCoordination(ctrl catalog.CatalogCtrl, dom catalog.C
 	if err := appendCatalogJournalOutbox(&next, ev); err != nil {
 		return dom, "", nil, err
 	}
-	return next, catalog.CoordCommitted, &catalog.FinishCoordResp{Finished: true, Epoch: ctrl.Epoch}, nil
+	if req.NewHostPath == "" {
+		return next, catalog.CoordCommitted, &catalog.FinishCoordResp{Finished: true, Epoch: ctrl.Epoch}, nil
+	}
+	if err := appendHoistRedirectFences(&next, req, base.State, next.State); err != nil {
+		return dom, "", nil, err
+	}
+	return next, catalog.CoordCommittedRedirect, &catalog.FinishCoordResp{Finished: true, Epoch: ctrl.Epoch}, nil
 }
 
 func (l *Logic) QueryCatalogSnapshot(_ catalog.CatalogCtrl, dom catalog.CatalogDomain, req catalog.GetCatalogReq) (*catalog.GetCatalogResp, error) {
@@ -366,6 +362,104 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
+}
+
+func appendSymlinkFenceOutboxes(
+	dom *catalog.CatalogDomain,
+	outcome catalog.CmdOutcome,
+	symlinks map[string]domaincore.SymlinkDef,
+	unlinked *domaincore.SymlinkDef,
+) error {
+	switch outcome {
+	case catalog.CmdCommittedSymlink:
+		for _, raw := range sortedLinkKeys(symlinks) {
+			link := symlinks[raw]
+			if !link.Active {
+				continue
+			}
+			if err := appendCatalogOutbox(dom, "CATALOG_TO_SPACE", "SpaceActor", link.HostSpacePath, "ApplyLinkFence", space.LinkFenceReq{
+				SpacePath: link.HostSpacePath,
+				Links: []domaincore.LinkFenceState{{
+					LinkID: link.LinkID, Epoch: link.Epoch, Active: true, HostSpacePath: link.HostSpacePath,
+				}},
+			}); err != nil {
+				return err
+			}
+			return nil
+		}
+		return nil
+	case catalog.CmdCommittedUnlink:
+		if unlinked == nil {
+			return fmt.Errorf("catalog: unlink committed without stored link")
+		}
+		projection := receiveProjectionUnlinkPayload{
+			SpacePath: unlinked.ViaSpacePath,
+			LinkID:    unlinked.LinkID,
+			Epoch:     unlinked.Epoch,
+			Unlinked:  true,
+		}
+		if err := appendCatalogOutbox(dom, "CATALOG_TO_SPACE", "SpaceActor", unlinked.ViaSpacePath, "ReceiveProjection", projection); err != nil {
+			return err
+		}
+		return appendCatalogOutbox(dom, "CATALOG_TO_SPACE", "SpaceActor", unlinked.HostSpacePath, "ApplyLinkFence", space.LinkFenceReq{
+			SpacePath: unlinked.HostSpacePath,
+			Links: []domaincore.LinkFenceState{{
+				LinkID: unlinked.LinkID, Epoch: unlinked.Epoch, Active: false, HostSpacePath: unlinked.HostSpacePath,
+			}},
+		})
+	default:
+		return nil
+	}
+}
+
+func appendHoistRedirectFences(
+	dom *catalog.CatalogDomain,
+	req catalog.FinishCoordReq,
+	before, after domaincore.CatalogState,
+) error {
+	oldHost := eventPath(req.OldHostPath, req.OldHostPath)
+	newHost := eventPath(req.NewHostPath, req.NewHostPath)
+	oldFences := make([]domaincore.LinkFenceState, 0)
+	newFences := make([]domaincore.LinkFenceState, 0)
+	for _, id := range sortedLinkKeys(before.Symlinks) {
+		prev := before.Symlinks[id]
+		if !prev.Active || prev.HostSpacePath != oldHost || prev.EntityID != req.OldEntityID {
+			continue
+		}
+		updated, ok := after.Symlinks[id]
+		if !ok {
+			continue
+		}
+		oldFences = append(oldFences, domaincore.LinkFenceState{
+			LinkID: id, Epoch: updated.Epoch, Active: false, HostSpacePath: oldHost,
+		})
+		if updated.Active && updated.HostSpacePath == newHost {
+			newFences = append(newFences, domaincore.LinkFenceState{
+				LinkID: id, Epoch: updated.Epoch, Active: true, HostSpacePath: newHost,
+			})
+		} else {
+			newFences = append(newFences, domaincore.LinkFenceState{
+				LinkID: id, Epoch: updated.Epoch, Active: false, HostSpacePath: newHost,
+			})
+		}
+	}
+	if err := appendCatalogOutbox(dom, "CATALOG_TO_SPACE", "SpaceActor", oldHost, "ApplyLinkFence", space.LinkFenceReq{
+		SpacePath: oldHost, Links: oldFences,
+	}); err != nil {
+		return err
+	}
+	return appendCatalogOutbox(dom, "CATALOG_TO_SPACE", "SpaceActor", newHost, "ApplyLinkFence", space.LinkFenceReq{
+		SpacePath: newHost, Links: newFences,
+	})
+}
+
+func sortedLinkKeys(symlinks map[string]domaincore.SymlinkDef) []string {
+	keys := make([]string, 0, len(symlinks))
+	for id := range symlinks {
+		keys = append(keys, id)
+	}
+	slices.Sort(keys)
+	return keys
 }
 
 type receiveProjectionUnlinkPayload struct {

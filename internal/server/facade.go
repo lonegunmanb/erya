@@ -115,6 +115,18 @@ func (c *ActorClient) RollbackBotBatch(
 	return &resp, nil
 }
 
+// RefreshProjection durably schedules a host projection snapshot refresh for one mounted link.
+func (c *ActorClient) RefreshProjection(
+	ctx context.Context,
+	req space.RefreshProjReq,
+) (*space.RefreshProjResp, error) {
+	var resp space.RefreshProjResp
+	if err := c.invokeSpace(ctx, req.SpacePath, "RefreshProjection", req, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
 // QuerySpace executes a read-only query against the space actor.
 func (c *ActorClient) QuerySpace(
 	ctx context.Context,
@@ -145,7 +157,7 @@ func (c *ActorClient) CollectAncestorOntologies(
 		}
 		resp, err := c.QuerySpace(ctx, space.QuerySpaceReq{
 			SpacePath: path,
-			Kind:      space.QueryRawState,
+			Kind:      space.QueryPreviewState,
 		})
 		if err != nil {
 			return nil, err

@@ -266,19 +266,26 @@ func emitCtrlDefault(b *strings.Builder, ir *ActorSpecIR) {
 	writeStr(b, "\t}\n}\n\n")
 }
 
+func ctrlNeedsRepair(ir *ActorSpecIR) bool {
+	for _, f := range ir.CtrlFields {
+		if f.Kind == FieldMap {
+			return true
+		}
+	}
+	return false
+}
+
 func emitCtrlRepair(b *strings.Builder, ir *ActorSpecIR) {
+	if !ctrlNeedsRepair(ir) {
+		return
+	}
 	ctrl := ir.CtrlType
 	writef(b, "func repair%s(c *%s) {\n", ctrl, ctrl)
-	wrote := false
 	for _, f := range ir.CtrlFields {
 		if f.Kind != FieldMap {
 			continue
 		}
-		wrote = true
 		writef(b, "\tif c.%s == nil {\n\t\tc.%s = make(map[%s]%s)\n\t}\n", f.Name, f.Name, f.KeyGoType, f.ElemGoType)
-	}
-	if !wrote {
-		writeStr(b, "\t_ = c\n")
 	}
 	writeStr(b, "}\n\n")
 }
@@ -814,7 +821,9 @@ func (g *actorGen) emitConstructor(b *strings.Builder) {
 	if ir.AckReminderName != "" {
 		writef(b, "\tif cfg.AckReminderName == \"\" {\n\t\tcfg.AckReminderName = %s\n\t}\n", strconv.Quote(ir.AckReminderName))
 	}
-	writef(b, "\tcfg.RepairControl = repair%s\n", ir.CtrlType)
+	if ctrlNeedsRepair(ir) {
+		writef(b, "\tcfg.RepairControl = repair%s\n", ir.CtrlType)
+	}
 	writef(b, "\treturn &%s{\n\t\trt:    actorrt.NewRuntime(cfg),\n\t\tlogic: logic,\n", ir.ActorType)
 	if ir.EffectsIface != "" {
 		writeStr(b, "\t\tfx:    fx,\n")
@@ -946,7 +955,7 @@ func (g *actorGen) emitQueryAction(b *strings.Builder, act *ActionIR) error {
 		writef(b, "\t_ = req\n\treturn &%s{}, nil\n}\n\n", act.RespType)
 		return nil
 	}
-	writef(b, "\ta.turnMu.Lock()\n\tsm := a.GetStateManager()\n\tenv, err := a.rt.LoadEnvelope(ctx, sm, default%s, default%s)\n\ta.turnMu.Unlock()\n\tif err != nil {\n\t\treturn nil, err\n\t}\n", ir.CtrlType, ir.DomainType)
+	writef(b, "\ta.turnMu.Lock()\n\tsm := a.GetStateManager()\n\tenv, err := a.rt.LoadEnvelopeReadOnly(ctx, sm, default%s, default%s)\n\ta.turnMu.Unlock()\n\tif err != nil {\n\t\treturn nil, err\n\t}\n", ir.CtrlType, ir.DomainType)
 	writef(b, "\treturn a.logic.%s(env.Control, env.Domain, req)\n}\n\n", act.QueryMethod)
 	return nil
 }

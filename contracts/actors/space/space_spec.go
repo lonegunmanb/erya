@@ -45,6 +45,21 @@ const (
 	ProjStale   ReceiveProjOutcome = "STALE"
 )
 
+type RefreshProjOutcome string
+
+const (
+	RefreshQueued   RefreshProjOutcome = "QUEUED"
+	RefreshSkipped  RefreshProjOutcome = "SKIPPED"
+	RefreshRejected RefreshProjOutcome = "REJECTED"
+)
+
+type LinkFenceOutcome string
+
+const (
+	FenceApplied  LinkFenceOutcome = "APPLIED"
+	FenceRejected LinkFenceOutcome = "REJECTED"
+)
+
 type QueryKind string
 
 const (
@@ -52,6 +67,7 @@ const (
 	QueryRevisionDiff QueryKind = "REVISION_DIFF"
 	QueryReplayRule   QueryKind = "REPLAY_RULE"
 	QueryRawState     QueryKind = "RAW_STATE"
+	QueryPreviewState QueryKind = "PREVIEW_STATE"
 )
 
 type ApplyMutationReq struct {
@@ -60,8 +76,11 @@ type ApplyMutationReq struct {
 	AncestorOntologies []domain.OntologyLayer   `json:"ancestor_ontologies,omitempty"`
 	Principal          protocol.CallerPrincipal `json:"principal"`
 	ViaSymlink         string                   `json:"via_symlink,omitempty"`
+	ViaLinkID          string                   `json:"via_link_id,omitempty"`
+	ExpectedLinkEpoch  uint64                   `json:"expected_link_epoch,omitempty"`
 	NotifyViaSpace     string                   `json:"notify_via_space,omitempty"` //tla:set_of=ViaSpaces
 	NotifyLinkID       string                   `json:"notify_link_id,omitempty"`
+	Hoist              *domain.PendingHoist     `json:"hoist,omitempty"`
 	Summary            string                   `json:"summary"`
 	Mutation           domain.WriteMutation     `json:"mutation"`
 }
@@ -125,6 +144,29 @@ type ReceiveProjResp struct {
 	FlaggedReceiptIDs []string `json:"flagged_receipt_ids,omitempty"`
 }
 
+type RefreshProjReq struct {
+	SpacePath          string                 `json:"space_path"`
+	Catalog            domain.CatalogState    `json:"catalog"`
+	AncestorOntologies []domain.OntologyLayer `json:"ancestor_ontologies,omitempty"`
+	NotifyViaSpace     string                 `json:"notify_via_space,omitempty"` //tla:set_of=ViaSpaces
+	NotifyLinkID       string                 `json:"notify_link_id,omitempty"`
+}
+
+type RefreshProjResp struct {
+	Accepted  bool   `json:"accepted"`
+	ErrorCode string `json:"error_code,omitempty"`
+	Queued    bool   `json:"queued,omitempty"`
+}
+
+type LinkFenceReq struct {
+	SpacePath string                  `json:"space_path"`
+	Links     []domain.LinkFenceState `json:"links,omitempty"`
+}
+
+type LinkFenceResp struct {
+	Accepted bool `json:"accepted"`
+}
+
 type QuerySpaceReq struct {
 	SpacePath          string                 `json:"space_path"`
 	Kind               QueryKind              `json:"kind"`
@@ -155,6 +197,8 @@ type SpaceDomainLogic interface {
 	DecideReviewPending(req ReviewPendingReq) ReviewOutcome
 	DecideRollbackBot(req RollbackBotReq) RollbackOutcome
 	DecideReceiveProjection(req ReceiveProjReq) ReceiveProjOutcome
+	DecideRefreshProjection(req RefreshProjReq) RefreshProjOutcome
+	DecideApplyLinkFence(req LinkFenceReq) LinkFenceOutcome
 	QuerySpace(req QuerySpaceReq) QuerySpaceResp
 }
 
@@ -247,6 +291,32 @@ func (s *SpaceSpec) ReceiveProjection(req ReceiveProjReq) ReceiveProjResp {
 		return actorspec.DomainResp[ReceiveProjResp]()
 	}
 	return actorspec.DomainResp[ReceiveProjResp]()
+}
+
+//erya:rpc trigger=rpc
+func (s *SpaceSpec) RefreshProjection(req RefreshProjReq) RefreshProjResp {
+	switch actorspec.Eval(s.dom.DecideRefreshProjection(req)) {
+	case RefreshQueued:
+		s.ctrl.ProjectionQueue = actorspec.SeqAppend(s.ctrl.ProjectionQueue, req.NotifyViaSpace)
+	case RefreshSkipped:
+		return actorspec.DomainResp[RefreshProjResp]()
+	case RefreshRejected:
+		return actorspec.DomainResp[RefreshProjResp]()
+	}
+	s.ScheduleReminder("space-proj-retry", 5*time.Second)
+	s.WakeSelf("DispatchProjection", "host_mutated")
+	return actorspec.DomainResp[RefreshProjResp]()
+}
+
+//erya:rpc trigger=rpc
+func (s *SpaceSpec) ApplyLinkFence(req LinkFenceReq) LinkFenceResp {
+	switch actorspec.Eval(s.dom.DecideApplyLinkFence(req)) {
+	case FenceApplied:
+		return actorspec.DomainResp[LinkFenceResp]()
+	case FenceRejected:
+		return actorspec.DomainResp[LinkFenceResp]()
+	}
+	return actorspec.DomainResp[LinkFenceResp]()
 }
 
 //erya:rpc query=true

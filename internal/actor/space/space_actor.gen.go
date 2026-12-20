@@ -36,7 +36,6 @@ func NewSpaceActor(cfg actorrt.Config[SpaceCtrl, SpaceDomain], logic SpaceDomain
 	if cfg.AckReminderName == "" {
 		cfg.AckReminderName = "space-outbox-ack"
 	}
-	cfg.RepairControl = repairSpaceCtrl
 	return &SpaceActor{
 		rt:    actorrt.NewRuntime(cfg),
 		logic: logic,
@@ -735,10 +734,266 @@ func (a *SpaceActor) ReceiveProjection(ctx context.Context, req ReceiveProjReq) 
 	}
 }
 
-func (a *SpaceActor) QuerySpace(ctx context.Context, req QuerySpaceReq) (*QuerySpaceResp, error) {
+func (a *SpaceActor) RefreshProjection(ctx context.Context, req RefreshProjReq) (*RefreshProjResp, error) {
+	if err := a.reconcileReminders(ctx, a.GetStateManager()); err != nil {
+		return nil, err
+	}
 	a.turnMu.Lock()
 	sm := a.GetStateManager()
 	env, err := a.rt.LoadEnvelope(ctx, sm, defaultSpaceCtrl, defaultSpaceDomain)
+	if err != nil {
+		a.turnMu.Unlock()
+		return nil, err
+	}
+	prevCtrl := env.Control
+	nextCtrl := cloneSpaceCtrl(prevCtrl)
+	workEnv := env
+	dirty := false
+	var lastDomResp *RefreshProjResp
+	_ = lastDomResp
+	{
+		domCopy, cloneErr := actorrt.CloneDomain(workEnv.Domain)
+		if cloneErr != nil {
+			a.turnMu.Unlock()
+			return nil, cloneErr
+		}
+		nextDom, outcome, domResp, domErr := a.logic.DecideRefreshProjection(prevCtrl, domCopy, req)
+		if domErr != nil {
+			a.turnMu.Unlock()
+			return nil, domErr
+		}
+		workEnv.Domain = nextDom
+		lastDomResp = domResp
+		dirty = true
+		switch outcome {
+		case RefreshQueued:
+			nextCtrl.ProjectionQueue = actorrt.SeqAppend(nextCtrl.ProjectionQueue, req.NotifyViaSpace)
+			dirty = true
+		case RefreshSkipped:
+			if dirty {
+				workEnv.Control = nextCtrl
+				if err := a.rt.SaveAtomic(ctx, sm, a.ID(), "RefreshProjection", workEnv); err != nil {
+					a.turnMu.Unlock()
+					return nil, err
+				}
+				dirty = false
+			}
+			a.turnMu.Unlock()
+			if err := a.flushOutbox(ctx, sm); err != nil {
+				return nil, err
+			}
+			if lastDomResp == nil {
+				return &RefreshProjResp{}, nil
+			}
+			return lastDomResp, nil
+		case RefreshRejected:
+			if dirty {
+				workEnv.Control = nextCtrl
+				if err := a.rt.SaveAtomic(ctx, sm, a.ID(), "RefreshProjection", workEnv); err != nil {
+					a.turnMu.Unlock()
+					return nil, err
+				}
+				dirty = false
+			}
+			a.turnMu.Unlock()
+			if err := a.flushOutbox(ctx, sm); err != nil {
+				return nil, err
+			}
+			if lastDomResp == nil {
+				return &RefreshProjResp{}, nil
+			}
+			return lastDomResp, nil
+		default:
+			a.turnMu.Unlock()
+			return nil, fmt.Errorf("%w: %v", actorrt.ErrUndeclaredOutcome, outcome)
+		}
+	}
+	if a.rt.ArmReminderDeadline(&workEnv, "space-proj-retry", 5*time.Second) {
+		dirty = true
+	}
+	if dirty {
+		workEnv.Control = nextCtrl
+		if err := a.rt.SaveAtomic(ctx, sm, a.ID(), "RefreshProjection", workEnv); err != nil {
+			a.turnMu.Unlock()
+			return nil, err
+		}
+		dirty = false
+	}
+	a.turnMu.Unlock()
+	if sched := a.rt.Config().ReminderScheduler; sched != nil {
+		ttl, hasDeadline := a.rt.ReminderRemaining(workEnv, "space-proj-retry")
+		if !hasDeadline {
+			ttl = 5 * time.Second
+		}
+		if ttl <= 0 {
+			a.rt.ClearReminderRegistered("space-proj-retry")
+			if dispatchErr := a.DispatchReminder(ctx, "space-proj-retry"); dispatchErr != nil {
+				return nil, dispatchErr
+			}
+		} else if regErr := sched.RegisterReminder(ctx, a.rt.Config().ActorType, a.ID(), "space-proj-retry", ttl, ttl); regErr != nil {
+			compCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			a.turnMu.Lock()
+			current, loadErr := a.rt.LoadEnvelope(compCtx, sm, defaultSpaceCtrl, defaultSpaceDomain)
+			var rollbackErr error
+			if loadErr != nil {
+				rollbackErr = loadErr
+			} else {
+				nextEnv, changed, compErr := a.rt.CompensateReminderRegistration(current, env, workEnv, "space-proj-retry", []string{"ProjectionQueue"})
+				if compErr != nil {
+					rollbackErr = compErr
+				} else if changed {
+					rollbackErr = a.rt.SaveAtomic(compCtx, sm, a.ID(), "RollbackRefreshProjection", nextEnv)
+					a.rt.ClearReminderRegisteredIf("space-proj-retry", workEnv.ReminderDeadlines["space-proj-retry"])
+				}
+			}
+			a.turnMu.Unlock()
+			cancel()
+			if rollbackErr != nil {
+				return nil, fmt.Errorf("specgen: register reminder space-proj-retry failed: %w (rollback: %v)", regErr, rollbackErr)
+			}
+			return nil, regErr
+		} else {
+			a.rt.MarkReminderRegistered("space-proj-retry", workEnv.ReminderDeadlines["space-proj-retry"])
+		}
+	}
+	a.turnMu.Lock()
+	{
+		reloaded, reloadErr := a.rt.LoadEnvelope(ctx, sm, defaultSpaceCtrl, defaultSpaceDomain)
+		if reloadErr != nil {
+			a.turnMu.Unlock()
+			return nil, reloadErr
+		}
+		env = reloaded
+	}
+	prevCtrl = env.Control
+	nextCtrl = cloneSpaceCtrl(prevCtrl)
+	workEnv = env
+	dirty = false
+	if dirty {
+		workEnv.Control = nextCtrl
+		if err := a.rt.SaveAtomic(ctx, sm, a.ID(), "RefreshProjection", workEnv); err != nil {
+			a.turnMu.Unlock()
+			return nil, err
+		}
+		dirty = false
+	}
+	a.turnMu.Unlock()
+	if a.rt.Config().RelayPublisher != nil {
+		a.rt.PublishWake(ctx, a.ID(), "DispatchProjection", "host_mutated")
+	} else {
+		a.sfMu.Lock()
+		a.sfLoop_DispatchProjection = true
+		a.sfMu.Unlock()
+		defer a.drainWakeLoop(ctx)
+	}
+	a.turnMu.Lock()
+	{
+		reloaded, reloadErr := a.rt.LoadEnvelope(ctx, sm, defaultSpaceCtrl, defaultSpaceDomain)
+		if reloadErr != nil {
+			a.turnMu.Unlock()
+			return nil, reloadErr
+		}
+		env = reloaded
+	}
+	prevCtrl = env.Control
+	nextCtrl = cloneSpaceCtrl(prevCtrl)
+	workEnv = env
+	dirty = false
+	if dirty {
+		workEnv.Control = nextCtrl
+		if err := a.rt.SaveAtomic(ctx, sm, a.ID(), "RefreshProjection", workEnv); err != nil {
+			a.turnMu.Unlock()
+			return nil, err
+		}
+		dirty = false
+	}
+	a.turnMu.Unlock()
+	if err := a.flushOutbox(ctx, sm); err != nil {
+		return nil, err
+	}
+	if lastDomResp == nil {
+		return &RefreshProjResp{}, nil
+	}
+	return lastDomResp, nil
+}
+
+func (a *SpaceActor) ApplyLinkFence(ctx context.Context, req LinkFenceReq) (*LinkFenceResp, error) {
+	if err := a.reconcileReminders(ctx, a.GetStateManager()); err != nil {
+		return nil, err
+	}
+	a.turnMu.Lock()
+	sm := a.GetStateManager()
+	env, err := a.rt.LoadEnvelope(ctx, sm, defaultSpaceCtrl, defaultSpaceDomain)
+	if err != nil {
+		a.turnMu.Unlock()
+		return nil, err
+	}
+	prevCtrl := env.Control
+	nextCtrl := cloneSpaceCtrl(prevCtrl)
+	workEnv := env
+	dirty := false
+	var lastDomResp *LinkFenceResp
+	_ = lastDomResp
+	{
+		domCopy, cloneErr := actorrt.CloneDomain(workEnv.Domain)
+		if cloneErr != nil {
+			a.turnMu.Unlock()
+			return nil, cloneErr
+		}
+		nextDom, outcome, domResp, domErr := a.logic.DecideApplyLinkFence(prevCtrl, domCopy, req)
+		if domErr != nil {
+			a.turnMu.Unlock()
+			return nil, domErr
+		}
+		workEnv.Domain = nextDom
+		lastDomResp = domResp
+		dirty = true
+		switch outcome {
+		case FenceApplied:
+			if dirty {
+				workEnv.Control = nextCtrl
+				if err := a.rt.SaveAtomic(ctx, sm, a.ID(), "ApplyLinkFence", workEnv); err != nil {
+					a.turnMu.Unlock()
+					return nil, err
+				}
+				dirty = false
+			}
+			a.turnMu.Unlock()
+			if err := a.flushOutbox(ctx, sm); err != nil {
+				return nil, err
+			}
+			if lastDomResp == nil {
+				return &LinkFenceResp{}, nil
+			}
+			return lastDomResp, nil
+		case FenceRejected:
+			if dirty {
+				workEnv.Control = nextCtrl
+				if err := a.rt.SaveAtomic(ctx, sm, a.ID(), "ApplyLinkFence", workEnv); err != nil {
+					a.turnMu.Unlock()
+					return nil, err
+				}
+				dirty = false
+			}
+			a.turnMu.Unlock()
+			if err := a.flushOutbox(ctx, sm); err != nil {
+				return nil, err
+			}
+			if lastDomResp == nil {
+				return &LinkFenceResp{}, nil
+			}
+			return lastDomResp, nil
+		default:
+			a.turnMu.Unlock()
+			return nil, fmt.Errorf("%w: %v", actorrt.ErrUndeclaredOutcome, outcome)
+		}
+	}
+}
+
+func (a *SpaceActor) QuerySpace(ctx context.Context, req QuerySpaceReq) (*QuerySpaceResp, error) {
+	a.turnMu.Lock()
+	sm := a.GetStateManager()
+	env, err := a.rt.LoadEnvelopeReadOnly(ctx, sm, defaultSpaceCtrl, defaultSpaceDomain)
 	a.turnMu.Unlock()
 	if err != nil {
 		return nil, err
