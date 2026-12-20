@@ -21,3 +21,5 @@
       findings.
 - [x] T023-10 Write `/.sofa/artifacts/summary.md` with `## Production Wiring` and
       `## Rerun & Compat Tests`.
+- [x] T023-11 Harden hoist coordination: idempotent `FinishCoordination` retry/reconcile
+      and no abort once ancestor commit succeeds, with fault-injection HTTP tests.

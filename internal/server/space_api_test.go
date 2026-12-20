@@ -1,16 +1,23 @@
 package server_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/lonegunmanb/erya/internal/actor/catalog"
 	"github.com/lonegunmanb/erya/internal/actor/space"
+	"github.com/lonegunmanb/erya/internal/actorhost"
 	"github.com/lonegunmanb/erya/internal/domain"
 	"github.com/lonegunmanb/erya/internal/protocol"
+	"github.com/lonegunmanb/erya/internal/relay"
 	"github.com/lonegunmanb/erya/internal/server"
 )
 
@@ -618,6 +625,36 @@ func assertNoRestrictedSpaceLeak(t *testing.T, raw []byte) {
 func TestSpaceAPI_HoistUpwardAndSymlinkRedirect(t *testing.T) {
 	api := newTestAPI(t, server.Options{})
 	admin := adminHeaders()
+	hoist := seedHoistFixture(t, api, admin)
+
+	hoistStatus, raw := api.do(t, http.MethodPost, "/api/v1/spaces/hoist", admin,
+		hoistBody("/team/sub", "/team", "op-hoist-1", hoist))
+	if hoistStatus != http.StatusOK {
+		t.Fatalf("hoist status = %d body=%s, want 200", hoistStatus, raw)
+	}
+	var hoistResp space.ApplyMutationResp
+	if err := json.Unmarshal(raw, &hoistResp); err != nil || !hoistResp.Accepted {
+		t.Fatalf("hoist decode err=%v resp=%+v body=%s", err, hoistResp, raw)
+	}
+	if hoistResp.Result.Outcome != domain.OutcomeCommitted {
+		t.Fatalf("hoist outcome = %s, want COMMITTED", hoistResp.Result.Outcome)
+	}
+
+	assertHoistAncestorAndChild(t, api, admin)
+	assertHoistLinkHost(t, api, admin, "/team")
+}
+
+func hoistBody(child, ancestor, opID string, hoist domain.HoistEntityReq) map[string]any {
+	return map[string]any{
+		"child_space_path":    child,
+		"ancestor_space_path": ancestor,
+		"op_id":               opID,
+		"hoist":               hoist,
+	}
+}
+
+func seedHoistFixture(t *testing.T, api *testAPI, admin map[string]string) domain.HoistEntityReq {
+	t.Helper()
 	adminP := adminPrincipal()
 	createTestSpaces(t, api, admin, "/team", "/team/sub", "/mirror")
 
@@ -686,37 +723,175 @@ func TestSpaceAPI_HoistUpwardAndSymlinkRedirect(t *testing.T) {
 	})
 	mustCommand(t, status, http.StatusCreated, raw)
 
-	hoistStatus, raw := api.do(t, http.MethodPost, "/api/v1/spaces/hoist", admin, map[string]any{
-		"child_space_path":    "/team/sub",
-		"ancestor_space_path": "/team",
-		"op_id":               "op-hoist-1",
-		"hoist": domain.HoistEntityReq{
-			CanonicalEntityID: "person:zhang",
-			GlobalAnchorID:    "anchor:client_zhang",
-			SelectedClaimIDs:  []string{"claim-public"},
-			Summary:           "公开偏好摘要：客户偏好素食",
-		},
-	})
-	if hoistStatus != http.StatusOK {
-		t.Fatalf("hoist status = %d body=%s, want 200", hoistStatus, raw)
+	return domain.HoistEntityReq{
+		CanonicalEntityID: "person:zhang",
+		GlobalAnchorID:    "anchor:client_zhang",
+		SelectedClaimIDs:  []string{"claim-public"},
+		Summary:           "公开偏好摘要：客户偏好素食",
 	}
-	var hoistResp space.ApplyMutationResp
-	if err := json.Unmarshal(raw, &hoistResp); err != nil || !hoistResp.Accepted {
-		t.Fatalf("hoist decode err=%v resp=%+v body=%s", err, hoistResp, raw)
-	}
-	if hoistResp.Result.Outcome != domain.OutcomeCommitted {
-		t.Fatalf("hoist outcome = %s, want COMMITTED", hoistResp.Result.Outcome)
-	}
+}
 
-	assertHoistAncestorAndChild(t, api, admin)
-
+func assertHoistLinkHost(t *testing.T, api *testAPI, admin map[string]string, wantHost string) {
+	t.Helper()
 	catalogEnv, _ := fetchCatalog(t, api, admin)
 	link, ok := catalogEnv.Catalog.Symlinks["link-team"]
 	if !ok {
 		t.Fatalf("link-team missing from catalog: %+v", catalogEnv.Catalog.Symlinks)
 	}
-	if link.HostSpacePath != "/team" {
-		t.Fatalf("link-team host after hoist = %q, want /team", link.HostSpacePath)
+	if link.HostSpacePath != wantHost {
+		t.Fatalf("link-team host = %q, want %q", link.HostSpacePath, wantHost)
+	}
+}
+
+type finishFaultMode string
+
+const (
+	failFinishOnce                  finishFaultMode = "fail_once_before_forward"
+	commitFinishThenReportErrorOnce finishFaultMode = "forward_then_fail_once"
+	alwaysFailFinish                finishFaultMode = "always_fail"
+)
+
+type finishFaultInvoker struct {
+	base           relay.ActorInvoker
+	mode           finishFaultMode
+	mu             sync.Mutex
+	commitAttempts int
+	abortAttempts  int
+}
+
+func (f *finishFaultInvoker) InvokeActor(
+	ctx context.Context,
+	actorType, actorID, method string,
+	payload []byte,
+) ([]byte, error) {
+	if actorType != "SpaceCatalogActor" || method != "FinishCoordination" {
+		return f.base.InvokeActor(ctx, actorType, actorID, method, payload)
+	}
+	var req catalog.FinishCoordReq
+	if err := json.Unmarshal(payload, &req); err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	if req.Abort {
+		f.abortAttempts++
+		f.mu.Unlock()
+		return f.base.InvokeActor(ctx, actorType, actorID, method, payload)
+	}
+	f.commitAttempts++
+	attempt := f.commitAttempts
+	mode := f.mode
+	f.mu.Unlock()
+	switch mode {
+	case failFinishOnce:
+		if attempt == 1 {
+			return nil, errors.New("transient FinishCoordination failure")
+		}
+		return f.base.InvokeActor(ctx, actorType, actorID, method, payload)
+	case commitFinishThenReportErrorOnce:
+		raw, err := f.base.InvokeActor(ctx, actorType, actorID, method, payload)
+		if attempt == 1 && err == nil {
+			return nil, errors.New("lost FinishCoordination response")
+		}
+		return raw, err
+	case alwaysFailFinish:
+		return nil, errors.New("persistent FinishCoordination failure")
+	default:
+		return f.base.InvokeActor(ctx, actorType, actorID, method, payload)
+	}
+}
+
+func (f *finishFaultInvoker) counts() (commitAttempts, abortAttempts int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.commitAttempts, f.abortAttempts
+}
+
+func newFaultTestAPI(
+	t *testing.T,
+	wrap func(relay.ActorInvoker) relay.ActorInvoker,
+) *testAPI {
+	t.Helper()
+	cluster, err := actorhost.NewMemCluster("user:admin")
+	if err != nil {
+		t.Fatalf("NewMemCluster: %v", err)
+	}
+	srv, err := server.NewServer(wrap(cluster.Invoker()), server.Options{})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	httpServer := httptest.NewServer(srv.Handler())
+	t.Cleanup(func() {
+		httpServer.Close()
+		if drainErr := cluster.WaitOutboxDrained(5 * time.Second); drainErr != nil {
+			t.Errorf("WaitOutboxDrained: %v", drainErr)
+		}
+		if closeErr := cluster.Close(); closeErr != nil {
+			t.Errorf("Close: %v", closeErr)
+		}
+	})
+	return &testAPI{cluster: cluster, server: httpServer, client: httpServer.Client()}
+}
+
+func TestSpaceAPI_HoistFinishCoordinationRetryAndReconcile(t *testing.T) {
+	cases := []struct {
+		name       string
+		mode       finishFaultMode
+		wantStatus int
+		wantBusy   bool
+	}{
+		{
+			name:       "retries transient finish failure then commits",
+			mode:       failFinishOnce,
+			wantStatus: http.StatusOK,
+		},
+		{
+			name:       "reconciles lost finish commit response",
+			mode:       commitFinishThenReportErrorOnce,
+			wantStatus: http.StatusOK,
+		},
+		{
+			name:       "never aborts after ancestor commit on persistent finish failure",
+			mode:       alwaysFailFinish,
+			wantStatus: http.StatusInternalServerError,
+			wantBusy:   true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fault := &finishFaultInvoker{mode: tc.mode}
+			api := newFaultTestAPI(t, func(base relay.ActorInvoker) relay.ActorInvoker {
+				fault.base = base
+				return fault
+			})
+			admin := adminHeaders()
+			hoist := seedHoistFixture(t, api, admin)
+			status, raw := api.do(t, http.MethodPost, "/api/v1/spaces/hoist", admin,
+				hoistBody("/team/sub", "/team", "op-finish-fault", hoist))
+			if status != tc.wantStatus {
+				t.Fatalf("hoist status = %d body=%s, want %d", status, raw, tc.wantStatus)
+			}
+			commits, aborts := fault.counts()
+			if commits < 2 {
+				t.Fatalf("FinishCoordination commit attempts = %d, want retry >= 2", commits)
+			}
+			if aborts != 0 {
+				t.Fatalf("FinishCoordination abort attempts = %d, want 0", aborts)
+			}
+			if tc.wantStatus == http.StatusOK {
+				if err := api.cluster.WaitOutboxDrained(5 * time.Second); err != nil {
+					t.Fatalf("WaitOutboxDrained: %v", err)
+				}
+				assertHoistLinkHost(t, api, admin, "/team")
+			}
+			if tc.wantBusy {
+				busyStatus, busyRaw := api.do(t, http.MethodPost, "/api/v1/spaces/hoist", admin,
+					hoistBody("/team/sub", "/team", "op-finish-next", hoist))
+				assertAPIError(t, busyStatus, http.StatusConflict, "COORDINATION_BUSY", busyRaw)
+				if _, abortsAfter := fault.counts(); abortsAfter != 0 {
+					t.Fatalf("abort attempts after busy check = %d, want 0", abortsAfter)
+				}
+			}
+		})
 	}
 }
 

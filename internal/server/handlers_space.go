@@ -10,9 +10,12 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/lonegunmanb/erya/internal/actor/catalog"
 	"github.com/lonegunmanb/erya/internal/actor/space"
+	"github.com/lonegunmanb/erya/internal/actorrt"
 	"github.com/lonegunmanb/erya/internal/domain"
 	"github.com/lonegunmanb/erya/internal/protocol"
 )
+
+const finishCoordinationMaxAttempts = 3
 
 type spaceServer struct {
 	client *ActorClient
@@ -358,22 +361,24 @@ func (s *spaceServer) handleHoist(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	finished := false
+	committed := false
 	defer func() {
-		if !finished {
+		if !finished && !committed {
 			_, _ = s.client.FinishCoordination(context.WithoutCancel(ctx), catalog.FinishCoordReq{
 				OpID: req.OpID, Abort: true,
 			})
 		}
 	}()
-	resp, status, code := s.executeHoist(ctx, principal, childPath, ancestorPath, req)
-	if code != "" {
-		writeSpaceRejected(w, code)
+	out := s.executeHoist(ctx, principal, childPath, ancestorPath, req)
+	committed = out.committed
+	if out.errorCode != "" {
+		writeSpaceRejected(w, out.errorCode)
 		return
 	}
-	if status == http.StatusOK {
+	if out.status == http.StatusOK {
 		finished = true
 	}
-	WriteJSON(w, status, resp)
+	WriteJSON(w, out.status, out.resp)
 }
 
 func resolveHoistPaths(w http.ResponseWriter, childRaw, ancestorRaw string) (string, string, bool) {
@@ -398,40 +403,44 @@ func resolveHoistPaths(w http.ResponseWriter, childRaw, ancestorRaw string) (str
 	return childPath, ancestorPath, true
 }
 
+type hoistOutcome struct {
+	resp      *space.ApplyMutationResp
+	status    int
+	errorCode string
+	committed bool
+}
+
+func hoistFailed(code string) hoistOutcome {
+	return hoistOutcome{errorCode: code}
+}
+
 func (s *spaceServer) executeHoist(
 	ctx context.Context,
 	principal protocol.CallerPrincipal,
 	childPath, ancestorPath string,
 	req hoistRequest,
-) (*space.ApplyMutationResp, int, string) {
+) hoistOutcome {
 	snapshot, err := s.client.GetCatalogSnapshot(ctx, catalog.GetCatalogReq{})
 	if err != nil {
-		return nil, 0, "INTERNAL_ERROR"
+		return hoistFailed("INTERNAL_ERROR")
 	}
 	childState, err := s.rawState(ctx, childPath)
 	if err != nil {
-		return nil, 0, "INTERNAL_ERROR"
+		return hoistFailed("INTERNAL_ERROR")
 	}
 	ancestorState, err := s.rawState(ctx, ancestorPath)
 	if err != nil {
-		return nil, 0, "INTERNAL_ERROR"
+		return hoistFailed("INTERNAL_ERROR")
 	}
 	ancestors, err := s.client.CollectAncestorOntologies(ctx, snapshot.Catalog, ancestorPath)
 	if err != nil {
-		return nil, 0, "INTERNAL_ERROR"
+		return hoistFailed("INTERNAL_ERROR")
 	}
-	if _, _, _, err := domain.PlanAndApplyHoist(
+	mut, code := prepareHoistMutation(
 		snapshot.Catalog, ancestors, childState, ancestorState, principal, req.Hoist,
-	); err != nil {
-		_, code := domainRejection(err)
-		return nil, 0, code
-	}
-	mut, err := domain.BuildHoistAncestorMutation(
-		snapshot.Catalog, childState, ancestorState, principal, req.Hoist,
 	)
-	if err != nil {
-		_, code := domainRejection(err)
-		return nil, 0, code
+	if code != "" {
+		return hoistFailed(code)
 	}
 	resp, err := s.client.ApplySpaceMutation(ctx, space.ApplyMutationReq{
 		SpacePath:          ancestorPath,
@@ -442,29 +451,149 @@ func (s *spaceServer) executeHoist(
 		Mutation:           mut,
 	})
 	if err != nil {
-		return nil, 0, "INTERNAL_ERROR"
+		return hoistFailed("INTERNAL_ERROR")
 	}
 	if !resp.Accepted {
-		return nil, 0, resp.ErrorCode
+		return hoistFailed(resp.ErrorCode)
 	}
 	if resp.Result.Outcome == domain.OutcomeQueuedForReview {
-		return resp, http.StatusAccepted, ""
+		return hoistOutcome{resp: resp, status: http.StatusAccepted}
 	}
 	if resp.Result.Outcome != domain.OutcomeCommitted {
-		return nil, 0, "INTERNAL_ERROR"
+		return hoistFailed("INTERNAL_ERROR")
 	}
-	finishResp, err := s.client.FinishCoordination(ctx, catalog.FinishCoordReq{
+	if err := s.finishHoistCoordination(
+		context.WithoutCancel(ctx), snapshot.Catalog, req, childPath, ancestorPath,
+	); err != nil {
+		return hoistOutcome{errorCode: "INTERNAL_ERROR", committed: true}
+	}
+	return hoistOutcome{resp: resp, status: http.StatusOK, committed: true}
+}
+
+func prepareHoistMutation(
+	cat domain.CatalogState,
+	ancestors []domain.OntologyLayer,
+	childState, ancestorState domain.SpaceState,
+	principal protocol.CallerPrincipal,
+	hoist domain.HoistEntityReq,
+) (domain.WriteMutation, string) {
+	if _, _, _, err := domain.PlanAndApplyHoist(
+		cat, ancestors, childState, ancestorState, principal, hoist,
+	); err != nil {
+		_, code := domainRejection(err)
+		return domain.WriteMutation{}, code
+	}
+	mut, err := domain.BuildHoistAncestorMutation(cat, childState, ancestorState, principal, hoist)
+	if err != nil {
+		_, code := domainRejection(err)
+		return domain.WriteMutation{}, code
+	}
+	return mut, ""
+}
+
+func (s *spaceServer) finishHoistCoordination(
+	ctx context.Context,
+	preCatalog domain.CatalogState,
+	req hoistRequest,
+	childPath, ancestorPath string,
+) error {
+	finishReq := catalog.FinishCoordReq{
 		OpID:        req.OpID,
-		Abort:       false,
 		OldHostPath: childPath,
 		NewHostPath: ancestorPath,
 		OldEntityID: req.Hoist.CanonicalEntityID,
 		NewAnchorID: req.Hoist.GlobalAnchorID,
-	})
-	if err != nil || !finishResp.Finished || finishResp.Aborted {
-		return nil, 0, "INTERNAL_ERROR"
 	}
-	return resp, http.StatusOK, ""
+	var lastErr error
+	ambiguous := false
+	guardRejected := false
+	for attempt := 0; attempt < finishCoordinationMaxAttempts; attempt++ {
+		resp, err := s.client.FinishCoordination(ctx, finishReq)
+		if err == nil && resp != nil && resp.Finished && !resp.Aborted {
+			return nil
+		}
+		lastErr = finishAttemptError(resp, err)
+		if err != nil {
+			if errors.Is(err, actorrt.ErrGuardRejected) {
+				guardRejected = true
+			} else {
+				ambiguous = true
+			}
+		}
+	}
+	reconciled, recErr := s.reconcileHoistRedirect(
+		ctx, preCatalog, childPath, ancestorPath, req.Hoist,
+	)
+	if recErr == nil && reconciled {
+		return nil
+	}
+	if guardRejected && ambiguous {
+		return nil
+	}
+	if lastErr == nil {
+		lastErr = errors.New("server: hoist coordination finish incomplete")
+	}
+	return lastErr
+}
+
+func finishAttemptError(resp *catalog.FinishCoordResp, err error) error {
+	if err != nil {
+		return err
+	}
+	if resp == nil || !resp.Finished || resp.Aborted {
+		return errors.New("server: hoist coordination finish incomplete")
+	}
+	return nil
+}
+
+func (s *spaceServer) reconcileHoistRedirect(
+	ctx context.Context,
+	preCatalog domain.CatalogState,
+	oldHost, newHost string,
+	hoist domain.HoistEntityReq,
+) (bool, error) {
+	affected := affectedHoistLinks(preCatalog, oldHost, hoist.CanonicalEntityID)
+	if len(affected) == 0 {
+		return false, nil
+	}
+	expected := domain.RedirectSymlinksAfterHoist(
+		preCatalog, oldHost, newHost, hoist.CanonicalEntityID, hoist.GlobalAnchorID,
+	)
+	snapshot, err := s.client.GetCatalogSnapshot(ctx, catalog.GetCatalogReq{})
+	if err != nil {
+		return false, err
+	}
+	for _, id := range affected {
+		want, wantOK := expected.Symlinks[id]
+		got, gotOK := snapshot.Catalog.Symlinks[id]
+		if !wantOK || !gotOK || !symlinkDefsEqual(want, got) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+func affectedHoistLinks(cat domain.CatalogState, oldHost, entityID string) []string {
+	ids := make([]string, 0)
+	for id, link := range cat.Symlinks {
+		if link.Active && link.HostSpacePath == oldHost && link.EntityID == entityID {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+func symlinkDefsEqual(a, b domain.SymlinkDef) bool {
+	return a.LinkID == b.LinkID &&
+		a.ViaSpacePath == b.ViaSpacePath &&
+		a.HostSpacePath == b.HostSpacePath &&
+		a.EntityID == b.EntityID &&
+		a.Mode == b.Mode &&
+		slices.Equal(a.AllowedPredicates, b.AllowedPredicates) &&
+		a.Epoch == b.Epoch &&
+		a.Active == b.Active &&
+		a.ApprovedByUser == b.ApprovedByUser
 }
 
 func (s *spaceServer) rawState(ctx context.Context, spacePath string) (domain.SpaceState, error) {
