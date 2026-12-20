@@ -8,7 +8,7 @@
 
 Deliver the zero-local-Java containerized TLC runner and incremental lock cache:
 
-1. `scripts/fetch-tla2tools.ps1` idempotently fetches and SHA-256-verifies pinned TLA+ v1.7.1 `tla2tools.jar`, with `.gitignore` excluding the binary.
+1. `scripts/fetch-tla2tools.go` idempotently fetches and SHA-256-verifies pinned TLA+ v1.7.1 `tla2tools.jar`, with `.gitignore` excluding the binary.
 2. `internal/tlcrunner` computes LF-normalized fingerprints, returns millisecond lock cache hits with zero subprocess startup, validates the pinned jar, runs `tlc2.TLC` via Docker/Podman `--mount` (Windows drive-letter safe) or local Java fallback, enforces dual exit-code + output checks, parses state counts, and atomically writes sorted `proofs.lock.json` only on success.
 3. Static 15-line-class positive/negative TLA+ fixtures plus real-container tests and a consolidated 5-axis adversarial matrix.
 
@@ -24,9 +24,9 @@ Deliver the zero-local-Java containerized TLC runner and incremental lock cache:
 
 **Target Platform**: Cross-platform Go (Windows/Linux/macOS) with Docker/Podman; local Java optional fallback.
 
-**Constraints**: Scope strictly limited to `internal/tlcrunner/**`, `scripts/fetch-tla2tools.ps1`, `.gitignore`, `go.mod`/`go.sum`, and `specs/007-tlc-runner-and-lock-cache/**`. No `sofa` imports, no top-level `cmd/`.
+**Constraints**: Scope strictly limited to `internal/tlcrunner/**`, `scripts/fetch-tla2tools.go`, `.gitignore`, `go.mod`/`go.sum`, and `specs/007-tlc-runner-and-lock-cache/**`. No `sofa` imports, no top-level `cmd/`.
 
-**Scale/Scope**: SWU = 10; two Go files (`lock.go`, `runner.go`), four fixtures, one test file, one PowerShell script, `.gitignore`.
+**Scale/Scope**: SWU = 10; two Go files (`lock.go`, `runner.go`), four fixtures, one test file, one Go script, `.gitignore`.
 
 ## Constitution Check
 
@@ -44,7 +44,7 @@ specs/007-tlc-runner-and-lock-cache/
 ├── plan.md
 └── tasks.md
 
-scripts/fetch-tla2tools.ps1
+scripts/fetch-tla2tools.go
 .gitignore                                  # append tools/tla/tla2tools.jar
 internal/tlcrunner/
 ├── lock.go

@@ -36,7 +36,7 @@ SWU = C + B + L + S + G
 | **B：外部接口/SPI 边界** (`Boundaries`) | 数需要对接的独立 SPI、Actor RPC、Runtime 子能力、跨进程/双模式入口 | 每个 `+1`（健康值 `1–3`，红线 `≥ 5`） |
 | **L：承接/改造存量体量** (`Legacy Surface`) | 统计文档涉及“承接/改造/替换”的目标包非测试代码总行数（LOC） | `< 500`=`0`；`500–1500`=`1`；`1500–4000`=`3`；`> 4000`=`6` |
 | **S：状态机/异常恢复路径** (`State & Failure Modes`) | 数必须写单测覆盖的独立循环、围栏、重试、并发或恢复分支 | 每条 `+1`（健康值 `0–2`，红线 `≥ 4`） |
-| **G：跨层/重门禁加权** (`Gate Multiplier`) | 是否涉及 `specgen`+TLA+（`scripts/verify-tla.ps1`）、真实 `daprd`/容器 TLC 集成或跨进程 E2E | 单包纯逻辑 `+0`；跨层/重门禁 `+2` |
+| **G：跨层/重门禁加权** (`Gate Multiplier`) | 是否涉及 `specgen`+TLA+（`scripts/verify-tla.go`）、真实 `daprd`/容器 TLC 集成或跨进程 E2E | 单包纯逻辑 `+0`；跨层/重门禁 `+2` |
 
 ### 快速测量 `L`（存量非测试 Go 行数）
 
@@ -76,7 +76,7 @@ Get-ChildItem -Recurse internal/domain, internal/actorrt -Filter *.go -ErrorActi
 
 1. **按子系统 / Actor 解耦**：绝不把两个重型业务 Actor（如 `SpaceActor` 与 `SpaceCatalogActor`）或两个大型代码生成后端（如 `gen_go.go` 与 `gen_tla.go`）塞在同一分片。
 2. **先骨架闭环，后扩展交互**：先做最小主链路（IR + 解析器校验闭环、或容器 `tlcrunner` 静态夹具闭环），再在下一分片叠加代码生成后端与端到端变异测试。
-3. **模型变更（TLA+）与外围控制面解耦**：涉及 `contracts/actors/*_spec.go` + `scripts/verify-tla.ps1` 的分片单独切出，不与大规模 REST / CLI / MCP 装配混在同一片。
+3. **模型变更（TLA+）与外围控制面解耦**：涉及 `contracts/actors/*_spec.go` + `scripts/verify-tla.go` 的分片单独切出，不与大规模 REST / CLI / MCP 装配混在同一片。
 4. **禁止遗留 `*.go` 通配清单**：拆分后每片 `精确修改文件清单` 必须精确到具体文件名（或明确的新增文件名），且单行描述不超过 2 个子能力。
 
 ---
@@ -89,7 +89,7 @@ Get-ChildItem -Recurse internal/domain, internal/actorrt -Filter *.go -ErrorActi
     - `005`：`tools/specgen` 前端（冻结 `ActorSpecIR` + `parser.go` + `validate.go` `[SPEC001..007]`），`SWU = 11`
     - `006`：`tools/specgen` Go 后端（`gen_go.go` + `main.go --go-out` + `MemHarness` 端到端闭环），`SWU = 11`
 - **反例（未拆分前的 `gen_tla + tlcrunner` 混装）**：
-  - 标准拆法：先做 `007`（`internal/tlcrunner` + `fetch-tla2tools.ps1` 静态 `.tla` 夹具容器验证，`SWU = 10`），再做 `008`（`gen_tla.go` 直接用真实 `tlcrunner` 做正例与负控变异验证，`SWU = 12`）。
+  - 标准拆法：先做 `007`（`internal/tlcrunner` + `fetch-tla2tools.go` 静态 `.tla` 夹具容器验证，`SWU = 10`），再做 `008`（`gen_tla.go` 直接用真实 `tlcrunner` 做正例与负控变异验证，`SWU = 12`）。
 
 ---
 

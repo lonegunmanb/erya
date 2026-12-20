@@ -16,7 +16,7 @@
 
 - [x] T005 Implement `tools/specgen/gen_tla.go` with frozen `TLAGenOptions` and `GenerateTLA` signature and all six modeling rules.
 - [x] T006 Wire CLI flags `--tla-out`, `--verify`, `--lock-file`, `--jar`, `--force` in `tools/specgen/cmd/specgen/main.go`; preserve existing Go/check behavior.
-- [x] T007 Create `scripts/verify-tla.ps1` with `$Force = $false` default, jar fetch fallback, ref/contracts spec scan, `--check`, and lock-cached `--verify`.
+- [x] T007 Create `scripts/verify-tla.go` with `--force` / `-force` default false, jar fetch fallback, ref/contracts spec scan, `--check`, and lock-cached `--verify`.
 
 ## Verification And Artifacts
 

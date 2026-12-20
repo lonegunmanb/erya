@@ -9,7 +9,7 @@
 Slice 008 extends `tools/specgen` so the frozen `ActorSpecIR` can be rendered into a
 model-checkable TLA+ specification (`<Actor>.tla` + `<Actor>.cfg`), wired through the
 `specgen` CLI together with `internal/tlcrunner.Verify`, and gated by
-`scripts/verify-tla.ps1`. It also establishes the real-container evidence harness:
+`scripts/verify-tla.go`. It also establishes the real-container evidence harness:
 the reference Worker/Ticket actor must pass TLC and hit `proofs.lock.json` on the
 second run, while four targeted IR mutations must be rejected by TLC with the
 expected invariant, temporal-property, or deadlock failure.
@@ -27,10 +27,10 @@ expected invariant, temporal-property, or deadlock failure.
 3. **Run TLC and cache proofs** — `specgen --spec ... --tla-out <dir> --verify
    --lock-file <path>` invokes `internal/tlcrunner.Verify`, writes the lock cache
    only on success, and reports a cache hit on the second run.
-4. **Gate formal proofs from PS1/quality script** — `scripts/verify-tla.ps1`
-   defaults to `$Force = $false`, ensures the pinned `tla2tools.jar` exists,
+4. **Gate formal proofs from Go script/quality script** — `scripts/verify-tla.go`
+   defaults to `--force` false, ensures the pinned `tla2tools.jar` exists,
    regenerates checks every actor spec, and runs verification using the lock
-   cache unless `-Force` is supplied.
+   cache unless `--force` / `-force` is supplied.
 5. **Negative controls** — Breaking cross-slice concurrency safety, removing a
    wake-self trigger, making a stage guard always false, or assigning an invalid
    ctrl-field enum each cause TLC to fail with the corresponding diagnostic.
@@ -58,8 +58,8 @@ expected invariant, temporal-property, or deadlock failure.
 - **FR-8**: `specgen` CLI accepts `--tla-out <dir>`, `--verify`,
   `--lock-file <path>`, `--jar <path>`, `--force` (default false), while
   preserving existing `--spec`, `--go-out`, `--check` behavior.
-- **FR-9**: `scripts/verify-tla.ps1` accepts `[switch]$Force = $false`, invokes
-  `scripts/fetch-tla2tools.ps1` when the pinned jar is missing, scans reference
+- **FR-9**: `scripts/verify-tla.go` accepts `--force` / `-force` (default false), invokes
+  `scripts/fetch-tla2tools.go` when the pinned jar is missing, scans reference
   specs (`tools/specgen/testdata/*_spec.go`) and any `contracts/actors/*_spec.go`,
   runs generation with `--check`, and runs verification with the shared
   `verification/tla/generated/proofs.lock.json`.

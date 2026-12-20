@@ -6,8 +6,8 @@
 ## Summary
 
 Add a self-contained TLA+ backend to `tools/specgen` (`gen_tla.go`), extend the
-`specgen` CLI with TLA output/verify flags, add the PowerShell proof gate
-(`scripts/verify-tla.ps1`), and provide unit/adversarial plus real-container
+`specgen` CLI with TLA output/verify flags, add the cross-platform Go proof gate
+(`scripts/verify-tla.go`), and provide unit/adversarial plus real-container
 formal tests (`gen_tla_test.go`, `formal_negative_control_test.go`).
 
 ## Technical Context
@@ -65,14 +65,14 @@ formal tests (`gen_tla_test.go`, `formal_negative_control_test.go`).
 - Preserve old flag compatibility, including accepting `--tla-out` alongside
   `--go-out`.
 
-### 3. `scripts/verify-tla.ps1`
+### 3. `scripts/verify-tla.go`
 
-- `[switch]$Force = $false`.
-- Verify pinned jar; invoke `scripts/fetch-tla2tools.ps1` if absent.
+- `--force` / `-force` boolean flag, default false.
+- Verify pinned jar; invoke `scripts/fetch-tla2tools.go` if absent.
 - Gather `tools/specgen/testdata/*_spec.go` and `contracts/actors/*_spec.go`.
 - Build specgen CLI, generate `--check` into `verification/tla/generated`, then
   invoke `--verify --lock-file verification/tla/generated/proofs.lock.json`,
-  appending `--force` only when `$Force`.
+  appending `--force` only when requested.
 
 ### 4. Tests
 

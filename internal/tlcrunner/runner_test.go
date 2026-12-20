@@ -51,25 +51,16 @@ func ensurePinnedJar(t *testing.T) string {
 		return jarPath
 	}
 
-	for _, shell := range []string{"pwsh", "powershell"} {
-		bin, err := exec.LookPath(shell)
-		if err != nil {
-			continue
-		}
-		script := filepath.Join(root, "scripts", "fetch-tla2tools.ps1")
-		cmd := exec.Command(bin, "-NoProfile", "-File", script)
-		if out, runErr := cmd.CombinedOutput(); runErr != nil {
-			t.Fatalf("fetch-tla2tools.ps1 failed: %v\n%s", runErr, out)
-		}
-		got, err := fileSHA256(jarPath)
-		if err != nil || got != tlcrunner.PinnedTLA2ToolsSHA256 {
-			t.Fatalf("fetch script did not produce pinned jar at %s: sha=%s err=%v", jarPath, got, err)
-		}
-		return jarPath
+	cmd := exec.Command("go", "run", "./scripts/fetch-tla2tools.go")
+	cmd.Dir = root
+	if out, runErr := cmd.CombinedOutput(); runErr != nil {
+		t.Fatalf("fetch-tla2tools.go failed: %v\n%s", runErr, out)
 	}
-
-	t.Skipf("pinned tla2tools.jar missing at %s and no PowerShell available to run scripts/fetch-tla2tools.ps1", jarPath)
-	return ""
+	got, err := fileSHA256(jarPath)
+	if err != nil || got != tlcrunner.PinnedTLA2ToolsSHA256 {
+		t.Fatalf("fetch script did not produce pinned jar at %s: sha=%s err=%v", jarPath, got, err)
+	}
+	return jarPath
 }
 
 func writeCRLFSpecCopy(t *testing.T, specName string) string {

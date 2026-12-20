@@ -16,7 +16,7 @@ As an `erya` developer on a host without local Java, I need an idempotent script
 
 **Why this priority**: Every TLC verification must run against the exact pinned official jar; a corrupted or tampered jar must never be retained or used.
 
-**Independent Test**: `scripts/fetch-tla2tools.ps1` verifies an existing correct jar with zero network access, downloads missing jars, and deletes/throws on hash mismatch. `.gitignore` excludes `tools/tla/tla2tools.jar`.
+**Independent Test**: `scripts/fetch-tla2tools.go` verifies an existing correct jar with zero network access, downloads missing jars, and deletes/throws on hash mismatch. `.gitignore` excludes `tools/tla/tla2tools.jar`.
 
 **Acceptance Scenarios**:
 
@@ -63,12 +63,12 @@ As an `erya` formal-verification toolchain consumer, I need `Verify` to run real
 
 ## Requirements *(mandatory)*
 
-- **FR-001**: Provide `scripts/fetch-tla2tools.ps1` downloading pinned TLA+ v1.7.1 `tla2tools.jar` with SHA-256 `d532ba31aafe17afba1130f92410d9257454ff7393d1eb2fe032f0c07f352da5`, idempotent verify, temp-download, mismatch delete+throw, and add `tools/tla/tla2tools.jar` to `.gitignore`.
+- **FR-001**: Provide `scripts/fetch-tla2tools.go` downloading pinned TLA+ v1.7.1 `tla2tools.jar` with SHA-256 `d532ba31aafe17afba1130f92410d9257454ff7393d1eb2fe032f0c07f352da5`, idempotent verify, temp-download, mismatch delete+throw, and add `tools/tla/tla2tools.jar` to `.gitignore`.
 - **FR-002**: Provide `internal/tlcrunner/lock.go` with frozen `ProofEntry`, `ProofLock`, `ComputeFingerprint`, LF normalization, and deterministic sorted `proofs.lock.json` read/write.
 - **FR-003**: Provide `internal/tlcrunner/runner.go` with frozen `PinnedTLA2ToolsSHA256`, `DefaultJavaImage`, `Options`, `Result`, `Verify`, runtime detection (`ERYA_TLC_RUNTIME` / `RuntimeBin` / docker → podman → java), exact `--mount` container command, local Java fallback, dual TLC success/failure output checks, state parsing, pinned jar validation, and atomic lock updates only on success.
 - **FR-004**: Provide `testdata/CounterPass.tla/.cfg` (valid, with `INVARIANT` and `PROPERTY`) and `testdata/CounterBug.tla/.cfg` (violating `CountInRange`).
 - **FR-005**: Provide `runner_test.go` (package `tlcrunner_test`) with `TestComputeFingerprint_CRLFNormalization`, `TestVerify_RealContainerPassAndZeroSecondLockHit`, `TestVerify_RealContainerCatchesInvariantViolation`, and consolidated `TestTLCRunner_Adversarial`.
-- **FR-006**: Keep changes strictly within `internal/tlcrunner/**`, `scripts/fetch-tla2tools.ps1`, `.gitignore`, `go.mod`/`go.sum`, and `specs/007-tlc-runner-and-lock-cache/**`; zero `sofa` coupling and no top-level `cmd/` additions.
+- **FR-006**: Keep changes strictly within `internal/tlcrunner/**`, `scripts/fetch-tla2tools.go`, `.gitignore`, `go.mod`/`go.sum`, and `specs/007-tlc-runner-and-lock-cache/**`; zero `sofa` coupling and no top-level `cmd/` additions.
 
 ## Success Criteria *(mandatory)*
 
