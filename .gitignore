@@ -33,5 +33,6 @@ go.work.sum
 # .idea/
 # .vscode/
 
-# TLA+ toolchain binary (fetched by scripts/fetch-tla2tools.ps1)
+# TLA+ toolchain binary (fetched by scripts/fetch-tla2tools.ps1 or check-go-quality.go)
 tools/tla/tla2tools.jar
+tools/tla/*.tmp
