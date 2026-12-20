@@ -93,6 +93,55 @@ func EffectiveBaselineFacts(s SpaceState) []BaselineFact {
 	return out
 }
 
+// CompactSpaceStateForPreview builds a bounded preview state without ledger payloads.
+func CompactSpaceStateForPreview(ancestors []OntologyLayer, state SpaceState) SpaceState {
+	onto := ResolveEffectiveOntology(ancestors, state.Ontology, nil, "")
+	mergeMissingTerms(&onto, footprintOntology(state))
+	adj := state.Adjacency.Clone()
+	if adjacencyIsEmpty(adj) || (hasEffectiveBaselineFacts(state) && !adj.BaselineCovered) {
+		adj = RebuildSpaceAdjacency(onto, state)
+	}
+	augmentPreviewEntityKinds(&adj, state)
+	adj.BaselineCovered = true
+	overlays := make(map[string]OntologyLayer, len(state.CaseOverlays))
+	for caseID, layer := range state.CaseOverlays {
+		overlays[caseID] = layer.Clone()
+	}
+	projections := make(map[string][]BaselineFact, len(state.SymlinkProjections))
+	for path, facts := range state.SymlinkProjections {
+		projections[path] = cloneBaselineFacts(facts)
+	}
+	return SpaceState{
+		SpacePath:          state.SpacePath,
+		Ontology:           state.Ontology.Clone(),
+		CaseOverlays:       overlays,
+		Ledger:             NewSpaceLedger(),
+		InheritedBaseline:  cloneBaselineFacts(state.InheritedBaseline),
+		SymlinkProjections: projections,
+		Adjacency:          adj,
+	}
+}
+
+func augmentPreviewEntityKinds(adj *AdjacencyIndex, state SpaceState) {
+	if adj.EntityKinds == nil {
+		adj.EntityKinds = make(map[string]string)
+	}
+	for id, mention := range state.Ledger.Mentions {
+		if mention.EntityKind == "" {
+			continue
+		}
+		if adj.EntityKinds[id] == "" {
+			adj.EntityKinds[id] = mention.EntityKind
+		}
+	}
+	canon := ResolveCanonicalMentions(state.Ledger, 0)
+	for raw, canonical := range canon.CanonicalByMention {
+		if kind := adj.EntityKinds[raw]; kind != "" && adj.EntityKinds[canonical] == "" {
+			adj.EntityKinds[canonical] = kind
+		}
+	}
+}
+
 func cloneBaselineFacts(in []BaselineFact) []BaselineFact {
 	if len(in) == 0 {
 		return nil

@@ -211,13 +211,41 @@ func attachHoistPendingOrigin(
 		return
 	}
 	pending.FromSpace = fromSpace
+	if pending.Hoist == nil {
+		pending.Hoist = &PendingHoist{FromSpace: fromSpace}
+	}
+	pending.Hoist.FromSpace = fromSpace
 	for i := range nextAncestor.PendingQueue {
 		if nextAncestor.PendingQueue[i].ID != pending.ID {
 			continue
 		}
 		item := nextAncestor.PendingQueue[i]
 		item.FromSpace = fromSpace
+		if item.Hoist == nil {
+			item.Hoist = &PendingHoist{}
+		}
+		item.Hoist.FromSpace = fromSpace
 		nextAncestor.PendingQueue[i] = item
+		return
+	}
+}
+
+// AttachQueuedHoist persists hoist provenance on a queued ancestor pending revision.
+func AttachQueuedHoist(state *SpaceState, result *ApplyResult, meta PendingHoist) {
+	if state == nil || result == nil || result.Pending == nil {
+		return
+	}
+	pendingID := result.Pending.ID
+	updated := clonePendingRevision(*result.Pending)
+	updated.FromSpace = meta.FromSpace
+	metaCopy := meta
+	updated.Hoist = &metaCopy
+	*result.Pending = updated
+	for i := range state.PendingQueue {
+		if state.PendingQueue[i].ID != pendingID {
+			continue
+		}
+		state.PendingQueue[i] = clonePendingRevision(updated)
 		return
 	}
 }

@@ -26,6 +26,14 @@ type SymlinkDef struct {
 	ApprovedByUser    string      `json:"approved_by_user"`
 }
 
+// LinkFenceState is the authoritative link generation propagated to space actors.
+type LinkFenceState struct {
+	LinkID        string `json:"link_id"`
+	Epoch         uint64 `json:"epoch"`
+	Active        bool   `json:"active"`
+	HostSpacePath string `json:"host_space_path,omitempty"`
+}
+
 func cloneSymlinkDef(def SymlinkDef) SymlinkDef {
 	def.AllowedPredicates = slices.Clone(def.AllowedPredicates)
 	return def

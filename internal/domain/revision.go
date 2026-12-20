@@ -43,17 +43,28 @@ type ReviewAnnotation struct {
 	ReviewedSeq uint64                   `json:"reviewed_seq"`
 }
 
+// PendingHoist records durable hoist provenance attached to a queued ancestor revision.
+type PendingHoist struct {
+	OpID              string `json:"op_id"`
+	FromSpace         string `json:"from_space"`
+	AncestorSpace     string `json:"ancestor_space,omitempty"`
+	CanonicalEntityID string `json:"canonical_entity_id"`
+	GlobalAnchorID    string `json:"global_anchor_id"`
+}
+
 type PendingRevision struct {
-	ID         string                   `json:"id"`
-	SpacePath  string                   `json:"space_path"`
-	ViaSymlink string                   `json:"via_symlink,omitempty"`
-	FromSpace  string                   `json:"from_space,omitempty"`
-	Author     protocol.CallerPrincipal `json:"author"`
-	Summary    string                   `json:"summary"`
-	Mutation   WriteMutation            `json:"mutation"`
-	QueuedSeq  uint64                   `json:"queued_seq"`
-	Status     PendingStatus            `json:"status"`
-	Annotation *ReviewAnnotation        `json:"annotation,omitempty"`
+	ID          string                   `json:"id"`
+	SpacePath   string                   `json:"space_path"`
+	ViaSymlink  string                   `json:"via_symlink,omitempty"`
+	ViaLinkID   string                   `json:"via_link_id,omitempty"`
+	FromSpace   string                   `json:"from_space,omitempty"`
+	Hoist       *PendingHoist            `json:"hoist,omitempty"`
+	Author      protocol.CallerPrincipal `json:"author"`
+	Summary     string                   `json:"summary"`
+	Mutation    WriteMutation            `json:"mutation"`
+	QueuedSeq   uint64                   `json:"queued_seq"`
+	Status      PendingStatus            `json:"status"`
+	Annotation  *ReviewAnnotation        `json:"annotation,omitempty"`
 }
 
 type Revision struct {
@@ -152,5 +163,26 @@ func clonePendingRevision(p PendingRevision) PendingRevision {
 	out := p
 	out.Mutation = cloneWriteMutation(p.Mutation)
 	out.Annotation = cloneReviewAnnotation(p.Annotation)
+	if p.Hoist != nil {
+		hoist := *p.Hoist
+		out.Hoist = &hoist
+	}
+	return out
+}
+
+// CloneApplyResult deep-copies an ApplyResult for durable operation replay.
+func CloneApplyResult(r ApplyResult) ApplyResult {
+	out := r
+	if r.Revision != nil {
+		rev := cloneRevision(*r.Revision)
+		out.Revision = &rev
+	}
+	if r.Pending != nil {
+		pending := clonePendingRevision(*r.Pending)
+		out.Pending = &pending
+	}
+	out.FlaggedReceiptIDs = slices.Clone(r.FlaggedReceiptIDs)
+	out.ReopenedInquiries = slices.Clone(r.ReopenedInquiries)
+	out.SupersededInquiries = slices.Clone(r.SupersededInquiries)
 	return out
 }
