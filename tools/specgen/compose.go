@@ -40,6 +40,7 @@ type ComposeChannel struct {
 
 // LoadAndValidateCompose parses and fail-closed validates a compose contract.
 func LoadAndValidateCompose(composeFile string) (*ComposeIR, error) {
+	//nolint:gosec // G304: composeFile is the explicit compose contract path supplied by the caller.
 	data, err := os.ReadFile(composeFile)
 	if err != nil {
 		return nil, specDiag(composeFile, 1, 1, "SPEC007", "cannot read compose file: %v", err)

@@ -113,12 +113,14 @@ func runtimeKind(bin string) string {
 func probeRuntime(ctx context.Context, path, arg string) bool {
 	probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
+	//nolint:gosec // G204: path is the resolved runtime binary from a validated runtime kind and arg is fixed probe input.
 	return exec.CommandContext(probeCtx, path, arg).Run() == nil
 }
 
 func containerImageAvailable(ctx context.Context, path, image string) bool {
 	probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
+	//nolint:gosec // G204: path is resolveRuntime's resolved binary; image is the configured Java image (default DefaultJavaImage), passed in a fixed argument vector without a shell.
 	return exec.CommandContext(probeCtx, path, "image", "inspect", image).Run() == nil
 }
 
@@ -231,10 +233,12 @@ func readSpecInputs(specDir, specName string) ([]byte, []byte, error) {
 	tlaPath := filepath.Join(specDir, specName+".tla")
 	cfgPath := filepath.Join(specDir, specName+".cfg")
 
+	//nolint:gosec // G304: specName is validated as a bare module name and joined under the configured SpecDir.
 	tlaBytes, err := os.ReadFile(tlaPath)
 	if err != nil {
 		return nil, nil, fmt.Errorf("read TLA spec %s: %w", tlaPath, err)
 	}
+	//nolint:gosec // G304: specName is validated as a bare module name and joined under the configured SpecDir.
 	cfgBytes, err := os.ReadFile(cfgPath)
 	if err != nil {
 		return nil, nil, fmt.Errorf("read TLC config %s: %w", cfgPath, err)
@@ -243,6 +247,7 @@ func readSpecInputs(specDir, specName string) ([]byte, []byte, error) {
 }
 
 func verifyPinnedJar(jarPath string) (string, error) {
+	//nolint:gosec // G304: jarPath is the pinned TLC jar path whose contents are SHA-256 verified below.
 	raw, err := os.ReadFile(jarPath)
 	if err != nil {
 		return "", fmt.Errorf("read tla2tools.jar %s: %w", jarPath, err)
@@ -289,15 +294,124 @@ func runTLC(ctx context.Context, kind, execPath string, opts Options, image stri
 			"-config", opts.SpecName + ".cfg",
 			opts.SpecName + ".tla",
 		}
+		//nolint:gosec // G204: execPath is resolveRuntime's resolved binary; args use validated SpecName, bounded workers >= 1, and validated jar/temp paths in an explicit argument vector without a shell.
 		cmd = exec.CommandContext(ctx, execPath, args...)
 		cmd.Dir = absDir
 	} else {
-		args := containerRunArgs(absJar, absDir, image, opts.SpecName, workers)
+		containerJar, cleanupJar, stageErr := stageContainerJar(absJar)
+		if stageErr != nil {
+			return "", stageErr
+		}
+		defer cleanupJar()
+		containerSpecDir, cleanupSpec, stageErr := stageContainerSpec(absDir, opts.SpecName)
+		if stageErr != nil {
+			return "", stageErr
+		}
+		defer cleanupSpec()
+		args := containerRunArgs(containerJar, containerSpecDir, image, opts.SpecName, workers)
+		//nolint:gosec // G204: execPath is resolveRuntime's resolved container runtime; args use configured image, validated SpecName, bounded workers >= 1, and validated jar/spec paths in an explicit argument vector without a shell.
 		cmd = exec.CommandContext(ctx, execPath, args...)
 	}
 
 	output, err := cmd.CombinedOutput()
 	return string(output), err
+}
+
+// stageContainerJar ensures container Java can read the jar across host UID
+// boundaries without mutating the caller-owned jar inode. It stages a
+// readable copy only when the original file or its parent path is not
+// traversable by an unrelated host UID.
+func stageContainerJar(absJar string) (string, func(), error) {
+	if isContainerReadable(absJar) {
+		return absJar, func() {}, nil
+	}
+	//nolint:gosec // G304: absJar is the pinned TLC jar already SHA-256 verified by Verify before container execution.
+	raw, err := os.ReadFile(absJar)
+	if err != nil {
+		return "", nil, fmt.Errorf("read TLC jar for container staging: %w", err)
+	}
+	dir, err := os.MkdirTemp("", "erya-tlc-jar-*")
+	if err != nil {
+		return "", nil, fmt.Errorf("create TLC container jar directory: %w", err)
+	}
+	cleanup := func() { _ = os.RemoveAll(dir) }
+	//nolint:gosec // G302: staged jar directory is bind-mounted read-only for container Java under a different host UID.
+	if err := os.Chmod(dir, 0o755); err != nil {
+		cleanup()
+		return "", nil, fmt.Errorf("make TLC container jar directory traversable: %w", err)
+	}
+	stagedJar := filepath.Join(dir, "tla2tools.jar")
+	//nolint:gosec // G703: stagedJar is a fixed filename inside the tool-owned MkdirTemp directory; bytes are the verified pinned jar.
+	if err := os.WriteFile(stagedJar, raw, 0o600); err != nil {
+		cleanup()
+		return "", nil, fmt.Errorf("stage TLC jar for container: %w", err)
+	}
+	//nolint:gosec // G302: staged jar copy must be readable across container UID boundaries; the caller-owned jar remains untouched.
+	if err := os.Chmod(stagedJar, 0o644); err != nil {
+		cleanup()
+		return "", nil, fmt.Errorf("publish staged TLC jar: %w", err)
+	}
+	return stagedJar, cleanup, nil
+}
+
+// stageContainerSpec copies only the verified model and configuration into a
+// dedicated directory for container bind mounting. Cache hits and local Java
+// read the caller-owned spec directory directly, so private models are never
+// exposed when no container is used.
+func stageContainerSpec(absDir, specName string) (string, func(), error) {
+	tlaBytes, cfgBytes, err := readSpecInputs(absDir, specName)
+	if err != nil {
+		return "", nil, fmt.Errorf("read TLC spec inputs for container staging: %w", err)
+	}
+	dir, err := os.MkdirTemp("", "erya-tlc-spec-*")
+	if err != nil {
+		return "", nil, fmt.Errorf("create TLC container spec directory: %w", err)
+	}
+	cleanup := func() { _ = os.RemoveAll(dir) }
+	//nolint:gosec // G302: staged spec directory is bind-mounted read-only for container Java under a different host UID.
+	if err := os.Chmod(dir, 0o755); err != nil {
+		cleanup()
+		return "", nil, fmt.Errorf("make TLC container spec directory traversable: %w", err)
+	}
+	files := []struct {
+		name string
+		data []byte
+	}{
+		{name: specName + ".tla", data: tlaBytes},
+		{name: specName + ".cfg", data: cfgBytes},
+	}
+	for _, file := range files {
+		target := filepath.Join(dir, file.name)
+		if err := os.WriteFile(target, file.data, 0o600); err != nil {
+			cleanup()
+			return "", nil, fmt.Errorf("stage TLC input %s: %w", file.name, err)
+		}
+		//nolint:gosec // G302: staged model/config copies must be readable across container UID boundaries; caller output stays untouched.
+		if err := os.Chmod(target, 0o644); err != nil {
+			cleanup()
+			return "", nil, fmt.Errorf("publish staged TLC input %s: %w", file.name, err)
+		}
+	}
+	return dir, cleanup, nil
+}
+
+func isContainerReadable(path string) bool {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o004 == 0 {
+		return false
+	}
+	dir := filepath.Dir(path)
+	for {
+		info, err := os.Stat(dir)
+		if err != nil || !info.IsDir() || info.Mode().Perm()&0o001 == 0 {
+			return false
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return true
+		}
+		dir = parent
+	}
 }
 
 func containerRunArgs(absJar, absDir, image, specName string, workers int) []string {

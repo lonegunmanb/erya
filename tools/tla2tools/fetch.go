@@ -30,8 +30,9 @@ const (
 
 	downloadTimeout = 2 * time.Minute
 	tempPattern     = "tla2tools-*.tmp"
-	tempFileMode    = 0o644
-	dirMode         = 0o755
+	tempFileMode    = 0o600
+	publishedMode   = 0o644
+	dirMode         = 0o750
 	// metadataSource is a synthetic go-getter source that carries only the
 	// pinned checksum metadata; the literal configured HTTP locator is applied
 	// to the request by locatorGetter immediately before HttpGetter runs.
@@ -64,6 +65,9 @@ func ensureJar(ctx context.Context, jarPath, downloadURL, expectedSHA string, ou
 	existingSHA, err := fileSHA256(jarPath)
 	switch {
 	case err == nil && existingSHA == expectedSHA:
+		// A digest-verified jar is already usable by the caller for local Java
+		// and proof-cache hits. Never chmod an existing inode: it may be shared
+		// group-readable, owned by another user, or on a read-only mount.
 		logf(out, "tla2tools.jar already verified (SHA-256 OK)")
 		return nil
 	case err == nil:
@@ -97,7 +101,23 @@ func ensureJar(ctx context.Context, jarPath, downloadURL, expectedSHA string, ou
 	if err := os.Rename(tmpPath, jarPath); err != nil {
 		return fmt.Errorf("install %s: %w", jarPath, err)
 	}
+	if err := publishJar(jarPath); err != nil {
+		_ = os.Remove(jarPath)
+		return err
+	}
 	logf(out, "tla2tools.jar downloaded and verified (SHA-256 OK)")
+	return nil
+}
+
+// publishJar gives a freshly downloaded, verified pinned jar readable
+// permissions for bind-mount container runtimes that may execute Java under a
+// different host UID. Only newly installed jars are published here; existing
+// verified jars are never chmodded.
+func publishJar(jarPath string) error {
+	//nolint:gosec // G302: freshly downloaded pinned TLC jar must be readable across container UID boundaries; download staging remains 0600.
+	if err := os.Chmod(jarPath, publishedMode); err != nil {
+		return fmt.Errorf("publish %s: %w", jarPath, err)
+	}
 	return nil
 }
 
@@ -218,6 +238,7 @@ func verifyFileSHA256(path, expectedSHA string) error {
 }
 
 func fileSHA256(path string) (string, error) {
+	//nolint:gosec // G304: path is the caller-supplied jar path or an internally created temp file always hash-verified.
 	file, err := os.Open(path)
 	if err != nil {
 		return "", err

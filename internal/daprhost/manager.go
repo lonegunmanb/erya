@@ -183,7 +183,7 @@ func (m *Manager) launchScheduler(ctx context.Context, bin string) (string, erro
 		return "", err
 	}
 	schedulerDir := filepath.Join(m.stateDir, "scheduler")
-	if err := os.MkdirAll(schedulerDir, 0o755); err != nil {
+	if err := os.MkdirAll(schedulerDir, 0o750); err != nil {
 		return "", fmt.Errorf("daprhost: create scheduler data dir: %w", err)
 	}
 	logPath := filepath.Join(m.stateDir, "scheduler.log")
@@ -402,12 +402,14 @@ func (m *Manager) Watch() <-chan error {
 }
 
 func startManagedProcess(name, bin string, args, env []string, workDir, logPath string) (*managedProcess, error) {
+	//nolint:gosec // G304: logPath is built from the validated absolute StateDir and a fixed daemon log filename.
 	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("daprhost: open %s log: %w", name, err)
 	}
 	// The process lifetime is managed explicitly by Stop; bind to a background
 	// context so a short-lived Start ctx cannot terminate a long-running daemon.
+	//nolint:gosec // G204: bin is resolved from a validated dapr/scheduler override or PATH and args are fixed daemon flags.
 	cmd := exec.CommandContext(context.Background(), bin, args...)
 	cmd.Env = env
 	cmd.Dir = workDir
@@ -758,6 +760,7 @@ func processExited(proc *managedProcess) bool {
 }
 
 func readLogTail(path string) string {
+	//nolint:gosec // G304: path is the managed daemon log path created under the validated StateDir.
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return "<log unavailable: " + err.Error() + ">"

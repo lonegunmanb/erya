@@ -396,7 +396,7 @@ func (h *DaprActorHost) stopWithContext(ctx context.Context) error {
 		}
 	}
 	if !drained || serviceStopFailed {
-		go h.finishDeferredStop()
+		go h.finishDeferredStop(context.WithoutCancel(ctx))
 		return errors.Join(errs...)
 	}
 	if h.tracker != nil {
@@ -412,7 +412,7 @@ func (h *DaprActorHost) stopWithContext(ctx context.Context) error {
 // until every admitted callback has left the shared SDK actor runtime, the
 // callback service has fully shut down, and a final container deactivation has
 // cleared the process-wide SDK actor cache.
-func (h *DaprActorHost) finishDeferredStop() {
+func (h *DaprActorHost) finishDeferredStop(ctx context.Context) {
 	if h.admission != nil {
 		h.admission.waitDrained()
 	}
@@ -426,7 +426,7 @@ func (h *DaprActorHost) finishDeferredStop() {
 		}
 	}
 	if h.tracker != nil {
-		h.tracker.deactivateAll(context.Background())
+		h.tracker.deactivateAll(ctx)
 	}
 	if h.releaseLease != nil {
 		h.releaseLease()

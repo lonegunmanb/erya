@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -263,6 +264,123 @@ func TestEnsureJar_CorruptedExistingJarReplaced(t *testing.T) {
 	got, err := os.ReadFile(jarPath)
 	if err != nil || !bytes.Equal(got, payload) {
 		t.Fatalf("jar = %q, err=%v", got, err)
+	}
+}
+
+func TestEnsureJar_CacheMissPublishesCrossUIDReadableJarAndPrivateStaging(t *testing.T) {
+	payload := []byte("fresh-jar")
+	dir := t.TempDir()
+	jarPath := filepath.Join(dir, "tla2tools.jar")
+
+	type stagingObservation struct {
+		name string
+		mode os.FileMode
+		err  error
+	}
+	observed := make(chan stagingObservation, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		obs := stagingObservation{}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			obs.err = err
+		} else {
+			for _, entry := range entries {
+				if !strings.HasPrefix(entry.Name(), "tla2tools-") || !strings.HasSuffix(entry.Name(), ".tmp") {
+					continue
+				}
+				info, infoErr := entry.Info()
+				if infoErr != nil {
+					obs.err = infoErr
+					break
+				}
+				obs.name = entry.Name()
+				obs.mode = info.Mode().Perm()
+				break
+			}
+		}
+		observed <- obs
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(payload)
+	}))
+	t.Cleanup(srv.Close)
+
+	if err := ensureJar(context.Background(), jarPath, srv.URL, fixtureSHA256(payload), &bytes.Buffer{}); err != nil {
+		t.Fatalf("ensureJar: %v", err)
+	}
+	obs := <-observed
+	if obs.err != nil {
+		t.Fatalf("inspect staging temp file: %v", obs.err)
+	}
+	if obs.name == "" {
+		t.Fatalf("no staging temp file found in %s while download request was in flight", dir)
+	}
+	if runtime.GOOS != "windows" && (obs.mode != tempFileMode || obs.mode&0o077 != 0) {
+		t.Fatalf("staging %s mode = %04o, want private %04o", obs.name, obs.mode, tempFileMode)
+	}
+
+	info, err := os.Stat(jarPath)
+	if err != nil {
+		t.Fatalf("stat published jar: %v", err)
+	}
+	if runtime.GOOS != "windows" {
+		gotMode := info.Mode().Perm()
+		if gotMode != publishedMode {
+			t.Fatalf("published jar mode = %04o, want %04o", gotMode, publishedMode)
+		}
+		// Container runtimes bind-mount the jar read-only and may run Java under a
+		// different host UID (userns-remap or non-root image); both group and other
+		// read bits must be set on the published inode.
+		if gotMode&0o044 != 0o044 {
+			t.Fatalf("published jar mode = %04o lacks cross-UID read bits 0044", gotMode)
+		}
+	}
+	if entries := listDir(t, dir); len(entries) != 1 || entries[0] != filepath.Base(jarPath) {
+		t.Fatalf("entries = %v, want only published jar", entries)
+	}
+}
+
+func TestEnsureJar_ExistingVerifiedJarPreservesAccessMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix access mode preservation is not observable on Windows")
+	}
+	tests := []struct {
+		name string
+		mode os.FileMode
+	}{
+		{name: "owner-only 0600", mode: 0o600},
+		{name: "group-readable 0640", mode: 0o640},
+		{name: "cross-UID readable read-only 0444", mode: 0o444},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			payload := []byte("stable-jar")
+			dir := t.TempDir()
+			jarPath := filepath.Join(dir, "tla2tools.jar")
+			writeFixture(t, jarPath, payload)
+			if err := os.Chmod(jarPath, tc.mode); err != nil {
+				t.Fatalf("prepare verified jar mode %04o: %v", tc.mode, err)
+			}
+			var calls atomic.Int32
+			srv := serveBytes(t, []byte("should-not-download"), http.StatusInternalServerError, &calls)
+			var log bytes.Buffer
+			if err := ensureJar(context.Background(), jarPath, srv.URL, fixtureSHA256(payload), &log); err != nil {
+				t.Fatalf("ensureJar: %v", err)
+			}
+			if calls.Load() != 0 {
+				t.Fatalf("HTTP calls = %d, want 0 for already verified jar", calls.Load())
+			}
+			info, err := os.Stat(jarPath)
+			if err != nil {
+				t.Fatalf("stat verified jar: %v", err)
+			}
+			if got := info.Mode().Perm(); got != tc.mode {
+				t.Fatalf("verified jar mode mutated to %04o, want unchanged %04o", got, tc.mode)
+			}
+			got, err := os.ReadFile(jarPath)
+			if err != nil || !bytes.Equal(got, payload) {
+				t.Fatalf("verified jar content = %q, err=%v; want %q", got, err, payload)
+			}
+		})
 	}
 }
 

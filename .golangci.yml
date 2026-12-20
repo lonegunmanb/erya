@@ -12,6 +12,9 @@ linters:
     - gocognit
     - gocritic
     - depguard
+    - gosec
+    - rowserrcheck
+    - sqlclosecheck
   settings:
     depguard:
       rules:
@@ -58,3 +61,4 @@ linters:
           - nilerr
           - funlen
           - gocognit
+          - gosec

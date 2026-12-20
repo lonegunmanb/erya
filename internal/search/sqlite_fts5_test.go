@@ -2,6 +2,7 @@ package search_test
 
 import (
 	"context"
+	"math"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -589,4 +590,122 @@ func TestSQLiteFTS5_Adversarial(t *testing.T) {
 	if _, err := search.OpenSQLiteFTS5(ctx, filepath.Join(t.TempDir(), "missing", "dir", "x.db")); err == nil {
 		t.Fatalf("OpenSQLiteFTS5 in missing directory succeeded, want error")
 	}
+}
+
+func TestSQLiteFTS5_LintHardening_Adversarial(t *testing.T) {
+	t.Parallel()
+
+	const outOfRange = uint64(math.MaxInt64) + 1
+
+	t.Run("SaveCheckpointRejectsOutOfRangeUint64", func(t *testing.T) {
+		t.Parallel()
+		b := openTestBackend(t, ":memory:")
+		ctx := context.Background()
+		if err := b.SaveCheckpoint(ctx, search.ProjectionCheckpoint{JournalEpoch: 3, LastCursor: 9}); err != nil {
+			t.Fatalf("seed SaveCheckpoint error: %v", err)
+		}
+		cases := []struct {
+			name string
+			cp   search.ProjectionCheckpoint
+		}{
+			{name: "journal_epoch", cp: search.ProjectionCheckpoint{JournalEpoch: outOfRange, LastCursor: 9}},
+			{name: "last_cursor", cp: search.ProjectionCheckpoint{JournalEpoch: 3, LastCursor: outOfRange}},
+		}
+		for _, tc := range cases {
+			if err := b.SaveCheckpoint(ctx, tc.cp); err == nil {
+				t.Fatalf("SaveCheckpoint(%s) error = nil, want range error", tc.name)
+			}
+			got, err := b.LoadCheckpoint(ctx)
+			if err != nil {
+				t.Fatalf("LoadCheckpoint after rejected %s error: %v", tc.name, err)
+			}
+			if got.JournalEpoch != 3 || got.LastCursor != 9 {
+				t.Fatalf("LoadCheckpoint after rejected %s = %+v, want {3 9}", tc.name, got)
+			}
+		}
+	})
+
+	t.Run("UpsertDocumentsRejectsOutOfRangeUint64AndRollsBack", func(t *testing.T) {
+		t.Parallel()
+		b := openTestBackend(t, ":memory:")
+		ctx := context.Background()
+		mustUpsert(t, b, search.SearchDocument{
+			DocID: "seed", SpacePath: "/team", Kind: search.DocEntity,
+			Title: "seed", Body: "seedmarker", UpdatedCursor: 1,
+		})
+		cases := []struct {
+			name string
+			doc  search.SearchDocument
+		}{
+			{
+				name: "rev_id",
+				doc: search.SearchDocument{
+					DocID: "bad_rev", SpacePath: "/team", Kind: search.DocEntity,
+					Title: "badrev", Body: "badrevmarker", RevID: outOfRange, UpdatedCursor: 2,
+				},
+			},
+			{
+				name: "updated_cursor",
+				doc: search.SearchDocument{
+					DocID: "bad_cursor", SpacePath: "/team", Kind: search.DocEntity,
+					Title: "badcursor", Body: "badcursormarker", UpdatedCursor: outOfRange,
+				},
+			},
+		}
+		for _, tc := range cases {
+			err := b.UpsertDocuments(ctx, []search.SearchDocument{
+				{
+					DocID: "transient_" + tc.name, SpacePath: "/team", Kind: search.DocEntity,
+					Title: "transient", Body: "transientmarker", UpdatedCursor: 5,
+				},
+				tc.doc,
+			})
+			if err == nil {
+				t.Fatalf("UpsertDocuments(%s) error = nil, want range error", tc.name)
+			}
+			if resp := mustQuery(t, b, search.SearchQuery{
+				Query: "transientmarker", AllowedSpacePrefixes: []string{"/"},
+			}); len(resp.Hits) != 0 {
+				t.Fatalf("UpsertDocuments(%s) leaked partial write: %v", tc.name, hitIDs(resp.Hits))
+			}
+			if resp := mustQuery(t, b, search.SearchQuery{
+				Query: "seedmarker", AllowedSpacePrefixes: []string{"/"},
+			}); len(resp.Hits) != 1 || resp.Hits[0].DocID != "seed" {
+				t.Fatalf("seed document missing after %s failure: %v", tc.name, hitIDs(resp.Hits))
+			}
+		}
+	})
+
+	t.Run("ReplaceSpaceDocumentsRollsBackOnOutOfRangeCursor", func(t *testing.T) {
+		t.Parallel()
+		b := openTestBackend(t, ":memory:")
+		ctx := context.Background()
+		mustUpsert(t, b, search.SearchDocument{
+			DocID: "keep", SpacePath: "/team", Kind: search.DocEntity,
+			Title: "original", Body: "originalmarker", UpdatedCursor: 1,
+		})
+		err := b.ReplaceSpaceDocuments(ctx, "/team", []search.SearchDocument{
+			{
+				DocID: "new", SpacePath: "/team", Kind: search.DocEntity,
+				Title: "new", Body: "newmarker", UpdatedCursor: 2,
+			},
+			{
+				DocID: "bad", SpacePath: "/team", Kind: search.DocEntity,
+				Title: "bad", Body: "badmarker", UpdatedCursor: outOfRange,
+			},
+		})
+		if err == nil {
+			t.Fatalf("ReplaceSpaceDocuments error = nil, want range error")
+		}
+		if resp := mustQuery(t, b, search.SearchQuery{
+			Query: "originalmarker", AllowedSpacePrefixes: []string{"/"},
+		}); len(resp.Hits) != 1 || resp.Hits[0].DocID != "keep" {
+			t.Fatalf("ReplaceSpaceDocuments rollback lost original doc: %v", hitIDs(resp.Hits))
+		}
+		if resp := mustQuery(t, b, search.SearchQuery{
+			Query: "newmarker", AllowedSpacePrefixes: []string{"/"},
+		}); len(resp.Hits) != 0 {
+			t.Fatalf("ReplaceSpaceDocuments leaked new doc on rollback: %v", hitIDs(resp.Hits))
+		}
+	})
 }
