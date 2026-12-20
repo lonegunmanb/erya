@@ -25,6 +25,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"debug/buildinfo"
 	"encoding/json"
 	"errors"
@@ -42,6 +43,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/lonegunmanb/erya/tools/tla2tools"
 )
 
 const (
@@ -125,10 +128,21 @@ func run(opts options) error {
 	if err := runStaticLinters(env); err != nil {
 		return err
 	}
+	if err := ensurePinnedTLA2ToolsJar(); err != nil {
+		return err
+	}
 	if err := runFullTests(env, opts); err != nil {
 		return err
 	}
 	return runProofsOnDemand(env, opts)
+}
+
+func ensurePinnedTLA2ToolsJar() error {
+	jarPath := filepath.Join("tools", "tla", "tla2tools.jar")
+	if err := tla2tools.EnsurePinnedJar(context.Background(), jarPath, os.Stderr); err != nil {
+		return fmt.Errorf("ensure pinned tla2tools.jar: %w", err)
+	}
+	return nil
 }
 
 func findRepoRoot() (string, error) {
