@@ -2,6 +2,7 @@ package server
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/lonegunmanb/erya/internal/relay"
@@ -9,7 +10,8 @@ import (
 
 // Options configures the REST control-plane server.
 type Options struct {
-	Authenticator PrincipalAuthenticator
+	Authenticator     PrincipalAuthenticator
+	EventPollInterval time.Duration
 }
 
 // Server hosts the L3 control-plane HTTP API.
@@ -24,6 +26,7 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 		return nil, err
 	}
 	handlers := newCatalogHandlers(client)
+	events := newEventServer(client, opts.EventPollInterval)
 	router := chi.NewRouter()
 	router.Get("/healthz", handleHealthz)
 	router.Route("/api/v1", func(r chi.Router) {
@@ -36,6 +39,9 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 		r.Put("/agents/ceilings", handlers.handleSetAgentCeiling)
 		r.Post("/symlinks", handlers.handleRegisterSymlink)
 		r.Delete("/symlinks/{linkID}", handlers.handleUnlinkSymlink)
+		r.Get("/events/poll", events.handlePoll)
+		r.Get("/events/stream", events.handleStream)
+		r.Get("/ws", events.handleWebSocket)
 	})
 	return &Server{handler: router}, nil
 }

@@ -7,12 +7,15 @@ import (
 	"fmt"
 
 	"github.com/lonegunmanb/erya/internal/actor/catalog"
+	"github.com/lonegunmanb/erya/internal/actor/journal"
 	"github.com/lonegunmanb/erya/internal/relay"
 )
 
 const (
 	catalogActorType = "SpaceCatalogActor"
 	catalogActorID   = "global"
+	journalActorType = "EventJournalActor"
+	journalActorID   = "global"
 )
 
 // ActorClient is the typed control-plane facade over relay.ActorInvoker.
@@ -52,12 +55,32 @@ func (c *ActorClient) GetCatalogSnapshot(
 	return &resp, nil
 }
 
+// PollEvents polls the EventJournalActor with a fresh catalog snapshot.
+func (c *ActorClient) PollEvents(
+	ctx context.Context,
+	req journal.PollEventsReq,
+) (*journal.PollEventsResp, error) {
+	var resp journal.PollEventsResp
+	if err := c.invokeActor(ctx, journalActorType, journalActorID, "PollEvents", req, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
 func (c *ActorClient) invoke(ctx context.Context, method string, req, resp any) error {
+	return c.invokeActor(ctx, catalogActorType, catalogActorID, method, req, resp)
+}
+
+func (c *ActorClient) invokeActor(
+	ctx context.Context,
+	actorType, actorID, method string,
+	req, resp any,
+) error {
 	payload, err := json.Marshal(req)
 	if err != nil {
 		return fmt.Errorf("server: marshal %s request: %w", method, err)
 	}
-	raw, err := c.invoker.InvokeActor(ctx, catalogActorType, catalogActorID, method, payload)
+	raw, err := c.invoker.InvokeActor(ctx, actorType, actorID, method, payload)
 	if err != nil {
 		return fmt.Errorf("server: invoke %s: %w", method, err)
 	}
