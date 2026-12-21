@@ -20,16 +20,20 @@ const (
 
 // Client is erya's fail-closed HTTP wire client for the control plane.
 type Client struct {
-	baseURL    string
+	baseURL    *url.URL
 	httpClient *http.Client
 	opts       GlobalOptions
 }
 
 // NewClient validates configuration and builds a non-redirecting HTTP client.
 func NewClient(cfg GlobalOptions) (*Client, error) {
-	baseURL, err := ValidateServerURL(cfg.Server)
+	normalizedURL, err := ValidateServerURL(cfg.Server)
 	if err != nil {
 		return nil, err
+	}
+	baseURL, err := url.Parse(normalizedURL)
+	if err != nil {
+		return nil, usageError("invalid server URL")
 	}
 	if cfg.Timeout <= 0 {
 		return nil, usageError("timeout must be greater than 0")
@@ -84,7 +88,11 @@ func (c *Client) DoHealth(ctx context.Context) error {
 		return err
 	}
 	if resp.Status != "ok" {
-		return generalError(nil, "unexpected health response status %q", resp.Status)
+		return generalError(
+			nil,
+			"unexpected health response status %q",
+			sanitizeErrorText(resp.Status, c.opts.Token),
+		)
 	}
 	return nil
 }
@@ -96,24 +104,21 @@ func (c *Client) do(
 	reqBody, respDst any,
 	includePrincipal bool,
 ) error {
-	target := c.baseURL + normalizePath(path)
-	if len(query) > 0 {
-		target += "?" + query.Encode()
-	}
+	target := c.resolveTargetURL(path, query)
 	bodyReader, hasBody, err := encodeRequestBody(reqBody)
 	if err != nil {
 		return err
 	}
 	req, err := http.NewRequestWithContext(ctx, method, target, bodyReader)
 	if err != nil {
-		return generalError(err, "failed to build request")
+		return generalError(nil, "failed to build request")
 	}
 	if err := c.applyHeaders(req, hasBody, includePrincipal); err != nil {
 		return err
 	}
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return generalError(err, "request failed: %s", sanitizeErrorText(err.Error(), c.opts.Token))
+		return generalError(nil, "request failed: %s", sanitizeErrorText(err.Error(), c.opts.Token))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := readBoundedBody(resp.Body)
@@ -123,13 +128,52 @@ func (c *Client) do(
 	return handleResponse(resp.StatusCode, raw, respDst, c.opts.Token)
 }
 
+func (c *Client) resolveTargetURL(path string, query url.Values) string {
+	target := *c.baseURL
+	target.Path = joinEndpointPath(target.Path, normalizePath(path))
+	target.RawPath = ""
+	target.RawQuery = mergeQuery(target.Query(), query).Encode()
+	target.Fragment = ""
+	target.RawFragment = ""
+	return target.String()
+}
+
+func joinEndpointPath(basePath, endpointPath string) string {
+	base := strings.TrimRight(basePath, "/")
+	endpoint := strings.TrimLeft(endpointPath, "/")
+	switch {
+	case endpoint == "":
+		if base == "" {
+			return "/"
+		}
+		return base
+	case base == "":
+		return "/" + endpoint
+	default:
+		return base + "/" + endpoint
+	}
+}
+
+func mergeQuery(base, extra url.Values) url.Values {
+	merged := make(url.Values, len(base)+len(extra))
+	for key, values := range base {
+		merged[key] = append([]string(nil), values...)
+	}
+	for key, values := range extra {
+		for _, value := range values {
+			merged.Add(key, value)
+		}
+	}
+	return merged
+}
+
 func encodeRequestBody(reqBody any) (io.Reader, bool, error) {
 	if reqBody == nil {
 		return nil, false, nil
 	}
 	payload, err := json.Marshal(reqBody)
 	if err != nil {
-		return nil, false, generalError(err, "failed to encode request body")
+		return nil, false, generalError(nil, "failed to encode request body")
 	}
 	return bytes.NewReader(payload), true, nil
 }
@@ -174,7 +218,7 @@ func normalizePath(path string) string {
 func readBoundedBody(body io.Reader) ([]byte, error) {
 	data, err := io.ReadAll(io.LimitReader(body, maxResponseBytes+1))
 	if err != nil {
-		return nil, generalError(err, "failed to read response body")
+		return nil, generalError(nil, "failed to read response body")
 	}
 	if len(data) > maxResponseBytes {
 		return nil, generalError(nil, "response body exceeds 16 MiB limit")
@@ -191,7 +235,7 @@ func handleResponse(status int, raw []byte, respDst any, token string) error {
 			return nil
 		}
 		if err := json.Unmarshal(raw, respDst); err != nil {
-			return generalError(err, "failed to decode response body")
+			return generalError(nil, "failed to decode response body")
 		}
 		return nil
 	}
@@ -210,20 +254,43 @@ func decodeAPIError(status int, raw []byte, token string) error {
 			message = http.StatusText(status)
 		}
 		message = sanitizeErrorText(message, token)
-		return &CLIError{Code: code, APICode: envelope.Code, Message: message}
+		return &CLIError{
+			Code:    code,
+			APICode: sanitizeAPICode(envelope.Code, token),
+			Message: message,
+		}
 	}
-	snippet := sanitizeSnippet(raw)
+	snippet := sanitizeSnippet(raw, token)
 	return &CLIError{
 		Code:    code,
 		Message: fmt.Sprintf("server returned HTTP %d: %s", status, snippet),
 	}
 }
 
-func sanitizeSnippet(raw []byte) string {
-	if len(raw) > maxErrorBodySnippet {
-		raw = raw[:maxErrorBodySnippet]
+func sanitizeSnippet(raw []byte, token string) string {
+	return sanitizeErrorText(string(raw), token)
+}
+
+func sanitizeAPICode(code, token string) string {
+	if code == "" || len(code) > 64 {
+		return ""
 	}
-	return sanitizeErrorText(string(raw), "")
+	if token != "" && strings.Contains(code, token) {
+		return ""
+	}
+	for i := 0; i < len(code); i++ {
+		ch := code[i]
+		if i == 0 {
+			if ch < 'A' || ch > 'Z' {
+				return ""
+			}
+			continue
+		}
+		if (ch < 'A' || ch > 'Z') && (ch < '0' || ch > '9') && ch != '_' {
+			return ""
+		}
+	}
+	return code
 }
 
 func sanitizeErrorText(text, token string) string {

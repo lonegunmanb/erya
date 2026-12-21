@@ -14,7 +14,7 @@ func newHealthCmd(rt *Runtime) *cobra.Command {
 	return &cobra.Command{
 		Use:   "health",
 		Short: "Check control-plane health",
-		Args:  cobra.NoArgs,
+		Args:  noPositionalArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			client, err := rt.healthClient()
 			if err != nil {

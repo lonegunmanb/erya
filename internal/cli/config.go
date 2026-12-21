@@ -112,8 +112,11 @@ func ValidateServerURL(raw string) (string, error) {
 		return "", usageError("server URL must include a non-empty host")
 	}
 	parsed.Scheme = scheme
-	normalized := strings.TrimRight(parsed.String(), "/")
-	return normalized, nil
+	parsed.Path = strings.TrimRight(parsed.Path, "/")
+	parsed.RawPath = ""
+	parsed.Fragment = ""
+	parsed.RawFragment = ""
+	return parsed.String(), nil
 }
 
 // ValidateHeaderValue rejects control characters that could enable header
@@ -142,10 +145,6 @@ func (o GlobalOptions) validatePrincipal() error {
 		return usageError("invalid caller principal: %v", err)
 	}
 	return nil
-}
-
-func (o GlobalOptions) hasPrincipalInput() bool {
-	return o.Identity != "" || o.OnBehalfOf != "" || o.BatchID != ""
 }
 
 func resolveString(

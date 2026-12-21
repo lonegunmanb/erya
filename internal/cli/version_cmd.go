@@ -17,7 +17,7 @@ func newVersionCmd(rt *Runtime) *cobra.Command {
 	return &cobra.Command{
 		Use:   "version",
 		Short: "Print erya CLI version",
-		Args:  cobra.NoArgs,
+		Args:  noPositionalArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			info := rt.buildInfo
 			if rt.opts.JSON {

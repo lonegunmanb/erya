@@ -85,6 +85,15 @@ func assertNoCredentialLeak(t *testing.T, res runResult, secret string) {
 	if strings.Contains(res.stderr, secret) {
 		t.Fatalf("stderr leaked secret %q: %q", secret, res.stderr)
 	}
+	if res.err != nil && strings.Contains(res.err.Error(), secret) {
+		t.Fatalf("returned error leaked secret %q: %q", secret, res.err.Error())
+	}
+	var cliErr *CLIError
+	if errors.As(res.err, &cliErr) && cliErr != nil {
+		if strings.Contains(cliErr.Message, secret) || strings.Contains(cliErr.APICode, secret) {
+			t.Fatalf("CLIError leaked secret %q: %+v", secret, cliErr)
+		}
+	}
 }
 
 func TestHealth_HappyPath_TextAndJSON(t *testing.T) {
@@ -121,6 +130,58 @@ func TestHealth_HappyPath_TextAndJSON(t *testing.T) {
 	}
 	if len(payload) != 1 || payload["status"] != "ok" {
 		t.Fatalf("health json payload = %v, want {\"status\":\"ok\"}", payload)
+	}
+}
+
+func TestHealth_BatchIDOnly_WithoutIdentity(t *testing.T) {
+	realHandler := newRealControlPlaneHandler(t)
+	var mu sync.Mutex
+	var captured http.Header
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		captured = r.Header.Clone()
+		mu.Unlock()
+		realHandler.ServeHTTP(w, r)
+	}))
+	defer ts.Close()
+
+	t.Setenv("ERYA_IDENTITY", "")
+	t.Setenv("ERYA_ON_BEHALF_OF", "")
+	t.Setenv("ERYA_PRINCIPAL_KIND", "")
+	t.Setenv("ERYA_TOKEN", "")
+	t.Setenv("ERYA_BATCH_ID", "batch-ci-correlation-42")
+
+	res := runCLI(t, []string{"health", "--server", ts.URL})
+	if res.err != nil || res.code != ExitOK {
+		t.Fatalf("health with batch id only: code=%d err=%v stderr=%q", res.code, res.err, res.stderr)
+	}
+	if res.stdout != "ok\n" {
+		t.Fatalf("stdout = %q, want ok\n", res.stdout)
+	}
+	if res.stderr != "" {
+		t.Fatalf("stderr = %q, want empty", res.stderr)
+	}
+	mu.Lock()
+	headers := captured.Clone()
+	mu.Unlock()
+	for _, name := range []string{
+		server.HeaderPrincipalKind,
+		server.HeaderIdentityID,
+		server.HeaderOnBehalfOf,
+		server.HeaderBatchID,
+	} {
+		if got := headers.Get(name); got != "" {
+			t.Fatalf("health sent %s = %q, want no principal headers", name, got)
+		}
+	}
+
+	// Health is exempt from CallerPrincipal prefix validation as well.
+	res = runCLI(t, []string{
+		"health", "--server", ts.URL,
+		"--principal-kind", "USER", "--identity", "alice",
+	})
+	if res.err != nil || res.code != ExitOK || res.stdout != "ok\n" {
+		t.Fatalf("health principal-exempt probe: code=%d err=%v stdout=%q", res.code, res.err, res.stdout)
 	}
 }
 
@@ -288,6 +349,118 @@ func TestCLI_UnknownFlagAndExtraArgs_ReturnExitUsage(t *testing.T) {
 			}
 			if res.err == nil {
 				t.Fatalf("expected error")
+			}
+			if res.stdout != "" {
+				t.Fatalf("stdout = %q, want empty", res.stdout)
+			}
+			if strings.TrimSpace(res.stderr) == "" {
+				t.Fatalf("stderr is empty, want diagnostic")
+			}
+		})
+	}
+}
+
+func TestCLI_EarlyParserErrors_DoNotLeakConfiguredToken(t *testing.T) {
+	const secret = "erya-early-secret-token-98765"
+	cases := []struct {
+		name     string
+		args     []string
+		envToken bool
+	}{
+		{
+			name:     "invalid_duration_flag",
+			args:     []string{"health", "--timeout", secret},
+			envToken: true,
+		},
+		{
+			name:     "invalid_equals_flag",
+			args:     []string{"health", "--timeout=" + secret},
+			envToken: true,
+		},
+		{
+			name:     "unknown_flag_named_secret",
+			args:     []string{"health", "--" + secret},
+			envToken: true,
+		},
+		{
+			name:     "unexpected_positional_arg",
+			args:     []string{"health", secret},
+			envToken: true,
+		},
+		{
+			name:     "unknown_command",
+			args:     []string{secret},
+			envToken: true,
+		},
+		{
+			name:     "explicit_token_parse_error",
+			args:     []string{"health", "--timeout", secret, "--token", secret},
+			envToken: false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.envToken {
+				t.Setenv("ERYA_TOKEN", secret)
+			} else {
+				t.Setenv("ERYA_TOKEN", "")
+			}
+			res := runCLI(t, tc.args)
+			if res.code != ExitUsage {
+				t.Fatalf("exit code = %d, want %d (err=%v)", res.code, ExitUsage, res.err)
+			}
+			if res.stdout != "" {
+				t.Fatalf("stdout = %q, want empty", res.stdout)
+			}
+			if strings.TrimSpace(res.stderr) == "" {
+				t.Fatalf("stderr is empty, want value-free diagnostic")
+			}
+			if res.err == nil || strings.TrimSpace(res.err.Error()) == "" {
+				t.Fatalf("returned error is empty, want safe diagnostic")
+			}
+			assertNoCredentialLeak(t, res, secret)
+		})
+	}
+}
+
+func TestCLI_HelpContract(t *testing.T) {
+	valid := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{name: "root_help_command", args: []string{"help"}, want: "erya"},
+		{name: "subcommand_help_command", args: []string{"help", "health"}, want: "health"},
+		{name: "root_help_flag", args: []string{"--help"}, want: "erya"},
+		{name: "subcommand_help_flag", args: []string{"health", "--help"}, want: "health"},
+	}
+	for _, tc := range valid {
+		t.Run(tc.name, func(t *testing.T) {
+			res := runCLI(t, tc.args)
+			if res.err != nil || res.code != ExitOK {
+				t.Fatalf("help: code=%d err=%v stderr=%q", res.code, res.err, res.stderr)
+			}
+			if !strings.Contains(res.stdout, tc.want) {
+				t.Fatalf("stdout = %q, want %q", res.stdout, tc.want)
+			}
+			if res.stderr != "" {
+				t.Fatalf("stderr = %q, want empty", res.stderr)
+			}
+		})
+	}
+
+	invalid := []struct {
+		name string
+		args []string
+	}{
+		{name: "unknown_topic", args: []string{"help", "does-not-exist"}},
+		{name: "nested_extra_topic", args: []string{"help", "health", "extra"}},
+	}
+	for _, tc := range invalid {
+		t.Run(tc.name, func(t *testing.T) {
+			res := runCLI(t, tc.args)
+			if res.code != ExitUsage {
+				t.Fatalf("exit code = %d, want %d (err=%v)", res.code, ExitUsage, res.err)
 			}
 			if res.stdout != "" {
 				t.Fatalf("stdout = %q, want empty", res.stdout)
@@ -608,34 +781,38 @@ func TestRootClient_Adversarial(t *testing.T) {
 	})
 
 	t.Run("missing_principal_prefix_rejected", func(t *testing.T) {
-		cases := [][]string{
-			{"--principal-kind", "USER", "--identity", "alice"},
-			{"--principal-kind", "AGENT", "--identity", "bot-1"},
-			{"--principal-kind", "AGENT", "--identity", "agent:bot-1", "--on-behalf-of", "bob"},
-		}
-		for _, extra := range cases {
-			ts, hits := newCountingServer(t, http.StatusOK, `{"status":"ok"}`)
-			args := append([]string{"health", "--server", ts.URL}, extra...)
-			res := runCLI(t, args)
-			if res.code != ExitUsage {
-				t.Fatalf("args %v exit code = %d, want %d (err=%v)", extra, res.code, ExitUsage, res.err)
-			}
-			if hits.Load() != 0 {
-				t.Fatalf("args %v server received %d requests, want 0", extra, hits.Load())
-			}
-		}
 		ts, hits := newCountingServer(t, http.StatusOK, `{"status":"ok"}`)
-		res := runCLI(t, []string{
-			"health", "--server", ts.URL,
-			"--principal-kind", "AGENT",
-			"--identity", "agent:bot-1",
-			"--on-behalf-of", "user:alice",
-		})
-		if res.err != nil || res.code != ExitOK {
-			t.Fatalf("valid agent principal failed: code=%d err=%v stderr=%q", res.code, res.err, res.stderr)
+		cases := []GlobalOptions{
+			{
+				Server: ts.URL, PrincipalKind: "USER", Identity: "alice", Timeout: time.Second,
+			},
+			{
+				Server: ts.URL, PrincipalKind: "AGENT", Identity: "bot-1", Timeout: time.Second,
+			},
+			{
+				Server: ts.URL, PrincipalKind: "AGENT", Identity: "agent:bot-1",
+				OnBehalfOf: "bob", Timeout: time.Second,
+			},
 		}
-		if hits.Load() != 1 {
-			t.Fatalf("valid agent server hits = %d, want 1", hits.Load())
+		for _, opts := range cases {
+			rt := &Runtime{opts: opts}
+			_, err := rt.Client()
+			if ExitCode(err) != ExitUsage {
+				t.Fatalf("opts %+v exit code = %d, want %d (err=%v)", opts, ExitCode(err), ExitUsage, err)
+			}
+		}
+		if hits.Load() != 0 {
+			t.Fatalf("principal rejection made %d network requests, want 0", hits.Load())
+		}
+		valid := &Runtime{opts: GlobalOptions{
+			Server: ts.URL, PrincipalKind: "AGENT", Identity: "agent:bot-1",
+			OnBehalfOf: "user:alice", Timeout: time.Second,
+		}}
+		if _, err := valid.Client(); err != nil {
+			t.Fatalf("valid agent principal rejected: %v", err)
+		}
+		if hits.Load() != 0 {
+			t.Fatalf("client construction made %d network requests, want 0", hits.Load())
 		}
 	})
 
@@ -663,6 +840,274 @@ func TestRootClient_Adversarial(t *testing.T) {
 		want := "erya 9.9.9 (commit=deadbeef, built=2026-01-01)\n"
 		if out2.String() != want {
 			t.Fatalf("second stdout = %q, want %q", out2.String(), want)
+		}
+	})
+}
+
+func TestClient_WireErrorRedaction(t *testing.T) {
+	const token = "gateway-secret-token-0123456789"
+	cases := []struct {
+		name         string
+		status       int
+		contentType  string
+		body         string
+		wantExit     int
+		wantCode     string
+		wantContains string
+		wantAbsent   string
+	}{
+		{
+			name:         "json_message_token",
+			status:       http.StatusInternalServerError,
+			contentType:  "application/json",
+			body:         fmt.Sprintf(`{"code":"INTERNAL_ERROR","message":"upstream rejected token %s"}`, token),
+			wantExit:     ExitGeneral,
+			wantCode:     "INTERNAL_ERROR",
+			wantContains: "upstream rejected token",
+			wantAbsent:   token,
+		},
+		{
+			name:         "json_code_token_dropped",
+			status:       http.StatusInternalServerError,
+			contentType:  "application/json",
+			body:         fmt.Sprintf(`{"code":%q,"message":"gateway fault"}`, token),
+			wantExit:     ExitGeneral,
+			wantContains: "gateway fault",
+			wantAbsent:   token,
+		},
+		{
+			name:         "json_invalid_code_dropped",
+			status:       http.StatusBadRequest,
+			contentType:  "application/json",
+			body:         `{"code":"bad code","message":"safe message"}`,
+			wantExit:     ExitUsage,
+			wantContains: "safe message",
+			wantAbsent:   "bad code",
+		},
+		{
+			name:         "nonjson_token_straddles_cutoff",
+			status:       http.StatusBadGateway,
+			contentType:  "text/html",
+			body:         strings.Repeat("A", 250) + token + strings.Repeat("B", 100),
+			wantExit:     ExitGeneral,
+			wantContains: "server returned HTTP 502",
+			wantAbsent:   token[:8],
+		},
+		{
+			name:         "nonjson_control_chars_stripped",
+			status:       http.StatusBadGateway,
+			contentType:  "text/html",
+			body:         "gateway\r\nfailure\x00detail",
+			wantExit:     ExitGeneral,
+			wantContains: "server returned HTTP 502",
+			wantAbsent:   "\x00",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", tc.contentType)
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer ts.Close()
+			client, err := NewClient(GlobalOptions{
+				Server:        ts.URL,
+				PrincipalKind: "USER",
+				Identity:      "user:alice",
+				Token:         token,
+				Timeout:       time.Second,
+			})
+			if err != nil {
+				t.Fatalf("NewClient: %v", err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			directErr := client.DoJSON(ctx, http.MethodGet, "/api/v1/probe", nil, nil, nil)
+			if directErr == nil {
+				t.Fatalf("DoJSON direct error = nil, want failure")
+			}
+			if got := ExitCode(directErr); got != tc.wantExit {
+				t.Fatalf("direct exit code = %d, want %d (err=%v)", got, tc.wantExit, directErr)
+			}
+			checkRedactedError(t, directErr, tc.wantContains, tc.wantAbsent)
+			var cliErr *CLIError
+			if !errors.As(directErr, &cliErr) || cliErr == nil {
+				t.Fatalf("direct error type = %T, want *CLIError", directErr)
+			}
+			if cliErr.APICode != tc.wantCode {
+				t.Fatalf("APICode = %q, want %q", cliErr.APICode, tc.wantCode)
+			}
+			if tc.wantCode == "" && cliErr.APICode != "" {
+				t.Fatalf("APICode = %q, want dropped", cliErr.APICode)
+			}
+
+			res := runCLI(t, []string{"health", "--server", ts.URL, "--token", token})
+			if res.code != tc.wantExit {
+				t.Fatalf("CLI exit code = %d, want %d (err=%v)", res.code, tc.wantExit, res.err)
+			}
+			if res.stdout != "" {
+				t.Fatalf("CLI stdout = %q, want empty", res.stdout)
+			}
+			if !strings.Contains(res.stderr, tc.wantContains) {
+				t.Fatalf("CLI stderr = %q, want %q", res.stderr, tc.wantContains)
+			}
+			for _, secret := range []string{token, tc.wantAbsent} {
+				if secret == "" {
+					continue
+				}
+				assertNoCredentialLeak(t, res, secret)
+			}
+		})
+	}
+}
+
+func checkRedactedError(t *testing.T, err error, wantContains, wantAbsent string) {
+	t.Helper()
+	text := err.Error()
+	if wantContains != "" && !strings.Contains(text, wantContains) {
+		t.Fatalf("error = %q, want %q", text, wantContains)
+	}
+	if wantAbsent != "" && strings.Contains(text, wantAbsent) {
+		t.Fatalf("error = %q, must not contain %q", text, wantAbsent)
+	}
+}
+
+func TestClient_DoHealthUnexpectedStatusRedaction(t *testing.T) {
+	const token = "health-secret-token-abcdef"
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = fmt.Fprintf(w, `{"status":%q}`, "degraded "+token+"\r\nnoise")
+	}))
+	defer ts.Close()
+	client, err := NewClient(GlobalOptions{
+		Server:        ts.URL,
+		PrincipalKind: "USER",
+		Identity:      "user:alice",
+		Token:         token,
+		Timeout:       time.Second,
+	})
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	directErr := client.DoHealth(ctx)
+	if directErr == nil {
+		t.Fatalf("DoHealth direct error = nil, want unexpected status error")
+	}
+	if ExitCode(directErr) != ExitGeneral {
+		t.Fatalf("DoHealth exit code = %d, want %d", ExitCode(directErr), ExitGeneral)
+	}
+	checkRedactedError(t, directErr, "unexpected health response status", token)
+
+	res := runCLI(t, []string{"health", "--server", ts.URL, "--token", token})
+	if res.code != ExitGeneral {
+		t.Fatalf("CLI exit code = %d, want %d (err=%v)", res.code, ExitGeneral, res.err)
+	}
+	if res.stdout != "" {
+		t.Fatalf("CLI stdout = %q, want empty", res.stdout)
+	}
+	assertNoCredentialLeak(t, res, token)
+}
+
+func TestClient_BaseURLComposition(t *testing.T) {
+	var mu sync.Mutex
+	var path, rawQuery, fragment string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		path = r.URL.Path
+		rawQuery = r.URL.RawQuery
+		fragment = r.URL.Fragment
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"status":"ok"}`)
+	}))
+	defer ts.Close()
+
+	readCaptured := func() (string, string, string) {
+		mu.Lock()
+		defer mu.Unlock()
+		return path, rawQuery, fragment
+	}
+
+	healthCases := []struct {
+		name      string
+		base      string
+		wantPath  string
+		wantQuery string
+	}{
+		{
+			name:      "path_query_fragment",
+			base:      ts.URL + "/base?gateway=1#frag",
+			wantPath:  "/base/healthz",
+			wantQuery: "gateway=1",
+		},
+		{
+			name:      "query_fragment_only",
+			base:      ts.URL + "?gateway=1#frag",
+			wantPath:  "/healthz",
+			wantQuery: "gateway=1",
+		},
+		{
+			name:      "trailing_path_slash_preserves_query",
+			base:      ts.URL + "/base/?x=/",
+			wantPath:  "/base/healthz",
+			wantQuery: "x=%2F",
+		},
+	}
+	for _, tc := range healthCases {
+		t.Run(tc.name, func(t *testing.T) {
+			res := runCLI(t, []string{"health", "--server", tc.base})
+			if res.err != nil || res.code != ExitOK || res.stdout != "ok\n" {
+				t.Fatalf("health code=%d err=%v stdout=%q stderr=%q", res.code, res.err, res.stdout, res.stderr)
+			}
+			gotPath, gotQuery, gotFragment := readCaptured()
+			if gotPath != tc.wantPath {
+				t.Fatalf("path = %q, want %q", gotPath, tc.wantPath)
+			}
+			if gotQuery != tc.wantQuery {
+				t.Fatalf("query = %q, want %q", gotQuery, tc.wantQuery)
+			}
+			if gotFragment != "" {
+				t.Fatalf("fragment = %q, want empty", gotFragment)
+			}
+		})
+	}
+
+	t.Run("dojson_path_and_query_merge", func(t *testing.T) {
+		client, err := NewClient(GlobalOptions{
+			Server:        ts.URL + "/api?gateway=1#frag",
+			PrincipalKind: "USER",
+			Identity:      "user:alice",
+			Timeout:       time.Second,
+		})
+		if err != nil {
+			t.Fatalf("NewClient: %v", err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		var dst map[string]string
+		if err := client.DoJSON(
+			ctx,
+			http.MethodGet,
+			"/v1/probe",
+			map[string][]string{"probe": {"1"}},
+			nil,
+			&dst,
+		); err != nil {
+			t.Fatalf("DoJSON: %v", err)
+		}
+		gotPath, gotQuery, gotFragment := readCaptured()
+		if gotPath != "/api/v1/probe" {
+			t.Fatalf("path = %q, want /api/v1/probe", gotPath)
+		}
+		if gotQuery != "gateway=1&probe=1" {
+			t.Fatalf("query = %q, want gateway=1&probe=1", gotQuery)
+		}
+		if gotFragment != "" {
+			t.Fatalf("fragment = %q, want empty", gotFragment)
 		}
 	})
 }
