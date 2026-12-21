@@ -66,7 +66,7 @@ func ResolveConfig(cmd *cobra.Command, envLookup func(string) string) (GlobalOpt
 		return opts, err
 	}
 	token := resolveString(cmd, envLookup, "token", envToken, "")
-	if err := ValidateHeaderValue("token", token); err != nil {
+	if err := validateBearerToken(token); err != nil {
 		return opts, err
 	}
 	jsonOutput, err := resolveBoolFlag(cmd, envLookup)
@@ -112,8 +112,13 @@ func ValidateServerURL(raw string) (string, error) {
 		return "", usageError("server URL must include a non-empty host")
 	}
 	parsed.Scheme = scheme
-	parsed.Path = strings.TrimRight(parsed.Path, "/")
-	parsed.RawPath = ""
+	escapedPath := strings.TrimRight(parsed.EscapedPath(), "/")
+	decodedPath, rawPath, err := parseEscapedPath(escapedPath)
+	if err != nil {
+		return "", usageError("invalid server URL")
+	}
+	parsed.Path = decodedPath
+	parsed.RawPath = rawPath
 	parsed.Fragment = ""
 	parsed.RawFragment = ""
 	return parsed.String(), nil
@@ -127,6 +132,18 @@ func ValidateHeaderValue(name, value string) error {
 		if b < 0x20 || b == 0x7f {
 			return usageError("header %s contains invalid control characters", name)
 		}
+	}
+	return nil
+}
+
+// validateBearerToken rejects tokens whose wire representation would differ
+// from the configured value after HTTP header trimming.
+func validateBearerToken(token string) error {
+	if err := ValidateHeaderValue("token", token); err != nil {
+		return err
+	}
+	if token != "" && strings.Trim(token, " \t") != token {
+		return usageError("token must not contain leading or trailing whitespace")
 	}
 	return nil
 }

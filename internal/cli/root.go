@@ -90,6 +90,9 @@ func buildRootCmd(rt *Runtime) *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			if isCompletionRequestCommand(cmd) {
+				return usageError("shell completion is not supported")
+			}
 			cfg, err := ResolveConfig(cmd, os.Getenv)
 			if err != nil {
 				return err
@@ -99,6 +102,7 @@ func buildRootCmd(rt *Runtime) *cobra.Command {
 			return nil
 		},
 	}
+	root.CompletionOptions.DisableDefaultCmd = true
 	root.SetFlagErrorFunc(func(cmd *cobra.Command, _ error) error {
 		return usageError("invalid command-line arguments for %s", cmd.CommandPath())
 	})
@@ -135,6 +139,18 @@ func noPositionalArgs(cmd *cobra.Command, args []string) error {
 		return usageError("unexpected positional arguments for %s", cmd.CommandPath())
 	}
 	return nil
+}
+
+func isCompletionRequestCommand(cmd *cobra.Command) bool {
+	if cmd == nil {
+		return false
+	}
+	for _, name := range []string{cmd.Name(), cmd.CalledAs()} {
+		if name == cobra.ShellCompRequestCmd || name == cobra.ShellCompNoDescRequestCmd {
+			return true
+		}
+	}
+	return false
 }
 
 func registerGlobalFlags(root *cobra.Command) {
@@ -214,7 +230,7 @@ func invalidArgsError(commandPath string) *CLIError {
 
 func collectTokenCandidates(args []string, resolved string) []string {
 	var tokens []string
-	add := func(value string) {
+	addOne := func(value string) {
 		if value == "" {
 			return
 		}
@@ -224,6 +240,10 @@ func collectTokenCandidates(args []string, resolved string) []string {
 			}
 		}
 		tokens = append(tokens, value)
+	}
+	add := func(value string) {
+		addOne(value)
+		addOne(strings.Trim(value, " \t"))
 	}
 	add(os.Getenv(envToken))
 	add(resolved)

@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/lonegunmanb/erya/internal/actorhost"
 	"github.com/lonegunmanb/erya/internal/server"
+	"github.com/spf13/cobra"
 )
 
 type runResult struct {
@@ -75,6 +77,27 @@ func newCountingServer(t *testing.T, status int, body string) (*httptest.Server,
 	}))
 	t.Cleanup(ts.Close)
 	return ts, &hits
+}
+
+func captureProcessStderr(t *testing.T, fn func()) string {
+	t.Helper()
+	original := os.Stderr
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("os.Pipe: %v", err)
+	}
+	os.Stderr = writer
+	captured := make(chan string, 1)
+	go func() {
+		data, _ := io.ReadAll(reader)
+		captured <- string(data)
+	}()
+	defer func() { os.Stderr = original }()
+	fn()
+	_ = writer.Close()
+	output := <-captured
+	_ = reader.Close()
+	return output
 }
 
 func assertNoCredentialLeak(t *testing.T, res runResult, secret string) {
@@ -467,6 +490,133 @@ func TestCLI_HelpContract(t *testing.T) {
 			}
 			if strings.TrimSpace(res.stderr) == "" {
 				t.Fatalf("stderr is empty, want diagnostic")
+			}
+		})
+	}
+}
+
+func TestCLI_CompletionDisabled_NoTokenLeak(t *testing.T) {
+	const token = "completion-secret-token-0123456789"
+	root := NewRootCmd()
+	for _, sub := range root.Commands() {
+		if sub.Name() == "completion" {
+			t.Fatalf("default completion command must be disabled")
+		}
+	}
+	debugLog := t.TempDir() + "/completion-debug.log"
+	t.Setenv("BASH_COMP_DEBUG_FILE", debugLog)
+
+	cases := []struct {
+		name string
+		args []string
+	}{
+		{
+			name: "generated_shell_completion_dispatch",
+			args: []string{"completion", "bash", "--token", token},
+		},
+		{
+			name: "hidden_complete_entry",
+			args: []string{
+				cobra.ShellCompRequestCmd,
+				"health", "--token", token, "--timeout", "not-a-duration", "",
+			},
+		},
+		{
+			name: "hidden_complete_no_desc_entry",
+			args: []string{
+				cobra.ShellCompNoDescRequestCmd,
+				"health", "--token=" + token, "--timeout", "not-a-duration", "",
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var res runResult
+			processStderr := captureProcessStderr(t, func() {
+				res = runCLI(t, tc.args)
+			})
+			if res.code != ExitUsage {
+				t.Fatalf("exit code = %d, want %d (err=%v)", res.code, ExitUsage, res.err)
+			}
+			if res.stdout != "" {
+				t.Fatalf("stdout = %q, want empty", res.stdout)
+			}
+			if res.stderr == "" {
+				t.Fatalf("stderr is empty, want a redacted diagnostic")
+			}
+			assertNoCredentialLeak(t, res, token)
+			if processStderr != "" {
+				t.Fatalf("direct process stderr = %q, want empty", processStderr)
+			}
+			if data, err := os.ReadFile(debugLog); err == nil && len(data) != 0 {
+				t.Fatalf("completion debug log unexpectedly written: %q", string(data))
+			}
+		})
+	}
+}
+
+func TestCLI_TokenWhitespaceRejectedWithoutLeak(t *testing.T) {
+	const usable = "wire-secret-token-whitespace-0123456789"
+	cases := []struct {
+		name  string
+		token string
+	}{
+		{name: "trailing_space", token: usable + " "},
+		{name: "leading_space", token: " " + usable},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name+"_client_and_flag", func(t *testing.T) {
+			ts, hits := newCountingServer(t, http.StatusOK, `{"status":"ok"}`)
+			_, err := NewClient(GlobalOptions{
+				Server:        ts.URL,
+				PrincipalKind: "USER",
+				Identity:      "user:alice",
+				Token:         tc.token,
+				Timeout:       time.Second,
+			})
+			if err == nil {
+				t.Fatalf("NewClient accepted noncanonical token %q", tc.token)
+			}
+			if ExitCode(err) != ExitUsage {
+				t.Fatalf("NewClient exit code = %d, want %d (err=%v)", ExitCode(err), ExitUsage, err)
+			}
+			checkRedactedError(t, err, "token must not contain leading or trailing whitespace", tc.token)
+			checkRedactedError(t, err, "", usable)
+
+			res := runCLI(t, []string{"health", "--server", ts.URL, "--token", tc.token})
+			if res.code != ExitUsage {
+				t.Fatalf("CLI exit code = %d, want %d (err=%v)", res.code, ExitUsage, res.err)
+			}
+			if res.stdout != "" {
+				t.Fatalf("CLI stdout = %q, want empty", res.stdout)
+			}
+			if res.stderr == "" {
+				t.Fatalf("CLI stderr is empty, want diagnostic")
+			}
+			assertNoCredentialLeak(t, res, tc.token)
+			assertNoCredentialLeak(t, res, usable)
+			if hits.Load() != 0 {
+				t.Fatalf("server hits = %d, want 0", hits.Load())
+			}
+		})
+
+		t.Run(tc.name+"_env", func(t *testing.T) {
+			ts, hits := newCountingServer(t, http.StatusOK, `{"status":"ok"}`)
+			t.Setenv("ERYA_TOKEN", tc.token)
+			res := runCLI(t, []string{"health", "--server", ts.URL})
+			if res.code != ExitUsage {
+				t.Fatalf("CLI exit code = %d, want %d (err=%v)", res.code, ExitUsage, res.err)
+			}
+			if res.stdout != "" {
+				t.Fatalf("CLI stdout = %q, want empty", res.stdout)
+			}
+			if res.stderr == "" {
+				t.Fatalf("CLI stderr is empty, want diagnostic")
+			}
+			assertNoCredentialLeak(t, res, tc.token)
+			assertNoCredentialLeak(t, res, usable)
+			if hits.Load() != 0 {
+				t.Fatalf("server hits = %d, want 0", hits.Load())
 			}
 		})
 	}
@@ -1012,49 +1162,190 @@ func TestClient_DoHealthUnexpectedStatusRedaction(t *testing.T) {
 	assertNoCredentialLeak(t, res, token)
 }
 
+func TestClient_WireTokenReflectionRedaction(t *testing.T) {
+	const token = "wire-secret-token-reflection-0123456789"
+	modes := []struct {
+		name        string
+		contentType string
+		writeBody   func(io.Writer, string)
+	}{
+		{
+			name:        "plain_text_header_at_end",
+			contentType: "text/plain",
+			writeBody: func(w io.Writer, auth string) {
+				_, _ = io.WriteString(w, "gateway auth diagnostics: "+auth)
+			},
+		},
+		{
+			name:        "json_message_header_at_end",
+			contentType: "application/json",
+			writeBody: func(w io.Writer, auth string) {
+				_, _ = fmt.Fprintf(
+					w,
+					`{"code":"BAD_GATEWAY","message":%q}`,
+					"gateway auth diagnostics: "+auth,
+				)
+			},
+		},
+	}
+	for _, mode := range modes {
+		t.Run(mode.name, func(t *testing.T) {
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", mode.contentType)
+				w.WriteHeader(http.StatusBadGateway)
+				mode.writeBody(w, r.Header.Get("Authorization"))
+			}))
+			t.Cleanup(ts.Close)
+
+			client, err := NewClient(GlobalOptions{
+				Server:        ts.URL,
+				PrincipalKind: "USER",
+				Identity:      "user:alice",
+				Token:         token,
+				Timeout:       time.Second,
+			})
+			if err != nil {
+				t.Fatalf("NewClient: %v", err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			directErr := client.DoJSON(ctx, http.MethodGet, "/probe", nil, nil, nil)
+			if directErr == nil {
+				t.Fatalf("DoJSON succeeded, want gateway error")
+			}
+			if ExitCode(directErr) != ExitGeneral {
+				t.Fatalf("direct exit code = %d, want %d", ExitCode(directErr), ExitGeneral)
+			}
+			checkRedactedError(t, directErr, "Bearer [REDACTED]", token)
+
+			res := runCLI(t, []string{"health", "--server", ts.URL, "--token", token})
+			if res.code != ExitGeneral {
+				t.Fatalf("CLI exit code = %d, want %d (err=%v)", res.code, ExitGeneral, res.err)
+			}
+			if res.stdout != "" {
+				t.Fatalf("CLI stdout = %q, want empty", res.stdout)
+			}
+			if !strings.Contains(res.stderr, "Bearer [REDACTED]") {
+				t.Fatalf("CLI stderr = %q, want redacted bearer diagnostic", res.stderr)
+			}
+			assertNoCredentialLeak(t, res, token)
+		})
+	}
+}
+
 func TestClient_BaseURLComposition(t *testing.T) {
+	type capturedRequest struct {
+		path        string
+		rawPath     string
+		escapedPath string
+		requestURI  string
+		rawQuery    string
+		fragment    string
+	}
 	var mu sync.Mutex
-	var path, rawQuery, fragment string
+	var captured capturedRequest
+	var hits atomic.Int64
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
 		mu.Lock()
-		path = r.URL.Path
-		rawQuery = r.URL.RawQuery
-		fragment = r.URL.Fragment
+		captured = capturedRequest{
+			path:        r.URL.Path,
+			rawPath:     r.URL.RawPath,
+			escapedPath: r.URL.EscapedPath(),
+			requestURI:  r.RequestURI,
+			rawQuery:    r.URL.RawQuery,
+			fragment:    r.URL.Fragment,
+		}
 		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"status":"ok"}`)
 	}))
 	defer ts.Close()
 
-	readCaptured := func() (string, string, string) {
+	readCaptured := func() capturedRequest {
 		mu.Lock()
 		defer mu.Unlock()
-		return path, rawQuery, fragment
+		return captured
+	}
+	assertRequest := func(t *testing.T, got capturedRequest, wantPath, wantRawPath, wantEscaped, wantQuery string) {
+		t.Helper()
+		wantRequestURI := wantEscaped
+		if wantQuery != "" {
+			wantRequestURI += "?" + wantQuery
+		}
+		if got.path != wantPath {
+			t.Fatalf("path = %q, want %q", got.path, wantPath)
+		}
+		if got.rawPath != wantRawPath {
+			t.Fatalf("raw path = %q, want %q", got.rawPath, wantRawPath)
+		}
+		if got.escapedPath != wantEscaped {
+			t.Fatalf("escaped path = %q, want %q", got.escapedPath, wantEscaped)
+		}
+		if got.requestURI != wantRequestURI {
+			t.Fatalf("request URI = %q, want %q", got.requestURI, wantRequestURI)
+		}
+		if got.rawQuery != wantQuery {
+			t.Fatalf("query = %q, want %q", got.rawQuery, wantQuery)
+		}
+		if got.fragment != "" {
+			t.Fatalf("fragment = %q, want empty", got.fragment)
+		}
 	}
 
+	t.Run("validate_server_url_preserves_escaped_path", func(t *testing.T) {
+		got, err := ValidateServerURL(ts.URL + "/tenants/acme%2Fops/?gateway=1#frag")
+		if err != nil {
+			t.Fatalf("ValidateServerURL: %v", err)
+		}
+		want := ts.URL + "/tenants/acme%2Fops?gateway=1"
+		if got != want {
+			t.Fatalf("normalized URL = %q, want %q", got, want)
+		}
+	})
+
 	healthCases := []struct {
-		name      string
-		base      string
-		wantPath  string
-		wantQuery string
+		name        string
+		base        string
+		wantPath    string
+		wantRawPath string
+		wantEscaped string
+		wantQuery   string
 	}{
 		{
-			name:      "path_query_fragment",
-			base:      ts.URL + "/base?gateway=1#frag",
-			wantPath:  "/base/healthz",
-			wantQuery: "gateway=1",
+			name:        "path_query_fragment",
+			base:        ts.URL + "/base?gateway=1#frag",
+			wantPath:    "/base/healthz",
+			wantEscaped: "/base/healthz",
+			wantQuery:   "gateway=1",
 		},
 		{
-			name:      "query_fragment_only",
-			base:      ts.URL + "?gateway=1#frag",
-			wantPath:  "/healthz",
-			wantQuery: "gateway=1",
+			name:        "query_fragment_only",
+			base:        ts.URL + "?gateway=1#frag",
+			wantPath:    "/healthz",
+			wantEscaped: "/healthz",
+			wantQuery:   "gateway=1",
 		},
 		{
-			name:      "trailing_path_slash_preserves_query",
-			base:      ts.URL + "/base/?x=/",
-			wantPath:  "/base/healthz",
-			wantQuery: "x=%2F",
+			name:        "trailing_path_slash_preserves_query",
+			base:        ts.URL + "/base/?x=/",
+			wantPath:    "/base/healthz",
+			wantEscaped: "/base/healthz",
+			wantQuery:   "x=%2F",
+		},
+		{
+			name:        "encoded_slash_preserved",
+			base:        ts.URL + "/tenants/acme%2Fops",
+			wantPath:    "/tenants/acme/ops/healthz",
+			wantRawPath: "/tenants/acme%2Fops/healthz",
+			wantEscaped: "/tenants/acme%2Fops/healthz",
+		},
+		{
+			name:        "encoded_slash_preserved_with_trailing_slash",
+			base:        ts.URL + "/tenants/acme%2Fops/",
+			wantPath:    "/tenants/acme/ops/healthz",
+			wantRawPath: "/tenants/acme%2Fops/healthz",
+			wantEscaped: "/tenants/acme%2Fops/healthz",
 		},
 	}
 	for _, tc := range healthCases {
@@ -1063,16 +1354,7 @@ func TestClient_BaseURLComposition(t *testing.T) {
 			if res.err != nil || res.code != ExitOK || res.stdout != "ok\n" {
 				t.Fatalf("health code=%d err=%v stdout=%q stderr=%q", res.code, res.err, res.stdout, res.stderr)
 			}
-			gotPath, gotQuery, gotFragment := readCaptured()
-			if gotPath != tc.wantPath {
-				t.Fatalf("path = %q, want %q", gotPath, tc.wantPath)
-			}
-			if gotQuery != tc.wantQuery {
-				t.Fatalf("query = %q, want %q", gotQuery, tc.wantQuery)
-			}
-			if gotFragment != "" {
-				t.Fatalf("fragment = %q, want empty", gotFragment)
-			}
+			assertRequest(t, readCaptured(), tc.wantPath, tc.wantRawPath, tc.wantEscaped, tc.wantQuery)
 		})
 	}
 
@@ -1099,15 +1381,65 @@ func TestClient_BaseURLComposition(t *testing.T) {
 		); err != nil {
 			t.Fatalf("DoJSON: %v", err)
 		}
-		gotPath, gotQuery, gotFragment := readCaptured()
-		if gotPath != "/api/v1/probe" {
-			t.Fatalf("path = %q, want /api/v1/probe", gotPath)
+		assertRequest(t, readCaptured(), "/api/v1/probe", "", "/api/v1/probe", "gateway=1&probe=1")
+	})
+
+	t.Run("dojson_preserves_preeescaped_segment", func(t *testing.T) {
+		client, err := NewClient(GlobalOptions{
+			Server:        ts.URL + "/api?gateway=1#frag",
+			PrincipalKind: "USER",
+			Identity:      "user:alice",
+			Timeout:       time.Second,
+		})
+		if err != nil {
+			t.Fatalf("NewClient: %v", err)
 		}
-		if gotQuery != "gateway=1&probe=1" {
-			t.Fatalf("query = %q, want gateway=1&probe=1", gotQuery)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		segment := url.PathEscape("a/b?evil=1#frag")
+		var dst map[string]string
+		if err := client.DoJSON(
+			ctx,
+			http.MethodGet,
+			"/v1/symlinks/"+segment,
+			nil,
+			nil,
+			&dst,
+		); err != nil {
+			t.Fatalf("DoJSON: %v", err)
 		}
-		if gotFragment != "" {
-			t.Fatalf("fragment = %q, want empty", gotFragment)
+		wantEscaped := "/api/v1/symlinks/" + segment
+		assertRequest(
+			t,
+			readCaptured(),
+			"/api/v1/symlinks/a/b?evil=1#frag",
+			wantEscaped,
+			wantEscaped,
+			"gateway=1",
+		)
+	})
+
+	t.Run("rejects_invalid_endpoint_paths_before_network", func(t *testing.T) {
+		client, err := NewClient(GlobalOptions{
+			Server:        ts.URL,
+			PrincipalKind: "USER",
+			Identity:      "user:alice",
+			Timeout:       time.Second,
+		})
+		if err != nil {
+			t.Fatalf("NewClient: %v", err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		before := hits.Load()
+		for _, badPath := range []string{"/v1/x?evil=1", "/v1/x#frag", "/v1/%zz"} {
+			err := client.DoJSON(ctx, http.MethodGet, badPath, nil, nil, nil)
+			if ExitCode(err) != ExitUsage {
+				t.Fatalf("DoJSON(%q) exit code = %d, want %d (err=%v)", badPath, ExitCode(err), ExitUsage, err)
+			}
+		}
+		if after := hits.Load(); after != before {
+			t.Fatalf("invalid endpoint paths made %d network requests, want 0", after-before)
 		}
 	})
 }

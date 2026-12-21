@@ -61,17 +61,18 @@ func validateClientHeaders(cfg GlobalOptions) error {
 		{"identity", cfg.Identity},
 		{"on-behalf-of", cfg.OnBehalfOf},
 		{"batch-id", cfg.BatchID},
-		{"token", cfg.Token},
 	}
 	for _, h := range headers {
 		if err := ValidateHeaderValue(h.name, h.value); err != nil {
 			return err
 		}
 	}
-	return nil
+	return validateBearerToken(cfg.Token)
 }
 
 // DoJSON performs a bounded JSON request carrying the caller principal headers.
+// The path is an absolute URL path whose percent-encoding is preserved, so
+// callers may build dynamic segments with url.PathEscape.
 func (c *Client) DoJSON(
 	ctx context.Context,
 	method, path string,
@@ -104,7 +105,10 @@ func (c *Client) do(
 	reqBody, respDst any,
 	includePrincipal bool,
 ) error {
-	target := c.resolveTargetURL(path, query)
+	target, err := c.resolveTargetURL(path, query)
+	if err != nil {
+		return err
+	}
 	bodyReader, hasBody, err := encodeRequestBody(reqBody)
 	if err != nil {
 		return err
@@ -128,17 +132,25 @@ func (c *Client) do(
 	return handleResponse(resp.StatusCode, raw, respDst, c.opts.Token)
 }
 
-func (c *Client) resolveTargetURL(path string, query url.Values) string {
+func (c *Client) resolveTargetURL(path string, query url.Values) (string, error) {
+	if strings.ContainsAny(path, "?#") {
+		return "", usageError("endpoint path must not include query or fragment")
+	}
+	combined := joinEscapedPath(c.baseURL.EscapedPath(), normalizePath(path))
+	decodedPath, rawPath, err := parseEscapedPath(combined)
+	if err != nil {
+		return "", usageError("invalid endpoint path")
+	}
 	target := *c.baseURL
-	target.Path = joinEndpointPath(target.Path, normalizePath(path))
-	target.RawPath = ""
+	target.Path = decodedPath
+	target.RawPath = rawPath
 	target.RawQuery = mergeQuery(target.Query(), query).Encode()
 	target.Fragment = ""
 	target.RawFragment = ""
-	return target.String()
+	return target.String(), nil
 }
 
-func joinEndpointPath(basePath, endpointPath string) string {
+func joinEscapedPath(basePath, endpointPath string) string {
 	base := strings.TrimRight(basePath, "/")
 	endpoint := strings.TrimLeft(endpointPath, "/")
 	switch {
@@ -152,6 +164,24 @@ func joinEndpointPath(basePath, endpointPath string) string {
 	default:
 		return base + "/" + endpoint
 	}
+}
+
+func parseEscapedPath(escapedPath string) (string, string, error) {
+	if escapedPath == "" {
+		return "", "", nil
+	}
+	if !strings.HasPrefix(escapedPath, "/") {
+		return "", "", usageError("path must be absolute")
+	}
+	parsed, err := url.Parse("http://path.invalid" + escapedPath)
+	if err != nil {
+		return "", "", err
+	}
+	if parsed.Host != "path.invalid" || parsed.User != nil || parsed.RawQuery != "" ||
+		parsed.Fragment != "" || parsed.Opaque != "" {
+		return "", "", usageError("invalid path")
+	}
+	return parsed.Path, parsed.RawPath, nil
 }
 
 func mergeQuery(base, extra url.Values) url.Values {
