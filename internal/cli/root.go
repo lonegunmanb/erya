@@ -127,6 +127,7 @@ func buildRootCmd(rt *Runtime) *cobra.Command {
 		newSymlinkCmd(rt),
 		newEntityCmd(rt),
 		newSearchCmd(rt),
+		newEventsCmd(rt),
 	)
 	root.SetHelpCommand(newHelpCmd(root))
 	return root
