@@ -117,7 +117,15 @@ func buildRootCmd(rt *Runtime) *cobra.Command {
 		return usageError("invalid command-line arguments for %s", cmd.CommandPath())
 	})
 	registerGlobalFlags(root)
-	root.AddCommand(newHealthCmd(rt), newVersionCmd(rt), newServerCmd(rt))
+	root.AddCommand(
+		newHealthCmd(rt),
+		newVersionCmd(rt),
+		newServerCmd(rt),
+		newCatalogCmd(rt),
+		newSpaceCmd(rt),
+		newAgentCmd(rt),
+		newSymlinkCmd(rt),
+	)
 	root.SetHelpCommand(newHelpCmd(root))
 	return root
 }
@@ -149,6 +157,22 @@ func noPositionalArgs(cmd *cobra.Command, args []string) error {
 		return usageError("unexpected positional arguments for %s", cmd.CommandPath())
 	}
 	return nil
+}
+
+func newGroupCommand(use, short string) *cobra.Command {
+	return &cobra.Command{
+		Use:   use,
+		Short: short,
+		Args: func(cmd *cobra.Command, args []string) error {
+			if len(args) > 0 {
+				return usageError("unknown command %q for %q", args[0], cmd.CommandPath())
+			}
+			return nil
+		},
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return cmd.Help()
+		},
+	}
 }
 
 func isCompletionRequestCommand(cmd *cobra.Command) bool {
