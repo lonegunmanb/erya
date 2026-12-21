@@ -256,6 +256,7 @@ func newSpaceCmd(rt *Runtime) *cobra.Command {
 		newSpaceVaultFenceCmd(rt),
 		newSpaceGrantCmd(rt),
 	)
+	addSpaceMutationCmds(cmd, rt)
 	return cmd
 }
 
