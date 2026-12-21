@@ -21,9 +21,10 @@ type BuildInfo struct {
 
 // Runtime carries resolved options and lazily initialized clients per CLI tree.
 type Runtime struct {
-	opts      GlobalOptions
-	buildInfo BuildInfo
-	client    *Client
+	opts        GlobalOptions
+	buildInfo   BuildInfo
+	client      *Client
+	onListening func(string)
 }
 
 // Client lazily validates the caller principal and builds the wire client.
@@ -51,7 +52,8 @@ func (r *Runtime) ensureClient() (*Client, error) {
 }
 
 type rootOptions struct {
-	buildInfo *BuildInfo
+	buildInfo   *BuildInfo
+	onListening func(string)
 }
 
 // RootOption customizes command construction without global state.
@@ -61,6 +63,14 @@ type RootOption func(*rootOptions)
 func WithBuildInfo(info BuildInfo) RootOption {
 	return func(o *rootOptions) {
 		o.buildInfo = &info
+	}
+}
+
+// WithOnListening injects a callback invoked with the bound host:port once
+// `erya server` starts listening.
+func WithOnListening(fn func(addr string)) RootOption {
+	return func(o *rootOptions) {
+		o.onListening = fn
 	}
 }
 
@@ -75,7 +85,7 @@ func newRuntime(opts ...RootOption) *Runtime {
 	if resolved.buildInfo != nil {
 		info = *resolved.buildInfo
 	}
-	return &Runtime{buildInfo: info}
+	return &Runtime{buildInfo: info, onListening: resolved.onListening}
 }
 
 // NewRootCmd builds a fresh, isolated erya command tree.
@@ -107,7 +117,7 @@ func buildRootCmd(rt *Runtime) *cobra.Command {
 		return usageError("invalid command-line arguments for %s", cmd.CommandPath())
 	})
 	registerGlobalFlags(root)
-	root.AddCommand(newHealthCmd(rt), newVersionCmd(rt))
+	root.AddCommand(newHealthCmd(rt), newVersionCmd(rt), newServerCmd(rt))
 	root.SetHelpCommand(newHelpCmd(root))
 	return root
 }
