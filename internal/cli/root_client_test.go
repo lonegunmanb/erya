@@ -1,9 +1,12 @@
 package cli
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +15,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -116,6 +120,191 @@ func assertNoCredentialLeak(t *testing.T, res runResult, secret string) {
 		if strings.Contains(cliErr.Message, secret) || strings.Contains(cliErr.APICode, secret) {
 			t.Fatalf("CLIError leaked secret %q: %+v", secret, cliErr)
 		}
+	}
+}
+
+const (
+	http2DebugHelperEnv = "ERYA_TEST_HTTP2_DEBUG_HELPER"
+	http2DebugServerEnv = "ERYA_TEST_HTTP2_DEBUG_SERVER"
+	http2DebugTokenEnv  = "ERYA_TEST_HTTP2_DEBUG_TOKEN"
+	http1IdleHelperEnv  = "ERYA_TEST_HTTP1_IDLE_HELPER"
+	http1IdleServerEnv  = "ERYA_TEST_HTTP1_IDLE_SERVER"
+	http1IdleTokenEnv   = "ERYA_TEST_HTTP1_IDLE_TOKEN"
+)
+
+func childEnvWithout(keys ...string) []string {
+	blocked := make(map[string]struct{}, len(keys))
+	for _, key := range keys {
+		blocked[key] = struct{}{}
+	}
+	env := os.Environ()
+	filtered := make([]string, 0, len(env))
+	for _, entry := range env {
+		key, _, _ := strings.Cut(entry, "=")
+		if _, skip := blocked[key]; !skip {
+			filtered = append(filtered, entry)
+		}
+	}
+	return filtered
+}
+
+func TestClient_HTTP2DebugDoesNotLeakBearerToken(t *testing.T) {
+	if os.Getenv(http2DebugHelperEnv) == "1" {
+		runHTTP2DebugChild(t)
+		return
+	}
+
+	const token = "synthetic-http2-debug-bearer-token-0123456789"
+	var hits atomic.Int64
+	var requestProto atomic.Value
+	ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		requestProto.Store(r.Proto)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"status":"ok"}`)
+	}))
+	ts.EnableHTTP2 = true
+	ts.TLS = &tls.Config{NextProtos: []string{"h2", "http/1.1"}}
+	ts.StartTLS()
+	defer ts.Close()
+
+	certPath := t.TempDir() + "/server-cert.pem"
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ts.Certificate().Raw})
+	if err := os.WriteFile(certPath, certPEM, 0o600); err != nil {
+		t.Fatalf("write test certificate: %v", err)
+	}
+
+	cmd := exec.Command(os.Args[0], "-test.run=^TestClient_HTTP2DebugDoesNotLeakBearerToken$")
+	cmd.Env = append(childEnvWithout("GODEBUG", "SSL_CERT_FILE", http2DebugHelperEnv,
+		http2DebugServerEnv, http2DebugTokenEnv),
+		"GODEBUG=http2debug=2",
+		"SSL_CERT_FILE="+certPath,
+		http2DebugHelperEnv+"=1",
+		http2DebugServerEnv+"="+ts.URL,
+		http2DebugTokenEnv+"="+token,
+	)
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("HTTP/2 debug subprocess failed: %v\noutput=%s", err, output)
+	}
+	if strings.Contains(string(output), token) {
+		t.Fatalf("process output leaked bearer token under GODEBUG=http2debug=2: %s", output)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("server received %d requests, want 1", hits.Load())
+	}
+	if got, _ := requestProto.Load().(string); got != "HTTP/1.1" {
+		t.Fatalf("server received protocol %q, want HTTP/1.1", got)
+	}
+}
+
+func TestClient_HTTP1IdleResponseDoesNotLeakBearerToken(t *testing.T) {
+	if os.Getenv(http1IdleHelperEnv) == "1" {
+		runHTTP1IdleChild(t)
+		return
+	}
+
+	const token = "synthetic-http1-idle-bearer-token-0123456789"
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		br := bufio.NewReader(conn)
+		for {
+			line, err := br.ReadString('\n')
+			if err != nil {
+				return
+			}
+			if line == "\r\n" {
+				break
+			}
+		}
+		const body = `{"status":"ok"}`
+		response := fmt.Sprintf("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"+
+			"Content-Length: %d\r\nConnection: keep-alive\r\n\r\n%s"+
+			"Authorization: Bearer %s\r\n", len(body), body, token)
+		if _, err := io.WriteString(conn, response); err != nil {
+			return
+		}
+		select {
+		case <-stop:
+		case <-time.After(2 * time.Second):
+		}
+	}()
+
+	cmd := exec.Command(os.Args[0], "-test.run=^TestClient_HTTP1IdleResponseDoesNotLeakBearerToken$")
+	cmd.Env = append(childEnvWithout(
+		"GODEBUG", "SSL_CERT_FILE",
+		http1IdleHelperEnv, http1IdleServerEnv, http1IdleTokenEnv,
+		"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "NO_PROXY", "no_proxy",
+	),
+		http1IdleHelperEnv+"=1",
+		http1IdleServerEnv+"=http://"+ln.Addr().String(),
+		http1IdleTokenEnv+"="+token,
+		"NO_PROXY=127.0.0.1,localhost",
+		"no_proxy=127.0.0.1,localhost",
+	)
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("HTTP/1.1 idle-response subprocess failed: %v\noutput=%s", err, output)
+	}
+	if strings.Contains(string(output), token) {
+		t.Fatalf("process output leaked bearer token from idle HTTP/1.1 response: %s", output)
+	}
+}
+
+func runHTTP1IdleChild(t *testing.T) {
+	t.Helper()
+	res := runCLI(t, []string{
+		"health",
+		"--server", os.Getenv(http1IdleServerEnv),
+		"--token", os.Getenv(http1IdleTokenEnv),
+		"--timeout", "5s",
+	})
+	if res.code != ExitOK {
+		t.Fatalf("health failed: code=%d err=%v stdout=%q stderr=%q", res.code, res.err, res.stdout, res.stderr)
+	}
+	if res.stdout != "ok\n" {
+		t.Fatalf("stdout = %q, want ok\\n", res.stdout)
+	}
+	if res.stderr != "" {
+		t.Fatalf("stderr = %q, want empty", res.stderr)
+	}
+	// Allow the transport readLoop to observe any trailing bytes after the response.
+	time.Sleep(250 * time.Millisecond)
+}
+
+func runHTTP2DebugChild(t *testing.T) {
+	t.Helper()
+	token := os.Getenv(http2DebugTokenEnv)
+	serverURL := os.Getenv(http2DebugServerEnv)
+	if token == "" || serverURL == "" {
+		t.Fatal("missing HTTP/2 debug child environment")
+	}
+	res := runCLI(t, []string{
+		"health", "--server", serverURL, "--token", token, "--timeout", "10s",
+	})
+	if res.err != nil || res.code != ExitOK {
+		t.Fatalf("health with bearer token failed: code=%d err=%v stdout=%q stderr=%q",
+			res.code, res.err, res.stdout, res.stderr)
+	}
+	if res.stdout != "ok\n" {
+		t.Fatalf("stdout = %q, want ok\\n", res.stdout)
+	}
+	if res.stderr != "" {
+		t.Fatalf("stderr = %q, want empty", res.stderr)
+	}
+	if strings.Contains(res.stderr, token) {
+		t.Fatalf("captured stderr leaked bearer token: %q", res.stderr)
 	}
 }
 
