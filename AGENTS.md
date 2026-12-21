@@ -11,8 +11,9 @@ This repository implements **`erya` (`尔雅`)** (`github.com/lonegunmanb/erya`)
    - **Stage 2 (Completed — L1 Pure Deterministic Epistemic, Space Tree & Wikipedia Governance Kernel)**: `docs/stage2/README.md` and `docs/stage2/009-*.md` through `docs/stage2/016-*.md`.
    - **Stage 3 (Completed — L2 TLA+ Model-First Dapr Actors, `--compose` Verification & Cluster Host)**: `docs/stage3/README.md` and `docs/stage3/017-*.md` through `docs/stage3/021-*.md`.
    - **Stage 4 (Completed — L3-1 REST + WebSocket Control Plane, Native Cursor Event Streams & `SearchProjection` SPI)**: `docs/stage4/README.md` and `docs/stage4/022-*.md` through `docs/stage4/026-*.md`.
-   - **Stage 5 (Active — L3-2 `erya` CLI Binary, `erya server`, Governance/Space/Search Commands & NDJSON `erya events watch`)**: `docs/stage5/README.md` and `docs/stage5/027-*.md` through `docs/stage5/031-*.md` (MUST be read and followed verbatim before running `/speckit-specify` or `/speckit-plan` on any Stage 5 slice).
-   - **Future Directional Roadmap**: `docs/roadmap.md` (intentionally unnumbered after Stage 5 so urgent tasks or stages can be inserted flexibly; do NOT pre-create `docs/stage6/`+ directories until explicitly initiated).
+   - **Stage 5 (Completed — L3-2 `erya` CLI Binary, `erya server`, Governance/Space/Search Commands & NDJSON `erya events watch`)**: `docs/stage5/README.md` and `docs/stage5/027-*.md` through `docs/stage5/031-*.md`.
+   - **Stage 6 (Active — v2 Full-Graph, Package Visibility & VPC Peering Architecture Refactoring)**: `docs/stage6/README.md` and `docs/stage6/032-*.md` through `docs/stage6/038-*.md` (MUST be read and followed verbatim before running `/speckit-specify` or `/speckit-plan` on any Stage 6 slice).
+   - **Future Directional Roadmap**: `docs/roadmap.md` (intentionally unnumbered after Stage 6 so urgent tasks or stages can be inserted flexibly; do NOT pre-create `docs/stage7/`+ directories until explicitly initiated).
 4. **Active Feature Contracts**: `specs/<###-feature>/` (`spec.md`, `plan.md`, `research.md`, `data-model.md`, `contracts/`, `tasks.md`).
 
 ## 2. Pre-Task Investigation & Anti-Monolith Sizing (NON-NEGOTIABLE)

@@ -136,3 +136,57 @@ flowchart TB
 2. **`erya` CLI 先行（`cmd/erya` + `internal/cli`）** —— 紧随 REST+WS 交付，使人类与 Agent 全程可通过真实 CLI 操作与订阅 `erya`
 3. **MCP Server + SEP-3415 Events（`internal/mcpserver` + `erya mcp stdio`）**
 4. **WebUI（`web/`，🔒 Google Stitch 硬前置门禁）** —— 用户使用 Google Stitch 完成 UI 设计并确认前，严禁初始化或编写任何前端代码。
+
+---
+
+## 5. 下一代架构演进冻结契约（v2 Target：全图知识网 + 目录包可见性 + VPC Peering）
+
+> **生效时机说明**：本节固化经第二轮 `/grill-me` 逐分支确认的 **v2 目标模型**。Stage 5（`cmd/erya` CLI）已完工合入 `main`，当前 **Stage 6（[docs/stage6/README.md](./stage6/README.md)，切片 `032`–`038`）** 正式执行本节的 7 片绞杀者渐进架构重构（完成后正式取代 `§2` 的单亲继承、软链接与单向上提机制）。
+
+### 5.1 核心范式：知识图谱与目录包彻底解耦
+- **知识层（原生全图）**：实体、关系（Claims/Observations）、概念（Ontology Terms & Rules）天然构成一张连通图。任意两个遥远目录中的节点均可直接建立跨目录关系边。
+- **退役机制**：彻底移除 v1 中的 **`RO`/`RW` 软链接（`Symlink`）**、**单向上提与禁止下移（`Hoist` / `DEMOTION_FORBIDDEN`）**、**叶空间拆分搬迁（`LeafSplit`）**、**`SpaceCatalogActor` 两阶段上提协调锁** 与 **`SpaceActor` `FenceUnlink` 写穿逻辑**。
+- **目录层（Package / 治理与权限边界）**：目录回归为一组对象的**归属容器、包可见性边界与审批/权限控制单元**，不再强绑“实体只能单亲继承”的拓扑限制。
+
+### 5.2 目录包可见性（`PUBLIC` / `INTERNAL` / `PRIVATE`）与权限叠加
+每个目录拥有**包可见性**与默认对象可见性（默认 `INTERNAL`）；每个对象（实体、本体概念、Mangle 规则）独立持有自身可见性：
+
+| 所属目录的包可见性 | 对象自身声明 `PUBLIC` | 对象自身声明 `INTERNAL` | 对象自身声明 `PRIVATE` |
+| :--- | :--- | :--- | :--- |
+| **`PUBLIC` 包** | **`PUBLIC`**（全图可引用） | **`INTERNAL`**（仅本目录及所有子目录可见） | **`PRIVATE`**（仅本目录可见） |
+| **`INTERNAL` 包** | **`PUBLIC`**（可穿透 `INTERNAL` 包全图引用） | **`INTERNAL`**（仅本目录及所有子目录可见） | **`PRIVATE`**（仅本目录可见） |
+| **`PRIVATE` 包（硬封闭壳）** | **`PRIVATE`**（被外层封闭壳压为仅本目录可见） | **`PRIVATE`** | **`PRIVATE`** |
+
+- **`INTERNAL` 方向（类似 Go `internal/`）**：严格**单向向下**——`/a` 中的 `INTERNAL` 对象对 `/a` 及 `/a/*` 所有子目录可见，但 `/a/b` 中的 `INTERNAL` 对象对父目录 `/a` 不可见。
+- **双层访问交集**：对任意调用者与请求所在目录，有效可读性恒为 **`调用者对目标目录的读权限（含 VaultFence） ∩ 有效包可见性`**。
+
+### 5.3 VPC Peering 式跨目录关系握手（边级双向审批 + 单方撤回）
+借鉴 Terraform / AWS VPC Peering 模型管理跨目录关系边：
+1. **新增与修改（每次变更均需握手）**：
+   - 当目录 `/a` 发起一条指向目录 `/b` 实体的跨目录关系（新增，或修改关系语义如“接受投资”改为“由其控股”）时，默认必须经过**源、目标双方所属目录的 Owner 批准**后方可进入 `ACTIVE` 状态；
+   - **自动接收例外**：目标实体可显式配置 **`auto_accept_links = true`**；开启后，只需发起方目录批准即自动激活，免除对方目录逐次审批。
+2. **撤回（单方 Review 生效）**：
+   - 撤回（Revoke）一条跨目录关系只需**发起撤回一方的目录执行单方 Review** 即可立即生效断链，无需等待另一方同意，防止恶意或失联目录锁死撤回。
+
+### 5.4 自由搬家（Move）与零信息哑对象（Opaque Stub）
+- **允许任意目录间自由搬家与可见性调整**：废除 `DEMOTION_FORBIDDEN`。
+- **不受影响的情形**：若实体搬家至一般目录且有效可见性仍覆盖引用方目录、且当前查询/推理者拥有目标目录读权限（例如搬入 `INTERNAL` 包但实体自身为 `PUBLIC` 且有读权），所有既有跨目录边与推理 **100% 不受影响**。
+- **退化为哑对象（Opaque Stub）的情形**：仅当实体搬入调用者无读权的目录（含 `VaultFence`），或其有效包可见性收缩至不再覆盖调用者所在目录时，按**查询/推理者视角**动态降解：
+  - **图谱与查询视图**：已存在于本地目录的边继续保留，但无权端点渲染为**零信息哑对象占位**（仅标识“无权查看的哑对象”，**绝不暴露实体名称、属性、声明或搬入的新目录路径**，彻底杜绝 `VaultFence` 侧信道泄漏）；
+  - **Mangle 推理语义**：绝不加载该哑对象所属目录的任何外部属性或事实，仅保留本目录已有本地边（依赖外部属性的规则自然不触发）。
+
+### 5.5 强制 PR 协作与目录 Owner（`PermGovern`）直写权
+- **目录 Owner**：复用 `PermGovern` 权限位（仅授权人类 `User` 可持有与审批）。
+- **直写 vs 强制 PR**：
+  - **目录 Owner（`PermGovern`）**在本目录内的变更**无需审批，直接生效**；
+  - **其他所有提交者**（含本目录非 Owner 的普通成员，以及跨目录可见该对象的外部用户/Agent）提交的任何修改提案均统一进入目标目录的 **`PendingQueue`（PR）**，须经目标目录的人类 Owner 批注批准后原子生效；
+  - **三档 `AgentMode` 协同**：`AUTOPILOT` 目录允许具备权限的 Agent 绕过人工审批直写（仍受修订历史与一键 Bot 批量回退保护）；`READ_ONLY` 目录拒绝 Agent 提交任何 PR。
+
+### 5.6 Mangle 低功耗并集推理范围（`显式 imports ∪ 默认 3 跳外部事实`）
+在目录 `/d` 执行一次低功耗 Mangle 求值时，输入集合由两部分取**并集**构成（严格按当前调用者权限与有效包可见性过滤）：
+1. **本体与规则边界（显式声明）**：仅加载 **`/d` 本身 + `/d` 显式声明 `imports` 的外部包** 中的可见本体词表与 Mangle 规则（防止顺着跨目录引用边引入不可控的隐式规则污染）；
+2. **事实边界（并集按需拉取）**：加载 **`/d` 本地事实 ∪ `imports` 包可见事实 ∪ 沿已激活跨目录关系边按需扩展的 `N` 跳外部可见实体事实**（**默认 `N = 3` 跳**，可按请求调整并配节点/事实上限预算以保证确定性低功耗）。
+
+### 5.7 底座复用与预计重构范围（供 Stage 5 合入 `main` 后立项参考）
+- **零改动直接复用**：Stage 1 L0 全部工具链（`specgen`、`hookspurity`、`daprhost`、`tlcrunner`）、`EventJournalActor` 与事件流（SSE/NDJSON/WS）、核心认识论账本与 Mangle 溯源（`evidence`/`mentions`/`belief`/`ledger`/`replay`/`revision`）、`internal/search` SQLite FTS5 与 `JournalIndexer`。
+- **预计重构面**：`internal/domain`（包可见性、VPC Peering 关系状态机、自由搬家与哑对象投影、并集推理范围）、`SpaceCatalogActor` & `SpaceActor`（精简 TLA+ 规约并重跑 `specgen` + TLC）、`internal/server`（更新目录/关系/移动/查询 REST 端点）及 `cmd/erya` CLI 对应子命令。
