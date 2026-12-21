@@ -6,7 +6,7 @@
 
 Unlike vector-only chat memory stores or static compile-time knowledge graphs, Erya is a **deterministic, zero-LLM epistemic state machine** built for multi-year human-and-agent collaboration: every claim is anchored to immutable source observations and reversible mentions, multi-outlet reposts collapse to their true independent root witnesses, retractions cleanly withdraw invalidated inferences while preserving unaffected facts and flagging dependent decisions for review, and spaces/permissions scale like an enterprise Wikipedia with hierarchical directories and formal TLA+-verified Dapr Actors.
 
-> **Status**: **Stage 1** (`001`–`008`, L0), **Stage 2** (`009`–`016`, L1 kernel), **Stage 3** (`017`–`021`, L2 Dapr Actors & `internal/actorhost`), **Stage 4** (`022`–`026`, L3-1 REST/WS & SQLite FTS5), and **Stage 5** (`027`–`031`, L3-2 `cmd/erya` CLI & NDJSON `events watch`) are **complete**; **Stage 6** (`032`–`038`, v2 Full-Graph, Package Visibility & VPC Peering Architecture Refactoring) blueprints are frozen and ready for slice-by-slice Spec-Driven Development (Spec Kit).
+> **Status**: **Stage 1** (`001`–`008`, L0), **Stage 2** (`009`–`016`, L1 kernel), **Stage 3** (`017`–`021`, L2 Dapr Actors & `internal/actorhost`), **Stage 4** (`022`–`026`, L3-1 REST/WS & SQLite FTS5), and **Stage 5** (`027`–`031`, L3-2 `cmd/erya` CLI & NDJSON `events watch`) are **complete**; **Stage 6** (`032`–`039`, v2 Five-Dimension Orthogonal Architecture Refactoring) blueprints are frozen and ready for slice-by-slice Spec-Driven Development (Spec Kit).
 
 ---
 
@@ -48,7 +48,7 @@ Unlike vector-only chat memory stores or static compile-time knowledge graphs, E
 - [Stage 3 Blueprints (`docs/stage3/`, Completed)](./docs/stage3/README.md) — Slices `017`–`021` (L2 `EventJournalActor`, `SpaceCatalogActor`, `SpaceActor`, `specgen --compose` cross-Actor TLA+ verification, and `internal/actorhost` `MemCluster` + `daprhost` SQLite integration).
 - [Stage 4 Blueprints (`docs/stage4/`, Completed)](./docs/stage4/README.md) — Slices `022`–`026` (L3-1 dual-principal HTTP auth & Catalog/Symlink REST API, Space mutations/governance/`RW` write-through/Hoist/`< 5ms` preview API, native `/events/{poll,stream}` + WebSocket `/ws`, zero-CGo SQLite FTS5 `SearchProjection` SPI, and async `JournalIndexer` + `/api/v1/search`).
 - [Stage 5 Blueprints (`docs/stage5/`, Completed)](./docs/stage5/README.md) — Slices `027`–`031` (L3-2 `cmd/erya` binary, secure HTTP wire client, `erya server` daemon with Bearer guard & graceful shutdown, catalog/symlink/space/preview/search CLI commands, and self-healing NDJSON `erya events watch`).
-- [Stage 6 Blueprints (`docs/stage6/`, Active)](./docs/stage6/README.md) — Babysitter-grade Strangler-Fig refactoring specifications for slices `032`–`038` (v2 full-graph model, `PUBLIC`/`INTERNAL`/`PRIVATE` package visibility & `imports`, VPC Peering cross-directory links, free entity move & zero-metadata `OpaqueStub`, Owner direct-write + mandatory PR, default 3-hop union Mangle evaluation, and v1 symlink/hoist retirement with minimal TLA+ proofs).
+- [Stage 6 Blueprints (`docs/stage6/`, Active)](./docs/stage6/README.md) — Babysitter-grade 8-slice Strangler-Fig refactoring specifications (`032`–`039`) decoupling relation-defined distance, directory governance, permission visibility, explicit `ROOTS`/`DIRECTORY` scope, and end-to-end bounded budgets with signed multi-source Mangle evaluation, `nib` handoff/revalidation, 8 priority CI counterexamples, and minimal TLA+ proofs.
 
 ---
 

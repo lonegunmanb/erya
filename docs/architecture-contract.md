@@ -139,17 +139,21 @@ flowchart TB
 
 ---
 
-## 5. 下一代架构演进冻结契约（v2 Target：全图知识网 + 目录包可见性 + VPC Peering）
+## 5. 下一代架构演进冻结契约（v2 Target：五维正交的长期记忆与低功耗推理底座）
 
-> **生效时机说明**：本节固化经第二轮 `/grill-me` 逐分支确认的 **v2 目标模型**。Stage 5（`cmd/erya` CLI）已完工合入 `main`，当前 **Stage 6（[docs/stage6/README.md](./stage6/README.md)，切片 `032`–`038`）** 正式执行本节的 7 片绞杀者渐进架构重构（完成后正式取代 `§2` 的单亲继承、软链接与单向上提机制）。
+> **生效时机说明**：本节固化经第二轮 `/grill-me` 与 Stage 6 开工前架构评审逐项修订确认的 **v2 目标模型**。Stage 5（`cmd/erya` CLI）已完工合入 `main`，当前 **Stage 6（[docs/stage6/README.md](./stage6/README.md)，切片 `032`–`039`）** 正式执行 8 片绞杀者渐进重构（完成后正式取代 `§2` 的单亲继承、软链接与单向上提机制）。
 
-### 5.1 核心范式：知识图谱与目录包彻底解耦
-- **知识层（原生全图）**：实体、关系（Claims/Observations）、概念（Ontology Terms & Rules）天然构成一张连通图。任意两个遥远目录中的节点均可直接建立跨目录关系边。
-- **退役机制**：彻底移除 v1 中的 **`RO`/`RW` 软链接（`Symlink`）**、**单向上提与禁止下移（`Hoist` / `DEMOTION_FORBIDDEN`）**、**叶空间拆分搬迁（`LeafSplit`）**、**`SpaceCatalogActor` 两阶段上提协调锁** 与 **`SpaceActor` `FenceUnlink` 写穿逻辑**。
-- **目录层（Package / 治理与权限边界）**：目录回归为一组对象的**归属容器、包可见性边界与审批/权限控制单元**，不再强绑“实体只能单亲继承”的拓扑限制。
+### 5.1 五维正交原则与核心不变量（支撑数十年持续自主学习）
+`erya` 的知识总量可以无限增长，但**每一次思考所加载的知识量与计算成本必须受明确控制**。为此，系统将五个核心维度彻底解耦，确保任意一维的变化绝不意外改变其他维度的语义：
 
-### 5.2 目录包可见性（`PUBLIC` / `INTERNAL` / `PRIVATE`）与权限叠加
-每个目录拥有**包可见性**与默认对象可见性（默认 `INTERNAL`）；每个对象（实体、本体概念、Mangle 规则）独立持有自身可见性：
+1. **真实关系决定距离（与目录无关）**：实体之间的跳数距离仅由已解析的**有效关系**（本地有效 `Claim` 关系与已获批的跨目录 `PeerLink` 绑定关系均计 `1` 跳）决定。**核心不变量（目录重排不变性）**：当有效可见性、适用规则、显式导入的事实与有效关系保持不变时，**仅改变实体所属目录**，对相同起点、相同跳数的查询必须产出完全等价的事实、独立证据根与五态结论！
+2. **目录负责治理与归属（Package / Ownership）**：目录只管对象归属、包可见性边界、Owner 审批与 `AgentMode` 治理，不再充当知识拓扑的距离度量。退役 v1 的 `RO`/`RW` 软链接、单向上提（`Hoist`）、禁止下移（`DEMOTION_FORBIDDEN`）、`LeafSplit`、两阶段上提协调锁与 `ReceiveProjection`。
+3. **权限决定可见性（`目录读权限 ∩ 有效包可见性`）**：每个目录与每个对象（实体、词条、规则）独立声明可见性，并与双主体目录读权限（含 `VaultFence` 与 `AgentCeiling`）取交集。
+4. **推理范围决定本次注意力（`ROOTS` vs `DIRECTORY` + `imports`）**：每次推理显式声明范围模式、起点、跳数与导入策略；未导入的邻居包绝不隐式带入规则；边界事实绝不偷带第 `N+1` 跳信息。
+5. **计算预算决定由 `erya` 完成还是交由 `nib`**：从 I/O 读取到求值返回全程受总预算与端到端 5 秒上限约束，明确区分 **`COMPLETE`（完整结论）**、**`INCOMPLETE_BUDGET_EXCEEDED`（仅诊断、禁止触发依赖完整性的自动动作）** 与 **`DELEGATED_TO_NIB`（已移交 `nib`）** 三种结果。
+
+### 5.2 目录包可见性矩阵（`PUBLIC` / `INTERNAL` / `PRIVATE`）与权限交集
+每个目录拥有 `PackageVisibility`（默认 `INTERNAL`）、`DefaultObjectVisibility`（默认 `INTERNAL`）及显式 `Imports`（支持区分 **`ONTOLOGY_AND_RULES` 仅导词表规则** 与 **`ONTOLOGY_RULES_AND_FACTS` 同时导可见事实**）；每个对象（实体、本体词条、Mangle 规则）独立持有自身可见性：
 
 | 所属目录的包可见性 | 对象自身声明 `PUBLIC` | 对象自身声明 `INTERNAL` | 对象自身声明 `PRIVATE` |
 | :--- | :--- | :--- | :--- |
@@ -158,35 +162,47 @@ flowchart TB
 | **`PRIVATE` 包（硬封闭壳）** | **`PRIVATE`**（被外层封闭壳压为仅本目录可见） | **`PRIVATE`** | **`PRIVATE`** |
 
 - **`INTERNAL` 方向（类似 Go `internal/`）**：严格**单向向下**——`/a` 中的 `INTERNAL` 对象对 `/a` 及 `/a/*` 所有子目录可见，但 `/a/b` 中的 `INTERNAL` 对象对父目录 `/a` 不可见。
-- **双层访问交集**：对任意调用者与请求所在目录，有效可读性恒为 **`调用者对目标目录的读权限（含 VaultFence） ∩ 有效包可见性`**。
+- **双层访问交集**：有效可读性恒为 **`调用者对目标目录的读权限（含 VaultFence 与 AgentCeiling） ∩ 有效包可见性`**。
+- **显式导入唯一原则（不自动继承祖先规则）**：为严格保障目录重排不变性（`CE-01`），v2 中任一目录的有效本体与规则**仅**由 `本目录本地层 + 显式声明的 Imports` 构成；**祖先目录（包括 `/`）的规则与词表不再隐式自动继承**，如需复用须显式写入 `Imports`（初始化 `/general` 时默认显式导入 `/` 公共词典）。
+- **谓词冲突保护**：显式导入多个包时，若存在同名但签名（arity/角色类型）冲突的谓词定义，必须通过 `PredicateAliases` 显式重命名（同步重写该包导入规则与事实谓词名）或直接 fail-closed 报冲突，绝不静默覆盖。
 
-### 5.3 VPC Peering 式跨目录关系握手（边级双向审批 + 单方撤回）
-借鉴 Terraform / AWS VPC Peering 模型管理跨目录关系边：
-1. **新增与修改（每次变更均需握手）**：
-   - 当目录 `/a` 发起一条指向目录 `/b` 实体的跨目录关系（新增，或修改关系语义如“接受投资”改为“由其控股”）时，默认必须经过**源、目标双方所属目录的 Owner 批准**后方可进入 `ACTIVE` 状态；
-   - **自动接收例外**：目标实体可显式配置 **`auto_accept_links = true`**；开启后，只需发起方目录批准即自动激活，免除对方目录逐次审批。
-2. **撤回（单方 Review 生效）**：
-   - 撤回（Revoke）一条跨目录关系只需**发起撤回一方的目录执行单方 Review** 即可立即生效断链，无需等待另一方同意，防止恶意或失联目录锁死撤回。
+### 5.3 VPC Peering 式跨目录关系握手（区分提议/源批/目标批 + 版本绑定 + 证据绑定）
+借鉴 Terraform / AWS VPC Peering 模型，并严格区分**提议**与**双方 Owner 审批**：
+1. **状态机**：`PENDING_SOURCE` -> `PENDING_TARGET` -> `ACTIVE` / `REJECTED` / `REVOKED`：
+   - **区分提议与源端审批**：若由源目录人类 Owner（`PermGovern`）发起或修改，源端即时获批；若由非 Owner 成员（`PermWrite`）发起或修改，**一律先进入 `PENDING_SOURCE` 等待源目录 Owner 审批**；
+   - **`auto_accept_links` 仅免目标审批**：目标实体开启 `auto_accept_links = true` 仅免除目标目录审批，**绝不允许源端非 Owner 跳过源端审查**；
+   - **修改语义必重审 + 版本绑定**：修改已激活关系的语义（如“接受投资”改为“控股”）递增 `Version` 并重新进入源/目标审批流程；每次审批必须显式绑定 `(LinkID, ExpectedVersion)` 与对应目录 `PermGovern` 权限，**迟到的旧版本批准绝不可激活新语义**。
+2. **单方撤回（Revoke）**：任一端所属目录人类 Owner 执行单方 Review 即可将边立即置为 `REVOKED`（不可逆，重建须新提议），无需等待对方同意。
+3. **连接审批与业务证据绑定**：`PeerLink` 必须显式绑定至可追踪的 `Claim` / 不可变 `Observation` 根依据（或明确建模的声明），确保连通图与 Mangle 事实图语义一致。
 
-### 5.4 自由搬家（Move）与零信息哑对象（Opaque Stub）
-- **允许任意目录间自由搬家与可见性调整**：废除 `DEMOTION_FORBIDDEN`。
-- **不受影响的情形**：若实体搬家至一般目录且有效可见性仍覆盖引用方目录、且当前查询/推理者拥有目标目录读权限（例如搬入 `INTERNAL` 包但实体自身为 `PUBLIC` 且有读权），所有既有跨目录边与推理 **100% 不受影响**。
-- **退化为哑对象（Opaque Stub）的情形**：仅当实体搬入调用者无读权的目录（含 `VaultFence`），或其有效包可见性收缩至不再覆盖调用者所在目录时，按**查询/推理者视角**动态降解：
-  - **图谱与查询视图**：已存在于本地目录的边继续保留，但无权端点渲染为**零信息哑对象占位**（仅标识“无权查看的哑对象”，**绝不暴露实体名称、属性、声明或搬入的新目录路径**，彻底杜绝 `VaultFence` 侧信道泄漏）；
-  - **Mangle 推理语义**：绝不加载该哑对象所属目录的任何外部属性或事实，仅保留本目录已有本地边（依赖外部属性的规则自然不触发）。
+### 5.4 稳定实体身份、自由搬家（Move）、事实定位与零信息哑对象（Opaque Stub）
+- **三元身份解耦**：明确区分 **稳定 `EntityID`**、**当前治理目录（`OwnerSpacePath`）** 与 **不可变证据来源（`OriginSpacePath` + `ClaimID` + 全局命名空间 `RootObsID`）**。
+- **自由搬家与事实定位**：废除 `DEMOTION_FORBIDDEN`。搬家更新实体的当前治理目录 `OwnerSpacePath`，通过**稳定实体事实定位索引（`EntityFactIndex`）**保持既有有效事实与关系可定位，保留原不可变证据身份与撤回路径（**不复制根证据，也不因搬入新目录而自动公开旧目录的其他原始资料**；读取时按当前治理权限与来源限制重新鉴权）。既有已生效关系保留稳定 ID 与审批历史（确保目录重排不改变等价结论），后续修改语义按新归属目录重新审批。
+- **零信息哑对象（Opaque Stub）**：当实体搬入调用者无读权目录（含 `VaultFence`）或有效可见性收缩时：
+  - 仅在调用者原先已知的本地/可见边端点渲染为零信息哑对象（`Opaque: true, Label: "[REDACTED]"`，在节点与边中统一替换为不透明句柄 `opaque:<link_id>`，**绝不泄漏真实 `EntityID`、名称、属性或新目录路径**）；
+  - 绝不可借道哑对象继续扩展下一跳，绝不加载其任何外部属性/事实；
+  - **认识论区分**：事实因权限收紧而不可见时，对当前调用者仅表现为不在其授权视图内，**绝不可伪报为现实世界证据被 `WITHDRAWN`（撤回）**！
 
-### 5.5 强制 PR 协作与目录 Owner（`PermGovern`）直写权
-- **目录 Owner**：复用 `PermGovern` 权限位（仅授权人类 `User` 可持有与审批）。
-- **直写 vs 强制 PR**：
-  - **目录 Owner（`PermGovern`）**在本目录内的变更**无需审批，直接生效**；
-  - **其他所有提交者**（含本目录非 Owner 的普通成员，以及跨目录可见该对象的外部用户/Agent）提交的任何修改提案均统一进入目标目录的 **`PendingQueue`（PR）**，须经目标目录的人类 Owner 批注批准后原子生效；
-  - **三档 `AgentMode` 协同**：`AUTOPILOT` 目录允许具备权限的 Agent 绕过人工审批直写（仍受修订历史与一键 Bot 批量回退保护）；`READ_ONLY` 目录拒绝 Agent 提交任何 PR。
+### 5.5 强制 PR 协作、Owner 直写权与服务端门禁控制
+- **目录 Owner（`PermGovern` 人类）**在本目录内的变更无需审批直接生效；
+- **其余所有提交者**（含本目录非 Owner 成员与跨目录外部可见用户/Agent）的修改统一进入目标目录 `PendingQueue`（PR），且 **`ReviewPendingRevision` 仅限目标目录人类 Owner（`PermGovern`）审批**（杜绝 `PermWrite` 非 Owner 自批自用）；`AUTOPILOT` 目录的授权 Agent 仍可直写（配修订历史与一键 Bot 批量回退），`READ_ONLY` 目录拒绝 Agent 提交任何 PR。
+- **服务端主导门禁**：v2 写门禁由服务端配置强制决定，**严禁由客户端请求体可选字段决定或省略绕过**。
 
-### 5.6 Mangle 低功耗并集推理范围（`显式 imports ∪ 默认 3 跳外部事实`）
-在目录 `/d` 执行一次低功耗 Mangle 求值时，输入集合由两部分取**并集**构成（严格按当前调用者权限与有效包可见性过滤）：
-1. **本体与规则边界（显式声明）**：仅加载 **`/d` 本身 + `/d` 显式声明 `imports` 的外部包** 中的可见本体词表与 Mangle 规则（防止顺着跨目录引用边引入不可控的隐式规则污染）；
-2. **事实边界（并集按需拉取）**：加载 **`/d` 本地事实 ∪ `imports` 包可见事实 ∪ 沿已激活跨目录关系边按需扩展的 `N` 跳外部可见实体事实**（**默认 `N = 3` 跳**，可按请求调整并配节点/事实上限预算以保证确定性低功耗）。
+### 5.6 范围模式（`ROOTS` / `DIRECTORY`）、双极性联合求值、端到端预算与最小一致性契约
+1. **双范围模式与按关系计跳**：
+   - **`ROOTS`（推荐默认可控注意力模式）**：显式传入 1+ 个稳定 `EntityID`（空列表拒绝，绝不静默扩为整目录；无权与不存在的根返回不可区分错误）；本地有效关系与已获批跨目录有效关系**均计 1 跳**（默认 `N = 3` 跳，双向发现邻居并保留事实原方向/角色，多元关系计 1 跳）；`0` 跳仅读根自身可见属性与显式导入数据；**候选同一性（`POSSIBLY_SAME`）、反证与失效/撤回边绝不作为确认关系扩展**；仅当某事实的全部实体参数均可见且在选定范围内时才注入完整原子（防边界偷带 `N+1` 跳）；提及合并/拆分使原范围失效。
+   - **`DIRECTORY`**：显式选择的整目录并集模式，同样受总预算严格约束。
+   - **`imports` 纪律**：导入事实默认不充当额外 BFS 起点；未导入的邻居包绝不带入规则。
+2. **双极性跨目录联合证据求值（`UnionFact`）**：
+   - 跨目录与导入事实统一携带**分离的正向支持根（`SupportingRootObsIDs`）与负向反证根（`RefutingRootObsIDs`）**，所有根 ID 带不可变来源命名空间；同一独立根经 `imports` 与 BFS 重复到达时自动去重只计一次；复用于现有 Mangle 求值内核，确保五态（`SUPPORTED`/`REFUTED`/`CONTESTED`/`WITHDRAWN`/`UNKNOWN`）跨目录 100% 成立。
+3. **I/O 层有界读取、端到端总预算与三种可辨结果**：
+   - 跨目录求值由读侧查询协调器通过**有界 `BoundedGraphReader` SPI** 按稳定索引分页读取（在 I/O 层施加行数/字节/跳数预算，**严禁将整库多个完整 `SpaceState` 塞进 `SpaceActor` 回合**）；控制面端到端上限 **5 秒**（HTTP 取消即刻中止，绝不滞留占用 Actor）。
+   - 返回结果严格区分三态：**`COMPLETE`**（完整可消费）、**`INCOMPLETE_BUDGET_EXCEEDED`**（仅诊断，绝不发布正式结论或触发否定/“无冲突”自动动作）、**`DELEGATED_TO_NIB`**（含真实任务 ID；未接通 `nib` 时明确返回 `INCOMPLETE_BUDGET_EXCEEDED` 及可重试提示，绝不虚报已受理）。
+   - **普通写入有界差分**：`SpaceActor` 常规写入受有界本地差分预算保护；超限时事实可靠提交并标记 `NeedsReeval: true`（发出 `EventFactCommittedReevalPending` = `"erya.space.fact_committed_reeval_pending"` 区分事实提交与结论变化，防止漏发撤回或拖垮写入）。
+4. **最小一致性与可复现契约（无双进度游标）**：
+   - 不维护全局/每目录 `FactRevision`/`InferenceRevision` 双进度；每次求值固化 `SnapshotManifest`（范围、目录与相关空间版本向量 `CatalogEpoch`+`SpaceEpochs`、规则版本、预算、覆盖状态与输入摘要 `InputDigest`），多 Actor 读出现版本冲突时有界重读或返回可重试冲突（单空间 `AsOfSeq` 不冒充跨空间统一时刻）。
+   - 预留 **`nib` 移交与晚到重验契约**：异步结果绑定原 `SnapshotManifest`，用于当前决策前必须重验权限与范围（含新出现边或撤回；首版允许保守重算）。
 
-### 5.7 底座复用与预计重构范围（供 Stage 5 合入 `main` 后立项参考）
-- **零改动直接复用**：Stage 1 L0 全部工具链（`specgen`、`hookspurity`、`daprhost`、`tlcrunner`）、`EventJournalActor` 与事件流（SSE/NDJSON/WS）、核心认识论账本与 Mangle 溯源（`evidence`/`mentions`/`belief`/`ledger`/`replay`/`revision`）、`internal/search` SQLite FTS5 与 `JournalIndexer`。
-- **预计重构面**：`internal/domain`（包可见性、VPC Peering 关系状态机、自由搬家与哑对象投影、并集推理范围）、`SpaceCatalogActor` & `SpaceActor`（精简 TLA+ 规约并重跑 `specgen` + TLC）、`internal/server`（更新目录/关系/移动/查询 REST 端点）及 `cmd/erya` CLI 对应子命令。
+### 5.7 底座复用与 Stage 6 八片实施总览
+- **零改动直接复用**：Stage 1 L0 全部工具链（`specgen`、`hookspurity`、`daprhost`、`tlcrunner`）、`EventJournalActor` 与原生事件流、`internal/search` SQLite FTS5 与 `JournalIndexer`、核心 Mangle 溯源与 2P-Set 账本逻辑。
+- **Stage 6 实施次序（`032`–`039`，见 [docs/stage6/README.md](./stage6/README.md)）**：① `032` 包可见性、`ImportMode` 与谓词冲突检测 -> ② `033` `PENDING_SOURCE`/版本绑定 Peering、`FactLocator` 自由搬家与 Owner 直写/强制 PR -> ③ `034` 关系计距范围收集器（`ROOTS`/`DIRECTORY`、`BoundedGraphReader`、`EvalBudget`、`SnapshotManifest`） -> ④ `035` 双极性 `UnionFact` 跨目录五态求值器、三态结果与 `nib` 移交重验契约 -> ⑤ `036` L2 Actor v2 协议、TLA+ 审批/撤回/重放证明与写入有界差分 -> ⑥ `037` L3-1 有界查询协调器与 REST v2 控制面（服务端强制门禁 + 5s 预算 + 8 大反例线缆验证） -> ⑦ `038` L3-2 `erya` CLI v2 命令切换 -> ⑧ `039` v1 彻底退役、极简 TLA+ 终证与 8 大反例 + 成本基准全量验收。

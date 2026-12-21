@@ -1,6 +1,6 @@
-# 切片 033：L1 VPC Peering 跨目录关系、自由搬家/哑对象与 Owner 直写 + 强制 PR
+# 切片 033：L1 VPC Peering（双边审批/版本绑定/证据绑定）、搬家事实定位与强制 PR
 
-> **所属阶段**：Stage 6（v2 全图架构重构）  
+> **所属阶段**：Stage 6（v2 五维正交重构）  
 > **SWU 预算**：`C=3 + B=3 + L=1 + S=3 + G=0 = 10`（M，严格 `<= 12`）  
 > **前置依赖**：切片 `032`（`internal/domain/visibility.go` 与 `EntityRegistry`）
 
@@ -8,24 +8,26 @@
 
 ## 1. 目标与边界
 
-在 `internal/domain` 中实现 v2 的三大核心协同状态机（纯确定性、零外部 I/O）：
-1. **VPC Peering 式跨目录关系（`internal/domain/peering.go`）**：
-   - 跨目录关系 `PeerLink` 状态：`PENDING_TARGET` -> `ACTIVE` / `REJECTED` / `REVOKED`；
-   - **新增与修改**：默认需发起方目录批准 + 目标实体所属目录 Owner 批准；若目标实体 `AutoAcceptLinks == true`，则发起方通过后直接激活为 `ACTIVE`；对已激活的边**修改关系类型/载荷（如“接受投资”改为“控股”）必须重新进入 `PENDING_TARGET` 经对方审批**（除非 `AutoAcceptLinks == true`）；
-   - **单方撤回（Revoke）**：任一端所属目录 Owner（或单方发起撤回经本方目录 Review）即可立即将边置为 `REVOKED`，无需等待对方同意。
-2. **自由搬家与零信息哑对象（`internal/domain/move.go`）**：
-   - `MoveEntity`：允许实体在任意两个目录间移动（**彻底无 `DEMOTION_FORBIDDEN` 限制**），校验搬出目录与搬入目录的 `PermGovern`（人类 Owner），原子更新 `CatalogState.EntityRegistry` 与关联 `PeerLinks` 锚点（无需跨 `SpaceState` 搬运历史账本）；
-   - `BuildOpaqueStub(refHandle string) OpaqueStub`：当某查询/推理者对目标实体失去读权或有效可见性时，构造零信息哑对象（仅 `Opaque: true`、`Label: "[REDACTED]"`、`RefHandle` 为确定性不透明句柄如 `opaque:<link_id>`，**绝不含真实实体 ID、名称、属性、声明或目标目录路径**）。
-3. **Owner 直写 + 强制 PR 写门禁与 v2 入账入口（`internal/domain/governance.go`）**：
-   - 实现 `EvaluateV2WriteGate(cat CatalogState, principal protocol.CallerPrincipal, targetSpace string) (WriteGateDecision, error)`：
-     - 目标目录人类 **Owner（`PermGovern`）** -> **`WriteGateDirect`**（无需审批直接生效）；
-     - `AGENT` 且目标目录 `AgentMode == READ_ONLY` -> 拒绝（`ErrAgentModeReadOnly`）；
-     - `AGENT` 且目标目录 `AgentMode == AUTOPILOT` 且具备 `PermWrite` -> **`WriteGateDirect`**；
-     - 其余所有能访问目标目录的调用者（含本目录非 Owner 成员、仅有 `PermRead` 的跨目录外部人类用户、`REVIEW_REQUIRED` 下的 Agent）-> **`WriteGateQueuePR`**（强制进入 `PendingQueue` 待目标目录人类 Owner 批准）；
-   - **必须新增导出函数 `ApplySpaceMutationV2(...)`**（调用 `EvaluateV2WriteGate`，使非 Owner 人类与外部 `PermRead` 人类均经 `enqueuePendingRevision` 进入 `PendingQueue`，不再被 `ApplySpaceMutationWithOrigin` 强制走 `applyDirectSpaceMutation`）；
-   - **收紧 `ReviewPendingRevision` 的审批权限**：仅允许目标目录**人类 Owner（`PermGovern`）**批准/驳回 PR（修正旧 `requireGovernancePermission` 允许仅有 `PermWrite` 的非 Owner 人类自批 PR 的漏洞！）。
+在纯确定性 `internal/domain` 中实现 v2 三大治理与身份状态机（彻底堵住评审指出的治理落差与搬家事实定位缺口）：
+1. **VPC Peering 跨目录关系（`internal/domain/peering.go`）**：
+   - 严格区分 **提议（Propose）**、**源端审批（`PENDING_SOURCE`）** 与 **目标端审批（`PENDING_TARGET`）**：
+     - 源目录人类 Owner（`PermGovern`）发起或修改 -> 源端即时获批，若目标 `auto_accept_links == true` 直接 `ACTIVE`，否则进 `PENDING_TARGET`；
+     - 源目录非 Owner 成员（`PermWrite`）发起或修改 -> **一律先进入 `PENDING_SOURCE`**！**即使目标实体 `auto_accept_links == true`，普通写者也绝不可跳过源端 Owner 审查！**待源端 Owner 批准后，再按目标 `auto_accept_links` 决定立即 `ACTIVE` 或进 `PENDING_TARGET`；
+   - **版本绑定防审批重放（`CE-07`）**：`ReviewPeerLinkReq` 必须携带 `ExpectedVersion uint64` 与 `Side`（`SOURCE` / `TARGET`）；若当前 `link.Version != req.ExpectedVersion`（如修改语义后迟到的旧版本批准），**严格返回 `ErrStaleLinkVersion`**！
+   - **证据绑定（连通图与事实图一致）**：`PeerLink` 必须携带 `EvidenceClaimID` + `EvidenceOriginSpace`（或显式建模的 `DeclaredObsID`），避免孤立的“无证据拓扑连接”凭空制造 Mangle 业务事实；
+   - **单方撤回（Revoke）**：源或目标任一端当前所属目录的人类 Owner 单方提交（带非空 `Reason`）即立刻置为 `REVOKED`（不可逆）。
+2. **三元身份解耦、自由搬家与事实定位索引（`internal/domain/move.go`）**：
+   - 引入 **`FactLocator`** 与 **`CatalogState.EntityFactIndex map[string][]FactLocator`**（记录稳定 `EntityID` 关联的所有事实引用：`OriginSpacePath`、`ClaimID`、`Predicate`、`Polarity`、`PeerLinkID`、`EntityArgIDs`）；
+   - `MoveEntity`：允许任意目录间自由搬家（零 `DEMOTION_FORBIDDEN`），需同时具备搬出与搬入目录人类 `PermGovern`；更新 `EntityRegistry[EntityID].OwnerSpacePath` 与关联 `PeerLinks` 实时归属目录，**同时完整保留 `EntityFactIndex` 中的原 `OriginSpacePath`、`ClaimID` 与撤回路径**（不复制根证据，也不自动公开来源目录的其他无关原始材料！）；
+   - 既有活跃关系在搬家后保留稳定 `LinkID`、版本与审批历史（支撑 `CE-01` 目录重排不变性）；搬家后修改语义按新归属目录重审；
+   - `BuildOpaqueStub(refHandle string) OpaqueStub` 与 `ResolveEntityAccess(...)`：仅对无权或可见性收缩的实体返回零信息哑对象（`Opaque: true, Label: "[REDACTED]"`, `RefHandle` 绝不含真实 `EntityID`/名称/目录路径）。
+3. **Owner 直写 + 强制 PR、`PermGovern` 专属审批与有界写差分（`internal/domain/governance.go`）**：
+   - 实现 `EvaluateV2WriteGate` 与导出入口 **`ApplySpaceMutationV2(..., writeDiffMaxFacts int)`**：
+     - **严禁对人类 PR 误调 `requireWritePermission`**：目标目录人类 Owner（`PermGovern`）直写；目标目录 `PermWrite` 非 Owner 与外部可见 `PermRead` 人类一律经 `enqueuePendingRevision` 进入 `PendingQueue`（PR）；`AGENT` 仍须满足 `PermWrite` ∩ `AgentCeiling` 并遵守 `AgentMode`（`READ_ONLY` 拒绝、`REVIEW_REQUIRED` 入队、`AUTOPILOT` 直写）；
+     - **有界本地差分防写入阻塞（`CE-08`）**：在 `domain.ApplyResult` 新增 `NeedsReeval bool \`json:"needs_reeval,omitempty"\``；当 `finalizeSpaceEvaluation` 传入 `EvalOptions{MaxCreatedFacts: writeDiffMaxFacts}` 命中 `ErrEvalFactLimitExceeded` 时，**`ApplySpaceMutationV2` 绝不回滚已校验合法的账本变更**，必须照常提交账本、修订号与邻接索引，并返回 `(committedState, ApplyResult{Outcome: OutcomeCommitted, Revision: &rev, NeedsReeval: true}, nil)`！
+   - **收紧 `requireGovernancePermission` 为仅限 `PermGovern`**：同时覆盖 `ReviewPendingRevision` 与 `RollbackAgentBatch`，彻底堵住仅持 `PermWrite` 的非 Owner 人类自批 PR 或误回退的漏洞（同步核查更新 Stage 2–5 中仅给审阅者授 `PermWrite` 的旧测试）。
 
-- **严禁触碰**：保留现有 `ApplySpaceMutation` 旧签名兼容直至 `035`/`038`，不删 v1 文件，不改 `internal/server`/`internal/cli`。
+- **严禁触碰**：保留旧 `ApplySpaceMutationWithOrigin` 签名兼容至 `039`，不删 v1 文件，不改 `contracts/actors`、`internal/server`、`internal/cli`。
 
 ---
 
@@ -33,64 +35,82 @@
 
 | 文件路径 | 职责 |
 | :--- | :--- |
-| `internal/domain/peering.go` | `PeerLinkStatus`、`PeerLink`、`ProposePeerLinkReq`、`ModifyPeerLinkReq`、`ReviewPeerLinkReq`、`RevokePeerLinkReq`、`ProposePeerLink`、`ModifyPeerLink`、`ReviewPeerLink`、`RevokePeerLink`。 |
-| `internal/domain/move.go` | `MoveEntityReq`、`MoveEntityResult`、`OpaqueStub`、`MoveEntity`、`BuildOpaqueStub`、`ResolveEntityAccess`。 |
-| `internal/domain/catalog.go` | 在 `CatalogState` 中新增 `PeerLinks map[string]PeerLink \`json:"peer_links,omitempty"\`` 并在 `Clone()` 中深拷贝。 |
-| `internal/domain/governance.go` | 新增 `WriteGateDecision`、`EvaluateV2WriteGate`、`ApplySpaceMutationV2`，并收紧 `ReviewPendingRevision` 为仅允许 `PermGovern` 人类 Owner 审批。 |
-| `internal/domain/peering_move_test.go` | 本片完整三层测试矩阵（主流程 + 典型错误 + 安全对抗）。 |
+| `internal/domain/errors.go` | 新增 `ErrPeerLinkNotFound`、`ErrStaleLinkVersion` 哨兵错误。 |
+| `internal/domain/peering.go` | `PeerLinkStatus`（含 `PENDING_SOURCE`）、`PeerReviewSide`、`PeerLink`、`ProposePeerLinkReq`、`ModifyPeerLinkReq`、`ReviewPeerLinkReq`（含 `ExpectedVersion`）、`RevokePeerLinkReq` 及对应纯函数。 |
+| `internal/domain/move.go` | `FactLocator`、`MoveEntityReq`、`MoveEntityResult`、`OpaqueStub`、`MoveEntity`、`UpsertEntityFactLocators`、`CanReadFactLocator`、`BuildOpaqueStub`、`ResolveEntityAccess`。 |
+| `internal/domain/catalog.go` | `CatalogState` 新增 `PeerLinks map[string]PeerLink` 与 `EntityFactIndex map[string][]FactLocator`（在 `Clone()` 中深拷贝）。 |
+| `internal/domain/governance.go` | 新增 `WriteGateDecision`、`EvaluateV2WriteGate`、`ApplySpaceMutationV2`（含 `writeDiffMaxFacts` 与 `ApplyResult.NeedsReeval`），并收紧 `requireGovernancePermission` 仅限 `PermGovern` 人类 Owner。 |
+| `internal/domain/peering_move_test.go` | 本片完整三层测试矩阵（含 `CE-03` 移动撤回内核与 `CE-07` 审批重放/源端越权反例）。 |
 
 ---
 
 ## 3. 冻结数据模型与核心不变式（保姆级）
 
-### 3.1 `PeerLink` 数据结构与状态流转（`internal/domain/peering.go`）
+### 3.1 `PeerLink` 与请求结构（`internal/domain/peering.go`）
 
 ```go
 type PeerLinkStatus string
 
 const (
+    PeerLinkPendingSource PeerLinkStatus = "PENDING_SOURCE"
     PeerLinkPendingTarget PeerLinkStatus = "PENDING_TARGET"
     PeerLinkActive        PeerLinkStatus = "ACTIVE"
     PeerLinkRejected      PeerLinkStatus = "REJECTED"
     PeerLinkRevoked       PeerLinkStatus = "REVOKED"
 )
 
+type PeerReviewSide string
+
+const (
+    PeerReviewSource PeerReviewSide = "SOURCE"
+    PeerReviewTarget PeerReviewSide = "TARGET"
+)
+
 type PeerLink struct {
-    LinkID           string         `json:"link_id"`
-    SourceSpacePath  string         `json:"source_space_path"`
-    SourceEntityID   string         `json:"source_entity_id"`
-    TargetSpacePath  string         `json:"target_space_path"`
-    TargetEntityID   string         `json:"target_entity_id"`
-    Predicate        string         `json:"predicate"`
-    Version          uint64         `json:"version"`
-    Status           PeerLinkStatus `json:"status"`
-    AutoAccepted     bool           `json:"auto_accepted,omitempty"`
-    ProposedBy       string         `json:"proposed_by"`
-    ReviewedBy       string         `json:"reviewed_by,omitempty"`
-    ReviewComment    string         `json:"review_comment,omitempty"`
-    RevokedBySpace   string         `json:"revoked_by_space,omitempty"`
-    RevokedByActor   string         `json:"revoked_by_actor,omitempty"`
-    RevokeReason     string         `json:"revoke_reason,omitempty"`
+    LinkID              string         `json:"link_id"`
+    SourceSpacePath     string         `json:"source_space_path"`
+    SourceEntityID      string         `json:"source_entity_id"`
+    TargetSpacePath     string         `json:"target_space_path"`
+    TargetEntityID      string         `json:"target_entity_id"`
+    Predicate           string         `json:"predicate"`
+    EvidenceOriginSpace string         `json:"evidence_origin_space"` // 绑定不可变证据所在目录
+    EvidenceClaimID     string         `json:"evidence_claim_id"`     // 绑定具体 ClaimID（或显式声明 ID）
+    Version             uint64         `json:"version"`
+    Status              PeerLinkStatus `json:"status"`
+    AutoAccepted        bool           `json:"auto_accepted,omitempty"`
+    ProposedBy          string         `json:"proposed_by"`
+    SourceApprovedBy    string         `json:"source_approved_by,omitempty"`
+    TargetReviewedBy    string         `json:"target_reviewed_by,omitempty"`
+    ReviewComment       string         `json:"review_comment,omitempty"`
+    RevokedBySpace      string         `json:"revoked_by_space,omitempty"`
+    RevokedByActor      string         `json:"revoked_by_actor,omitempty"`
+    RevokeReason        string         `json:"revoke_reason,omitempty"`
 }
 
 type ProposePeerLinkReq struct {
-    LinkID          string `json:"link_id"`
-    SourceSpacePath string `json:"source_space_path"`
-    SourceEntityID  string `json:"source_entity_id"`
-    TargetSpacePath string `json:"target_space_path"`
-    TargetEntityID  string `json:"target_entity_id"`
-    Predicate       string `json:"predicate"`
+    LinkID              string `json:"link_id"`
+    SourceSpacePath     string `json:"source_space_path"`
+    SourceEntityID      string `json:"source_entity_id"`
+    TargetSpacePath     string `json:"target_space_path"`
+    TargetEntityID      string `json:"target_entity_id"`
+    Predicate           string `json:"predicate"`
+    EvidenceOriginSpace string `json:"evidence_origin_space"`
+    EvidenceClaimID     string `json:"evidence_claim_id"`
 }
 
 type ModifyPeerLinkReq struct {
-    LinkID    string `json:"link_id"`
-    Predicate string `json:"predicate"`
+    LinkID              string `json:"link_id"`
+    Predicate           string `json:"predicate"`
+    EvidenceOriginSpace string `json:"evidence_origin_space"`
+    EvidenceClaimID     string `json:"evidence_claim_id"`
 }
 
 type ReviewPeerLinkReq struct {
-    LinkID  string `json:"link_id"`
-    Approve bool   `json:"approve"`
-    Comment string `json:"comment"`
+    LinkID          string         `json:"link_id"`
+    Side            PeerReviewSide `json:"side"`             // SOURCE 或 TARGET
+    ExpectedVersion uint64         `json:"expected_version"` // 必须精确等于当前 link.Version，防旧审批重放！
+    Approve         bool           `json:"approve"`
+    Comment         string         `json:"comment"`
 }
 
 type RevokePeerLinkReq struct {
@@ -99,77 +119,52 @@ type RevokePeerLinkReq struct {
 }
 ```
 
-- **核心业务规则**：
-  1. `ProposePeerLink`：
-     - 校验 `SourceSpacePath != TargetSpacePath`（同目录直接写普通 `Claim`，不走 `PeerLink`）；
-     - 校验调用者在 `SourceSpacePath` 至少有 `PermWrite`（或 `PermGovern`），且**通过 `CanCallerReadObject` 确认目标实体对 `SourceSpacePath` 和调用者均可见**（不可见直接返回 `ErrEntityNotFound` 防探测！）；
-     - 若目标实体 `EntityRegistry[TargetEntityID].AutoAcceptLinks == true`，状态直接置为 `PeerLinkActive`（`AutoAccepted = true`）；否则置为 `PeerLinkPendingTarget`；`Version = 1`。
-  2. `ReviewPeerLink`：
-     - 仅限**目标实体当前所属目录**（动态查 `EntityRegistry[TargetEntityID].OwnerSpacePath`，兼容实体搬家后由新目录 Owner 审批！）的**人类 Owner（`PermGovern`）**执行；
-     - 仅允许对 `PeerLinkPendingTarget` 状态审批，且 `Comment` 去空不可为空；
-     - `Approve == true` -> `PeerLinkActive`，`Approve == false` -> `PeerLinkRejected`。
-  3. `ModifyPeerLink`：
-     - 仅允许对 `PeerLinkActive` 状态发起修改（如 `Predicate` 从 `"invested_by"` 改为 `"controlled_by"`），由源目录授权者发起；
-     - `Version++`；若目标实体当前 `AutoAcceptLinks == true` 则保持 `PeerLinkActive`，否则**强制退回 `PeerLinkPendingTarget` 等待目标目录 Owner 重新审批**！
-  4. `RevokePeerLink`：
-     - 允许**源目录或目标目录任意一方**的人类 Owner（`PermGovern`）单方执行（`Reason` 去空非空）；
-     - 对 `PeerLinkActive` 或 `PeerLinkPendingTarget` 均可立即置为 `PeerLinkRevoked`，记录 `RevokedBySpace` / `RevokedByActor` / `RevokeReason`；
-     - **不可逆性**：`PeerLinkRevoked` 绝不可直接恢复为 `PeerLinkActive`（如需重建必须重新 `ProposePeerLink`）。
+### 3.2 `FactLocator`（稳定实体 -> 不可变来源账本定位）
 
-### 3.2 自由搬家 `MoveEntity` 与 `OpaqueStub`（`internal/domain/move.go`）
-
-- `MoveEntity(cat CatalogState, actor protocol.CallerPrincipal, req MoveEntityReq) (CatalogState, MoveEntityResult, error)`：
-  - `MoveEntityReq{EntityID, FromSpacePath, ToSpacePath, NewVisibility *Visibility, NewAutoAccept *bool}`；
-  - 必须是人类 `USER`，且**同时对 `FromSpacePath` 与 `ToSpacePath` 拥有 `PermGovern`**（防越权偷搬实体！）；
-  - 允许向上、向下、跨任意分支移动（**零 `DEMOTION_FORBIDDEN` 限制**）；
-  - 更新 `CatalogState.EntityRegistry[EntityID].OwnerSpacePath = toNorm`（以及可选的 `Visibility` / `AutoAcceptLinks`）；同步更新 `PeerLinks` 中以该实体为源/目标的实时 `SourceSpacePath`/`TargetSpacePath` 引用锚点（确保后续 `ReviewPeerLink` / `RevokePeerLink` 始终指向当前最新宿主目录！）。
-- `ResolveEntityAccess(cat CatalogState, caller protocol.CallerPrincipal, viewerSpace, entityID string) (EntityMeta, *OpaqueStub, bool)`：
-  - 若实体在 `EntityRegistry` 中存在且 `CanCallerReadObject` 为 `true` -> 返回 `(meta, nil, true)`；
-  - 否则返回一个 `OpaqueStub{Opaque: true, Label: "[REDACTED]"}`（**零名称、零属性、零 `OwnerSpacePath`**）与 `accessible = false`！
+```go
+type FactLocator struct {
+    OriginSpacePath string   `json:"origin_space_path"`
+    ClaimID         string   `json:"claim_id"`
+    Predicate       string   `json:"predicate"`
+    Polarity        Polarity `json:"polarity"`
+    EntityArgIDs    []string `json:"entity_arg_ids"` // 该声明涉及的全部稳定 EntityID
+    PeerLinkID      string   `json:"peer_link_id,omitempty"`
+}
+```
+- **搬家权限隔离与 `CanReadFactLocator` 铁律**：
+  - `MoveEntity` 更新 `EntityRegistry[id].OwnerSpacePath = toPath`，**不删除** `EntityFactIndex[id]`（使原属性与关系在搬家后仍可通过 `OriginSpacePath + ClaimID` 定位，且在原账本撤回 `ClaimID` 后立即失效！）；
+  - 定义纯函数 **`CanReadFactLocator(cat, caller, viewerSpace, locator) (bool, error)`**：① 校验 `locator.EntityArgIDs` 中每个实体的**当前** `OwnerSpacePath` 均满足 `CanCallerReadObject`（搬入 `PRIVATE`/`VaultFence` 后旧索引即刻阻断！）；② 若 `locator.OriginSpacePath` 本身为 `VaultFence` 或 `PRIVATE` 包且调用者无 `OriginSpacePath` 读权，亦严格拒绝；③ `OriginSpacePath` 中与该实体无关的其他观测/原始材料绝不因搬家而暴露给新目录！
+  - 注：`internal/domain/evidence.go` 的 `validateClaimArg` 已天然允许跨目录实体 ID 引用，无需在源目录复制目标实体的 `ScopedMention`。
 
 ---
 
 ## 4. 绵密测试矩阵（`internal/domain/peering_move_test.go`，红灯先行 TDD）
 
 ### 4.1 主流程测试（Happy Path）
-1. `TestPeerLink_InvestmentToControl_FullLifecycle`：
-   - `/company` 发起 `invested_by` 连向 `/investor` 的 `ent:corp-a`（`auto_accept_links=false`）-> `PENDING_TARGET`；
-   - `/investor` Owner 批准 -> `ACTIVE`（`version=1`）；
-   - `/company` 调用 `ModifyPeerLink` 改为 `controlled_by` -> 重新进入 `PENDING_TARGET`（`version=2`）；
-   - `/investor` Owner 再次批准 -> `ACTIVE`；
-   - `/company` 单方调用 `RevokePeerLink` -> 立即 `REVOKED`（无需 `/investor` 同意）。
-2. `TestPeerLink_AutoAcceptLinks_ImmediateActive`：目标实体 `auto_accept_links=true`，新增与修改均免对方审批直接 `ACTIVE`。
-3. `TestMoveEntity_DownwardAndCrossBranch_AndAccessResolution`：
-   - 实体从 `/` 下移到 `/sales/vip`（过去被禁止的下移现在合法！）；
-   - 搬至 `INTERNAL` 包但实体保持 `PUBLIC` -> 外部有读权调用者 `ResolveEntityAccess` 返回正常实体（非哑对象）；
-   - 搬至 `PRIVATE` 包或 `VaultFence` 目录 -> 外部调用者 `ResolveEntityAccess` 返回零信息 `OpaqueStub`。
-4. `TestEvaluateV2WriteGate_OwnerDirectVsMandatoryPR`：
-   - 目录 Owner（`PermGovern`）-> `WriteGateDirect`；
-   - 本目录仅有 `PermWrite` 的非 Owner 人类 -> `WriteGateQueuePR`；
-   - 外部仅有 `PermRead` 且可见该目录的人类 -> `WriteGateQueuePR`；
-   - `AUTOPILOT` 目录的授权 `AGENT` -> `WriteGateDirect`；
-   - `REVIEW_REQUIRED` 目录的授权 `AGENT` -> `WriteGateQueuePR`。
+1. `TestPeerLink_NonOwnerProposal_RequiresSourceThenTargetReview`：源端普通 `PermWrite` 成员发起 `invested_by` -> `PENDING_SOURCE` -> 源端 Owner 传 `Side=SOURCE, ExpectedVersion=1` 批准 -> `PENDING_TARGET` -> 目标 Owner 传 `Side=TARGET, ExpectedVersion=1` 批准 -> `ACTIVE`。
+2. `TestPeerLink_SourceOwnerModify_RequiresFreshTargetApproval`：源端 Owner 将 `invested_by` 改为 `controlled_by`（`Version` 升至 `2`）-> `PENDING_TARGET` -> 目标 Owner 传 `ExpectedVersion=2` 批准 -> `ACTIVE` -> 源端 Owner 单方 `RevokePeerLink` -> `REVOKED`。
+3. `TestPeerLink_AutoAcceptLinks_SkipsTargetOnly`：目标实体 `auto_accept_links=true` 时，源端 Owner 发起直接 `ACTIVE`；源端非 Owner 发起仍先 `PENDING_SOURCE`，经源端 Owner 批准后立刻 `ACTIVE`。
+4. `TestMoveEntity_PreservesFactLocatorsAndLinkHistory`：实体从 `/` 下移至 `/sales/vip`（合法），验证 `EntityFactIndex` 原 `OriginSpacePath`/`ClaimID` 定位完整保留，且 `PeerLink` 保持 `ACTIVE` 与历史审批记录。
+5. `TestApplySpaceMutationV2_OwnerDirectVsMandatoryPR`：Owner 直写 `COMMITTED`；非 Owner `PermWrite` 与外部 `PermRead` 人类均入队 `QUEUED_FOR_REVIEW`，仅目录 `PermGovern` Owner 可批。
 
 ### 4.2 典型错误流程测试（Typical Error Paths）
-1. `TestPeerLink_SameSpaceOrBlankFields_Rejected`：同目录建 `PeerLink`、空 `Predicate`、空审批 `Comment`、空撤回 `Reason` 均报错。
-2. `TestPeerLink_ReviewAlreadyActiveOrRevoked_Rejected`：对非 `PENDING_TARGET` 的链接审批、或试图复活已 `REVOKED` 的链接均报错。
-3. `TestMoveEntity_SameSpaceOrMissingEntity_Rejected`：`From == To` 或不存在实体报错。
+1. `TestPeerLink_MissingEvidenceBindingOrBlankFields_Rejected`：缺少 `EvidenceOriginSpace`/`EvidenceClaimID`、同目录建链、空 `Comment`/`Reason`、`ExpectedVersion == 0` 均返回 `ErrInvalidInput`。
+2. `TestPeerLink_RevokedCannotBeReactivated`：对已 `REVOKED` 的链接调用 `ReviewPeerLink` 或 `ModifyPeerLink` 均拒绝。
 
-### 4.3 对抗性与安全边缘测试（`TestPeeringMove_Adversarial`）
+### 4.3 对抗性与安全边缘测试（`TestPeeringMove_Adversarial` — 覆盖 `CE-07` 与 `CE-03` 域内核）
 | 用例名 | 攻击 / 边缘场景 | 必须通过的安全断言 |
 | :--- | :--- | :--- |
-| `propose_link_to_vault_fence_entity_zero_leak` | 无 `/vault` 读权的调用者试图对 `/vault` 中的 `ent:secret` 发起 `ProposePeerLink` | 返回 `ErrEntityNotFound`（不泄漏实体或目录存在性） |
-| `bot_cannot_approve_or_revoke_peer_link_or_move` | `AGENT` 尝试调用 `ReviewPeerLink`、`RevokePeerLink`、`MoveEntity` | 全部返回 `ErrGovernanceHumanOnly` |
-| `source_owner_cannot_self_approve_target_peering` | 仅拥有源目录 `PermGovern`（无目标目录 `PermGovern`）的人类试图批准 `PENDING_TARGET` | 返回 `ErrPermissionDenied` |
-| `move_entity_without_both_govern_denied` | 仅有 `FromSpace` 的 `PermGovern` 但无 `ToSpace` 的 `PermGovern`（或反之）试图搬家 | 严格返回 `ErrPermissionDenied`，状态零变更 |
-| `opaque_stub_contains_zero_metadata_and_path` | 实体搬入 `/hr/secret-vault` 后，外部调用 `ResolveEntityAccess` 并 JSON 序列化 `OpaqueStub` | 序列化后的 JSON **绝不含实体名、`/hr/secret-vault`、或 `AutoAcceptLinks`** |
-| `read_only_directory_blocks_agent_pr` | `AGENT` 向 `READ_ONLY` 目录调用 `EvaluateV2WriteGate` / `ApplySpaceMutationV2` | 严格返回 `ErrAgentModeReadOnly`（连 PR 都不允许提交） |
-| `non_owner_with_perm_write_cannot_self_approve_pr` | 仅持 `PermWrite`（无 `PermGovern`）的人类调用 `ApplySpaceMutationV2` 入队 PR 后，再调用 `ReviewPendingRevision` 试图自批 | `ApplySpaceMutationV2` 强制入队 `QUEUED_FOR_REVIEW`；`ReviewPendingRevision` 严格返回 `ErrPermissionDenied` |
-| `owner_of_unrelated_space_cannot_revoke_link` | 既非源目录也非目标目录 Owner 的第三人试图 `RevokePeerLink` | 返回 `ErrPermissionDenied` |
+| `ce07_stale_version_approval_replay_rejected` | `v1` 审批中源端调用 `ModifyPeerLink` 升至 `v2`，迟到的目标端 `ReviewPeerLink(ExpectedVersion: 1)` 到达 | 严格返回 `ErrStaleLinkVersion`，绝不激活 `v2` 新语义 |
+| `ce07_non_owner_cannot_bypass_source_review_via_auto_accept` | 目标实体 `auto_accept_links=true`，源端普通 `PermWrite` 成员（非 Owner）发起 `ProposePeerLink` | 状态必须停留在 `PENDING_SOURCE`，绝不可直接 `ACTIVE` |
+| `non_owner_with_perm_write_cannot_self_approve_pr` | 仅持 `PermWrite` 人类经 `ApplySpaceMutationV2` 入队 PR 后调用 `ReviewPendingRevision` 自批 | 返回 `ErrPermissionDenied` |
+| `propose_link_to_vault_fence_entity_zero_leak` | 无 `/vault` 读权者探测 `/vault` 实体发起 `ProposePeerLink` | 返回 `ErrEntityNotFound`（零存在性泄漏） |
+| `bot_cannot_approve_or_revoke_peer_link_or_move` | `AGENT` 调用 `ReviewPeerLink`/`RevokePeerLink`/`MoveEntity` | 全部返回 `ErrGovernanceHumanOnly` |
+| `opaque_stub_zero_metadata_and_path` | 实体搬入 `/hr/secret-vault` 后序列化 `OpaqueStub` | JSON 绝不含真实 `EntityID`、名称或 `/hr/secret-vault` |
+| `read_only_directory_blocks_agent_pr` | `AGENT` 向 `READ_ONLY` 目录调用 `ApplySpaceMutationV2` | 返回 `ErrAgentModeReadOnly` |
 
 ---
 
 ## 5. 验收门禁
 
-1. `go test -race -count=1 ./internal/domain/...` 全绿（本片每个新增导出/私有函数均被 `peering_move_test.go` 覆盖，满足 `deadcode -test` 零告警）；
+1. `go test -race -count=1 ./internal/domain/...` 全绿（所有新增导出/私有函数均被测试覆盖，满足 `deadcode -test`）；
 2. `go run ./scripts/check-go-quality.go` 全量通过。

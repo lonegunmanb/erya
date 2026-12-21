@@ -2,7 +2,7 @@
 
 本路线图遵循 [constitution.md](../.specify/memory/constitution.md)（`v0.1.0`）、[architecture-contract.md](./architecture-contract.md) 与 `.agents/skills/slice-sizing`（**单片硬上限 `SWU <= 12`**）。
 
-> **弹性排期原则**：**Stage 1（`001`–`008`）、Stage 2（`009`–`016`）、Stage 3（`017`–`021`）、Stage 4（`022`–`026`）与 Stage 5（`027`–`031`）已完工**，当前**冻结并细化 `Stage 6`（`docs/stage6/` 下的 `032`–`038` 七个绞杀者渐进重构微切片）**。Stage 6 之后的能力演进仍保留逻辑先后方向，**不预先编号为固定的 `Stage 7/8/...`，也不提前创建 `docs/stage7/`+ 目录**，以便随时在阶段之间插入新的专项任务或实验切片。
+> **弹性排期原则**：**Stage 1（`001`–`008`）、Stage 2（`009`–`016`）、Stage 3（`017`–`021`）、Stage 4（`022`–`026`）与 Stage 5（`027`–`031`）已完工**，当前**冻结并细化 `Stage 6`（`docs/stage6/` 下的 `032`–`039` 八个绞杀者渐进重构微切片）**。Stage 6 之后的能力演进仍保留逻辑先后方向，**不预先编号为固定的 `Stage 7/8/...`，也不提前创建 `docs/stage7/`+ 目录**，以便随时在阶段之间插入新的专项任务或实验切片。
 
 ---
 
@@ -16,19 +16,20 @@
 
 ---
 
-## 二、当前冻结阶段：Stage 6 — v2 全图知识网、目录包可见性与 VPC Peering 架构重构
+## 二、当前冻结阶段：Stage 6 — v2 五维正交长期记忆与低功耗认知底座重构
 
-严格落实 [architecture-contract.md](./architecture-contract.md) §5（v2 Target），采用 7 片绞杀者渐进替换策略（每片完成后全仓绿灯且 `SWU <= 10`），详细总纲见 [docs/stage6/README.md](./stage6/README.md)：
+严格落实 [architecture-contract.md](./architecture-contract.md) §5（真实关系距离 / 目录治理 / 权限可见性 / 推理范围 / 计算预算五维解耦），采用 8 片绞杀者渐进替换策略（每片完成后全仓绿灯且 `SWU <= 10`），详细总纲与 8 大优先 CI 反例见 [docs/stage6/README.md](./stage6/README.md)：
 
 | 切片 | 微切片蓝图 | 核心交付物 | SWU 预算 |
 | :---: | :--- | :--- | :---: |
-| **`032`** | [032-v2-package-visibility-and-imports-domain.md](./stage6/032-v2-package-visibility-and-imports-domain.md) | L1 目录包可见性矩阵（`PUBLIC`/`INTERNAL`/`PRIVATE`）、`Imports`、对象可见性与权限交集纯裁决 | `SWU = 9` (M) |
-| **`033`** | [033-v2-peering-move-opaque-and-pr-domain.md](./stage6/033-v2-peering-move-opaque-and-pr-domain.md) | L1 VPC Peering 跨目录关系状态机、自由搬家与零信息 `OpaqueStub`、Owner 直写 + 强制 PR 写门禁 | `SWU = 10` (M) |
-| **`034`** | [034-v2-union-eval-and-opaque-preview-domain.md](./stage6/034-v2-union-eval-and-opaque-preview-domain.md) | L1 Mangle 并集推理（`imports` 规则 + 默认 `3` 跳可见事实 + 预算护栏）与零泄漏 `OpaqueStub` 图预览 | `SWU = 10` (M) |
-| **`035`** | [035-v2-actors-and-tla-additive.md](./stage6/035-v2-actors-and-tla-additive.md) | L2 `SpaceCatalogActor` & `SpaceActor` 增量 v2 命令、`specgen` 重生与容器化 TLC `proofs.lock.json` 证明 | `SWU = 10` (M) |
-| **`036`** | [036-v2-rest-control-plane.md](./stage6/036-v2-rest-control-plane.md) | L3-1 REST v2 端点（`/spaces/visibility`、`/spaces/imports`、`/links*`、`/entities/move`、并集 `query` 与 `OpaqueStub` 预览） | `SWU = 10` (M) |
-| **`037`** | [037-v2-cli-commands-and-legacy-drop.md](./stage6/037-v2-cli-commands-and-legacy-drop.md) | L3-2 `erya` CLI 切换至 `space visibility\|imports`、`link`、`entity move`、`--expand-hops` 并下线 `symlink`/`hoist` | `SWU = 10` (M) |
-| **`038`** | [038-v1-retirement-and-minimal-tla-final.md](./stage6/038-v1-retirement-and-minimal-tla-final.md) | 原子退役 v1 软链接/单向上提/协调锁死代码、极简 TLA+ 终证与 `deadcode -test` 全库清零 | `SWU = 9` (M) |
+| **`032`** | [032-v2-package-visibility-and-imports-domain.md](./stage6/032-v2-package-visibility-and-imports-domain.md) | L1 目录包可见性矩阵（`PUBLIC`/`INTERNAL`/`PRIVATE`）、`ImportMode`、谓词冲突检测与权限交集 | `SWU = 9` (M) |
+| **`033`** | [033-v2-peering-move-opaque-and-pr-domain.md](./stage6/033-v2-peering-move-opaque-and-pr-domain.md) | L1 VPC Peering（`PENDING_SOURCE`/版本绑定/证据绑定）、搬家事实定位 `EntityFactIndex` 与 `ApplySpaceMutationV2` 强制 PR | `SWU = 10` (M) |
+| **`034`** | [034-v2-relation-scope-and-bounded-reader-domain.md](./stage6/034-v2-relation-scope-and-bounded-reader-domain.md) | L1 关系计距范围收集器（`ROOTS`/`DIRECTORY`）、`BoundedGraphReader` SPI、`EvalBudget`/`SnapshotManifest` 与零泄漏 `OpaqueStub` 预览 | `SWU = 10` (M) |
+| **`035`** | [035-v2-signed-union-eval-and-nib-contract-domain.md](./stage6/035-v2-signed-union-eval-and-nib-contract-domain.md) | L1 双极性 `UnionFact` 跨目录五态求值器、三态结果（`COMPLETE`/`INCOMPLETE_BUDGET_EXCEEDED`/`DELEGATED_TO_NIB`）与 `nib` 晚到重验 | `SWU = 10` (M) |
+| **`036`** | [036-v2-actors-tla-and-bounded-write-diff.md](./stage6/036-v2-actors-tla-and-bounded-write-diff.md) | L2 Actor v2 协议、TLA+ 审批重放/撤回证明、`SpaceActor` 有界写入差分（`NeedsReeval`）与分页 `QueryEntitySlice` | `SWU = 10` (M) |
+| **`037`** | [037-v2-bounded-query-coordinator-and-rest-api.md](./stage6/037-v2-bounded-query-coordinator-and-rest-api.md) | L3-1 有界查询协调器（I/O 分页 + 5s 预算）、服务端主导 `EnableV2WriteGate`、v2 REST 端点与 `POST /api/v1/eval` | `SWU = 10` (M) |
+| **`038`** | [038-v2-cli-commands-and-legacy-drop.md](./stage6/038-v2-cli-commands-and-legacy-drop.md) | L3-2 `erya` CLI 切换至 `space visibility\|imports`、`link`（含版本绑定）、`entity move`、`erya eval` 并下线 `symlink`/`hoist` | `SWU = 10` (M) |
+| **`039`** | [039-v1-retirement-minimal-tla-and-ci-acceptance.md](./stage6/039-v1-retirement-minimal-tla-and-ci-acceptance.md) | 通过 8 大 CI 反例与成本基准后原子退役 v1 死代码、极简 3 通道 TLA+ 终证与 `deadcode -test` 清零 | `SWU = 9` (M) |
 
 ---
 

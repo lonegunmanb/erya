@@ -6,7 +6,7 @@
 
 不同于仅存聊天摘要/向量的记忆库或编译期写死的静态知识图谱，`erya` 是一个**纯确定性、零运行时大模型调用的认识论状态机**，专为跨越数年的人机（Human + Agents）协同维护知识而设计：每一条声明都锚定在不可篡改的原始观测与可逆提及之上，多家媒体的同源转载会自动穿透折叠回真实的独立目击者，证词撤回能精准撤下失去支撑的推论、保留独立事实并自动列出需复查的历史决策；在组织与治理上，借鉴**文件系统软链接**与**维基百科（MediaWiki）**的修订、保护与回退机制，并以 **TLA+ 形式化验证先行的 Dapr Actor** 保障分布式时序安全。
 
-> **当前状态**：**Stage 1**（`001`–`008`，L0）、**Stage 2**（`009`–`016`，L1 领域核）、**Stage 3**（`017`–`021`，L2 三大 Dapr Actor 与 `internal/actorhost`）、**Stage 4**（`022`–`026`，L3-1 REST/WS 与 SQLite FTS5）与 **Stage 5**（`027`–`031`，L3-2 `cmd/erya` 唯一二进制与 NDJSON `events watch`）**已全部完工**；**Stage 6**（`032`–`038`，v2 全图知识网、目录包可见性与 VPC Peering 架构重构，7 片绞杀者渐进替换，每片严格 `SWU <= 10`）保姆级微切片蓝图已冻结，采用 Spec Kit（SDD）与红灯先行 TDD 逐片推进。
+> **当前状态**：**Stage 1**（`001`–`008`，L0）、**Stage 2**（`009`–`016`，L1 领域核）、**Stage 3**（`017`–`021`，L2 三大 Dapr Actor 与 `internal/actorhost`）、**Stage 4**（`022`–`026`，L3-1 REST/WS 与 SQLite FTS5）与 **Stage 5**（`027`–`031`，L3-2 `cmd/erya` 唯一二进制与 NDJSON `events watch`）**已全部完工**；**Stage 6**（`032`–`039`，v2 五维正交长期记忆与低功耗认知底座重构，8 片绞杀者渐进替换，每片严格 `SWU <= 10`）保姆级微切片蓝图已冻结，采用 Spec Kit（SDD）与红灯先行 TDD 逐片推进。
 
 ---
 
@@ -48,7 +48,7 @@
 - [Stage 3 微切片蓝图 (`docs/stage3/`，已完工)](./docs/stage3/README.md) — `017`–`021` L2 三大核心 Dapr Actor、`specgen --compose` 跨 Actor 联合证明与 `internal/actorhost` 集群宿主分片规格。
 - [Stage 4 微切片蓝图 (`docs/stage4/`，已完工)](./docs/stage4/README.md) — `022`–`026` L3-1 REST + WebSocket 控制面、原生游标事件订阅流与零 CGo SQLite FTS5 `SearchProjection` 旁路检索分片规格。
 - [Stage 5 微切片蓝图 (`docs/stage5/`，已完工)](./docs/stage5/README.md) — `027`–`031` L3-2 `cmd/erya` 唯一二进制、默认安全 HTTP 客户端、`erya server` 守护进程、治理/空间/图预览/检索命令与断线游标自愈 `erya events watch` 分片规格。
-- [Stage 6 保姆级微切片蓝图 (`docs/stage6/`，当前阶段)](./docs/stage6/README.md) — `032`–`038` v2 全图知识网、`PUBLIC`/`INTERNAL`/`PRIVATE` 目录包可见性与 `imports`、VPC Peering 跨目录关系、自由搬家与零信息 `OpaqueStub`、Owner 直写 + 强制 PR、默认 3 跳并集 Mangle 推理及 v1 退役极简 TLA+ 完整规格。
+- [Stage 6 保姆级微切片蓝图 (`docs/stage6/`，当前阶段)](./docs/stage6/README.md) — `032`–`039` v2 五维正交重构完整规格（关系计距 `ROOTS`/`DIRECTORY`、包可见性与 `ImportMode`、双审版本绑定 VPC Peering、搬家事实定位与零信息 `OpaqueStub`、双极性跨目录五态求值、5s 端到端预算与 `nib` 移交重验、8 大 CI 反例与极简 TLA+ 终证）。
 
 ---
 
