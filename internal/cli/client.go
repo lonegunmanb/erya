@@ -1,0 +1,359 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"github.com/lonegunmanb/erya/internal/server"
+)
+
+const (
+	maxResponseBytes    = 16 << 20
+	maxErrorBodySnippet = 256
+)
+
+// Client is erya's fail-closed HTTP wire client for the control plane.
+type Client struct {
+	baseURL    *url.URL
+	httpClient *http.Client
+	opts       GlobalOptions
+}
+
+// NewClient validates configuration and builds a non-redirecting HTTP client.
+func NewClient(cfg GlobalOptions) (*Client, error) {
+	normalizedURL, err := ValidateServerURL(cfg.Server)
+	if err != nil {
+		return nil, err
+	}
+	baseURL, err := url.Parse(normalizedURL)
+	if err != nil {
+		return nil, usageError("invalid server URL")
+	}
+	if cfg.Timeout <= 0 {
+		return nil, usageError("timeout must be greater than 0")
+	}
+	if err := validateClientHeaders(cfg); err != nil {
+		return nil, err
+	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	// HTTP/2 debug modes log outbound request headers, including Authorization,
+	// directly to process stderr before this client can redact them.
+	transport.Protocols = new(http.Protocols)
+	transport.Protocols.SetHTTP1(true)
+	transport.ForceAttemptHTTP2 = false
+	transport.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{}
+	// Idle HTTP/1.1 connections can log unsolicited response bytes to process
+	// stderr, bypassing CLI credential redaction.
+	transport.DisableKeepAlives = true
+	if transport.TLSClientConfig == nil {
+		transport.TLSClientConfig = &tls.Config{}
+	}
+	transport.TLSClientConfig.NextProtos = []string{"http/1.1"}
+	transport.ResponseHeaderTimeout = cfg.Timeout
+	httpClient := &http.Client{
+		Timeout:   cfg.Timeout,
+		Transport: transport,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	return &Client{baseURL: baseURL, httpClient: httpClient, opts: cfg}, nil
+}
+
+func validateClientHeaders(cfg GlobalOptions) error {
+	headers := []struct {
+		name  string
+		value string
+	}{
+		{"identity", cfg.Identity},
+		{"on-behalf-of", cfg.OnBehalfOf},
+		{"batch-id", cfg.BatchID},
+	}
+	for _, h := range headers {
+		if err := ValidateHeaderValue(h.name, h.value); err != nil {
+			return err
+		}
+	}
+	return validateBearerToken(cfg.Token)
+}
+
+// DoJSON performs a bounded JSON request carrying the caller principal headers.
+// The path is an absolute URL path whose percent-encoding is preserved, so
+// callers may build dynamic segments with url.PathEscape.
+func (c *Client) DoJSON(
+	ctx context.Context,
+	method, path string,
+	query url.Values,
+	reqBody, respDst any,
+) error {
+	return c.do(ctx, method, path, query, reqBody, respDst, true)
+}
+
+// DoHealth probes GET /healthz without X-Erya principal headers.
+func (c *Client) DoHealth(ctx context.Context) error {
+	var resp healthResponse
+	if err := c.do(ctx, http.MethodGet, "/healthz", nil, nil, &resp, false); err != nil {
+		return err
+	}
+	if resp.Status != "ok" {
+		return generalError(
+			nil,
+			"unexpected health response status %q",
+			sanitizeErrorText(resp.Status, c.opts.Token),
+		)
+	}
+	return nil
+}
+
+func (c *Client) do(
+	ctx context.Context,
+	method, path string,
+	query url.Values,
+	reqBody, respDst any,
+	includePrincipal bool,
+) error {
+	target, err := c.resolveTargetURL(path, query)
+	if err != nil {
+		return err
+	}
+	bodyReader, hasBody, err := encodeRequestBody(reqBody)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, method, target, bodyReader)
+	if err != nil {
+		return generalError(nil, "failed to build request")
+	}
+	if err := c.applyHeaders(req, hasBody, includePrincipal); err != nil {
+		return err
+	}
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return generalError(nil, "request failed: %s", sanitizeErrorText(err.Error(), c.opts.Token))
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := readBoundedBody(resp.Body)
+	if err != nil {
+		return err
+	}
+	return handleResponse(resp.StatusCode, raw, respDst, c.opts.Token)
+}
+
+func (c *Client) resolveTargetURL(path string, query url.Values) (string, error) {
+	if strings.ContainsAny(path, "?#") {
+		return "", usageError("endpoint path must not include query or fragment")
+	}
+	combined := joinEscapedPath(c.baseURL.EscapedPath(), normalizePath(path))
+	decodedPath, rawPath, err := parseEscapedPath(combined)
+	if err != nil {
+		return "", usageError("invalid endpoint path")
+	}
+	target := *c.baseURL
+	target.Path = decodedPath
+	target.RawPath = rawPath
+	target.RawQuery = mergeQuery(target.Query(), query).Encode()
+	target.Fragment = ""
+	target.RawFragment = ""
+	return target.String(), nil
+}
+
+func joinEscapedPath(basePath, endpointPath string) string {
+	base := strings.TrimRight(basePath, "/")
+	endpoint := strings.TrimLeft(endpointPath, "/")
+	switch {
+	case endpoint == "":
+		if base == "" {
+			return "/"
+		}
+		return base
+	case base == "":
+		return "/" + endpoint
+	default:
+		return base + "/" + endpoint
+	}
+}
+
+func parseEscapedPath(escapedPath string) (string, string, error) {
+	if escapedPath == "" {
+		return "", "", nil
+	}
+	if !strings.HasPrefix(escapedPath, "/") {
+		return "", "", usageError("path must be absolute")
+	}
+	parsed, err := url.Parse("http://path.invalid" + escapedPath)
+	if err != nil {
+		return "", "", err
+	}
+	if parsed.Host != "path.invalid" || parsed.User != nil || parsed.RawQuery != "" ||
+		parsed.Fragment != "" || parsed.Opaque != "" {
+		return "", "", usageError("invalid path")
+	}
+	return parsed.Path, parsed.RawPath, nil
+}
+
+func mergeQuery(base, extra url.Values) url.Values {
+	merged := make(url.Values, len(base)+len(extra))
+	for key, values := range base {
+		merged[key] = append([]string(nil), values...)
+	}
+	for key, values := range extra {
+		for _, value := range values {
+			merged.Add(key, value)
+		}
+	}
+	return merged
+}
+
+func encodeRequestBody(reqBody any) (io.Reader, bool, error) {
+	if reqBody == nil {
+		return nil, false, nil
+	}
+	payload, err := json.Marshal(reqBody)
+	if err != nil {
+		return nil, false, generalError(nil, "failed to encode request body")
+	}
+	return bytes.NewReader(payload), true, nil
+}
+
+func (c *Client) applyHeaders(req *http.Request, hasBody, includePrincipal bool) error {
+	headers := map[string]string{"Accept": "application/json"}
+	if hasBody {
+		headers["Content-Type"] = "application/json"
+	}
+	if c.opts.Token != "" {
+		headers["Authorization"] = "Bearer " + c.opts.Token
+	}
+	if includePrincipal {
+		headers[server.HeaderPrincipalKind] = c.opts.PrincipalKind
+		headers[server.HeaderIdentityID] = c.opts.Identity
+		if c.opts.OnBehalfOf != "" {
+			headers[server.HeaderOnBehalfOf] = c.opts.OnBehalfOf
+		}
+		if c.opts.BatchID != "" {
+			headers[server.HeaderBatchID] = c.opts.BatchID
+		}
+	}
+	for name, value := range headers {
+		if err := ValidateHeaderValue(name, value); err != nil {
+			return err
+		}
+		req.Header.Set(name, value)
+	}
+	return nil
+}
+
+func normalizePath(path string) string {
+	if path == "" {
+		return "/"
+	}
+	if strings.HasPrefix(path, "/") {
+		return path
+	}
+	return "/" + path
+}
+
+func readBoundedBody(body io.Reader) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(body, maxResponseBytes+1))
+	if err != nil {
+		return nil, generalError(nil, "failed to read response body")
+	}
+	if len(data) > maxResponseBytes {
+		return nil, generalError(nil, "response body exceeds 16 MiB limit")
+	}
+	return data, nil
+}
+
+func handleResponse(status int, raw []byte, respDst any, token string) error {
+	if status >= 300 && status < 400 {
+		return generalError(nil, "unexpected redirect response (refused to follow)")
+	}
+	if status >= 200 && status < 300 {
+		if respDst == nil || len(bytes.TrimSpace(raw)) == 0 {
+			return nil
+		}
+		if err := json.Unmarshal(raw, respDst); err != nil {
+			return generalError(nil, "failed to decode response body")
+		}
+		return nil
+	}
+	return decodeAPIError(status, raw, token)
+}
+
+func decodeAPIError(status int, raw []byte, token string) error {
+	code := exitCodeForHTTPStatus(status)
+	var envelope struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(raw, &envelope); err == nil && (envelope.Code != "" || envelope.Message != "") {
+		message := envelope.Message
+		if message == "" {
+			message = http.StatusText(status)
+		}
+		message = sanitizeErrorText(message, token)
+		return &CLIError{
+			Code:    code,
+			APICode: sanitizeAPICode(envelope.Code, token),
+			Message: message,
+		}
+	}
+	snippet := sanitizeSnippet(raw, token)
+	return &CLIError{
+		Code:    code,
+		Message: fmt.Sprintf("server returned HTTP %d: %s", status, snippet),
+	}
+}
+
+func sanitizeSnippet(raw []byte, token string) string {
+	return sanitizeErrorText(string(raw), token)
+}
+
+func sanitizeAPICode(code, token string) string {
+	if code == "" || len(code) > 64 {
+		return ""
+	}
+	if token != "" && strings.Contains(code, token) {
+		return ""
+	}
+	for i := 0; i < len(code); i++ {
+		ch := code[i]
+		if i == 0 {
+			if ch < 'A' || ch > 'Z' {
+				return ""
+			}
+			continue
+		}
+		if (ch < 'A' || ch > 'Z') && (ch < '0' || ch > '9') && ch != '_' {
+			return ""
+		}
+	}
+	return code
+}
+
+func sanitizeErrorText(text, token string) string {
+	if token != "" {
+		text = strings.ReplaceAll(text, token, "[REDACTED]")
+	}
+	cleaned := strings.Map(func(r rune) rune {
+		switch r {
+		case '\r', '\n', '\t':
+			return ' '
+		}
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, text)
+	cleaned = strings.TrimSpace(cleaned)
+	if len(cleaned) > maxErrorBodySnippet {
+		cleaned = cleaned[:maxErrorBodySnippet] + "..."
+	}
+	return cleaned
+}
