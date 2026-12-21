@@ -107,7 +107,13 @@ func buildRootCmd(rt *Runtime) *cobra.Command {
 		return usageError("invalid command-line arguments for %s", cmd.CommandPath())
 	})
 	registerGlobalFlags(root)
-	root.AddCommand(newHealthCmd(rt), newVersionCmd(rt))
+	root.AddCommand(
+		newHealthCmd(rt),
+		newVersionCmd(rt),
+		newSpaceCmd(rt),
+		newEntityCmd(rt),
+		newSearchCmd(rt),
+	)
 	root.SetHelpCommand(newHelpCmd(root))
 	return root
 }
