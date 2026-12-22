@@ -1,8 +1,8 @@
-# 切片 050：`new-04` 类文件管理器目录控制台（拖拽/剪切搬家、成员权限、归档回收站）与 Stage 6 全端 E2E 验收
+# 切片 051：`new-04` 类文件管理器目录控制台（拖拽/剪切搬家、成员权限、归档回收站）与 Stage 6 全端 E2E 验收
 
 > **所属阶段**：Stage 6 · Wave C（Embedded WebUI，Stage 6 最终收官切片）  
 > **SWU 预算**：`C=3 + B=3 + L=1 + S=3 + G=0 = 10`（M，严格 `<= 12`）  
-> **前置依赖**：切片 `044`（归档回收站 API）、`045`、`048`（共享 `SpaceSettingsPanel.vue`）、`049`  
+> **前置依赖**：切片 `045`（归档回收站 API）、`046`、`049`（共享 `SpaceSettingsPanel.vue`）、`050`  
 > **唯一视觉与交互准绳**：[docs/design/webui/screens/new-04-space-explorer.md](../design/webui/screens/new-04-space-explorer.md) & [DESIGN.md](../design/webui/DESIGN.md)
 
 ---
@@ -16,7 +16,7 @@
 2. **中栏 5 页签与桌面级实体多选/搬家交互**：
    - `⬡ 实体列表`：单击、`Ctrl/Cmd+点击`、`Shift+点击`、`Ctrl+A`、`Esc`、`Ctrl+X` 剪切（琥珀虚框 + 顶部剪贴板横幅）、`Ctrl+V` 粘贴与 1~N 实体拖拽搬家；
    - **右侧「批量移动影响预演」**：校验双边 `PermGovern` 管理权（不足禁用并大白话说明）、目标为私有目录弹出暗红脱敏预警；确认后顺序逐项调 `POST /api/v1/entities/move`，实时回报进度并在部分失败时列出成功/失败明细（绝不静默吞错！）；
-   - `◇ 声明与关系`（分页调用 `POST /api/v1/spaces/query` `Kind: QueryActiveClaims`，直跳 `new-01` 溯源）、`■ 人类用户权限`（标明直授 / 继承 / `🔒 被私有隔离拦截`）、`▲ AI 助手权限`（展示上限与当前目录压低后的生效权限，支持在线修改）、`⚙ 目录设置`（**1:1 复用 `048` 的 `SpaceSettingsPanel.vue`**）；
+   - `◇ 声明与关系`（分页调用 `POST /api/v1/spaces/query` `Kind: QueryActiveClaims`，直跳 `new-01` 溯源）、`■ 人类用户权限`（标明直授 / 继承 / `🔒 被私有隔离拦截`）、`▲ AI 助手权限`（展示上限与当前目录压低后的生效权限，支持在线修改）、`⚙ 目录设置`（**1:1 复用 `049` 的 `SpaceSettingsPanel.vue`**）；
 3. **停用目录/实体与防孤儿 `🗑 归档回收站`**：
    - `🗑 删除目录（归档）`（`/` 不可删）：展示下级目录/实体/声明/外部关联影响波及，强制手动输入完整路径确认后调 `POST /api/v1/spaces/archive`；
    - 回收站 4 分类页签（`全部归档` / `⊘ □ 已归档目录` / `⊘ ⬡ 已归档实体` / `⊘ ◇ 已撤回声明`）+ 关键字检索 + 极简 5 列（**无冗余行内恢复按钮**，顶部工具栏与右侧确认按钮均执行真实恢复）；

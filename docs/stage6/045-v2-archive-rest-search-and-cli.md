@@ -1,8 +1,8 @@
-# 切片 044：L3-1 归档回收站跨 Actor 编排、搜索过滤与 L3-2 `erya` 归档 CLI
+# 切片 045：L3-1 归档回收站跨 Actor 编排、搜索过滤与 L3-2 `erya` 归档 CLI
 
-> **所属阶段**：Stage 6 · Wave B（承接 `043`，100% API / CLI / UI / 未来 MCP 对齐）  
+> **所属阶段**：Stage 6 · Wave B（承接 `044`，100% API / CLI / UI / 未来 MCP 对齐）  
 > **SWU 预算**：`C=3 + B=3 + L=1 + S=3 + G=0 = 10`（M，严格 `<= 12`）  
-> **前置依赖**：切片 `043`（L1/L2 归档与 TLA+ 已就绪）
+> **前置依赖**：切片 `044`（L1/L2 归档与 TLA+ 已就绪）
 
 ---
 
@@ -28,7 +28,7 @@
    - `erya archive list [--kind ALL|SPACE|ENTITY|CLAIM] [--q <keyword>] [--limit <n>]`
    - `erya archive restore --kind SPACE|ENTITY <id> [--to-space <p>] [--with-parents] [--restore-local-claims]`。
 
-- **严禁触碰**：`contracts/actors/*`（TLA+ 已在 `043` 锁定）、`web/*` 前端。
+- **严禁触碰**：`contracts/actors/*`（TLA+ 已在 `044` 锁定）、`web/*` 前端。
 
 ---
 

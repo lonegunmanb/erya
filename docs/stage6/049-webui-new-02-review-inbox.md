@@ -1,19 +1,19 @@
-# 切片 048：`new-02` 统一审查与待办工作区（全局/范围收件箱、主谓宾审批、Bot 预演回退与共享 `⚙ 目录设置`）
+# 切片 049：`new-02` 统一审查与待办工作区（全局/范围收件箱、主谓宾审批、Bot 预演回退与共享 `⚙ 目录设置`）
 
 > **所属阶段**：Stage 6 · Wave C（Embedded WebUI）  
 > **SWU 预算**：`C=3 + B=3 + L=1 + S=3 + G=0 = 10`（M，严格 `<= 12`）  
-> **前置依赖**：切片 `045`、`046`、`047`、`041`（`/api/v1/inbox`、批注）与 `037`（`409 PREDICATE_CONFLICT` 详情、`DryRun`）  
+> **前置依赖**：切片 `046`、`047`、`048`、`042`（`/api/v1/inbox`、批注）与 `037`（`409 PREDICATE_CONFLICT` 详情、`DryRun`）  
 > **唯一视觉与交互准绳**：[docs/design/webui/screens/new-02-review-inbox.md](../design/webui/screens/new-02-review-inbox.md) & [DESIGN.md](../design/webui/DESIGN.md)
 
 ---
 
 ## 1. 目标与边界
 
-1:1 实现 `new-02` 统一审查与待办工作区（`/inbox`），并将可复用待审组件挂载到 `new-01 [待审核]`（同时导出 `SpaceSettingsPanel.vue` 供 `050` `new-04` 1:1 共享）：
+1:1 实现 `new-02` 统一审查与待办工作区（`/inbox`），并将可复用待审组件挂载到 `new-01 [待审核]`（同时导出 `SpaceSettingsPanel.vue` 供 `051` `new-04` 1:1 共享）：
 1. **全局 / 范围筛选一体化壳层**：可清空的 `目录 ×` / `词条 ×` 范围胶囊（清零即全局维护者收件箱；嵌入 `new-01 [待审核]` 时默认带 `词条 ×` 胶囊）+ 5 大子页签：`⏳ 待我审批`、`✎ 我的草稿`、`⊘ 单方撤回记录`、`▲ 故障 Bot 批量回退`、`⚙ 目录设置`；
 2. **`⏳ 待我审批`（零黑话中文主谓宾 + 严格版本绑定）**：
    - 严禁 `┄┄▶` 晦涩箭头或裸 API 路径；跨目录申请清晰展示 **`待源目录确认`**（`PENDING_SOURCE`）与 **`待目标目录确认`**（`PENDING_TARGET`，修改重审标注 `修改重审 v1 → v2`）；
-   - 右侧 `428px` 固定检视窗：主谓宾三栏确认框 + 复用 `046` `MediaEvidencePlayer.vue` 原位核验依据 + Wiki/Space PR 内容对比与未解决批注提醒；
+   - 右侧 `428px` 固定检视窗：主谓宾三栏确认框 + 复用 `047` `MediaEvidencePlayer.vue` 原位核验依据 + Wiki/Space PR 内容对比与未解决批注提醒；**审阅 `WIKI_PROPOSAL` 时必须在批准按钮上方醒目渲染 `pending_ledger_adds`（附带新增的关系/声明清单）与 `retract_links`（勾选同步撤回/断开的关系与理由清单），杜绝审阅者盲批隐藏账本变更！**
    - 批准/驳回强制非空 `comment`，跨目录审批严格透传 `side: "SOURCE"|"TARGET"` + `expected_version`（处理 `409 STALE_LINK_VERSION` 自动刷新最新版本重审）；前端隐藏/禁用人类提交者自批自己的 PR / `PENDING_SOURCE` / Wiki 提案；
 3. **`✎ 我的草稿` & `⊘ 单方撤回记录`**：
    - 对接 `GET/DELETE /api/v1/drafts`，点击「继续编辑 →」跳 `new-01 [✎ 编辑]`；

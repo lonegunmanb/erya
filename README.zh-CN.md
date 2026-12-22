@@ -6,7 +6,7 @@
 
 不同于仅存聊天摘要/向量的记忆库或编译期写死的静态知识图谱，`erya` 是一个**纯确定性、零运行时大模型调用的认识论状态机**，专为跨越数年的人机（Human + Agents）协同维护知识而设计：每一条声明都锚定在不可篡改的原始观测与可逆提及之上，多家媒体的同源转载会自动穿透折叠回真实的独立目击者，证词撤回能精准撤下失去支撑的推论、保留独立事实并自动列出需复查的历史决策；在组织与治理上，借鉴**文件系统软链接**与**维基百科（MediaWiki）**的修订、保护与回退机制，并以 **TLA+ 形式化验证先行的 Dapr Actor** 保障分布式时序安全。
 
-> **当前状态**：**Stage 1**（`001`–`008`，L0）、**Stage 2**（`009`–`016`，L1 领域核）、**Stage 3**（`017`–`021`，L2 三大 Dapr Actor 与 `internal/actorhost`）、**Stage 4**（`022`–`026`，L3-1 REST/WS 与 SQLite FTS5）与 **Stage 5**（`027`–`031`，L3-2 `cmd/erya` 唯一二进制与 NDJSON `events watch`）**已全部完工**；**Stage 6**（`032`–`050`，三波次 19 片：v2 五维正交核心重构 + 全端一致协作/Blob/会话/归档网关 + 内嵌 Vue 3 WebUI 四大工作区，每片严格 `SWU <= 10`）保姆级微切片蓝图已冻结，采用 Spec Kit（SDD）与红灯先行 TDD 逐片推进。
+> **当前状态**：**Stage 1**（`001`–`008`，L0）、**Stage 2**（`009`–`016`，L1 领域核）、**Stage 3**（`017`–`021`，L2 三大 Dapr Actor 与 `internal/actorhost`）、**Stage 4**（`022`–`026`，L3-1 REST/WS 与 SQLite FTS5）与 **Stage 5**（`027`–`031`，L3-2 `cmd/erya` 唯一二进制与 NDJSON `events watch`）**已全部完工**；**Stage 6**（`032`–`051`，三波次 20 片：v2 五维正交核心重构 + 全端一致四原语 Wiki/Blob/会话/归档网关 + 内嵌 Vue 3 WebUI 四大工作区，每片严格 `SWU <= 10`）保姆级微切片蓝图已冻结，采用 Spec Kit（SDD）与红灯先行 TDD 逐片推进。
 
 ---
 
@@ -48,7 +48,7 @@
 - [Stage 3 微切片蓝图 (`docs/stage3/`，已完工)](./docs/stage3/README.md) — `017`–`021` L2 三大核心 Dapr Actor、`specgen --compose` 跨 Actor 联合证明与 `internal/actorhost` 集群宿主分片规格。
 - [Stage 4 微切片蓝图 (`docs/stage4/`，已完工)](./docs/stage4/README.md) — `022`–`026` L3-1 REST + WebSocket 控制面、原生游标事件订阅流与零 CGo SQLite FTS5 `SearchProjection` 旁路检索分片规格。
 - [Stage 5 微切片蓝图 (`docs/stage5/`，已完工)](./docs/stage5/README.md) — `027`–`031` L3-2 `cmd/erya` 唯一二进制、默认安全 HTTP 客户端、`erya server` 守护进程、治理/空间/图预览/检索命令与断线游标自愈 `erya events watch` 分片规格。
-- [Stage 6 保姆级微切片蓝图 (`docs/stage6/`，当前阶段)](./docs/stage6/README.md) — `032`–`050` 三波次 19 片完整规格：Wave A（`032`–`039` v2 五维正交重构与 8 大 CI 反例）、Wave B（`040`–`044` 词条正文/草稿/提案/批注/收件箱、鉴权 Blob `Range` 网关与浏览器只读会话 Cookie、防孤儿归档回收站 API+CLI）、Wave C（`045`–`050` `DESIGN.md` 深海夜航蓝战术 HUD 与 `new-01`..`new-04` 内嵌 WebUI）。
+- [Stage 6 保姆级微切片蓝图 (`docs/stage6/`，当前阶段)](./docs/stage6/README.md) — `032`–`051` 三波次 20 片完整规格：Wave A（`032`–`039` v2 五维正交重构与 8 大 CI 反例）、Wave B（`040`–`045` 四原语 Wiki EBNF/脱敏/Saga/批注/收件箱、鉴权 Blob `Range` 网关与浏览器只读会话 Cookie、防孤儿归档回收站 API+CLI）、Wave C（`046`–`051` `DESIGN.md` 深海夜航蓝战术 HUD 与 `new-01`..`new-04` 内嵌 WebUI）。
 
 ---
 

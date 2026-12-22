@@ -25,7 +25,7 @@
 3. **零泄漏哑对象与方案 B 全图元预览（`internal/domain/graph_preview.go`，1:1 支撑 `new-03` 统一 `◇` 与 `◉` 文法）**：
    - 在 `GraphNode` 新增 `Opaque bool`、`Label string` 与 `Visibility Visibility`（区分公开青绿 vs 内部冰蓝 `⬡`）；
    - 在 `GraphEdge` 增量新增可选元数据字段（`LinkID string`、`LinkVersion uint64`、`LinkStatus PeerLinkStatus`、`PendingSide PeerReviewSide`、`EpistemicStatus EpistemicStatus`、`RootObsIDs []string`）；
-   - 在 `GraphPreviewResp` 增量新增 `StandaloneClaims []GraphClaimNode \`json:"standalone_claims,omitempty"\``（支撑 `new-03` 单实体声明 `⬡ ──▶ ◇`）与 `Observations []GraphObservationNode \`json:"observations,omitempty"\``（支撑 `◉` 依据节点、折叠计数与后续 `042` 媒体类别）；在 `GraphPreviewReq` 新增可选 `IncludeNonActiveLinks bool`；
+   - 在 `GraphPreviewResp` 增量新增 `StandaloneClaims []GraphClaimNode \`json:"standalone_claims,omitempty"\``（支撑 `new-03` 单实体声明 `⬡ ──▶ ◇`）与 `Observations []GraphObservationNode \`json:"observations,omitempty"\``（支撑 `◉` 依据节点、折叠计数与后续 `043` 媒体类别）；在 `GraphPreviewReq` 新增可选 `IncludeNonActiveLinks bool`；
    - 实现 `PreviewEntityGraphV2`：对不可访问邻居在 **`GraphNode` 与 `GraphEdge` 中统一替换为确定性不透明句柄 `opaque:<link_id>`**，清零 `EntityKind`/`VisibleSpaces`/`TotalDegree`/`Visibility`，绝不泄漏真实实体 ID、名称或目录路径；当 `IncludeNonActiveLinks == true` 时在直连邻域展示待审/已断开边元数据供原位审批与状态筛选，但**严禁沿非 `ACTIVE` 边或哑对象继续向外扩展下一跳**！
 
 - **严禁触碰**：不修改现有 `EvaluateSpace` 签名（双极性联合求值留给 `035`），不改 `contracts/actors`、`internal/server`、`internal/cli`。

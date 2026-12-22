@@ -1,8 +1,8 @@
-# 切片 045：WebUI 工程骨架、`DESIGN.md` HUD 壳层、只读会话登录、`⌘K`、`/api/v1/ws` 抽屉与 `go:embed`
+# 切片 046：WebUI 工程骨架、`DESIGN.md` HUD 壳层、只读会话登录、`⌘K`、`/api/v1/ws` 抽屉与 `go:embed`
 
 > **所属阶段**：Stage 6 · Wave C（Embedded WebUI，Google Stitch 设计门禁已通过，1:1 遵循 `docs/design/webui/DESIGN.md` v2.0）  
 > **SWU 预算**：`C=3 + B=3 + L=1 + S=3 + G=0 = 10`（M，严格 `<= 12`）  
-> **前置依赖**：切片 `040`、`041`、`042`、`044`（Wave B 全部后端 API 与只读会话 Cookie 已就绪）
+> **前置依赖**：切片 `041`、`042`、`043`、`045`（Wave B 全部后端 API 与只读会话 Cookie 已就绪）
 
 ---
 
@@ -25,7 +25,7 @@
    - 底部可折叠 `/api/v1/ws` 实时遥测抽屉（默认收起 `34px` / 展开 `176px`，维护 `(cursor, epoch)` 自动重连并向全局 Store 广播 `erya.eval.delegation_completed` 与目录变更事件）；
    - 严格落实 ≤ 6 边几何图元库（`ShapeIcon.vue`）、字重 ≥ 400、`prefers-reduced-motion` 与全人话中文。
 
-- **严禁触碰**：不编写 `new-01`–`new-04` 四个业务工作区（留给 `046`–`050`）。
+- **严禁触碰**：不编写 `new-01`–`new-04` 四个业务工作区（留给 `047`–`051`）。
 
 ---
 

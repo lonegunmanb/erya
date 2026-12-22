@@ -1,8 +1,8 @@
-# 切片 049：`new-03` 交互式渐进探索关联图谱（方案 B 统一 `◇` 文法、高阻尼拖拽、`+`/`−` 零扰动展开）
+# 切片 050：`new-03` 交互式渐进探索关联图谱（方案 B 统一 `◇` 文法、高阻尼拖拽、`+`/`−` 零扰动展开）
 
 > **所属阶段**：Stage 6 · Wave C（Embedded WebUI）  
 > **SWU 预算**：`C=3 + B=3 + L=1 + S=3 + G=0 = 10`（M，严格 `<= 12`）  
-> **前置依赖**：切片 `045`、`046`（复用 `MediaEvidencePlayer.vue`）与 `034`/`037`/`042`（方案 B 增强 `preview` 与 Blob 媒体元数据）  
+> **前置依赖**：切片 `046`、`047`（复用 `MediaEvidencePlayer.vue`）与 `034`/`037`/`043`（方案 B 增强 `preview` 与 Blob 媒体元数据）  
 > **唯一视觉与交互准绳**：[docs/design/webui/screens/new-03-knowledge-graph.md](../design/webui/screens/new-03-knowledge-graph.md) & [DESIGN.md](../design/webui/DESIGN.md)
 
 ---

@@ -1,14 +1,14 @@
-# 切片 041：PR 行内批注线程与统一待办收件箱聚合（`/api/v1/inbox`，API + CLI）
+# 切片 042：PR 行内批注线程与统一待办收件箱聚合（`/api/v1/inbox`，API + CLI）
 
 > **所属阶段**：Stage 6 · Wave B（WebUI 协作底座，100% API / CLI / UI / 未来 MCP 对齐）  
 > **SWU 预算**：`C=3 + B=3 + L=0 + S=3 + G=0 = 9`（M，严格 `<= 12`）  
-> **前置依赖**：切片 `040`（`internal/collab` SQLite 协作库与 `wiki_proposals`）
+> **前置依赖**：切片 `040`、`041`（`internal/collab` SQLite 协作库与 `wiki_proposals`）
 
 ---
 
 ## 1. 目标与边界
 
-承接 `040`，完成 PR 行内批注线程与跨目录统一待办聚合，直接支撑 `new-01 [待审核]` 与 `new-02 [⏳ 待我审批]` 1:1 共享数据契约：
+承接 `040`/`041`，完成 PR 行内批注线程与跨目录统一待办聚合，直接支撑 `new-01 [待审核]` 与 `new-02 [⏳ 待我审批]` 1:1 共享数据契约：
 1. **PR 行内批注线程（`review_comments`）**：
    - 在 `internal/collab` 中新增 `review_comments` 表，统一支持挂在 `SpaceActor` `PendingRevision`（`target_kind="SPACE_PENDING"`）与 `WikiProposal`（`target_kind="WIKI_PROPOSAL"`）上的多轮行内批注：
      - 字段：`comment_id`、`space_path`、`target_kind`、`target_id`（`pending_id` / `proposal_id`）、`parent_comment_id`（可选回复线程）、`anchor_ref`（段落/变更定位符）、`body`、`author_principal`、`resolved`、`resolved_by`、`created_at`；
@@ -21,7 +21,7 @@
      1. `PEER_LINK_SOURCE`（`PENDING_SOURCE` 跨目录连入申请，含 `link_id`、`version`、`source`/`target`/`predicate`）；
      2. `PEER_LINK_TARGET`（`PENDING_TARGET` 跨目录连入/修改重审申请，标注是否修改重审）；
      3. `SPACE_PENDING`（各目录 `PendingQueue` 中的非 Owner PR 与 `[Bot]` 待审单，使用 `033` 新增的 `PendingRevision.TargetEntityIDs` 支持精确 `entity_id` 过滤，并附带未解决批注数 `unresolved_comment_count`！）；
-     4. `WIKI_PROPOSAL`（`040` 待审 Wiki 正文提案，附带 `unresolved_comment_count`）；
+     4. `WIKI_PROPOSAL`（`040`/`041` 待审 Wiki 正文提案，**必须附带经脱敏的 `pending_ledger_adds`、`retract_links` 结构化清单**与 `unresolved_comment_count`，确保审阅者清晰看到正文附带的新增与撤回关系，绝不盲批！）；
    - 查询参数：`space`（可选）、`entity_id`（可选）、`kind`（可选）、`limit`（默认 `50`，硬上限 `200`，防无界响应！）；
 3. **统一 CLI 命名空间（与 Stage 5 `erya space review` 完全对齐）**：
    - `erya space pending comment list <space-path> <pending-id>`
@@ -29,7 +29,7 @@
    - `erya space pending comment resolve <space-path> <pending-id> <comment-id> --resolved=true|false`
    - `erya inbox list [--space <p>] [--entity <id>] [--kind <k>] [--limit <n>]`。
 
-- **严禁触碰**：Blob 网关（`042`）、归档回收站（`043`–`044`）、`web/` 前端。
+- **严禁触碰**：Blob 网关（`043`）、归档回收站（`044`–`045`）、`web/` 前端。
 
 ---
 

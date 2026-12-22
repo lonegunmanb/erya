@@ -1,4 +1,4 @@
-# 切片 043：L1 软归档与防孤儿恢复领域核 + L2 `SpaceCatalogActor` 归档命令与 TLA+ 不可复活证明
+# 切片 044：L1 软归档与防孤儿恢复领域核 + L2 `SpaceCatalogActor` 归档命令与 TLA+ 不可复活证明
 
 > **所属阶段**：Stage 6 · Wave B（严格遵守 `AGENTS.md` §2：TLA+ 模型与 L1/L2 独立成片，**绝不与 Server/CLI 混装！**）  
 > **SWU 预算**：`C=3 + B=2 + L=1 + S=2 + G=1 = 9`（M，严格 `<= 12`）  
@@ -8,7 +8,7 @@
 
 ## 1. 目标与边界
 
-严格拆分原 `042` 为两片：本片 `043` 专注 **L1 纯领域模型 + L2 `SpaceCatalogActor` 命令 + 独立单链 TLA+ 证明**（零 Server/CLI 改动，保持全仓编译 100% 绿灯），下片 `044` 专注 L3-1 跨 Actor 编排、搜索过滤与 L3-2 CLI：
+严格拆分原归档切片为两片：本片 `044` 专注 **L1 纯领域模型 + L2 `SpaceCatalogActor` 命令 + 独立单链 TLA+ 证明**（零 Server/CLI 改动，保持全仓编译 100% 绿灯），下片 `045` 专注 L3-1 跨 Actor 编排、搜索过滤与 L3-2 CLI：
 1. **L1 软归档与防孤儿恢复纯领域核（`internal/domain/archive.go`）**：
    - 在 `SpaceNode` 与 `EntityMeta` 新增软归档元数据：`Archived bool`、`ArchivedAtSeq uint64`、`ArchivedBy string`、`ArchiveBatchID string`、`ArchiveMode string`（`"DIRECT"` / `"CASCADE"`）；
    - **`ArchiveSpace(cat, actor, req)`**：
@@ -23,12 +23,12 @@
      - **路径碰撞保护**：若原路径已被新建同名活跃目录占用，严格返回 `ErrPathConflict`；
      - **两条绝对安全红线**：① **严禁复活任何 `PeerLinkRevoked` 跨目录边**；② **绝不提供物理删除/清空回收站函数**；
    - **活跃视图自动过滤**：`CanCallerReadObject`、`AllowedSearchScope`、`ResolveEntityAccess` 对 `Archived == true` 的目录或实体一律返回不可访问（绝不泄漏至活跃目录树、搜索或推理！）；
-   - 提供确定性墓碑命名助手 `ArchiveTombstoneID(batchID, claimID string) string`（生成 `"tb-archive-" + batchID + "-" + claimID`），供 `044` 精确区分「归档生成的墓碑」与「归档前人工撤回的墓碑」（防止恢复时误复活人工撤回的声明！）。
+   - 提供确定性墓碑命名助手 `ArchiveTombstoneID(batchID, claimID string) string`（生成 `"tb-archive-" + batchID + "-" + claimID`），供 `045` 精确区分「归档生成的墓碑」与「归档前人工撤回的墓碑」（防止恢复时误复活人工撤回的声明！）。
 2. **L2 `SpaceCatalogActor` 增量命令 + `contracts/actors/peerlink/peer_link_spec.go` TLA+ 扩展证明**：
    - `SpaceCatalogSpec` 新增 `CmdArchiveSpace`、`CmdArchiveEntities`、`CmdRestoreArchived`（继续走通用 `CmdCommitted`/`CmdRejected`，零单态 `BranchRequire` 碰撞！）；
    - 在 `036` 创建的独立契约 `contracts/actors/peerlink/peer_link_spec.go` 中增加 `ArchiveRevoke` 与 `RestoreEntity` 迁移，经 `tools/specgen/cmd/specgen` + TLC 数学证明：**无论发生多少次 `RestoreEntity`，已被归档置为 `REVOKED` 的 `PeerLink` 绝不可能自动变回 `ACTIVE`**！
 
-- **严禁触碰**：`internal/server/*`、`internal/cli/*`、`web/*`（L3 编排与 CLI 全部留给 `044`）。
+- **严禁触碰**：`internal/server/*`、`internal/cli/*`、`web/*`（L3 编排与 CLI 全部留给 `045`）。
 
 ---
 

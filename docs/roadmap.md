@@ -2,7 +2,7 @@
 
 本路线图遵循 [constitution.md](../.specify/memory/constitution.md)（`v0.1.0`）、[architecture-contract.md](./architecture-contract.md) 与 `.agents/skills/slice-sizing`（**单片硬上限 `SWU <= 12`**）。
 
-> **弹性排期原则**：**Stage 1（`001`–`008`）、Stage 2（`009`–`016`）、Stage 3（`017`–`021`）、Stage 4（`022`–`026`）与 Stage 5（`027`–`031`）已完工**，且用户已通过 Google Stitch 定稿 WebUI 视觉与四大工作区规格（[docs/design/webui/DESIGN.md](./design/webui/DESIGN.md) + `new-01`..`new-04`）。当前**冻结并细化 `Stage 6`（`docs/stage6/` 下的 `032`–`050` 三波次 19 个微切片）**，覆盖 v2 五维重构、全端一致协作底座与内嵌 WebUI。Stage 6 之后的能力演进仍保留逻辑先后方向，**不预先编号为固定的 `Stage 7/8/...`，也不提前创建 `docs/stage7/`+ 目录**。
+> **弹性排期原则**：**Stage 1（`001`–`008`）、Stage 2（`009`–`016`）、Stage 3（`017`–`021`）、Stage 4（`022`–`026`）与 Stage 5（`027`–`031`）已完工**，且用户已通过 Google Stitch 定稿 WebUI 视觉与四大工作区规格（[docs/design/webui/DESIGN.md](./design/webui/DESIGN.md) + `new-01`..`new-04`）。当前**冻结并细化 `Stage 6`（`docs/stage6/` 下的 `032`–`051` 三波次 20 个微切片）**，覆盖 v2 五维重构、全端一致协作底座与内嵌 WebUI。Stage 6 之后的能力演进仍保留逻辑先后方向，**不预先编号为固定的 `Stage 7/8/...`，也不提前创建 `docs/stage7/`+ 目录**。
 
 ---
 
@@ -16,9 +16,9 @@
 
 ---
 
-## 二、当前冻结阶段：Stage 6 — v2 五维正交底座重构、全端协作网关与内嵌 WebUI（`032`–`050`）
+## 二、当前冻结阶段：Stage 6 — v2 五维正交底座重构、全端协作网关与内嵌 WebUI（`032`–`051`）
 
-严格落实 [architecture-contract.md](./architecture-contract.md) §5 与 Google Stitch 定稿的 [docs/design/webui/DESIGN.md](./design/webui/DESIGN.md)（v2.0），分三波次 19 片推进（每片 `SWU <= 10`，且保障 API / CLI / WebUI / 未来 MCP 100% 一致），详细总纲与 8 大优先 CI 反例见 [docs/stage6/README.md](./stage6/README.md)：
+严格落实 [architecture-contract.md](./architecture-contract.md) §5 与 Google Stitch 定稿的 [docs/design/webui/DESIGN.md](./design/webui/DESIGN.md)（v2.0），分三波次 20 片推进（每片 `SWU <= 10`，且保障 API / CLI / WebUI / 未来 MCP 100% 一致），详细总纲与 8 大优先 CI 反例见 [docs/stage6/README.md](./stage6/README.md)：
 
 | 波次 | 切片 | 微切片蓝图 | 核心交付物 | SWU 预算 |
 | :---: | :---: | :--- | :--- | :---: |
@@ -30,17 +30,18 @@
 | **A** | **`037`** | [037-v2-bounded-query-coordinator-and-rest-api.md](./stage6/037-v2-bounded-query-coordinator-and-rest-api.md) | L3-1 有界查询协调器（5s 预算）、`CollectImportedOntologies`、搬家搜索隐私过滤与 10 个 v2 REST 路由 | `SWU = 10` (M) |
 | **A** | **`038`** | [038-v2-cli-commands-and-legacy-drop.md](./stage6/038-v2-cli-commands-and-legacy-drop.md) | L3-2 `erya` CLI 切换至 `eval`（含 `revalidate`）/ `link` / `entity move/settings` / `space imports --alias` 并下线 `symlink`/`hoist` | `SWU = 10` (M) |
 | **A** | **`039`** | [039-v1-retirement-minimal-tla-and-ci-acceptance.md](./stage6/039-v1-retirement-minimal-tla-and-ci-acceptance.md) | 8 大 CI 反例与成本基准验收 -> 原子退役 v1 死代码与极简 3 通道 TLA+ 终证 | `SWU = 9` (M) |
-| **B** | **`040`** | [040-webui-wiki-markdown-drafts-comments-inbox.md](./stage6/040-webui-wiki-markdown-drafts-comments-inbox.md) | 稳定 `entity_id` 主键 SQLite Wiki 正文、动态脱敏（`anon-N` + 后脱敏 TOC）、草稿与 Wiki PR 闭环（API + CLI） | `SWU = 10` (M) |
-| **B** | **`041`** | [041-webui-comments-and-unified-inbox.md](./stage6/041-webui-comments-and-unified-inbox.md) | PR 行内批注线程与有界 `GET /api/v1/inbox` 4 类待审聚合（API + CLI） | `SWU = 9` (M) |
-| **B** | **`042`** | [042-webui-blob-gateway-and-browser-session.md](./stage6/042-webui-blob-gateway-and-browser-session.md) | `os.OpenRoot` 流式 Blob `Range` 网关、`Observation` 媒体元数据 + 浏览器只读会话 Cookie & `/api/v1/ws` 防 CSWSH（API + CLI） | `SWU = 10` (M) |
-| **B** | **`043`** | [043-v2-archive-domain-actor-and-tla.md](./stage6/043-v2-archive-domain-actor-and-tla.md) | L1 软归档与防孤儿恢复领域核 + L2 `SpaceCatalogActor` 归档命令与 `peer_link_spec.go` 不可复活 TLA+ 证明 | `SWU = 9` (M) |
-| **B** | **`044`** | [044-v2-archive-rest-search-and-cli.md](./stage6/044-v2-archive-rest-search-and-cli.md) | L3-1 归档跨 Actor 幂等墓碑编排、搜索排除归档实体、有界 `kind=CLAIM` 与 L3-2 归档 CLI | `SWU = 10` (M) |
-| **C** | **`045`** | [045-webui-scaffold-hud-shell-and-embed.md](./stage6/045-webui-scaffold-hud-shell-and-embed.md) | `web/` Vue 3 + TS 骨架、`DESIGN.md` HUD、只读会话登录、`⌘K`、`/api/v1/ws` 抽屉与 `go:embed` 静态托管 | `SWU = 10` (M) |
-| **C** | **`046`** | [046-webui-new-01-read-and-history.md](./stage6/046-webui-new-01-read-and-history.md) | `new-01`（上）：无框阅读、后脱敏 TOC、单目录 as-of 锁推演、三态 eval、三合一检视、音视频 `Range` 播放与历史 Diff | `SWU = 10` (M) |
-| **C** | **`047`** | [047-webui-new-01-editor-and-comments.md](./stage6/047-webui-new-01-editor-and-comments.md) | `new-01`（下）：原生 Markdown 全文语境修订编辑器、`@+Tab` 三步插入、PR 行内批注与降权草稿拯救 | `SWU = 10` (M) |
-| **C** | **`048`** | [048-webui-new-02-review-inbox.md](./stage6/048-webui-new-02-review-inbox.md) | `new-02`：统一审查与待办（主谓宾版本绑定审批、草稿箱、`dry_run` Bot 回退与共享 `SpaceSettingsPanel`） | `SWU = 10` (M) |
-| **C** | **`049`** | [049-webui-new-03-knowledge-graph.md](./stage6/049-webui-new-03-knowledge-graph.md) | `new-03`：方案 B 渐进探索关联图谱（≤6 边、单实体 `◇`、拖拽角度重排、`+` 展开既有节点 0.00px 冻结） | `SWU = 10` (M) |
-| **C** | **`050`** | [050-webui-new-04-space-explorer-and-e2e.md](./stage6/050-webui-new-04-space-explorer-and-e2e.md) | `new-04`：类文件管理器目录控制台（多选/剪切粘贴/拖拽搬家、归档回收站）与全端 E2E 收官验收 | `SWU = 10` (M) |
+| **B** | **`040`** | [040-webui-wiki-grammar-redactor-and-store.md](./stage6/040-webui-wiki-grammar-redactor-and-store.md) | 纯 `internal/collab`：冻结四原语 EBNF 解析器（CommonMark 围栏）、全量脱敏表、后脱敏 TOC、`entity_id` 主键 SQLite 与共享语料 | `SWU = 9` (M) |
+| **B** | **`041`** | [041-webui-wiki-rest-saga-and-cli.md](./stage6/041-webui-wiki-rest-saga-and-cli.md) | Wiki REST、确定性三阶段跨 Actor Saga、单次水合响应、部分可见禁覆盖保护与 `erya wiki/draft` CLI | `SWU = 10` (M) |
+| **B** | **`042`** | [042-webui-comments-and-unified-inbox.md](./stage6/042-webui-comments-and-unified-inbox.md) | PR 行内批注线程与有界 `GET /api/v1/inbox` 4 类待审聚合（含脱敏 `pending_ledger_adds`/`retract_links`）（API + CLI） | `SWU = 9` (M) |
+| **B** | **`043`** | [043-webui-blob-gateway-and-browser-session.md](./stage6/043-webui-blob-gateway-and-browser-session.md) | `os.OpenRoot` 流式 Blob `Range` 网关、`Observation` 媒体元数据（`http/https` 白名单）+ 浏览器只读会话 Cookie & `/api/v1/ws` 防 CSWSH（API + CLI） | `SWU = 10` (M) |
+| **B** | **`044`** | [044-v2-archive-domain-actor-and-tla.md](./stage6/044-v2-archive-domain-actor-and-tla.md) | L1 软归档与防孤儿恢复领域核 + L2 `SpaceCatalogActor` 归档命令与 `peer_link_spec.go` 不可复活 TLA+ 证明 | `SWU = 9` (M) |
+| **B** | **`045`** | [045-v2-archive-rest-search-and-cli.md](./stage6/045-v2-archive-rest-search-and-cli.md) | L3-1 归档跨 Actor 幂等墓碑编排、搜索排除归档实体、有界 `kind=CLAIM` 与 L3-2 归档 CLI | `SWU = 10` (M) |
+| **C** | **`046`** | [046-webui-scaffold-hud-shell-and-embed.md](./stage6/046-webui-scaffold-hud-shell-and-embed.md) | `web/` Vue 3 + TS 骨架、`DESIGN.md` HUD、只读会话登录、`⌘K`、`/api/v1/ws` 抽屉与 `go:embed` 静态托管 | `SWU = 10` (M) |
+| **C** | **`047`** | [047-webui-new-01-read-and-history.md](./stage6/047-webui-new-01-read-and-history.md) | `new-01`（上）：`markdown-it(html:false)` + VNode 无框阅读、后脱敏 TOC、单目录 as-of 锁推演、三合一检视、音视频 `Range` 播放与历史 Diff | `SWU = 10` (M) |
+| **C** | **`048`** | [048-webui-new-01-editor-and-comments.md](./stage6/048-webui-new-01-editor-and-comments.md) | `new-01`（下）：原生 Markdown 全文语境修订编辑器、`@+Tab` 纯文本插入、部分可见保护、PR 行内批注与降权草稿拯救 | `SWU = 10` (M) |
+| **C** | **`049`** | [049-webui-new-02-review-inbox.md](./stage6/049-webui-new-02-review-inbox.md) | `new-02`：统一审查与待办（主谓宾版本绑定审批、显式渲染 `pending_ledger_adds`/`retract_links`、`dry_run` Bot 回退与共享 `SpaceSettingsPanel`） | `SWU = 10` (M) |
+| **C** | **`050`** | [050-webui-new-03-knowledge-graph.md](./stage6/050-webui-new-03-knowledge-graph.md) | `new-03`：方案 B 渐进探索关联图谱（≤6 边、单实体 `◇`、拖拽角度重排、`+` 展开既有节点 0.00px 冻结） | `SWU = 10` (M) |
+| **C** | **`051`** | [051-webui-new-04-space-explorer-and-e2e.md](./stage6/051-webui-new-04-space-explorer-and-e2e.md) | `new-04`：类文件管理器目录控制台（多选/剪切粘贴/拖拽搬家、归档回收站）与全端 E2E 收官验收 | `SWU = 10` (M) |
 
 ---
 

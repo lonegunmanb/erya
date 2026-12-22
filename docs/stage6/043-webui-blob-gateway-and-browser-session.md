@@ -1,4 +1,4 @@
-# 切片 042：鉴权 Blob `Range` 网关、`Observation` 媒体元数据与浏览器只读会话 Cookie（API + CLI）
+# 切片 043：鉴权 Blob `Range` 网关、`Observation` 媒体元数据与浏览器只读会话 Cookie（API + CLI）
 
 > **所属阶段**：Stage 6 · Wave B（WebUI 协作底座，彻底解决浏览器 WS / `<audio>` / `<video>` / `<a>` 鉴权难题！）  
 > **SWU 预算**：`C=3 + B=3 + L=1 + S=3 + G=0 = 10`（M，严格 `<= 12`）  
@@ -15,7 +15,8 @@
    - **零 CSRF 安全硬界线（结构级路由隔离）**：在 `internal/server/server.go` 中将 `GET /api/v1/ws` 与 `GET /api/v1/blobs/{blobID}` 挂载在独立 `chi` 中间件分组 `PrincipalOrReadOnlySessionMiddleware` 下；**主 `/api/v1` 路由组继续严格使用纯 Header 的 `PrincipalMiddleware`**，从路由结构上杜绝任何写接口（`POST`/`PUT`/`DELETE`）被 Cookie 鉴权（彻底零 CSRF 攻击面！）！
    - **修复 `/api/v1/ws` CSWSH 漏洞（`internal/server/handlers_events.go`）**：彻底移除 `websocket.AcceptOptions{InsecureSkipVerify: true}`！当请求携带 `Origin` 头（浏览器发起）时，必须严格校验同源 `Origin` 匹配 `r.Host`（无 `Origin` 头的 CLI/Go 客户端照常放行！）。
 2. **扩展 `domain.Observation` 媒体元数据（`internal/domain/evidence.go`）**：
-   - 为 `Observation` 新增全部可选 `omitempty` 字段（100% 向后兼容旧账本）：`Title string`、`BlobID string`、`ExternalURL string`、`MediaCategory string`（`DOCUMENT`/`AUDIO`/`VIDEO`/`IMAGE`/`LINK`）、`Timestamps []MediaTimestamp`（`{Label, OffsetSec}`），同步在 `GraphObservationNode`（`034`）透出，让 `new-01`/`new-03` 原生区分「跳转原文件/网页」与「音视频内嵌播放器 + 时间戳跳转」！
+   - 为 `Observation` 新增全部可选 `omitempty` 字段（100% 向后兼容旧账本）：`Title string`、`BlobID string`、`ExternalURL string`、`MediaCategory string`（`DOCUMENT`/`AUDIO`/`VIDEO`/`IMAGE`/`LINK`）、`Timestamps []MediaTimestamp`（`{Label, OffsetSec}`），同步在 `GraphObservationNode`（`034`）透出，让 `new-01`/`new-03` 原生区分「跳转原文件/网页」与「音视频内嵌播放器 + 时间戳跳转」；
+   - **Stored XSS 协议白名单硬校验（M-5）**：在 `validateObservationPayload` 中对非空 `ExternalURL` 强制 `url.Parse` 校验 scheme 仅允许 `http` 或 `https` 且 `Host != ""`，严禁 `javascript:`、`data:`、`file:` 协议入账！
 3. **内容寻址纯 Go 流式 Blob Gateway（`internal/blob`）**：
    - 使用 Go 1.24+ **`os.OpenRoot`** 严格锁定 `<state-dir>/blobs`（天然免疫 `gosec G304` 路径穿越！权限 `0o750`/`0o600` 满足 `G301`/`G306`），磁盘文件仅以十六进制 `sha256` 命名，绝不拼接用户 `filename`；
    - **流式上传零 OOM**：严格使用 `http.MaxBytesReader` + `r.MultipartReader()` + `io.TeeReader` 边读边算 `sha256` 写临时文件（严禁 `ParseMultipartForm(50<<20)` 全量吃内存！）；

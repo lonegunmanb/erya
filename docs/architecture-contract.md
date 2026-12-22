@@ -134,14 +134,14 @@ flowchart TB
 ### 4.3 L3 控制面交付顺序与四端一致性准则
 1. **REST + WebSocket API（`internal/server`）**（✅ Stage 4 完工，Stage 6 演进至 v2）
 2. **`erya` CLI 先行（`cmd/erya` + `internal/cli`）**（✅ Stage 5 完工，Stage 6 同步演进至 v2 + Wave B 协作/Blob/归档命令）
-3. **WebUI（`web/` 内嵌进 `cmd/erya` —— Google Stitch UI 设计门禁已通过！）**：用户已通过 Google Stitch 完成并定稿 [docs/design/webui/DESIGN.md](./design/webui/DESIGN.md)（v2.0）与 `new-01`..`new-04` 四大工作区规格，现排入 **Stage 6 Wave B–C（`040`–`050`）** 与 v2 后端同步闭环交付。
+3. **WebUI（`web/` 内嵌进 `cmd/erya` —— Google Stitch UI 设计门禁已通过！）**：用户已通过 Google Stitch 完成并定稿 [docs/design/webui/DESIGN.md](./design/webui/DESIGN.md)（v2.0）与 `new-01`..`new-04` 四大工作区规格，现排入 **Stage 6 Wave B–C（`040`–`051`）** 与 v2 后端同步闭环交付。
 4. **MCP Server + SEP-3415 Events（`internal/mcpserver` + `erya mcp stdio`）**：Stage 6 完工后立即立项，直接 1:1 暴露经 Stage 6 全量验证的 v2 + Wave B REST 契约，保证 **REST API / CLI / WebUI / MCP 四端 100% 语义一致、零分叉**。
 
 ---
 
 ## 5. 下一代架构演进冻结契约（v2 Target：五维正交的长期记忆与低功耗推理底座）
 
-> **生效时机说明**：本节固化经第二轮 `/grill-me`、Stage 6 开工前架构评审与 Google Stitch WebUI 四大工作区规格交叉核验后的 **v2 目标模型**。Stage 5（`cmd/erya` CLI）已完工合入 `main`，当前 **Stage 6（[docs/stage6/README.md](./stage6/README.md)，切片 `032`–`050`）** 分三波次交付：Wave A（`032`–`039` v2 五维核心重构）、Wave B（`040`–`044` 协作/Blob/浏览器只读会话/归档 API + CLI）与 Wave C（`045`–`050` 内嵌 WebUI `new-01`..`new-04`）。
+> **生效时机说明**：本节固化经第二轮 `/grill-me`、Stage 6 开工前架构评审与 Google Stitch WebUI 四大工作区规格交叉核验后的 **v2 目标模型**。Stage 5（`cmd/erya` CLI）已完工合入 `main`，当前 **Stage 6（[docs/stage6/README.md](./stage6/README.md)，切片 `032`–`051`）** 分三波次交付：Wave A（`032`–`039` v2 五维核心重构）、Wave B（`040`–`045` 协作/Blob/浏览器只读会话/归档 API + CLI）与 Wave C（`046`–`051` 内嵌 WebUI `new-01`..`new-04`）。
 
 ### 5.1 五维正交原则与核心不变量（支撑数十年持续自主学习）
 `erya` 的知识总量可以无限增长，但**每一次思考所加载的知识量与计算成本必须受明确控制**。为此，系统将五个核心维度彻底解耦，确保任意一维的变化绝不意外改变其他维度的语义：
@@ -206,4 +206,4 @@ flowchart TB
 ### 5.7 底座复用与 Stage 6 三波次实施总览
 - **零改动直接复用**：Stage 1 L0 全部工具链（除 `039` 授权的 `tools/specgen/compose.go` 3 通道清单更新外）、`EventJournalActor` 与原生事件流、`internal/search` SQLite FTS5 与 `JournalIndexer`、核心 Mangle 溯源与 2P-Set 账本逻辑。
 - **四端一致性（API / CLI / WebUI / 未来 MCP）**：Stage 6 内全部新增能力（含 `PUT /api/v1/entities/{id}/settings`、`409 PREDICATE_CONFLICT` 结构化详情、版本化 Markdown/草稿/批注/待办收件箱、鉴权 Blob `Range` 网关、软归档与防孤儿回收站）均以 REST API 为唯一控制面契约，同步配齐 `erya` CLI 与内嵌 WebUI，后续 MCP Server 直接 1:1 透传。
-- **Stage 6 实施次序（`032`–`050`，见 [docs/stage6/README.md](./stage6/README.md)）**：Wave A（`032`–`039` v2 五维核心重构与 8 大 CI 反例验收）-> Wave B（`040`–`044` 协作/Blob/只读会话 Cookie/归档 API + CLI）-> Wave C（`045`–`050` Vue 3 + TS 内嵌 WebUI 四大工作区与全栈 E2E 收官）。
+- **Stage 6 实施次序（`032`–`051`，见 [docs/stage6/README.md](./stage6/README.md)）**：Wave A（`032`–`039` v2 五维核心重构与 8 大 CI 反例验收）-> Wave B（`040`–`045` 协作/Blob/只读会话 Cookie/归档 API + CLI）-> Wave C（`046`–`051` Vue 3 + TS 内嵌 WebUI 四大工作区与全栈 E2E 收官）。
