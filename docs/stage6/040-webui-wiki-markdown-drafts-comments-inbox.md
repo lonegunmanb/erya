@@ -12,17 +12,25 @@
 1. **稳定 `entity_id` 主键（与目录搬家完全解耦）**：
    - 使用纯 Go `modernc.org/sqlite`（零 CGo，`<state-dir>/collab.sqlite` / `--in-memory` 用 `:memory:`，显式 `rows.Close()`/`rows.Err()` 过 `sqlclosecheck`/`rowserrcheck`）构建 `internal/collab`；
    - **`wiki_documents`（`(entity_id, version)`）与 `user_drafts`（`(owner_user_id, entity_id)`）均严格以稳定 `entity_id` 为主键（绝不以 `space_path` 为键！）**；读写时动态通过 `CatalogState.EntityRegistry[entityID].OwnerSpacePath` 解析当前归属目录与权限，确保实体跨目录搬家（`MoveEntity`）后词条正文与个人草稿 100% 自动跟随、零孤儿！
-2. **Wiki 正文 PR 完整闭环（`wiki_proposals`）**：
-   - Owner（当前归属目录人类 `PermGovern`）调 `PUT /api/v1/wiki/{entityID}` -> 校验 `base_version` 乐观并发（冲突返回 `409 STALE_WIKI_VERSION`），直接发布新版本（`200 OK`）；
-   - 非 Owner / 外部 `PermRead` 读者 / `REVIEW_REQUIRED` Agent 调 `PUT /api/v1/wiki/{entityID}` -> 写入 `wiki_proposals` 表（字段：`proposal_id`、`entity_id`、`linked_pending_id`（可选，关联同一轮 `SpaceActor` 声明 PR）、`base_version`、`proposed_markdown`、`summary`、`author_principal`、`status`、`review_comment`、`reviewed_by`），返回 `202 Accepted`；
-   - 审批接口 **`POST /api/v1/wiki/proposals/{proposalID}/review`**（与 `erya wiki review`）：仅限当前归属目录人类 Owner（`PermGovern`）执行，**严禁人类提交者自批自己的提案**，强制非空 `comment`；批准时检查 `base_version` 仍为最新（否则 `409 STALE_WIKI_VERSION`）并原子发布新 `WikiDocument` 版本！
+2. **四原语 Markdown 扩展文法（`internal/collab/grammar.go`）与 Wiki 正文 PR 完整闭环（`wiki_proposals`）**：
+   - **完整四原语语法**（全部由确定性非正则括号扫描器解析，**自动跳过围栏代码块 ```` ``` ````/`~~~`、行内代码 `` `...` `` 与 `\[[` 反斜杠转义**）：
+     1. **仅提及（Mention-Only，零存储关系边）**：`[[entity:<entity_id>]]`（动态渲染实体最新名称；允许可选 `|别名`）；
+     2. **正/负二元关系（槽位分离防泄密）**：`[[rel:<pred>-><entity_id>(#clm:<id>|#lnk:<id>)?(@obs:<id>)?(|<rel_phrase>)?]]`（当前词条→对端）与 `[[rel:<pred><-<entity_id>...]]`（对端→当前词条），前缀 `!` 写为 `[[!rel:...]]` 表负向反证；**`|` 后仅定制关系短语**，对端实体名由系统独立动态渲染（实体改名全站自动同步，无权读者看到 `◇ <rel_phrase> · ⬡⊘ [无权查看]`，绝不泄漏对端真名！）；
+     3. **正/负单实体声明 / 标量属性 / 多元关系**：`[[claim:<pred>(<args...>)(#clm:<id>)?(@obs:<id>)?(|<phrase>)?]]` 与 `[[!claim:...]]`（`self` 或隐式首参指代当前词条，参数内任意 `ent:*` 统一受隐私脱敏）；
+     4. **独立依据上标**：`[[obs:<obs_id>(|<label>)?]]`；
+   - **草稿宽容 vs 发布强校验（Fail-Closed）**：
+     - `PUT /api/v1/drafts` 允许半成品/未闭合语法原样存草稿，绝不丢稿；
+     - `PUT /api/v1/wiki/{entityID}` 必须严格校验文法、谓词（仅限当前目录 + 显式 `imports`）、元数/角色类型及 **人机区分依据策略**：**人类**手写未附 `@obs:<id>` 的新关系/声明时，自动生成署名该人类的「编辑者自述（`FIRSTHAND_WITNESS`）」兜底 `Observation` 并回填 `@obs:<id>`；**AI Agent** 缺失 `@obs:<id>` 时**硬拒绝**（防幻觉自证！）；校验失败一律返回 `400 INVALID_WIKI_SYNTAX` 并在 `APIError.Details` 返回精确 `[{line, col, code, message}]`；
+   - **正文与账本同步纪律**：
+     - 新增未绑定的 `[[(!)rel:...]]` / `[[(!)claim:...]]` 随发布（Owner 直写 `200`）或 PR 审批通过（`POST /api/v1/wiki/proposals/{id}/review`）自动校验并同步创建对应本地 `Claim`（同目录）或跨目录 `PeerLink` 提案，自动回填 `#clm:<id>` / `#lnk:<id>` / `@obs:<id>` 至已发布版本正文；
+     - **全文删除已绑定 `#clm`/`#lnk` 绝不静默撤回**：仅当请求体显式传 `retract_links: [{kind, id, reason}]`（由前端保存确认框用户显式勾选并填理由，且在 PR 审查中作为独立结构化变更展示）时，才同步执行对应撤回/断开！
+   - **乐观并发与提案审批**：Owner 直写与非 Owner/Agent 提交 `wiki_proposals`（`202`）均强校验 `base_version`（冲突返回 `409 STALE_WIKI_VERSION`）；`POST /api/v1/wiki/proposals/{proposalID}/review`（与 `erya wiki review`）仅限当前归属目录人类 Owner（`PermGovern`）审批且严禁人类提交者自批自己的提案。
 3. **服务端按读者当前权限动态脱敏（非正则括号扫描器，防 Deanonymization）**：
-   - `RedactWikiMarkdown(cat, caller, viewerSpace, rawMarkdown)` 使用确定性非正则括号状态机解析 `[[entity:<id>|label]]`（Mention-Only）、`[[claim:<space>:<claim_id>|label]]`、`[[obs:<space>:<obs_id>|label]]`；
-   - **安全铁律**：
-     - 对未知/未注册 `entity_id` **fail-closed 脱敏**（绝不原样放行）；
-     - 有可见跨目录 `PeerLink` 的不可读实体 -> `[[opaque:opaque:<link_id>|[无权查看]]]`；
-     - **Mention-Only 不可读实体** -> 每次出现分配递增单次序号 `[[opaque:anon-1|[无权查看]]]`、`[[opaque:anon-2|[无权查看]]]`（**即使同一私有实体在同一篇文章里出现两次，也分配不同序号 `anon-1`/`anon-2`，零同文及跨文关联哈希泄漏！**）；
-     - 不可读依据 -> `[[redacted_obs|[受限依据]]]`；
+   - `RedactWikiMarkdown(cat, caller, viewerSpace, rawMarkdown)` 严格遵守代码块/转义豁免，对四原语中的任意实体/依据实时脱敏：
+     - 未知/未注册 `entity_id` **fail-closed 脱敏**（绝不原样放行）；
+     - 有可见跨目录 `PeerLink` 的不可读实体 -> `[[opaque:opaque:<link_id>|[无权查看]]]`（在 `[[(!)rel:...]]` 中保留安全关系短语，仅脱敏对端实体槽！）；
+     - **Mention-Only 不可读实体** -> 每次出现分配递增单次序号 `[[opaque:anon-1|[无权查看]]]`、`[[opaque:anon-2|[无权查看]]]`（同文重复出现亦分配不同序号，零同文/跨文关联哈希泄漏！）；
+     - `[[(!)claim:...]]` 参数中不可读 `ent:*` 替换为 `opaque:anon-N`；不可读 `[[obs:...]]` 替换为 `[[redacted_obs|[受限依据]]]`；
      - **TOC 解析顺序铁律**：`headings`（`## H2`）必须在 **`RedactWikiMarkdown` 执行之后** 从脱敏正文解析，绝不可从原始正文提取（防止私有实体名经 H2 标题泄漏！）；
      - 历史版本 `GET /api/v1/wiki/{entityID}?version=<n>` 与待审提案差异均按**当前读者最新权限**实时脱敏（`CE-03`），且绝不伪报为 `WITHDRAWN`！
 4. **配套 REST API 与 `erya` CLI 1:1 对齐**：
@@ -38,9 +46,9 @@
 | 文件路径 | 职责 |
 | :--- | :--- |
 | `internal/collab/store.go` | 纯 Go SQLite 协作库（`wiki_documents`、`wiki_proposals`、`user_drafts`，全部以稳定 `entity_id` 为键）。 |
-| `internal/collab/redact.go` | 确定性非正则括号扫描器 `RedactWikiMarkdown` 与后脱敏 `ExtractHeadings`。 |
+| `internal/collab/grammar.go` & `redact.go` | 确定性非正则四原语括号扫描器（跳过代码块/行内代码/`\[[`）、发布校验（返回精确 `line`/`col`）、人机依据兜底判定、`RedactWikiMarkdown` 与后脱敏 `ExtractHeadings`。 |
 | `internal/collab/store_test.go` | CRUD、搬家不孤儿、乐观锁 `STALE_WIKI_VERSION`、脱敏与草稿严格隔离单测。 |
-| `internal/server/handlers_wiki.go` & `server.go` & `errors.go` & `wiki_api_test.go` | 实现上述 6 个 REST 端点（`STALE_WIKI_VERSION -> 409 Conflict`）与三层 HTTP 线缆测试矩阵。 |
+| `internal/server/handlers_wiki.go` & `server.go` & `errors.go` & `wiki_api_test.go` | 实现上述 6 个 REST 端点（`STALE_WIKI_VERSION -> 409 Conflict`、`INVALID_WIKI_SYNTAX -> 400 Bad Request` 附 `APIError.Details` 行列号清单）与三层 HTTP 线缆测试矩阵。 |
 | `internal/cli/wiki_cmd.go` & `server_cmd.go` & `root.go` & `wiki_cmd_test.go` | `erya server` 自动打开 `<state-dir>/collab.sqlite`（`--in-memory` 用 `:memory:`）；注册 `erya wiki` 与 `erya draft` CLI 命令。 |
 
 ---
@@ -48,12 +56,13 @@
 ## 3. 绵密测试矩阵（红灯先行 TDD）
 
 ### 3.1 主流程测试（Happy Path）
-1. `TestWiki_PublishProposalApproveAndMovePreservation`：Owner 发布 `v1` -> 非 Owner 提交修改提案返回 `202` -> Owner 审批发布 `v2` -> 实体从 `/a` 搬家至 `/b` -> `GET /api/v1/wiki/{id}` 与个人草稿 100% 完整保留并自动切换至 `/b` 权限！
-2. `TestWiki_DynamicRedactionAndPostRedactTOC`：原文 `## 关于 [[entity:ent:secret|机密公司]]` 经无权 `user:bob` 读取，正文与返回的 `headings` TOC 均为 `[无权查看]`，零原名泄漏；`erya wiki` / `erya draft` CLI 闭环绿灯。
+1. `TestWiki_PublishProposalApproveAndMovePreservation`：Owner 发布含 `[[rel:invested_in<-ent:qiming|B+轮领投]]`（人类未写 `@obs` 自动生成 `FIRSTHAND_WITNESS` 兜底并回填 `#clm`/`#lnk` 与 `@obs`）与 `[[!rel:...]]`/`[[claim:valuation("3.2亿")|估值]]` 的 `v1` -> 非 Owner 提交修改提案返回 `202` -> Owner 审批发布 `v2` -> 实体从 `/a` 搬家至 `/b` -> 正文与个人草稿 100% 完整保留并自动切换至 `/b` 权限！
+2. `TestWiki_DynamicRedactionAndPostRedactTOC`：原文 `## 关于 [[entity:ent:secret]]` 与 `获得 [[rel:invested_in<-ent:secret|B+轮领投]]` 经无权 `user:bob` 读取，TOC 为 `[无权查看]`，关系句渲染为保留 `B+轮领投` 短语 + 脱敏对端实体槽（零真名泄漏）；围栏代码块与 `\[[` 内示例原样保留；`erya wiki` / `erya draft` CLI 闭环绿灯。
 
 ### 3.2 典型错误流程测试（Typical Error Paths）
 1. `TestWiki_StaleBaseVersion_Returns409`：基于旧 `base_version` 发布或审批返回 `409 STALE_WIKI_VERSION`。
-2. `TestWiki_OversizedOrDirectUnauthorized_Returns400Or404`：`> 1 MiB` 返回 `400`，无权访问 `GET /api/v1/wiki/<vault-ent>` 返回 `404`。
+2. `TestWiki_InvalidSyntaxUnknownPredicateOrAgentMissingObs_Returns400WithLineCol`：发布拼错语法、未导入谓词、或 `AGENT` 提交无 `@obs:<id>` 的 `[[rel:...]]` 均返回 `400 INVALID_WIKI_SYNTAX` + 精确行列号；而相同半成品存 `PUT /api/v1/drafts` 允许成功。
+3. `TestWiki_DeleteBoundRelDoesNotSilentlyRetract`：正文删掉已绑定的 `#lnk:<id>` 且未传 `retract_links` 时，原 `PeerLink` 仍保持 `ACTIVE`；显式传 `retract_links` + `reason` 后才执行断开。
 
 ### 3.3 对抗性与安全边缘测试（`TestWiki_Adversarial`）
 - **同一私有实体多次 Mention-Only 零关联**：同文出现两次 `ent:secret` 渲染为 `anon-1` 与 `anon-2`（不同占位，绝不可通过占位 ID 关联）；未知 `entity_id` fail-closed 脱敏；
