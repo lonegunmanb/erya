@@ -25,4 +25,6 @@ var (
 	ErrStaleSymlinkEpoch     = errors.New("domain: stale or unlinked symlink epoch")
 	ErrInvalidInput          = errors.New("domain: invalid input")
 	ErrPredicateConflict     = errors.New("domain: predicate signature conflict")
+	ErrBudgetExceeded        = errors.New("domain: evaluation budget exceeded")
+	ErrSnapshotConflict      = errors.New("domain: snapshot manifest conflict")
 )

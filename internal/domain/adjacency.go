@@ -374,6 +374,7 @@ func SyncCatalogFootprint(cat CatalogState, state SpaceState) CatalogState {
 		}
 		next.EntityFootprints[entityID] = entries
 	}
+	next.Generation++
 	return next
 }
 
@@ -497,11 +498,26 @@ func collectNativeMentionFootprints(native map[string]bool, state SpaceState, ca
 }
 
 func footprintDegree(adj AdjacencyIndex, entityID string) int {
-	degree := adj.DegreeByEntity[entityID]
-	if degree == 0 && len(adj.NeighborsByEntity[entityID]) > 0 {
-		degree = len(adj.NeighborsByEntity[entityID])
+	edges := adj.NeighborsByEntity[entityID]
+	if len(edges) > 0 {
+		confirmed := 0
+		for _, edge := range edges {
+			if edge.IsCandidate || edge.Predicate == "$possibly_same" {
+				continue
+			}
+			confirmed++
+		}
+		return confirmed
 	}
-	return degree
+	return adj.DegreeByEntity[entityID]
+}
+
+func displayedFootprintDegree(adj AdjacencyIndex, entityID string) int {
+	edges := adj.NeighborsByEntity[entityID]
+	if len(edges) > 0 {
+		return len(edges)
+	}
+	return adj.DegreeByEntity[entityID]
 }
 
 func baselineRoleMetadata(fact BaselineFact, onto EffectiveOntology) ([]int, []string) {

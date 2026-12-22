@@ -135,6 +135,7 @@ func CreateSpace(
 		node = grantLocalGovernance(node, actor.IdentityID)
 	}
 	next.Spaces[norm] = node
+	next.Generation++
 	return next, nil
 }
 
@@ -168,6 +169,7 @@ func SetSpaceAgentMode(
 	node = node.Clone()
 	node.ExplicitAgentMode = cloneAgentMode(explicitMode)
 	next.Spaces[norm] = node
+	next.Generation++
 	return next, nil
 }
 
@@ -200,6 +202,7 @@ func SetVaultFence(
 		node = grantLocalGovernance(node, actor.IdentityID)
 	}
 	next.Spaces[norm] = node
+	next.Generation++
 	return next, nil
 }
 
@@ -239,6 +242,7 @@ func GrantPermission(
 	}
 	node.UserGrants[subjectID] = mask
 	next.Spaces[norm] = node
+	next.Generation++
 	return next, nil
 }
 
@@ -266,6 +270,7 @@ func SetAgentCeiling(
 	sanitized.AllowedPrefixes = prefixes
 	next := cat.Clone()
 	next.AgentCeilings[sanitized.AgentID] = sanitized
+	next.Generation++
 	return next, nil
 }
 

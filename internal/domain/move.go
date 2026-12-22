@@ -95,6 +95,7 @@ func MoveEntity(
 	meta.OwnerSpacePath = normalized.ToSpacePath
 	next.EntityRegistry[meta.EntityID] = meta
 	reanchored := reanchorPeerLinks(&next, meta.EntityID, normalized.ToSpacePath)
+	next.Generation++
 	return next, MoveEntityResult{
 		EntityID:              meta.EntityID,
 		FromSpacePath:         normalized.FromSpacePath,
@@ -211,6 +212,7 @@ func UpdateEntitySettings(
 	}
 	next := cat.Clone()
 	next.EntityRegistry[req.EntityID] = meta
+	next.Generation++
 	return next, meta, nil
 }
 
@@ -240,6 +242,7 @@ func UpsertEntityFactLocators(
 		merged = append(merged, copied)
 	}
 	next.EntityFactIndex[entityID] = merged
+	next.Generation++
 	return next
 }
 

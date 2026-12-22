@@ -111,7 +111,8 @@ func ProposePeerLink(
 	}
 	link := buildProposedPeerLink(cat, actor, normalized)
 	next := cat.Clone()
-	next.PeerLinks[link.LinkID] = link
+	putCatalogPeerLink(&next, link)
+	next.Generation++
 	return next, link, nil
 }
 
@@ -269,7 +270,8 @@ func ModifyPeerLink(
 	}
 	updated := applyLinkModification(cat, link, actor, normalized, perm.Has(PermGovern))
 	next := cat.Clone()
-	next.PeerLinks[updated.LinkID] = updated
+	putCatalogPeerLink(&next, updated)
+	next.Generation++
 	return next, updated, nil
 }
 
@@ -349,7 +351,8 @@ func ReviewPeerLink(
 		return cat, PeerLink{}, err
 	}
 	next := cat.Clone()
-	next.PeerLinks[updated.LinkID] = updated
+	putCatalogPeerLink(&next, updated)
+	next.Generation++
 	return next, updated, nil
 }
 
@@ -443,7 +446,8 @@ func RevokePeerLink(
 	link.RevokedByActor = actor.IdentityID
 	link.RevokeReason = req.Reason
 	next := cat.Clone()
-	next.PeerLinks[link.LinkID] = link
+	putCatalogPeerLink(&next, link)
+	next.Generation++
 	return next, link, nil
 }
 

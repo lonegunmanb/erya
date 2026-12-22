@@ -218,6 +218,7 @@ func SetSpaceVisibility(
 	node.PackageVisibility = pkgVis
 	node.DefaultObjectVisibility = objVis
 	next.Spaces[norm] = node
+	next.Generation++
 	return next, nil
 }
 
@@ -249,6 +250,7 @@ func SetSpaceImports(
 	node = node.Clone()
 	node.Imports = normalized
 	next.Spaces[norm] = node
+	next.Generation++
 	return next, nil
 }
 
