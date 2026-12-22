@@ -1,0 +1,1219 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=1440, initial-scale=1.0" />
+  <title>new-02 审查与待办工作区 — erya (尔雅)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=IBM+Plex+Sans:wght@500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Noto+Sans+SC:wght@500;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-void: #0F1722;
+      --bg-surface: #151E2C;
+      --bg-elevated: #1B2638;
+      --bg-inset: #121A26;
+      --border-subtle: #222F42;
+      --border-strong: #2F3F57;
+      --reticle: #5A6F8C;
+      --text-primary: #C2CCD9;
+      --text-secondary: #8C9BAE;
+      --text-muted: #8394A9;
+
+      --sig-crimson: #9E3E42;
+      --sig-crimson-hi: #DF7B7E;
+      --sig-crimson-tint: rgba(158, 62, 66, 0.12);
+      --sig-amber: #9A7838;
+      --sig-amber-hi: #DFB564;
+      --sig-amber-tint: rgba(154, 120, 56, 0.12);
+      --sig-sage: #427562;
+      --sig-sage-hi: #7EC4A7;
+      --sig-sage-tint: rgba(66, 117, 98, 0.14);
+      --sig-ice: #4D7396;
+      --sig-ice-hi: #8DB4D6;
+      --sig-ice-tint: rgba(77, 115, 150, 0.14);
+      --sig-slate: #64748B;
+      --sig-slate-tint: rgba(100, 116, 139, 0.12);
+
+      --font-display: 'Chakra Petch', 'Noto Sans SC', sans-serif;
+      --font-body: 'IBM Plex Sans', 'Noto Sans SC', sans-serif;
+      --font-mono: 'JetBrains Mono', 'Noto Sans SC', monospace;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; border-radius: 0; }
+    [hidden] { display: none !important; }
+    * { scrollbar-width: thin; scrollbar-color: #2F3F57 #0F1722; }
+    *::-webkit-scrollbar { width: 6px; height: 6px; }
+    *::-webkit-scrollbar-track { background: #0F1722; }
+    *::-webkit-scrollbar-thumb { background: #2F3F57; }
+
+    html, body {
+      margin: 0; padding: 0; width: 1440px; height: 960px; overflow: hidden;
+      background: var(--bg-void); color: var(--text-primary);
+      font-family: var(--font-body); font-weight: 500; font-size: 13px; line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+    button, input, textarea, select { font-family: inherit; }
+    .tabular { font-variant-numeric: tabular-nums; }
+
+    @keyframes samaritan-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; transition: none !important; }
+    }
+
+    /* ==================== SHELL ROOT ==================== */
+    .shell-root {
+      position: relative; width: 1440px; height: 960px;
+      display: grid; grid-template-rows: 44px 1fr;
+      background: var(--bg-void); border: 1px solid var(--border-subtle);
+    }
+
+    /* ==================== 1. TOP HUD BAR (3 CORE MODULES) ==================== */
+    .top-hud {
+      height: 44px; background: var(--bg-surface); border-bottom: 1px solid var(--border-strong);
+      display: flex; align-items: center; justify-content: space-between; padding: 0 12px; gap: 10px;
+    }
+    .hud-left { display: flex; align-items: center; gap: 10px; }
+    .brand-mark {
+      display: flex; align-items: center; gap: 6px; font-family: var(--font-display);
+      font-weight: 700; font-size: 14px; letter-spacing: 0.05em; color: var(--text-primary);
+      padding-right: 10px; border-right: 1px solid var(--border-subtle); white-space: nowrap;
+    }
+    .tri { color: var(--sig-crimson-hi); display: inline-block; }
+    .tri-pulse { animation: samaritan-pulse 2.4s ease-in-out infinite; }
+    .cmdk-trigger {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      width: 244px; height: 28px; padding: 0 8px; background: var(--bg-inset);
+      border: 1px solid var(--border-strong); color: var(--text-muted); font-size: 11.5px; cursor: pointer;
+    }
+    .cmdk-trigger:hover { border-color: var(--sig-ice); color: var(--text-primary); }
+    .keycap {
+      font-family: var(--font-mono); font-size: 10px; font-weight: 700; color: var(--text-secondary);
+      background: var(--bg-elevated); border: 1px solid var(--border-strong); padding: 1px 5px;
+    }
+    .hud-nav { display: flex; align-items: center; height: 44px; gap: 4px; }
+    .hud-tab {
+      height: 44px; padding: 0 14px; display: inline-flex; align-items: center; gap: 6px;
+      font-size: 12.5px; font-weight: 600; color: var(--text-secondary);
+      border: none; border-bottom: 2px solid transparent; background: transparent; cursor: pointer; white-space: nowrap;
+    }
+    .hud-tab:hover { color: var(--text-primary); background: rgba(27, 38, 56, 0.5); }
+    .hud-tab.active { color: var(--text-primary); background: var(--bg-elevated); border-bottom-color: var(--sig-crimson); }
+    .tab-pill {
+      font-family: var(--font-mono); font-size: 10px; font-weight: 700; padding: 1px 5px;
+      background: var(--sig-amber-tint); color: var(--sig-amber-hi); border: 1px solid var(--sig-amber);
+    }
+    .hud-right { display: flex; align-items: center; gap: 8px; }
+    .principal-pill {
+      display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 9px;
+      background: var(--bg-inset); border: 1px solid var(--border-strong);
+      font-family: var(--font-mono); font-size: 11px; font-weight: 600; color: var(--text-primary);
+    }
+    .sq-user { width: 8px; height: 8px; background: var(--sig-ice-hi); display: inline-block; }
+    .ws-pill {
+      display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 8px;
+      background: var(--bg-inset); border: 1px solid var(--border-strong); color: var(--sig-sage-hi);
+      font-family: var(--font-mono); font-size: 10.5px; font-weight: 700; cursor: pointer;
+    }
+    .ws-dot {
+      width: 6px; height: 6px; border-radius: 9999px; background: var(--sig-sage-hi);
+      animation: samaritan-pulse 2.4s ease-in-out infinite;
+    }
+
+    /* ==================== BADGES, BUTTONS & RETICLES ==================== */
+    .badge {
+      display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px;
+      font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.03em;
+      line-height: 1.25; border: 1px solid transparent; white-space: nowrap;
+    }
+    .b-sage { color: var(--sig-sage-hi); background: var(--sig-sage-tint); border-color: var(--sig-sage); }
+    .b-amber { color: var(--sig-amber-hi); background: var(--sig-amber-tint); border-color: var(--sig-amber); }
+    .b-crimson { color: var(--sig-crimson-hi); background: var(--sig-crimson-tint); border-color: var(--sig-crimson); }
+    .b-ice { color: var(--sig-ice-hi); background: var(--sig-ice-tint); border-color: var(--sig-ice); }
+    .b-slate { color: var(--text-secondary); background: var(--sig-slate-tint); border-color: var(--sig-slate); }
+    .b-dashed { border-style: dashed; }
+
+    .mono-chip {
+      font-family: var(--font-mono); font-size: 10.5px; font-weight: 600; padding: 2px 6px;
+      background: var(--bg-inset); border: 1px solid var(--border-strong); color: var(--text-secondary);
+    }
+    .reticle { position: relative; }
+    .rc { position: absolute; width: 6px; height: 6px; border-color: var(--reticle); border-style: solid; pointer-events: none; }
+    .rc.tl { top: -1px; left: -1px; border-width: 1.5px 0 0 1.5px; }
+    .rc.tr { top: -1px; right: -1px; border-width: 1.5px 1.5px 0 0; }
+    .rc.bl { bottom: -1px; left: -1px; border-width: 0 0 1.5px 1.5px; }
+    .rc.br { bottom: -1px; right: -1px; border-width: 0 1.5px 1.5px 0; }
+
+    .btn {
+      height: 28px; padding: 0 10px; display: inline-flex; align-items: center; gap: 5px;
+      background: var(--bg-elevated); border: 1px solid var(--border-strong); color: var(--text-primary);
+      font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap;
+    }
+    .btn:hover:not(:disabled) { border-color: var(--sig-ice); background: #213047; }
+    .btn:disabled { opacity: 0.42; cursor: not-allowed; }
+    .btn-sm { height: 24px; padding: 0 8px; font-size: 11.5px; }
+    .btn-sage-solid { background: #366453; border-color: var(--sig-sage-hi); color: #ECF6F2; }
+    .btn-sage-solid:hover:not(:disabled) { background: #427562; }
+    .btn-crimson { background: var(--sig-crimson-tint); border-color: var(--sig-crimson); color: var(--sig-crimson-hi); }
+    .btn-crimson-solid { background: #8E3539; border-color: var(--sig-crimson-hi); color: #FAEDED; }
+    .btn-amber { background: var(--sig-amber-tint); border-color: var(--sig-amber); color: var(--sig-amber-hi); }
+    .btn-ice { background: var(--sig-ice-tint); border-color: var(--sig-ice); color: var(--sig-ice-hi); }
+
+    /* ==================== 2. BODY GRID ==================== */
+    .body-grid { display: grid; grid-template-columns: 246px 1fr; height: 914px; min-height: 0; }
+
+    /* LEFT SPACE PACKAGE TREE */
+    .sidebar {
+      width: 246px; background: var(--bg-surface); border-right: 1px solid var(--border-strong);
+      display: flex; flex-direction: column; min-height: 0;
+    }
+    .sidebar-head {
+      height: 36px; padding: 0 10px; background: var(--bg-inset); border-bottom: 1px solid var(--border-subtle);
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .sidebar-title { font-family: var(--font-mono); font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; color: var(--text-secondary); }
+    .tree-scroll { flex: 1; overflow-y: auto; padding: 8px 6px; display: flex; flex-direction: column; gap: 2px; }
+    .tree-item {
+      position: relative; display: flex; align-items: center; justify-content: space-between; gap: 4px;
+      min-height: 29px; padding: 4px 6px; font-family: var(--font-mono); font-size: 11px; font-weight: 600;
+      color: var(--text-secondary); border: 1px solid transparent; cursor: pointer;
+    }
+    .tree-item:hover { background: rgba(27, 38, 56, 0.55); color: var(--text-primary); }
+    .tree-item.i1 { padding-left: 14px; }
+    .tree-item.i2 { padding-left: 22px; }
+    .tree-item.i3 { padding-left: 30px; }
+    .tree-item.i1::before, .tree-item.i2::before, .tree-item.i3::before {
+      content: ''; position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--border-subtle);
+    }
+    .tree-item.i1::before { left: 8px; }
+    .tree-item.i2::before { left: 16px; }
+    .tree-item.i3::before { left: 24px; }
+    .tree-item.active { background: var(--bg-elevated); border-color: var(--border-strong); color: var(--text-primary); }
+    .tree-item.private-vault {
+      margin-top: 6px; border: 1px solid var(--sig-crimson); border-left: 3px solid var(--sig-crimson);
+      background: repeating-linear-gradient(-45deg, rgba(158, 62, 66, 0.11), rgba(158, 62, 66, 0.11) 4px, rgba(15, 23, 34, 0.5) 4px, rgba(15, 23, 34, 0.5) 8px);
+      color: var(--sig-crimson-hi);
+    }
+    .tree-name { display: flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .sidebar-foot {
+      border-top: 1px solid var(--border-strong); padding: 8px 10px; background: var(--bg-inset);
+      display: flex; flex-direction: column; gap: 5px; font-size: 11px; color: var(--text-muted);
+    }
+
+    /* ==================== 3. RIGHT WORKSPACE STACK ==================== */
+    .right-stack { display: grid; grid-template-rows: 1fr 34px; min-height: 0; min-width: 0; }
+    .right-stack.console-open { grid-template-rows: 1fr 176px; }
+    .inbox-main { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--bg-void); }
+
+    /* HEADER & WORKSPACE SUB-TABS */
+    .inbox-header {
+      background: var(--bg-surface); border-bottom: 1px solid var(--border-strong);
+      padding: 10px 16px 0 16px; display: flex; flex-direction: column; gap: 8px; flex-shrink: 0;
+    }
+    .inbox-title-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .inbox-h1 { margin: 0; font-family: var(--font-display); font-size: 19px; font-weight: 700; color: #DCE5F0; }
+
+    .subtabs-row { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; }
+    .subtabs { display: flex; align-items: center; gap: 2px; }
+    .subtab {
+      height: 34px; padding: 0 13px; display: inline-flex; align-items: center; gap: 6px;
+      background: transparent; border: 1px solid transparent; border-bottom: none;
+      color: var(--text-secondary); font-size: 12.5px; font-weight: 600; cursor: pointer;
+    }
+    .subtab:hover { color: var(--text-primary); background: rgba(27, 38, 56, 0.45); }
+    .subtab.active {
+      background: var(--bg-void); border-color: var(--border-strong); color: #DCE5F0;
+      border-top: 2px solid var(--sig-crimson); margin-bottom: -1px; padding-bottom: 1px;
+    }
+    .subtab.danger { color: var(--sig-crimson-hi); }
+    .subtab.danger.active { border-top-color: var(--sig-crimson-hi); }
+
+    /* UNIFIED SCOPE FILTER BAR */
+    .scope-bar {
+      padding: 7px 16px; background: var(--bg-inset); border-bottom: 1px solid var(--border-strong);
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-shrink: 0; flex-wrap: wrap;
+    }
+    .scope-chips { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .scope-chip {
+      display: inline-flex; align-items: center; height: 25px;
+      background: var(--bg-elevated); border: 1px solid var(--sig-ice); color: #DCE5F0; font-size: 11.5px; font-weight: 600;
+    }
+    .scope-chip.cleared { background: var(--bg-surface); border-color: var(--border-strong); color: var(--text-secondary); }
+    .scope-chip-lbl { padding: 0 8px; }
+    .scope-chip-x {
+      width: 22px; height: 100%; border: none; border-left: 1px solid var(--border-strong);
+      background: rgba(77, 115, 150, 0.16); color: var(--text-secondary); cursor: pointer; font-weight: 700;
+    }
+    .scope-chip-x:hover { background: var(--sig-crimson-tint); color: var(--sig-crimson-hi); }
+    .preset-pills { display: flex; align-items: center; gap: 5px; }
+    .preset-btn {
+      height: 24px; padding: 0 8px; background: var(--bg-surface); border: 1px solid var(--border-strong);
+      color: var(--text-secondary); font-size: 11px; font-weight: 600; cursor: pointer;
+    }
+    .preset-btn.active { background: var(--sig-ice-tint); border-color: var(--sig-ice); color: var(--sig-ice-hi); }
+
+    /* ==================== PANE 1: UNIFIED REVIEW QUEUE (LIST + FIXED RIGHT INSPECTOR) ==================== */
+    .pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+    .queue-split { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 428px; }
+
+    .queue-list-col {
+      display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border-strong);
+    }
+    .queue-filter-bar {
+      padding: 8px 14px; background: var(--bg-surface); border-bottom: 1px solid var(--border-subtle);
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-shrink: 0;
+    }
+    .kind-pills { display: flex; gap: 5px; }
+    .kind-pill {
+      height: 24px; padding: 0 9px; background: var(--bg-inset); border: 1px solid var(--border-subtle);
+      color: var(--text-secondary); font-size: 11.5px; font-weight: 600; cursor: pointer;
+    }
+    .kind-pill.active { background: var(--sig-ice-tint); border-color: var(--sig-ice); color: #DCE5F0; }
+    .search-input {
+      width: 210px; height: 24px; padding: 0 8px; background: var(--bg-inset);
+      border: 1px solid var(--border-strong); color: var(--text-primary); font-size: 11.5px; outline: none;
+    }
+    .search-input:focus { border-color: var(--sig-ice); }
+
+    .queue-scroll { flex: 1; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 9px; }
+
+    .inbox-card {
+      position: relative; padding: 11px 13px; background: var(--bg-surface);
+      border: 1px solid var(--border-strong); border-left: 3px solid var(--border-strong);
+      display: flex; flex-direction: column; gap: 6px; cursor: pointer;
+    }
+    .inbox-card.kind-link { border-left-color: var(--sig-amber); }
+    .inbox-card.kind-cr { border-left-color: var(--sig-ice); }
+    .inbox-card.kind-bot { border-left-color: var(--sig-crimson); }
+    .inbox-card:hover { background: var(--bg-elevated); }
+    .inbox-card.selected { background: var(--bg-elevated); border-color: var(--sig-ice-hi); }
+    .inbox-card.done-approved { border-left-color: var(--sig-sage); opacity: 0.68; }
+    .inbox-card.done-rejected { border-left-color: var(--sig-crimson); opacity: 0.65; }
+
+    .card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .card-title { font-size: 13.5px; font-weight: 700; color: #DCE5F0; line-height: 1.45; }
+    .card-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 11.5px; color: var(--text-secondary); }
+
+    /* Fixed Right Inspector Panel (Zero floating overlays!) */
+    .inspector-col {
+      background: var(--bg-surface); display: flex; flex-direction: column; min-height: 0;
+    }
+    .insp-head {
+      padding: 10px 14px; background: var(--bg-elevated); border-bottom: 1px solid var(--border-strong);
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-shrink: 0;
+    }
+    .insp-scroll { flex: 1; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 11px; }
+    .insp-footer {
+      padding: 10px 14px; background: var(--bg-inset); border-top: 1px solid var(--border-strong);
+      display: flex; flex-direction: column; gap: 8px; flex-shrink: 0;
+    }
+    .box { background: var(--bg-inset); border: 1px solid var(--border-strong); display: flex; flex-direction: column; }
+    .box-head {
+      padding: 6px 10px; background: var(--bg-elevated); border-bottom: 1px solid var(--border-subtle);
+      display: flex; align-items: center; justify-content: space-between; font-family: var(--font-mono); font-size: 10.5px; font-weight: 700;
+    }
+    .obs-card {
+      padding: 8px 10px; background: var(--bg-surface); border: 1px solid var(--border-subtle);
+      border-left: 3px solid var(--sig-ice); display: flex; flex-direction: column; gap: 4px; font-size: 12px;
+    }
+    .diff-mini {
+      padding: 7px 9px; background: var(--bg-void); border: 1px solid var(--border-subtle);
+      font-size: 12px; line-height: 1.65;
+    }
+    .diff-mini del { background: rgba(158, 62, 66, 0.22); color: #E38B8E; text-decoration: line-through; padding: 0 3px; }
+    .diff-mini ins { background: rgba(66, 117, 98, 0.22); color: #9ED8BF; text-decoration: none; border-bottom: 1.5px solid #7EC4A7; padding: 0 3px; }
+
+    /* ==================== PANE 2: MY DRAFTS ==================== */
+    .drafts-grid { padding: 16px 20px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+    .draft-row {
+      padding: 12px 14px; background: var(--bg-surface); border: 1px solid var(--border-strong);
+      border-left: 3px solid var(--sig-ice); display: flex; align-items: center; justify-content: space-between; gap: 14px;
+    }
+
+    /* ==================== PANE 3: REVOKED PEERLINKS ==================== */
+    .revoke-layout { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 380px; }
+
+    /* ==================== PANE 4: BOT ROLLBACK ==================== */
+    .bot-split { flex: 1; min-height: 0; display: grid; grid-template-columns: 400px 1fr; }
+    .bot-form {
+      background: var(--bg-surface); border-right: 1px solid var(--border-strong);
+      padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; overflow-y: auto;
+    }
+    .bot-preview { padding: 14px 18px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+    .stat-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+    .stat-card { padding: 10px 12px; background: var(--bg-surface); border: 1px solid var(--border-strong); }
+    .stat-num { font-family: var(--font-mono); font-size: 20px; font-weight: 700; }
+
+    /* ==================== PANE 5: DIRECTORY PACKAGE SETTINGS ==================== */
+    .settings-layout { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 380px; }
+    .settings-form { padding: 16px 20px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; border-right: 1px solid var(--border-strong); }
+    .field-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .field-card {
+      padding: 11px 13px; background: var(--bg-surface); border: 1px solid var(--border-strong);
+      display: flex; flex-direction: column; gap: 7px;
+    }
+    .select-box {
+      height: 30px; padding: 0 8px; background: var(--bg-inset); border: 1px solid var(--border-strong);
+      color: var(--text-primary); font-size: 12px; font-weight: 600; outline: none;
+    }
+
+    /* ==================== BOTTOM COLLAPSIBLE TELEMETRY DRAWER ==================== */
+    .bottom-console { background: var(--bg-surface); border-top: 1px solid var(--border-strong); display: flex; flex-direction: column; min-height: 0; }
+    .console-bar {
+      height: 34px; padding: 0 12px; background: var(--bg-inset); display: flex; align-items: center;
+      justify-content: space-between; font-family: var(--font-mono); font-size: 11px; flex-shrink: 0;
+    }
+    .console-stream {
+      flex: 1; overflow-y: auto; padding: 6px 12px; display: none; flex-direction: column; gap: 4px;
+      font-family: var(--font-mono); font-size: 11px; border-top: 1px solid var(--border-subtle);
+    }
+    .right-stack.console-open .console-stream { display: flex; }
+    .log-row { display: grid; grid-template-columns: 82px 150px 1fr 110px; gap: 10px; padding: 3px 8px; background: var(--bg-inset); border-left: 2px solid var(--sig-ice); }
+    .log-row.amber { border-left-color: var(--sig-amber); }
+    .log-row.crimson { border-left-color: var(--sig-crimson); }
+
+    /* CMD+K MODAL & TOAST */
+    .modal-backdrop {
+      position: absolute; inset: 0; background: rgba(9, 14, 21, 0.72);
+      display: flex; align-items: flex-start; justify-content: center; padding-top: 72px; z-index: 60;
+    }
+    .modal-card { width: 660px; background: var(--bg-elevated); border: 1px solid var(--sig-ice); display: flex; flex-direction: column; box-shadow: 0 16px 40px rgba(0,0,0,0.55); }
+    .modal-head { padding: 10px 14px; background: var(--bg-surface); border-bottom: 1px solid var(--border-strong); display: flex; align-items: center; justify-content: space-between; }
+    .toast {
+      position: absolute; right: 18px; bottom: 46px; z-index: 80; padding: 8px 14px;
+      background: var(--bg-elevated); border: 1px solid var(--sig-sage-hi); border-left: 4px solid var(--sig-sage-hi);
+      color: #DCE5F0; font-size: 12px; font-weight: 600; box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+    }
+  </style>
+</head>
+<body>
+  <div class="shell-root">
+    <!-- ==================== 1. GLOBAL TOP HUD BAR (3 CORE MODULES) ==================== -->
+    <header class="top-hud">
+      <div class="hud-left">
+        <div class="brand-mark">
+          <span class="tri tri-pulse">▲</span>
+          <span>ERYA // 尔雅</span>
+        </div>
+        <button class="cmdk-trigger" type="button" onclick="openCmdK()">
+          <span>检索待办、词条、原始依据或批次...</span>
+          <span class="keycap">⌘K</span>
+        </button>
+      </div>
+
+      <nav class="hud-nav" aria-label="核心工作区">
+        <button class="hud-tab" type="button" onclick="toast('跳转工作区 1：new-01 词条百科工作区')">词条百科</button>
+        <button class="hud-tab active" type="button"><span class="tri">▲</span> 审查与待办 <span class="tab-pill tabular" id="top-pending-badge">5</span></button>
+        <button class="hud-tab" type="button" onclick="toast('跳转工作区 3：new-03 关联图谱工作区')">关联图谱</button>
+        <button class="hud-tab" type="button" onclick="toast('跳转工作区 4：new-04 目录与实体管理器')">目录管理</button>
+      </nav>
+
+      <div class="hud-right">
+        <div class="principal-pill" title="当前用户为多目录人类 Owner，严禁审批自己提交的更改请求">
+          <span class="sq-user"></span>
+          <span>alice [Owner]</span>
+        </div>
+        <button class="ws-pill tabular" type="button" onclick="toggleConsole()">
+          <span class="ws-dot"></span>
+          <span>LIVE · #004912</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- ==================== 2. BODY ==================== -->
+    <div class="body-grid">
+      <!-- LEFT SPACE PACKAGE TREE (Click any directory to filter the inbox!) -->
+      <aside class="sidebar" aria-label="按目录筛选待办">
+        <div class="sidebar-head">
+          <span class="sidebar-title">按目录筛选 // SCOPE</span>
+          <button class="btn btn-sm" type="button" onclick="setScope(null, null)">全部</button>
+        </div>
+
+        <div class="tree-scroll">
+          <div class="tree-item active" id="stree-all" onclick="setScope(null, null)">
+            <span class="tree-name"><span class="tri">▲</span> 全部可管理目录</span>
+            <span class="badge b-amber tabular" id="tree-all-cnt">5</span>
+          </div>
+          <div class="tree-item i1" id="stree-china" onclick="setScope('/china', null)">
+            <span class="tree-name">□ /china</span>
+            <span class="badge b-ice">内部</span>
+          </div>
+          <div class="tree-item i2" id="stree-sh" onclick="setScope('/china/shanghai', null)">
+            <span class="tree-name">□ /china/shanghai</span>
+            <span class="badge b-ice">内部</span>
+          </div>
+          <div class="tree-item i3" id="stree-pudong" onclick="setScope('/china/shanghai/pudong', null)">
+            <span class="tree-name">□ pudong</span>
+            <span class="badge b-amber tabular">3 待审</span>
+          </div>
+          <div class="tree-item i1" id="stree-pe" onclick="setScope('/finance/pe-funds', null)">
+            <span class="tree-name">□ /finance/pe-funds</span>
+            <span class="badge b-sage tabular">1 待审</span>
+          </div>
+          <div class="tree-item i1" id="stree-sg" onclick="setScope('/overseas/singapore', null)">
+            <span class="tree-name">□ /overseas/singapore</span>
+            <span class="badge b-sage tabular">1 待审</span>
+          </div>
+          <div class="tree-item private-vault" onclick="toast('封闭私有包 /internal/hr：当前 0 条待审')">
+            <span class="tree-name">▓ /internal/hr</span>
+            <span class="badge b-crimson">🔒 私有</span>
+          </div>
+        </div>
+
+        <div class="sidebar-foot">
+          <div><strong style="color:var(--text-primary);">统一治理铁律：</strong></div>
+          <div>• 点任意目录即可缩小审查范围；清空目录标签即全局人类治理台。</div>
+          <div>• 仅人类 Owner 可批注审批，严禁自批。</div>
+        </div>
+      </aside>
+
+      <!-- RIGHT MAIN WORKSPACE + BOTTOM TELEMETRY -->
+      <div class="right-stack" id="right-stack">
+        <main class="inbox-main">
+          <!-- Header & 5 Unified Maintainer Sub-Tabs -->
+          <section class="inbox-header">
+            <div class="inbox-title-row">
+              <div style="display:flex; align-items:center; gap:10px;">
+                <h1 class="inbox-h1">审查与待办收件箱</h1>
+                <span class="badge b-ice">跨目录连入握手 · 内容 PR · 我的草稿 · 故障 Bot 回退 · 目录包治理</span>
+              </div>
+              <span class="mono-chip tabular" id="scope-summary-pill">当前范围：全部目录 · 5 项待我审批</span>
+            </div>
+
+            <div class="subtabs-row">
+              <div class="subtabs" role="tablist">
+                <button class="subtab active" id="stab-queue" type="button" onclick="switchSubTab('queue')">
+                  ⏳ 待我审批 <span class="tab-pill tabular" id="stab-queue-cnt">5</span>
+                </button>
+                <button class="subtab" id="stab-drafts" type="button" onclick="switchSubTab('drafts')">
+                  ✎ 我的草稿 <span class="badge b-ice tabular" id="stab-drafts-cnt">2</span>
+                </button>
+                <button class="subtab" id="stab-revoked" type="button" onclick="switchSubTab('revoked')">
+                  ⊘ 单方撤回记录 <span class="badge b-slate tabular">2</span>
+                </button>
+                <button class="subtab danger" id="stab-bot" type="button" onclick="switchSubTab('bot')">
+                  ▲ 故障 Bot 批量回退
+                </button>
+                <button class="subtab" id="stab-pkg" type="button" onclick="switchSubTab('pkg')">
+                  ⚙ 目录包设置 (/pudong)
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <!-- Unified Scope Filter Chips Bar (Visible in Queue) -->
+          <div class="scope-bar" id="scope-bar">
+            <div class="scope-chips">
+              <span style="font-family:var(--font-mono); font-size:10.5px; font-weight:700; color:var(--text-muted);">范围筛选 //</span>
+              <div class="scope-chip cleared" id="chip-space">
+                <span class="scope-chip-lbl" id="chip-space-lbl">目录：全部可管理目录</span>
+                <button class="scope-chip-x" id="chip-space-x" hidden type="button" onclick="setScope(null, activeEntityScope)">×</button>
+              </div>
+              <div class="scope-chip cleared" id="chip-entity">
+                <span class="scope-chip-lbl" id="chip-entity-lbl">词条：全部词条</span>
+                <button class="scope-chip-x" id="chip-entity-x" hidden type="button" onclick="setScope(activeSpaceScope, null)">×</button>
+              </div>
+            </div>
+
+            <div class="preset-pills">
+              <button class="preset-btn active" id="pre-all" type="button" onclick="setScope(null, null)">全局治理台 (5)</button>
+              <button class="preset-btn" id="pre-pudong" type="button" onclick="setScope('/china/shanghai/pudong', null)">仅看 /pudong (3)</button>
+              <button class="preset-btn" id="pre-xinghe" type="button" onclick="setScope('/china/shanghai/pudong', '浦东星河实业有限公司')">仅看「浦东星河实业」(3)</button>
+            </div>
+          </div>
+
+          <!-- ==================== PANE 1: UNIFIED REVIEW QUEUE ==================== -->
+          <section class="pane" id="pane-queue">
+            <div class="queue-split">
+              <!-- Left Queue List -->
+              <div class="queue-list-col">
+                <div class="queue-filter-bar">
+                  <div class="kind-pills">
+                    <button class="kind-pill active" id="kp-all" type="button" onclick="setKindFilter('all')">全部 (5)</button>
+                    <button class="kind-pill" id="kp-link" type="button" onclick="setKindFilter('link')">跨目录连入 (2)</button>
+                    <button class="kind-pill" id="kp-cr" type="button" onclick="setKindFilter('cr')">▱ 内容 PR (2)</button>
+                    <button class="kind-pill" id="kp-bot" type="button" onclick="setKindFilter('bot')">▲ Agent 提交 (1)</button>
+                  </div>
+                  <input class="search-input" id="queue-search" type="text" placeholder="搜索标题、发起人或 ID..." oninput="renderQueueList()" />
+                </div>
+
+                <div class="queue-scroll" id="queue-list"></div>
+              </div>
+
+              <!-- Fixed Right Review & Evidence Inspector (No floating popups!) -->
+              <aside class="inspector-col" id="right-inspector"></aside>
+            </div>
+          </section>
+
+          <!-- ==================== PANE 2: MY DRAFTS (CROSS-TREE) ==================== -->
+          <section class="pane" id="pane-drafts" hidden>
+            <div class="drafts-grid" id="drafts-list">
+              <div style="display:flex; align-items:center; justify-content:space-between;">
+                <strong style="font-family:var(--font-display); font-size:15px;">我的个人草稿箱（跨全部目录 · 仅自己可见）</strong>
+                <span style="font-size:12px; color:var(--text-muted);">未提交前不进入任何审批队列，可随时回到词条编辑器继续完善</span>
+              </div>
+
+              <div class="draft-row" id="draft-1">
+                <div style="display:flex; flex-direction:column; gap:4px;">
+                  <div style="display:flex; align-items:center; gap:8px;">
+                    <span class="badge b-ice">✎ 个人草稿</span>
+                    <strong style="font-size:14px; color:#DCE5F0;">⬡ 浦东星河实业有限公司</strong>
+                    <span class="mono-chip">/china/shanghai/pudong</span>
+                  </div>
+                  <div style="font-size:12px; color:var(--text-secondary);">同步启明创投大基金投资协定（附 PDF P.4 + 核实录音），更正 8 月划款至 480 万，撤回 7 月乌龙传闻</div>
+                  <div style="font-family:var(--font-mono); font-size:11px; color:var(--text-muted);">上次保存：2 分钟前 · 含 3 处正文修改、1 条跨目录关系、2 份待提交附件</div>
+                </div>
+                <div style="display:flex; gap:6px; flex-shrink:0;">
+                  <button class="btn btn-sage-solid" type="button" onclick="toast('正在打开「浦东星河实业 → 编辑」继续编纂草稿...')">继续编辑 →</button>
+                  <button class="btn btn-crimson" type="button" onclick="discardDraft('draft-1')">丢弃</button>
+                </div>
+              </div>
+
+              <div class="draft-row" id="draft-2">
+                <div style="display:flex; flex-direction:column; gap:4px;">
+                  <div style="display:flex; align-items:center; gap:8px;">
+                    <span class="badge b-ice">✎ 个人草稿</span>
+                    <strong style="font-size:14px; color:#DCE5F0;">⬡ 张江量子算力中心</strong>
+                    <span class="mono-chip">/china/shanghai/pudong</span>
+                  </div>
+                  <div style="font-size:12px; color:var(--text-secondary);">补充二期机柜电力扩容验收单与管委会复函摘录（尚未附齐扫描件）</div>
+                  <div style="font-family:var(--font-mono); font-size:11px; color:var(--text-muted);">上次保存：昨天 18:40 · 含 1 处新增段落、1 个纯提及对象</div>
+                </div>
+                <div style="display:flex; gap:6px; flex-shrink:0;">
+                  <button class="btn btn-sage-solid" type="button" onclick="toast('正在打开「张江量子算力中心 → 编辑」继续编纂草稿...')">继续编辑 →</button>
+                  <button class="btn btn-crimson" type="button" onclick="discardDraft('draft-2')">丢弃</button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- ==================== PANE 3: REVOKED PEERLINKS AUDIT ==================== -->
+          <section class="pane" id="pane-revoked" hidden>
+            <div class="revoke-layout">
+              <div style="padding:16px 20px; overflow-y:auto; display:flex; flex-direction:column; gap:12px; border-right:1px solid var(--border-strong);">
+                <div style="display:flex; align-items:center; justify-content:space-between;">
+                  <strong style="font-family:var(--font-display); font-size:15px;">跨目录连线单方撤回记录（REVOKED · 不可逆）</strong>
+                  <span class="badge b-crimson">任一端 Owner 单方撤回即刻断链</span>
+                </div>
+
+                <div class="inbox-card kind-bot" style="cursor:default;">
+                  <div class="card-top">
+                    <div style="display:flex; align-items:center; gap:6px;">
+                      <span class="badge b-crimson">已单方撤回 (REVOKED)</span>
+                      <span class="mono-chip">lnk-087 · v1</span>
+                    </div>
+                    <span style="font-family:var(--font-mono); font-size:11px; color:var(--text-muted);">2026-12-19 15:10</span>
+                  </div>
+                  <div class="card-title">已解除关系：「星河贸易壳公司 (/general)」 担任战略供应商 → 「浦东星河实业有限公司」</div>
+                  <div style="display:flex; gap:6px; flex-wrap:wrap; font-size:11px;">
+                    <span class="mono-chip">主体：⬡ 星河贸易壳公司</span>
+                    <span class="badge b-crimson">关系：担任战略供应商</span>
+                    <span class="mono-chip">客体：⬡ 浦东星河实业有限公司</span>
+                  </div>
+                  <div style="font-size:12px; color:var(--text-secondary);">撤回发起人：<strong>■ alice (/china/shanghai/pudong Owner)</strong> · 必填理由：「法务核实为同名混淆实体，单方断链并触发下游 1 条推导降级为 UNKNOWN」</div>
+                </div>
+
+                <div class="inbox-card kind-bot" style="cursor:default;">
+                  <div class="card-top">
+                    <div style="display:flex; align-items:center; gap:6px;">
+                      <span class="badge b-crimson">已单方撤回 (REVOKED)</span>
+                      <span class="mono-chip">lnk-052 · v2</span>
+                    </div>
+                    <span style="font-family:var(--font-mono); font-size:11px; color:var(--text-muted);">2026-11-28 09:44</span>
+                  </div>
+                  <div class="card-title">已解除关系：「新加坡阿尔法控股」 联合投标（牵头方） → 「浦东星河实业有限公司」</div>
+                  <div style="display:flex; gap:6px; flex-wrap:wrap; font-size:11px;">
+                    <span class="mono-chip">主体：⬡ 新加坡阿尔法控股</span>
+                    <span class="badge b-crimson">关系：联合投标（牵头方）</span>
+                    <span class="mono-chip">客体：⬡ 浦东星河实业有限公司</span>
+                  </div>
+                  <div style="font-size:12px; color:var(--text-secondary);">撤回发起人：<strong>■ lin_sg (/overseas/singapore Owner)</strong> · 必填理由：「标段已终止，不再维持联合投标跨目录关联」</div>
+                </div>
+              </div>
+
+              <aside style="padding:14px; background:var(--bg-surface); display:flex; flex-direction:column; gap:10px;">
+                <div class="box">
+                  <div class="box-head"><span>单方撤回契约说明 (Stage 6)</span></div>
+                  <div style="padding:10px; font-size:12px; color:var(--text-secondary); display:flex; flex-direction:column; gap:7px;">
+                    <div>• <strong>单方即刻生效</strong>：无需等待对方目录同意，源端或目标端任一人类 Owner 填写必填 <code>reason</code> 即可通过 <code>POST /api/v1/links/{id}/revoke</code> 切断跨目录关系。</div>
+                    <div>• <strong>不可直接恢复</strong>：撤回后状态永久置为 <code>REVOKED</code>，如需重建必须重新发起新的跨目录握手申请并经对方批准。</div>
+                  </div>
+                </div>
+              </aside>
+            </div>
+          </section>
+
+          <!-- ==================== PANE 4: BOT ROLLBACK ==================== -->
+          <section class="pane" id="pane-bot" hidden>
+            <div class="bot-split">
+              <div class="bot-form">
+                <div style="padding:10px 12px; background:var(--sig-crimson-tint); border:1px solid var(--sig-crimson); border-left:3px solid var(--sig-crimson-hi); font-size:12px; color:#E8C0C1;">
+                  <strong>▲ 故障 Agent 一键批量回退（Bot Rollback）</strong><br/>
+                  仅回滚目标 Bot 在选定批次内写入的事实与草稿，自动跳过已被人类 Owner 复核覆写的词条，并同步刷新受波及的 Mangle 推导。
+                </div>
+
+                <div style="display:flex; flex-direction:column; gap:5px;">
+                  <label style="font-size:12px; font-weight:700;">1. 选择故障 Agent 主体</label>
+                  <select class="select-box" id="rb-bot" onchange="updateBotPreview()">
+                    <option value="sync-bot">▲ sync-bot [BOT] · 跨境财报自动抓取（最近 14 条写入）</option>
+                    <option value="news-bot">▲ news-bot [BOT] · 舆情资讯入库（最近 6 条写入）</option>
+                  </select>
+                </div>
+
+                <div style="display:flex; flex-direction:column; gap:5px;">
+                  <label style="font-size:12px; font-weight:700;">2. 选择目录与时间/批次范围</label>
+                  <select class="select-box" id="rb-batch" onchange="updateBotPreview()">
+                    <option value="b904">Batch #B-904 · 2026-12-21 09:00–10:30（/china/shanghai/pudong）</option>
+                    <option value="b899">Batch #B-899 · 2026-12-20 全天（全部授权目录）</option>
+                  </select>
+                </div>
+
+                <div style="display:flex; flex-direction:column; gap:5px;">
+                  <label style="font-size:12px; font-weight:700;">3. 必填回退原因（写入审计日志）</label>
+                  <textarea id="rb-reason" style="height:68px; padding:7px 9px; background:var(--bg-inset); border:1px solid var(--border-strong); color:var(--text-primary); font-size:12px; resize:none;">sync-bot 解析 Q3 报表时单位错位（万元误解析为亿元），需批量撤销 Batch #B-904 未经人工确认的写入。</textarea>
+                </div>
+
+                <label style="display:flex; align-items:flex-start; gap:8px; padding:8px 10px; background:var(--bg-inset); border:1px solid var(--border-strong); font-size:12px; cursor:pointer;">
+                  <input type="checkbox" checked />
+                  <span>同时降级该 Bot 在本目录的上限为 <strong>REVIEW_REQUIRED（强制人工审核）</strong>，防止继续污染</span>
+                </label>
+
+                <button class="btn btn-crimson-solid" style="height:36px; justify-content:center; font-size:13px;" type="button" onclick="execBotRollback()">
+                  ▲ 确认执行批量回退
+                </button>
+              </div>
+
+              <div class="bot-preview">
+                <div class="stat-row tabular">
+                  <div class="stat-card"><div style="font-size:11px; color:var(--text-muted);">将被回退的修订</div><div class="stat-num" style="color:var(--sig-crimson-hi);" id="rb-stat-rev">11 条</div></div>
+                  <div class="stat-card"><div style="font-size:11px; color:var(--text-muted);">自动保护（人类已复核）</div><div class="stat-num" style="color:var(--sig-sage-hi);" id="rb-stat-skip">3 条</div></div>
+                  <div class="stat-card"><div style="font-size:11px; color:var(--text-muted);">下游重算推导</div><div class="stat-num" style="color:var(--sig-amber-hi);" id="rb-stat-der">4 条</div></div>
+                </div>
+
+                <div style="font-family:var(--font-mono); font-size:11px; font-weight:700; color:var(--text-secondary);">回退波及明细预览 // BLAST PREVIEW</div>
+
+                <div class="inbox-card kind-bot" style="cursor:default;">
+                  <div class="card-top">
+                    <span class="badge b-crimson">将撤销 · #1041</span>
+                    <span class="mono-chip">⬡ 张江量子算力中心</span>
+                  </div>
+                  <div style="font-size:12.5px;">错误写入：「二期算力资本开支 480 亿元」（单位错位，原始报表为 480 万元）</div>
+                </div>
+
+                <div class="inbox-card kind-bot" style="cursor:default;">
+                  <div class="card-top">
+                    <span class="badge b-crimson">将撤销 · #1040</span>
+                    <span class="mono-chip">⬡ 浦东科创引导基金</span>
+                  </div>
+                  <div style="font-size:12.5px;">错误写入：重复导入 3 条未折叠的衍生媒体简报摘要</div>
+                </div>
+
+                <div class="inbox-card done-approved" style="cursor:default;">
+                  <div class="card-top">
+                    <span class="badge b-sage">已跳过保护 · #1038</span>
+                    <span class="mono-chip">⬡ 浦东星河实业有限公司</span>
+                  </div>
+                  <div style="font-size:12.5px;">该条已被人类 Owner（■ alice）在 #1042 中人工核验覆写，自动保留不被回退。</div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- ==================== PANE 5: DIRECTORY PACKAGE SETTINGS ==================== -->
+          <section class="pane" id="pane-pkg" hidden>
+            <div class="settings-layout">
+              <div class="settings-form">
+                <div style="display:flex; align-items:center; justify-content:space-between;">
+                  <div>
+                    <strong style="font-family:var(--font-display); font-size:15px;">目录设置（与「目录管理」共享）· <code>/china/shanghai/pudong</code></strong>
+                    <div style="font-size:12px; color:var(--text-secondary);">仅本目录人类管理员可修改以下配置</div>
+                  </div>
+                  <button class="btn btn-sage-solid" type="button" onclick="toast('已保存目录可见性与外部词表引入配置')">✓ 保存目录设置</button>
+                </div>
+
+                <div class="field-grid">
+                  <div class="field-card">
+                    <strong style="font-size:12.5px;">1. 目录可见范围</strong>
+                    <select class="select-box">
+                      <option>公开（其他部门可见并可申请建立关联）</option>
+                      <option selected>内部（仅本目录及下级默认可见）</option>
+                      <option>封闭私有（目录内所有对象一律对外部隐藏）</option>
+                    </select>
+                    <span style="font-size:11px; color:var(--text-muted);">封闭私有目录会把内部所有对象强制隐藏，外部无权读者仅见「无权查看」。</span>
+                  </div>
+
+                  <div class="field-card">
+                    <strong style="font-size:12.5px;">2. 新建实体默认可见性</strong>
+                    <select class="select-box">
+                      <option>公开（新建词条默认公开）</option>
+                      <option selected>内部（新建词条默认仅内部可见）</option>
+                      <option>私有（新建词条默认仅管理员可见）</option>
+                    </select>
+                    <span style="font-size:11px; color:var(--text-muted);">目录内新建实体或词条时自动套用的默认可见范围。</span>
+                  </div>
+
+                  <div class="field-card">
+                    <strong style="font-size:12.5px;">3. AI 助手写入权限</strong>
+                    <select class="select-box">
+                      <option>只读（禁止 AI 修改或提交申请）</option>
+                      <option selected>需人工审阅（AI 提交的修改进入待办队列）</option>
+                      <option>自动写入（授权 AI 可直接更新词条）</option>
+                    </select>
+                    <span style="font-size:11px; color:var(--text-muted);">人类目录管理员永远可直接发布，普通成员修改自动走审批。</span>
+                  </div>
+
+                  <div class="field-card">
+                    <strong style="font-size:12.5px;">4. 私有权限隔离墙</strong>
+                    <label style="display:flex; align-items:center; gap:8px; font-size:12px; cursor:pointer; padding:4px 0;">
+                      <input type="checkbox" onchange="toast(this.checked ? '已开启私有隔离：不再继承上级目录权限' : '已关闭私有隔离：恢复继承上级目录权限')" />
+                      <span>启用 🔒 私有隔离（切断上级目录的权限继承）</span>
+                    </label>
+                    <span style="font-size:11px; color:var(--text-muted);">开启后，上级目录管理员不会自动拥有本目录查看权限。</span>
+                  </div>
+                </div>
+
+                <!-- Explicit Imports Manager -->
+                <div class="field-card">
+                  <div style="display:flex; align-items:center; justify-content:space-between;">
+                    <strong style="font-size:12.5px;">5. 引入外部词表与规则</strong>
+                    <div style="display:flex; gap:6px;">
+                      <button class="btn btn-sm btn-ice" type="button" onclick="toast('已弹出可选公开目录列表（若发生同名关系冲突将提示设置别名）')">+ 添加外部目录</button>
+                      <button class="btn btn-sm btn-crimson" type="button" onclick="clearImports()">清空全部引入</button>
+                    </div>
+                  </div>
+                  <div id="imports-list" style="display:flex; flex-direction:column; gap:6px;">
+                    <div style="display:flex; align-items:center; justify-content:space-between; padding:7px 9px; background:var(--bg-inset); border:1px solid var(--border-subtle); font-size:12px;">
+                      <span><code>⏢ /finance/pe-funds</code> <span class="badge b-ice" style="margin-left:6px;">词表 + 规则 + 可见事实</span></span>
+                      <button class="btn btn-sm" type="button" onclick="this.parentElement.remove(); toast('已移除引入目录 /finance/pe-funds')">移除</button>
+                    </div>
+                    <div style="display:flex; align-items:center; justify-content:space-between; padding:7px 9px; background:var(--bg-inset); border:1px solid var(--border-subtle); font-size:12px;">
+                      <span><code>⏢ /overseas/singapore</code> <span class="badge b-slate" style="margin-left:6px;">仅词表与规则</span></span>
+                      <button class="btn btn-sm" type="button" onclick="this.parentElement.remove(); toast('已移除引入目录 /overseas/singapore')">移除</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <aside style="padding:14px; background:var(--bg-surface); display:flex; flex-direction:column; gap:10px;">
+                <div class="box">
+                  <div class="box-head"><span>v2 包可见性矩阵速查</span></div>
+                  <div style="padding:10px; font-size:11.5px; color:var(--text-secondary); display:flex; flex-direction:column; gap:7px;">
+                    <div>• <strong>INTERNAL 包内的 PUBLIC 对象</strong>仍保持 <code>PUBLIC</code>（如某部门对外公布的实体）。</div>
+                    <div>• <strong>PRIVATE 包</strong>是硬封闭壳：不论内部对象原声明为何，对外有效可见性一律强制为 <code>PRIVATE</code>。</div>
+                    <div>• <strong>Mangle 推理范围</strong>：本体与规则严格只来自「本目录 + 显式 imports 包」，彻底杜绝隐式污染。</div>
+                  </div>
+                </div>
+              </aside>
+            </div>
+          </section>
+        </main>
+
+        <!-- ==================== BOTTOM COLLAPSIBLE TELEMETRY DRAWER ==================== -->
+        <footer class="bottom-console">
+          <div class="console-bar">
+            <div style="display:flex; align-items:center; gap:10px; min-width:0;">
+              <span style="color:var(--sig-sage-hi); font-weight:700;">● /api/v1/ws LIVE</span>
+              <span style="color:var(--text-muted);">CURSOR #004912</span>
+              <span style="color:var(--text-secondary); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+                最新：[PeerLinkPending] lnk-204 等待 /china/shanghai/pudong Owner 审批（附 2 份 OBS）
+              </span>
+            </div>
+            <button class="btn btn-sm" id="console-toggle-btn" type="button" onclick="toggleConsole()">展开事件流 ▲</button>
+          </div>
+          <div class="console-stream">
+            <div class="log-row amber"><span style="color:var(--text-muted);">10:41:52</span><span style="color:var(--sig-amber-hi); font-weight:700;">PeerLinkPending</span><span>lnk-204 · 启明创投二期基金 → 浦东星河实业 (附 OBS-301/302)</span><span style="text-align:right; color:var(--text-muted);">#004912</span></div>
+            <div class="log-row"><span style="color:var(--text-muted);">10:28:14</span><span style="color:var(--sig-ice-hi); font-weight:700;">PendingQueued</span><span>#CR-19 · bob 提交「浦东星河实业」3 处修订待审 (202 Accepted)</span><span style="text-align:right; color:var(--text-muted);">#004911</span></div>
+            <div class="log-row crimson"><span style="color:var(--text-muted);">09:42:05</span><span style="color:var(--sig-crimson-hi); font-weight:700;">BotBatchFlagged</span><span>▲ sync-bot Batch #B-904 检测到异常量级漂移，建议核查回退</span><span style="text-align:right; color:var(--text-muted);">#004908</span></div>
+          </div>
+        </footer>
+      </div>
+    </div>
+
+    <!-- CMD+K MODAL -->
+    <div class="modal-backdrop" id="cmdk-modal" hidden onclick="if(event.target===this) closeCmdK()">
+      <div class="modal-card reticle">
+        <span class="rc tl"></span><span class="rc tr"></span><span class="rc bl"></span><span class="rc br"></span>
+        <div class="modal-head">
+          <div style="display:flex; align-items:center; gap:8px; flex:1;">
+            <span class="tri">▲</span>
+            <input id="cmdk-input" type="text" placeholder="全局检索待审批单、词条、原始依据或 Bot 批次..." style="flex:1; background:transparent; border:none; color:#DCE5F0; font-size:13.5px; font-weight:600; outline:none;" />
+          </div>
+          <span class="badge b-ice">权限静默裁剪</span>
+          <button class="btn btn-sm" style="margin-left:8px;" type="button" onclick="closeCmdK()">ESC</button>
+        </div>
+        <div style="padding:12px 14px; display:flex; flex-direction:column; gap:8px; font-size:12px;">
+          <div style="padding:7px 9px; background:var(--bg-surface); border:1px solid var(--border-subtle); cursor:pointer;" onclick="closeCmdK(); selectItem('lnk-204')"><strong>[待审批连入] lnk-204 · 申请建立关系：「启明创投二期基金」 领投 B+ 轮 3.2 亿元 「浦东星河实业有限公司」</strong>（附 2 份 OBS）</div>
+          <div style="padding:7px 9px; background:var(--bg-surface); border:1px solid var(--border-subtle); cursor:pointer;" onclick="closeCmdK(); selectItem('CR-19')"><strong>▱ #CR-19 · 浦东星河实业 Q4 融资修订</strong> — 2 条未解决批注</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="toast" id="toast" hidden></div>
+  </div>
+
+  <script>
+    let activeSpaceScope = null;
+    let activeEntityScope = null;
+    let activeKindFilter = 'all';
+    let selectedId = 'lnk-204';
+
+    const inboxItems = [
+      {
+        id: 'lnk-204',
+        kind: 'link',
+        side: 'TARGET',
+        expectedVersion: 1,
+        status: 'pending',
+        space: '/china/shanghai/pudong',
+        entity: '浦东星河实业有限公司',
+        badgeText: '⏳ 待目标目录确认 · v1',
+        badgeCls: 'badge b-amber',
+        title: '申请建立关系：「启明创投二期基金」 领投 B+ 轮 3.2 亿元 「浦东星河实业有限公司」',
+        subject: '⬡ 启明创投二期基金 (/finance/pe-funds)',
+        predicate: '◇ 领投 B+ 轮 3.2 亿元',
+        object: '⬡ 浦东星河实业有限公司 (/china/shanghai/pudong)',
+        author: '■ chen_pe (/finance/pe-funds)',
+        time: '18 分钟前',
+        summary: '外部公开实体的新建关联申请，源目录已确认，等待我方目录管理员核验附带材料后确认生效。',
+        obs: [
+          { tag: 'PDF · P.4', name: '[OBS-301] 投资协议签署页扫描件.pdf (1.8MB)', excerpt: '第 4 页第 2.1 条：“启明创投二期基金作为本轮领投方认缴 3.2 亿元人民币，交割后派驻 1 名董事席位。”' },
+          { tag: 'AUDIO · 04:12', name: '[OBS-302] 签约沟通录音摘录.mp3 (04:12–04:55)', excerpt: '【原声转写】双方项目负责人确认签字日期与张江二期算力资金专项用途。' }
+        ],
+        defaultComment: '已核对协议 P.4 盖章页与录音摘录，同意建立跨目录关联'
+      },
+      {
+        id: 'lnk-219',
+        kind: 'link',
+        side: 'SOURCE',
+        expectedVersion: 1,
+        status: 'pending',
+        space: '/china/shanghai/pudong',
+        entity: '张江量子算力中心',
+        badgeText: '⏳ 待源目录确认 · v1',
+        badgeCls: 'badge b-amber',
+        title: '本目录成员提议建立关系：「张江量子算力中心」 算力合作 「新加坡阿尔法控股」',
+        subject: '⬡ 张江量子算力中心 (/china/shanghai/pudong)',
+        predicate: '◇ 跨境算力合作',
+        object: '⬡ 新加坡阿尔法控股 (/overseas/singapore · ⚡已开自动接收)',
+        author: '■ bob (本目录普通成员)',
+        time: '32 分钟前',
+        summary: '本目录普通成员发起的跨目录关联申请：即使对方已开启自动接收，仍须先由我方目录管理员确认后才会生效。',
+        obs: [
+          { tag: 'PDF · P.2', name: '[OBS-315] 算力试点合作备忘录.pdf', excerpt: '双方拟于 2027Q1 开展张江-新加坡算力互联试点。' }
+        ],
+        defaultComment: ''
+      },
+      {
+        id: 'lnk-118',
+        kind: 'link',
+        side: 'TARGET',
+        expectedVersion: 2,
+        status: 'pending',
+        space: '/china/shanghai/pudong',
+        entity: '浦东星河实业有限公司',
+        badgeText: '⏳ 修改待重审 · v1→v2',
+        badgeCls: 'badge b-amber b-dashed',
+        title: '申请修改关系：「新加坡阿尔法控股」 持有股权（控股股东 51% → 战略持股 38%） 「浦东星河实业有限公司」',
+        subject: '⬡ 新加坡阿尔法控股 (/overseas/singapore)',
+        predicate: '◇ 控股股东 51% → 战略持股 38%',
+        object: '⬡ 浦东星河实业有限公司 (/china/shanghai/pudong)',
+        author: '■ lin_sg (/overseas/singapore)',
+        time: '1 小时前',
+        summary: '修改既有跨目录关系会自动升级版本（v1→v2），须目标目录管理员重新确认后才生效。',
+        obs: [
+          { tag: 'DOCX · 第 2 条', name: '[OBS-289] 2026Q4 股权变更董事会决议.docx', excerpt: '决议第 2 条：本轮增资稀释后，新加坡阿尔法控股持股比例由 51% 调整为 38%，转为战略持股方。' }
+        ],
+        defaultComment: ''
+      },
+      {
+        id: 'CR-19',
+        kind: 'cr',
+        status: 'pending',
+        space: '/china/shanghai/pudong',
+        entity: '浦东星河实业有限公司',
+        badgeText: '▱ #CR-19 · 内容更改 PR',
+        badgeCls: 'badge b-ice',
+        title: '更新 Q4 融资进展、更正 8 月划款至 480 万并撤回 7 月乌龙传闻',
+        author: '■ bob [非 Owner 成员]',
+        time: '26 分钟前',
+        unresolved: 2,
+        diffHtml: '<div>~ 02 资金往来：划转款项 <del>420 万元</del> <ins>480 万元</ins>（附银行回单 PDF + 财务 XLSX）</div><div>+ 03 融资动态：<ins>新增与 ⬡ 启明创投大基金 达成投资协定</ins></div><div>− 04 风险澄清：<del>删去 7 月同名壳公司乌龙传闻（下游 1 条结论转待核实）</del></div>',
+        obs: [
+          { tag: 'PDF + XLSX', name: '2026-08 银行回单.pdf · 财务对账明细.xlsx', excerpt: '实付含税总额 480.00 万元，替换旧媒体转述口径。' }
+        ],
+        defaultComment: ''
+      },
+      {
+        id: 'CR-21',
+        kind: 'bot',
+        status: 'pending',
+        space: '/finance/pe-funds',
+        entity: '启明创投二期基金',
+        badgeText: '▲ [BOT] 自动提交 · 待审核',
+        badgeCls: 'badge b-crimson',
+        title: '批量补充 2026Q4 被投项目清单（含 3 家芯片与算力企业）',
+        author: '▲ sync-bot [BOT] · Batch #B-905',
+        time: '45 分钟前',
+        unresolved: 0,
+        diffHtml: '<div>+ 新增 3 条对外投资声明（已按独立根折叠同源新闻稿 ×4）</div><div>⚠ 注意：该 Bot 在 #B-904 曾触发量级异常，建议仔细核验金额单位。</div>',
+        obs: [
+          { tag: 'URL 折叠 ×4', name: '创投日报及 3 家转载快讯（同根折叠）', excerpt: '启明创投二期基金 Q4 重点布局长三角算力集群与光模块赛道。' }
+        ],
+        defaultComment: ''
+      },
+      {
+        id: 'CR-22',
+        kind: 'cr',
+        status: 'pending',
+        space: '/overseas/singapore',
+        entity: '新加坡阿尔法控股',
+        badgeText: '▱ #CR-22 · 内容更改 PR',
+        badgeCls: 'badge b-ice',
+        title: '更新新加坡主体 2026 年度合规审计师与注册办公地址',
+        author: '■ lin_sg [成员]',
+        time: '2 小时前',
+        unresolved: 0,
+        diffHtml: '<div>~ 注册地址由 <del>Marina Bay Tower 1</del> 变更为 <ins>Marina Bay Financial Centre Tower 3</ins></div>',
+        obs: [
+          { tag: 'PDF · ACRA', name: 'ACRA 2026 商业登记变更证明.pdf', excerpt: '新加坡会计与企业管制局最新工商备案页。' }
+        ],
+        defaultComment: ''
+      }
+    ];
+
+    function toast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.hidden = false;
+      clearTimeout(window._t);
+      window._t = setTimeout(() => { el.hidden = true; }, 3200);
+    }
+
+    function switchSubTab(tab) {
+      ['queue', 'drafts', 'revoked', 'bot', 'pkg'].forEach(t => {
+        document.getElementById('pane-' + t).hidden = (t !== tab);
+        document.getElementById('stab-' + t).classList.toggle('active', t === tab);
+      });
+      document.getElementById('scope-bar').hidden = (tab !== 'queue');
+    }
+
+    function setScope(space, entity) {
+      activeSpaceScope = space;
+      activeEntityScope = entity;
+      // Highlight tree & presets
+      document.querySelectorAll('.tree-item').forEach(i => i.classList.remove('active'));
+      if (!space) document.getElementById('stree-all').classList.add('active');
+      else if (space === '/china/shanghai/pudong') document.getElementById('stree-pudong').classList.add('active');
+      else if (space === '/finance/pe-funds') document.getElementById('stree-pe').classList.add('active');
+      else if (space === '/overseas/singapore') document.getElementById('stree-sg').classList.add('active');
+
+      const cs = document.getElementById('chip-space');
+      cs.classList.toggle('cleared', !space);
+      document.getElementById('chip-space-lbl').textContent = space ? ('目录：' + space) : '目录：全部可管理目录';
+      document.getElementById('chip-space-x').hidden = !space;
+
+      const ce = document.getElementById('chip-entity');
+      ce.classList.toggle('cleared', !entity);
+      document.getElementById('chip-entity-lbl').textContent = entity ? ('词条：⬡ ' + entity) : '词条：全部词条';
+      document.getElementById('chip-entity-x').hidden = !entity;
+
+      document.getElementById('pre-all').classList.toggle('active', !space && !entity);
+      document.getElementById('pre-pudong').classList.toggle('active', space === '/china/shanghai/pudong' && !entity);
+      document.getElementById('pre-xinghe').classList.toggle('active', entity === '浦东星河实业有限公司');
+
+      switchSubTab('queue');
+      renderQueueList();
+    }
+
+    function setKindFilter(kind) {
+      activeKindFilter = kind;
+      ['all', 'link', 'cr', 'bot'].forEach(k => document.getElementById('kp-' + k).classList.toggle('active', k === kind));
+      renderQueueList();
+    }
+
+    function getFilteredItems() {
+      const q = (document.getElementById('queue-search').value || '').trim().toLowerCase();
+      return inboxItems.filter(it => {
+        if (activeSpaceScope && !it.space.startsWith(activeSpaceScope)) return false;
+        if (activeEntityScope && it.entity !== activeEntityScope) return false;
+        if (activeKindFilter !== 'all' && it.kind !== activeKindFilter) return false;
+        if (q && !(it.title.toLowerCase().includes(q) || it.id.toLowerCase().includes(q) || it.author.toLowerCase().includes(q) || it.entity.toLowerCase().includes(q))) return false;
+        return true;
+      });
+    }
+
+    function renderQueueList() {
+      const list = getFilteredItems();
+      const pendingTotal = inboxItems.filter(i => i.status === 'pending').length;
+      document.getElementById('top-pending-badge').textContent = pendingTotal;
+      document.getElementById('stab-queue-cnt').textContent = pendingTotal;
+      document.getElementById('tree-all-cnt').textContent = pendingTotal;
+      document.getElementById('scope-summary-pill').textContent = `当前范围：${activeEntityScope || activeSpaceScope || '全部目录'} · ${list.filter(i=>i.status==='pending').length} 项待审`;
+
+      const el = document.getElementById('queue-list');
+      if (!list.length) {
+        el.innerHTML = `<div style="padding:28px; text-align:center; color:var(--text-muted); border:1px dashed var(--border-strong);">当前筛选范围内没有待审批项目，点击右上角「全局治理台」查看全部。</div>`;
+        return;
+      }
+      if (!list.some(i => i.id === selectedId)) selectedId = list[0].id;
+
+      el.innerHTML = list.map(it => {
+        const sel = it.id === selectedId;
+        const doneCls = it.status === 'approved' ? ' done-approved' : it.status === 'rejected' ? ' done-rejected' : '';
+        const statusOverride = it.status === 'approved'
+          ? '<span class="badge b-sage">✓ 已批准生效</span>'
+          : it.status === 'rejected'
+          ? '<span class="badge b-crimson">✕ 已驳回</span>'
+          : `<span class="${it.badgeCls}">${it.badgeText}</span>`;
+        return `
+          <div class="inbox-card kind-${it.kind}${sel ? ' selected reticle' : ''}${doneCls}" onclick="selectItem('${it.id}')">
+            ${sel ? '<span class="rc tl"></span><span class="rc tr"></span><span class="rc bl"></span><span class="rc br"></span>' : ''}
+            <div class="card-top">
+              <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                ${statusOverride}
+                <span class="mono-chip">${it.id}</span>
+                <span class="mono-chip">${it.space}</span>
+              </div>
+              <span style="font-family:var(--font-mono); font-size:10.5px; color:var(--text-muted);">${it.time}</span>
+            </div>
+            <div class="card-title">${it.title}</div>
+            <div class="card-meta">
+              <span>发起：${it.author}</span>
+              <span>·</span>
+              <span>目标词条：<strong>⬡ ${it.entity}</strong></span>
+              ${it.obs ? `<span>·</span><span style="color:var(--sig-ice-hi);">◉ 附 ${it.obs.length} 份 OBS</span>` : ''}
+              ${it.unresolved ? `<span class="badge b-amber">💬 ${it.unresolved} 未解决批注</span>` : ''}
+            </div>
+          </div>`;
+      }).join('');
+      renderInspector();
+    }
+
+    function selectItem(id) {
+      selectedId = id;
+      renderQueueList();
+    }
+
+    function renderInspector() {
+      const it = inboxItems.find(i => i.id === selectedId) || inboxItems[0];
+      const panel = document.getElementById('right-inspector');
+      const isLink = it.kind === 'link';
+      const actionArea = it.status !== 'pending'
+        ? `<div style="display:flex; align-items:center; justify-content:space-between;">
+             <span class="badge ${it.status === 'approved' ? 'b-sage' : 'b-crimson'}">${it.status === 'approved' ? '✓ 已批准并生效' : '✕ 已驳回并留痕'}</span>
+             <span style="font-size:11.5px; color:var(--text-secondary);">批注：${it.decisionNote || ''}</span>
+           </div>`
+        : `<textarea id="insp-comment" style="width:100%; height:54px; padding:6px 8px; background:var(--bg-void); border:1px solid var(--border-strong); color:var(--text-primary); font-size:12px; resize:none;" placeholder="填写人类审批批注（批准或驳回均必填，写入审计账本）...">${it.defaultComment || ''}</textarea>
+           <div style="display:flex; gap:8px;">
+             <button class="btn btn-sage-solid" style="flex:1; justify-content:center;" type="button" onclick="decideItem('${it.id}', 'approved')">${isLink ? '✓ 批准连入 (ACTIVE)' : '✓ 批准合并生效'}</button>
+             <button class="btn btn-crimson" style="flex:1; justify-content:center;" type="button" onclick="decideItem('${it.id}', 'rejected')">${isLink ? '✕ 驳回申请' : '退回修改'}</button>
+           </div>`;
+
+      panel.innerHTML = `
+        <div class="insp-head">
+          <div style="display:flex; align-items:center; gap:6px; min-width:0;">
+            <span class="${it.badgeCls}">${it.id}</span>
+            <strong style="font-family:var(--font-display); font-size:13.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${isLink ? '跨目录连入与证据核验' : '内容更改摘要与审批'}</strong>
+          </div>
+          <button class="btn btn-sm btn-ice" type="button" onclick="toast('跳转至「${it.entity}」词条百科工作区 (new-01)')">打开词条 →</button>
+        </div>
+
+        <div class="insp-scroll">
+          <div style="font-size:13.5px; font-weight:700; color:#DCE5F0; line-height:1.5;">${it.title}</div>
+          <div style="display:flex; flex-wrap:wrap; gap:6px; font-size:11.5px; color:var(--text-secondary);">
+            <span class="mono-chip">目标目录：${it.space}</span>
+            <span class="mono-chip">发起人：${it.author}</span>
+          </div>
+
+          ${isLink
+            ? `<div class="box">
+                 <div class="box-head"><span>关系方向确认（主体 → 关系 → 客体）</span><span class="badge b-amber">有向关系</span></div>
+                 <div style="padding:8px 10px; display:flex; flex-direction:column; gap:6px; font-size:12px;">
+                   <div style="display:grid; grid-template-columns:68px 1fr; gap:6px; align-items:center;"><span style="color:var(--text-muted); font-family:var(--font-mono); font-size:11px;">主体 (谁)</span><strong style="color:#DCE5F0;">${it.subject}</strong></div>
+                   <div style="display:grid; grid-template-columns:68px 1fr; gap:6px; align-items:center;"><span style="color:var(--text-muted); font-family:var(--font-mono); font-size:11px;">关系动作</span><span><span class="badge b-amber">${it.predicate}</span></span></div>
+                   <div style="display:grid; grid-template-columns:68px 1fr; gap:6px; align-items:center;"><span style="color:var(--text-muted); font-family:var(--font-mono); font-size:11px;">客体 (对谁)</span><strong style="color:var(--sig-ice-hi);">${it.object}</strong></div>
+                 </div>
+               </div>
+               <div style="padding:8px 10px; background:var(--sig-amber-tint); border:1px solid var(--sig-amber); font-size:12px; color:#E8C988;">${it.summary}</div>`
+            : `<div class="box"><div class="box-head"><span>核心变更预览</span><button class="btn btn-sm" type="button" onclick="toast('将在 new-01「全文语境修订」中展开完整上下文与行内批注')">全文语境审阅 →</button></div><div class="diff-mini">${it.diffHtml}</div></div>`
+          }
+
+          <div class="box">
+            <div class="box-head">
+              <span>◉ 附带原始依据 OBS (${it.obs.length} 份)</span>
+              <span class="badge b-ice">右侧原位核验</span>
+            </div>
+            <div style="padding:8px; display:flex; flex-direction:column; gap:7px;">
+              ${it.obs.map(o => `
+                <div class="obs-card">
+                  <div style="display:flex; justify-content:space-between; align-items:center;">
+                    <strong style="color:#DCE5F0; font-size:12px;">${o.name}</strong>
+                    <span class="badge b-sage">${o.tag}</span>
+                  </div>
+                  <div style="color:var(--text-secondary); line-height:1.55;">${o.excerpt}</div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        </div>
+
+        <div class="insp-footer">${actionArea}</div>
+      `;
+    }
+
+    function decideItem(id, decision) {
+      const note = (document.getElementById('insp-comment').value || '').trim();
+      if (!note) {
+        toast('请先填写审批批注（批准或驳回均须留痕）');
+        document.getElementById('insp-comment').focus();
+        return;
+      }
+      const it = inboxItems.find(i => i.id === id);
+      it.status = decision;
+      it.decisionNote = note;
+      renderQueueList();
+      toast(decision === 'approved'
+        ? (it.kind === 'link' ? `已批准 ${id}：跨目录关系现已 ACTIVE 并纳入 Mangle 并集推理` : `已批准合并 ${id} 并写入新修订`)
+        : `已驳回 ${id} 并记录批注`);
+    }
+
+    function discardDraft(id) {
+      document.getElementById(id).remove();
+      const rem = document.querySelectorAll('#drafts-list .draft-row').length;
+      document.getElementById('stab-drafts-cnt').textContent = rem;
+      toast('已丢弃该份个人草稿');
+    }
+
+    function updateBotPreview() {
+      const bot = document.getElementById('rb-bot').value;
+      document.getElementById('rb-stat-rev').textContent = bot === 'sync-bot' ? '11 条' : '5 条';
+      document.getElementById('rb-stat-skip').textContent = bot === 'sync-bot' ? '3 条' : '1 条';
+      document.getElementById('rb-stat-der').textContent = bot === 'sync-bot' ? '4 条' : '2 条';
+    }
+
+    function execBotRollback() {
+      const r = document.getElementById('rb-reason').value.trim();
+      if (!r) { toast('请填写必填回退原因'); return; }
+      toast('▲ 已执行故障 Bot 批量回退：11 条污染写入已撤回，3 条人工复核词条已保护');
+    }
+
+    function clearImports() {
+      document.getElementById('imports-list').innerHTML = `<div style="padding:8px; background:var(--bg-inset); border:1px dashed var(--border-strong); color:var(--text-muted); font-size:12px;">当前显式 imports 列表为空 []（Mangle 推理仅加载本目录本体与规则）</div>`;
+      toast('已清空本目录 imports []（PUT /api/v1/spaces/imports）');
+    }
+
+    function toggleConsole() {
+      const open = document.getElementById('right-stack').classList.toggle('console-open');
+      document.getElementById('console-toggle-btn').textContent = open ? '收起事件流 ▼' : '展开事件流 ▲';
+    }
+    function openCmdK() { document.getElementById('cmdk-modal').hidden = false; setTimeout(() => document.getElementById('cmdk-input').focus(), 20); }
+    function closeCmdK() { document.getElementById('cmdk-modal').hidden = true; }
+    document.addEventListener('keydown', e => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openCmdK(); }
+      if (e.key === 'Escape') closeCmdK();
+    });
+
+    renderQueueList();
+  </script>
+</body>
+</html>

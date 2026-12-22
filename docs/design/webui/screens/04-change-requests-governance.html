@@ -1,0 +1,2483 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=1440, initial-scale=1.0" />
+  <title>erya (尔雅) — 更改请求与治理台</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=IBM+Plex+Sans:wght@500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Noto+Sans+SC:wght@500;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --erya-bg-void: #0F1722;
+      --erya-bg-surface: #151E2C;
+      --erya-bg-elevated: #1B2638;
+      --erya-bg-inset: #121A26;
+      --erya-border-subtle: #222F42;
+      --erya-border-strong: #2F3F57;
+      --erya-reticle-corner: #5A6F8C;
+      --erya-text-primary: #C2CCD9;
+      --erya-text-secondary: #8C9BAE;
+      --erya-text-muted: #9BA6B4;
+
+      --erya-sig-crimson: #9E3E42;
+      --erya-sig-crimson-tint: rgba(158, 62, 66, 0.10);
+      --erya-sig-amber: #9A7838;
+      --erya-sig-amber-tint: rgba(154, 120, 56, 0.10);
+      --erya-sig-steel-sage: #427562;
+      --erya-sig-steel-sage-tint: rgba(66, 117, 98, 0.12);
+      --erya-sig-tactical-ice: #4D7396;
+      --erya-sig-tactical-ice-tint: rgba(77, 115, 150, 0.12);
+      --erya-sig-slate-neutral: #64748B;
+      --erya-sig-slate-neutral-tint: rgba(100, 116, 139, 0.10);
+
+      --font-display: 'Chakra Petch', 'Noto Sans SC', sans-serif;
+      --font-body: 'IBM Plex Sans', 'Noto Sans SC', sans-serif;
+      --font-mono: 'JetBrains Mono', 'Noto Sans SC', monospace;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; border-radius: 0; }
+    [hidden] { display: none !important; }
+    * { scrollbar-width: thin; scrollbar-color: #2F3F57 #0F1722; }
+    *::-webkit-scrollbar { width: 6px; height: 6px; }
+    *::-webkit-scrollbar-track { background: #0F1722; }
+    *::-webkit-scrollbar-thumb { background: #2F3F57; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 1440px;
+      height: 960px;
+      overflow: hidden;
+      background: var(--erya-bg-void);
+      color: var(--erya-text-primary);
+      font-family: var(--font-body);
+      font-weight: 500;
+      font-size: 13px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .tabular { font-variant-numeric: tabular-nums; }
+
+    .shell-root {
+      width: 1440px;
+      height: 960px;
+      display: grid;
+      grid-template-rows: 44px 1fr;
+      background: var(--erya-bg-void);
+      border: 1px solid var(--erya-border-subtle);
+    }
+
+    /* ==================== TOP TACTICAL HUD BAR (44px) ==================== */
+    .top-hud {
+      height: 44px;
+      background: var(--erya-bg-surface);
+      border-bottom: 1px solid var(--erya-border-strong);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 10px;
+      gap: 6px;
+    }
+    .hud-left { display: flex; align-items: center; gap: 6px; min-width: 0; }
+    .brand-mark {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      font-family: var(--font-display);
+      font-weight: 700;
+      font-size: 13.5px;
+      letter-spacing: 0.05em;
+      color: var(--erya-text-primary);
+      padding-right: 8px;
+      border-right: 1px solid var(--erya-border-subtle);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .samaritan-tri { display: inline-block; color: #EA8F91; }
+    .breadcrumb-group {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      min-width: 0;
+    }
+    .breadcrumb-path {
+      color: var(--erya-text-secondary);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 245px;
+    }
+    .breadcrumb-path strong { color: var(--erya-text-primary); font-weight: 700; }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 6px;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      line-height: 1.2;
+      border: 1px solid transparent;
+      white-space: nowrap;
+    }
+    .badge-rev { color: #C7A35E; background: var(--erya-sig-amber-tint); border-color: var(--erya-sig-amber); }
+    .badge-rev-dashed { color: #C7A35E; background: rgba(154, 120, 56, 0.06); border-color: var(--erya-sig-amber); border-style: dashed; }
+    .badge-ro { color: #9BA6B4; background: var(--erya-sig-slate-neutral-tint); border-color: var(--erya-sig-slate-neutral); }
+    .badge-auto { color: #76AB95; background: var(--erya-sig-steel-sage-tint); border-color: var(--erya-sig-steel-sage); }
+    .badge-vault { color: #D67476; background: var(--erya-sig-crimson-tint); border-color: var(--erya-sig-crimson); }
+    .badge-rw { color: #85A6C4; background: var(--erya-sig-tactical-ice-tint); border-color: var(--erya-sig-tactical-ice); }
+
+    .cmdk-slot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+      width: 158px;
+      height: 28px;
+      padding: 0 6px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-strong);
+      color: var(--erya-text-muted);
+      font-family: var(--font-body);
+      font-size: 11px;
+      font-weight: 500;
+      white-space: nowrap;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .cmdk-slot > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    .cmdk-keycap {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--erya-text-secondary);
+      background: var(--erya-bg-elevated);
+      border: 1px solid var(--erya-border-strong);
+      padding: 1px 4px;
+    }
+
+    .hud-nav { display: flex; align-items: center; height: 44px; gap: 2px; flex-shrink: 0; }
+    .hud-tab {
+      position: relative;
+      height: 44px;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 0 8px;
+      font-family: var(--font-body);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--erya-text-secondary);
+      border-bottom: 2px solid transparent;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    .hud-tab.active {
+      color: var(--erya-text-primary);
+      background: var(--erya-bg-elevated);
+      border-bottom-color: var(--erya-sig-crimson);
+    }
+    .hud-tab-count {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      padding: 1px 4px;
+      background: var(--erya-sig-amber-tint);
+      color: #C7A35E;
+      border: 1px solid var(--erya-sig-amber);
+    }
+
+    .hud-right { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
+    .principal-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      height: 28px;
+      padding: 0 6px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-strong);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      color: var(--erya-text-primary);
+    }
+    .user-sq { display: inline-block; width: 7px; height: 7px; background: var(--erya-sig-tactical-ice); }
+    .ws-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      height: 28px;
+      padding: 0 6px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-subtle);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      color: #76AB95;
+    }
+    .ws-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 9999px;
+      background: var(--erya-sig-steel-sage);
+      animation: samaritan-pulse 2.4s ease-in-out infinite;
+    }
+    .drawer-toggle-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      height: 28px;
+      padding: 0 7px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-strong);
+      color: var(--erya-text-secondary);
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      cursor: pointer;
+    }
+
+    @keyframes samaritan-pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.45; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .ws-dot { animation: none !important; }
+      * { transition: none !important; }
+    }
+
+    /* ==================== BODY GRID ==================== */
+    .body-grid-b {
+      display: grid;
+      grid-template-columns: 256px 1fr;
+      height: 914px;
+      min-height: 0;
+    }
+
+    /* ==================== LEFT SPACE TREE (256px) ==================== */
+    .space-sidebar {
+      width: 256px;
+      background: var(--erya-bg-surface);
+      border-right: 1px solid var(--erya-border-strong);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    .sidebar-header {
+      height: 36px;
+      padding: 0 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--erya-border-subtle);
+      background: var(--erya-bg-inset);
+    }
+    .sidebar-title {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      color: var(--erya-text-secondary);
+    }
+    .btn-mini {
+      padding: 2px 7px;
+      background: var(--erya-bg-elevated);
+      border: 1px solid var(--erya-border-strong);
+      color: var(--erya-text-primary);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .tree-list {
+      padding: 8px 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      overflow-y: auto;
+      flex: 1;
+    }
+    .tree-row {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+      min-height: 32px;
+      padding: 4px 6px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--erya-text-secondary);
+      border: 1px solid transparent;
+    }
+    .tree-row.indent-1 { padding-left: 14px; }
+    .tree-row.indent-2 { padding-left: 20px; }
+    .tree-row.indent-3 { padding-left: 28px; }
+    .tree-row.indent-1::before,
+    .tree-row.indent-2::before,
+    .tree-row.indent-3::before {
+      content: '';
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      border-left: 1px solid var(--erya-border-subtle);
+    }
+    .tree-row.indent-1::before { left: 8px; }
+    .tree-row.indent-2::before { left: 14px; }
+    .tree-row.indent-3::before { left: 22px; }
+    .tree-label {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      min-width: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .tree-row.active-space {
+      background: var(--erya-bg-elevated);
+      border-color: var(--erya-border-strong);
+      color: var(--erya-text-primary);
+    }
+    .reticle-box { position: relative; }
+    .reticle-c { position: absolute; width: 7px; height: 7px; pointer-events: none; }
+    .reticle-c.tl { top: -1px; left: -1px; border-top: 2px solid var(--erya-reticle-corner); border-left: 2px solid var(--erya-reticle-corner); }
+    .reticle-c.tr { top: -1px; right: -1px; border-top: 2px solid var(--erya-reticle-corner); border-right: 2px solid var(--erya-reticle-corner); }
+    .reticle-c.bl { bottom: -1px; left: -1px; border-bottom: 2px solid var(--erya-reticle-corner); border-left: 2px solid var(--erya-reticle-corner); }
+    .reticle-c.br { bottom: -1px; right: -1px; border-bottom: 2px solid var(--erya-reticle-corner); border-right: 2px solid var(--erya-reticle-corner); }
+    .reticle-c.red { border-color: #EA8F91; }
+
+    .tree-row.case-overlay {
+      margin-left: 22px;
+      padding-left: 8px;
+      background: rgba(77, 115, 150, 0.06);
+      border: 1px dashed var(--erya-sig-tactical-ice);
+      color: #85A6C4;
+      min-height: 30px;
+    }
+    .tree-row.imports-row {
+      margin-left: 22px;
+      padding-left: 8px;
+      color: #85A6C4;
+      min-height: 28px;
+      border-left: 2px solid var(--erya-sig-tactical-ice);
+      background: rgba(77, 115, 150, 0.05);
+      font-size: 11px;
+    }
+    .tree-row.vault-fence {
+      margin-left: 16px;
+      padding-left: 10px;
+      background: rgba(158, 62, 66, 0.06);
+      border: 1px solid rgba(158, 62, 66, 0.35);
+      border-left: 4px double var(--erya-sig-crimson);
+      color: #D67476;
+    }
+    .sidebar-footer {
+      padding: 10px;
+      border-top: 1px solid var(--erya-border-subtle);
+      background: var(--erya-bg-inset);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .legend-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--erya-text-muted);
+    }
+
+    /* ==================== RIGHT STACK: WIKI WORKSPACE + 36px CONSOLE ==================== */
+    .right-stack {
+      display: grid;
+      grid-template-rows: 1fr 36px;
+      min-width: 0;
+      min-height: 0;
+    }
+    .right-stack.console-expanded {
+      grid-template-rows: 1fr 180px;
+    }
+
+    .wiki-workspace {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      min-height: 0;
+      background: var(--erya-bg-void);
+    }
+
+    /* ==================== WIKI HEADER & 3 SUB-TABS ==================== */
+    .wiki-header {
+      background: var(--erya-bg-surface);
+      border-bottom: 1px solid var(--erya-border-strong);
+      padding: 10px 16px 0 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .wiki-title-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .wiki-title-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .wiki-h1 {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      color: var(--erya-text-primary);
+      white-space: nowrap;
+    }
+    .entity-id-chip {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      color: #85A6C4;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-strong);
+      padding: 2px 6px;
+    }
+    .mention-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 7px;
+      border-radius: 9999px;
+      background: var(--erya-sig-tactical-ice-tint);
+      border: 1px solid rgba(77, 115, 150, 0.55);
+      color: #85A6C4;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .btn-tac {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 28px;
+      padding: 0 11px;
+      background: var(--erya-bg-elevated);
+      border: 1px solid var(--erya-border-strong);
+      color: var(--erya-text-primary);
+      font-family: var(--font-body);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .btn-tac.primary {
+      background: var(--erya-sig-steel-sage);
+      border-color: #76AB95;
+      color: #E8F1EE;
+      font-weight: 700;
+    }
+    .btn-tac.ice {
+      background: var(--erya-sig-tactical-ice-tint);
+      border-color: var(--erya-sig-tactical-ice);
+      color: #9AC0E0;
+    }
+    .btn-tac.crimson {
+      background: var(--erya-sig-crimson-tint);
+      border-color: var(--erya-sig-crimson);
+      color: #D67476;
+    }
+
+    .wiki-subnav-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      border-top: 1px solid var(--erya-border-subtle);
+      padding-top: 4px;
+    }
+    .wiki-subtabs {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+    }
+    .wiki-subtab {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 6px 12px;
+      font-family: var(--font-body);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--erya-text-secondary);
+      border-bottom: 2px solid transparent;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .wiki-subtab.active {
+      color: var(--erya-text-primary);
+      background: var(--erya-bg-elevated);
+      border-bottom-color: var(--erya-sig-crimson);
+    }
+
+    /* ==================== SPLIT PR-REVIEW WORKSPACE (LEFT QUEUE + RIGHT 440px PREVIEW) ==================== */
+    .cr-split {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 1fr 440px;
+    }
+
+    /* Left Column: Queue */
+    .queue-col {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      min-height: 0;
+      border-right: 1px solid var(--erya-border-strong);
+      background: var(--erya-bg-void);
+    }
+    .queue-toolbar {
+      padding: 10px 16px;
+      background: var(--erya-bg-surface);
+      border-bottom: 1px solid var(--erya-border-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .status-tabs {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .status-tab {
+      height: 28px;
+      padding: 0 11px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-subtle);
+      color: var(--erya-text-secondary);
+      font-family: var(--font-body);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .status-tab.active {
+      background: var(--erya-bg-elevated);
+      border-color: var(--erya-sig-tactical-ice);
+      color: var(--erya-text-primary);
+      font-weight: 700;
+    }
+    .filter-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .filter-pills {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .filter-pill {
+      height: 24px;
+      padding: 0 9px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-subtle);
+      color: var(--erya-text-secondary);
+      font-family: var(--font-body);
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .filter-pill.active {
+      background: var(--erya-sig-tactical-ice-tint);
+      border-color: var(--erya-sig-tactical-ice);
+      color: #9AC0E0;
+    }
+    .cr-search-input {
+      flex: 1;
+      max-width: 280px;
+      height: 24px;
+      padding: 0 8px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-strong);
+      color: var(--erya-text-primary);
+      font-family: var(--font-body);
+      font-size: 11.5px;
+      outline: none;
+    }
+    .cr-search-input::placeholder { color: var(--erya-text-muted); }
+
+    /* ==================== UNIFIED SCOPE FILTER CHIPS & PRESETS ==================== */
+    .scope-bar {
+      background: var(--erya-bg-inset);
+      border-bottom: 1px solid var(--erya-border-strong);
+      padding: 7px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-shrink: 0;
+      flex-wrap: wrap;
+    }
+    .scope-chips-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .scope-label {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 700;
+      color: var(--erya-text-muted);
+      letter-spacing: 0.04em;
+    }
+    .scope-chip-wrap {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+    }
+    .scope-chip {
+      display: inline-flex;
+      align-items: center;
+      height: 26px;
+      background: var(--erya-bg-elevated);
+      border: 1px solid var(--erya-sig-tactical-ice);
+      color: #D6E6F5;
+      font-family: var(--font-body);
+      font-size: 11.5px;
+      font-weight: 600;
+    }
+    .scope-chip.cleared {
+      background: var(--erya-bg-surface);
+      border-color: var(--erya-border-strong);
+      color: var(--erya-text-secondary);
+    }
+    .scope-chip-btn {
+      height: 100%;
+      padding: 0 8px;
+      background: transparent;
+      border: none;
+      color: inherit;
+      font-family: inherit;
+      font-size: inherit;
+      font-weight: inherit;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+    }
+    .scope-chip-clear {
+      height: 100%;
+      width: 24px;
+      background: rgba(77, 115, 150, 0.14);
+      border: none;
+      border-left: 1px solid var(--erya-border-strong);
+      color: var(--erya-text-secondary);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .scope-chip-clear:hover {
+      background: var(--erya-sig-crimson-tint);
+      color: #EA8F91;
+    }
+    .scope-dropdown {
+      position: absolute;
+      top: 28px;
+      left: 0;
+      min-width: 220px;
+      background: var(--erya-bg-elevated);
+      border: 1px solid var(--erya-sig-tactical-ice);
+      z-index: 50;
+      display: flex;
+      flex-direction: column;
+      padding: 4px;
+      gap: 2px;
+    }
+    .scope-opt {
+      padding: 5px 8px;
+      background: transparent;
+      border: 1px solid transparent;
+      color: var(--erya-text-primary);
+      font-family: var(--font-body);
+      font-size: 11.5px;
+      font-weight: 600;
+      text-align: left;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .scope-opt:hover { background: var(--erya-bg-surface); border-color: var(--erya-border-strong); }
+    .scope-opt.active { background: var(--erya-sig-tactical-ice-tint); border-color: var(--erya-sig-tactical-ice); color: #9AC0E0; }
+
+    .preset-bar {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .preset-pill {
+      height: 24px;
+      padding: 0 9px;
+      background: var(--erya-bg-surface);
+      border: 1px solid var(--erya-border-strong);
+      color: var(--erya-text-secondary);
+      font-family: var(--font-body);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .preset-pill.active {
+      background: var(--erya-sig-tactical-ice-tint);
+      border-color: var(--erya-sig-tactical-ice);
+      color: #D6E6F5;
+      font-weight: 700;
+    }
+
+    .status-tab.rollback-tab {
+      margin-left: auto;
+      border-color: rgba(158, 62, 66, 0.55);
+      color: #D67476;
+      background: rgba(158, 62, 66, 0.08);
+    }
+    .status-tab.rollback-tab.active {
+      background: rgba(158, 62, 66, 0.22);
+      border-color: #D67476;
+      color: #F5D6D7;
+    }
+
+    /* ==================== BOT ROLLBACK LIVE WORKSPACE ==================== */
+    .bot-rollback-split {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 440px 1fr;
+    }
+    .rb-form-col {
+      background: var(--erya-bg-surface);
+      border-right: 1px solid var(--erya-border-strong);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      overflow-y: auto;
+    }
+    .rb-banner {
+      padding: 10px 12px;
+      background: var(--erya-sig-crimson-tint);
+      border: 1px solid var(--erya-sig-crimson);
+      border-left: 3px solid #EA8F91;
+      font-size: 12px;
+      color: #E8C0C1;
+      line-height: 1.5;
+    }
+    .rb-field {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .rb-label {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--erya-text-primary);
+    }
+    .rb-select {
+      height: 32px;
+      padding: 0 8px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-strong);
+      color: var(--erya-text-primary);
+      font-family: var(--font-body);
+      font-size: 12px;
+      font-weight: 600;
+      outline: none;
+    }
+    .rb-check-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      padding: 9px 10px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-strong);
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .rb-exec-btn {
+      height: 36px;
+      background: #9E3E42;
+      border: 1px solid #D67476;
+      color: #F5E6E6;
+      font-family: var(--font-body);
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+    .rb-exec-btn:hover { background: #B0464A; }
+    .rb-preview-col {
+      background: var(--erya-bg-void);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      overflow-y: auto;
+    }
+    .rb-stats-strip {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+    }
+    .rb-stat-card {
+      background: var(--erya-bg-surface);
+      border: 1px solid var(--erya-border-strong);
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .rb-stat-num {
+      font-family: var(--font-mono);
+      font-size: 20px;
+      font-weight: 700;
+    }
+    .rb-item-row {
+      background: var(--erya-bg-surface);
+      border: 1px solid var(--erya-border-strong);
+      border-left: 3px solid var(--erya-sig-crimson);
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .rb-item-row.skipped {
+      border-left-color: var(--erya-sig-steel-sage);
+      opacity: 0.72;
+    }
+
+    .cr-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .cr-card {
+      background: var(--erya-bg-surface);
+      border: 1px solid var(--erya-border-strong);
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      cursor: pointer;
+      position: relative;
+    }
+    .cr-card:hover {
+      background: var(--erya-bg-elevated);
+    }
+    .cr-card.selected {
+      background: var(--erya-bg-elevated);
+      border-color: var(--erya-sig-tactical-ice);
+    }
+    .cr-card-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .cr-card-title-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 0;
+    }
+    .cr-card-badges {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .cr-id-tag {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 700;
+      color: #85A6C4;
+    }
+    .cr-card-title {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--erya-text-primary);
+      line-height: 1.45;
+    }
+    .cr-card-meta {
+      font-size: 11.5px;
+      color: var(--erya-text-secondary);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .cr-card-chips {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      padding-top: 4px;
+      border-top: 1px solid var(--erya-border-subtle);
+    }
+
+    /* Right Column: Live Quick-Inspect Preview (440px) */
+    .preview-col {
+      background: var(--erya-bg-surface);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 14px 16px;
+      gap: 12px;
+    }
+    .preview-head {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--erya-border-strong);
+    }
+    .preview-title-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .preview-quote {
+      padding: 8px 10px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-subtle);
+      border-left: 3px solid var(--erya-sig-tactical-ice);
+      font-size: 12px;
+      color: var(--erya-text-primary);
+      line-height: 1.55;
+    }
+    .preview-box {
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-strong);
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .preview-box-title {
+      font-family: var(--font-display);
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--erya-text-primary);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .digest-row {
+      padding: 6px 8px;
+      background: var(--erya-bg-surface);
+      border: 1px solid var(--erya-border-subtle);
+      font-size: 12px;
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      line-height: 1.45;
+    }
+    .discuss-preview-item {
+      padding: 7px 9px;
+      background: var(--erya-bg-surface);
+      border: 1px solid var(--erya-border-subtle);
+      border-left: 3px solid var(--erya-sig-amber);
+      font-size: 12px;
+      line-height: 1.5;
+    }
+    .preview-cta-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .btn-enter-full {
+      width: 100%;
+      height: 34px;
+      background: var(--erya-sig-tactical-ice-tint);
+      border: 1px solid #85A6C4;
+      color: #D6E6F5;
+      font-family: var(--font-body);
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn-enter-focused {
+      width: 100%;
+      height: 30px;
+      background: var(--erya-bg-elevated);
+      border: 1px solid var(--erya-border-strong);
+      color: var(--erya-text-primary);
+      font-family: var(--font-body);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .decision-strip {
+      padding: 9px 10px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-strong);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .decision-btns {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .decision-warn {
+      font-size: 11.5px;
+      color: #E8B554;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .owner-gate-note {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      color: #85A6C4;
+      padding: 4px 7px;
+      background: rgba(77, 115, 150, 0.10);
+      border: 1px solid rgba(77, 115, 150, 0.40);
+    }
+    .approval-comment-input {
+      width: 100%;
+      height: 30px;
+      padding: 0 8px;
+      background: var(--erya-bg-surface);
+      border: 1px solid var(--erya-border-strong);
+      color: var(--erya-text-primary);
+      font-family: var(--font-body);
+      font-size: 12px;
+      outline: none;
+    }
+    .approval-comment-input:focus { border-color: var(--erya-sig-tactical-ice); }
+    .pkg-drawer-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(10, 15, 24, 0.72);
+      z-index: 120;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .pkg-drawer {
+      width: 480px;
+      background: var(--erya-bg-elevated);
+      border: 1px solid var(--erya-sig-tactical-ice);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      position: relative;
+    }
+    .pkg-drawer-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--erya-border-strong);
+    }
+    .pkg-field {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .pkg-select {
+      height: 30px;
+      padding: 0 8px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-strong);
+      color: var(--erya-text-primary);
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 600;
+    }
+    .pkg-import-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 5px 8px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-strong);
+      font-family: var(--font-mono);
+      font-size: 11px;
+    }
+
+    /* ==================== COLLAPSIBLE BOTTOM TELEMETRY BAR ==================== */
+    .bottom-console {
+      background: var(--erya-bg-surface);
+      border-top: 1px solid var(--erya-border-strong);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    .console-header {
+      height: 36px;
+      padding: 0 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: var(--erya-bg-inset);
+      border-bottom: 1px solid var(--erya-border-subtle);
+      flex-shrink: 0;
+    }
+    .console-title {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--erya-text-secondary);
+    }
+    .console-stream {
+      flex: 1;
+      padding: 6px 12px;
+      overflow-y: auto;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      display: none;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .right-stack.console-expanded .console-stream { display: flex; }
+    .log-row {
+      display: grid;
+      grid-template-columns: 145px 96px 1fr 120px;
+      gap: 8px;
+      padding: 3px 6px;
+      background: var(--erya-bg-inset);
+      border-left: 2px solid var(--erya-sig-tactical-ice);
+    }
+  </style>
+</head>
+<body>
+  <div class="shell-root">
+    <!-- ==================== 1. TOP TACTICAL HUD BAR (44px) ==================== -->
+    <header class="top-hud">
+      <div class="hud-left">
+        <div class="brand-mark">
+          <span class="samaritan-tri">▲</span>
+          <span>ERYA // 尔雅</span>
+        </div>
+        <div class="breadcrumb-group">
+          <span class="breadcrumb-path">/china/shanghai/pudong/<strong>浦东星河实业有限公司</strong></span>
+          <span class="badge badge-rev">▱ REVIEW_REQUIRED</span>
+        </div>
+        <div class="cmdk-slot" role="button" aria-label="Global Command Search">
+          <span>检索实体 / 词条 / 原始依据...</span>
+          <span class="cmdk-keycap">⌘K</span>
+        </div>
+      </div>
+
+      <nav class="hud-nav" aria-label="Primary Modules">
+        <div class="hud-tab">词条与溯源</div>
+        <div class="hud-tab active"><span class="samaritan-tri">▲</span> 更改请求与治理 <span id="hud-open-count" class="hud-tab-count tabular">6</span></div>
+        <div class="hud-tab">知识图谱与搬家</div>
+        <div class="hud-tab">检索与事件流</div>
+      </nav>
+
+      <div class="hud-right">
+        <div class="principal-pill" title="当前目录 Owner：本目录更改可直接生效，或发起更改请求进行协作审查">
+          <span class="user-sq"></span>
+          <span>alice [Owner]</span>
+        </div>
+        <div class="ws-pill tabular">
+          <span class="ws-dot"></span>
+          <span>LIVE · CURSOR #004912</span>
+        </div>
+        <button class="drawer-toggle-btn" type="button">
+          <span>◧</span>
+          <span>浮层详情 OFF</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- ==================== BODY ==================== -->
+    <div class="body-grid-b">
+      <!-- ==================== 2. LEFT SPACE TREE SIDEBAR (256px) ==================== -->
+      <aside class="space-sidebar" aria-label="Space Directory Tree">
+        <div class="sidebar-header">
+          <span class="sidebar-title">SPACE PACKAGES // 目录包</span>
+          <div style="display:flex; gap:4px;">
+            <button class="btn-mini" type="button" onclick="openPkgSettingsModal()">⚙ 目录包设置</button>
+            <button class="btn-mini" type="button">+ 新建</button>
+          </div>
+        </div>
+
+        <div class="tree-list">
+          <div class="tree-row">
+            <span class="tree-label">□ /</span>
+            <span style="display:flex; gap:3px;">
+              <span class="badge badge-auto">公开</span>
+              <span class="badge badge-ro">■ 只读</span>
+            </span>
+          </div>
+          <div class="tree-row indent-1">
+            <span class="tree-label">□ /general</span>
+            <span style="display:flex; gap:3px;">
+              <span class="badge badge-ro">向下内部</span>
+              <span class="badge badge-auto">▲ 自动</span>
+            </span>
+          </div>
+          <div class="tree-row indent-1">
+            <span class="tree-label">□ /china</span>
+            <span style="display:flex; gap:3px;">
+              <span class="badge badge-ro">向下内部</span>
+              <span class="badge badge-rev">▱ 需审核</span>
+            </span>
+          </div>
+          <div class="tree-row indent-2">
+            <span class="tree-label">□ /china/shanghai</span>
+            <span class="badge badge-ro">向下内部</span>
+          </div>
+          <div class="tree-row indent-3 active-space reticle-box">
+            <span class="reticle-c tl"></span>
+            <span class="reticle-c tr"></span>
+            <span class="reticle-c bl"></span>
+            <span class="reticle-c br"></span>
+            <span class="tree-label">
+              <span class="samaritan-tri">▲</span>
+              <span style="color: #C2CCD9; font-weight: 700;">pudong</span>
+            </span>
+            <span class="badge badge-rev tabular">▱ 需审核 · 4</span>
+          </div>
+          <div class="tree-row imports-row">
+            <span class="tree-label">⏢ imports: 2</span>
+            <span class="badge badge-ro">向下内部</span>
+          </div>
+          <div class="tree-row case-overlay">
+            <span class="tree-label">┌┄┐ @case-42</span>
+            <span style="font-size: 10px; font-weight: 700;">描图纸</span>
+          </div>
+          <div class="tree-row indent-1">
+            <span class="tree-label">□ /finance/pe-funds</span>
+            <span style="display:flex; gap:3px;">
+              <span class="badge badge-auto">公开</span>
+              <span class="badge badge-rev">▱ 需审核</span>
+            </span>
+          </div>
+          <div class="tree-row indent-1">
+            <span class="tree-label">□ /overseas/singapore</span>
+            <span style="display:flex; gap:3px;">
+              <span class="badge badge-auto">公开</span>
+              <span class="badge badge-auto">▲ 自动</span>
+            </span>
+          </div>
+          <div class="tree-row vault-fence">
+            <span class="tree-label">▓ /internal/hr</span>
+            <span class="badge badge-vault">🔒 权限隔离</span>
+          </div>
+        </div>
+
+        <div class="sidebar-footer">
+          <div class="legend-row">
+            <span>⬡ 实体 · ◇ 声明 · ◉ 原始依据</span>
+            <span>≤6 EDGES</span>
+          </div>
+          <div class="legend-row">
+            <span style="color: #D67476;">▓ 封闭私有: 🔒 权限隔离</span>
+            <span>SOLID/DASHED</span>
+          </div>
+        </div>
+      </aside>
+
+      <!-- ==================== 3. RIGHT STACK ==================== -->
+      <div id="right-stack" class="right-stack">
+        <main class="wiki-workspace">
+          <!-- Wiki Entity Header & Unified 3 Sub-Tabs -->
+          <section class="wiki-header" aria-label="Wiki Entity Header">
+            <div class="wiki-title-row">
+              <div class="wiki-title-left">
+                <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
+                  <polygon points="10,1.5 17.5,5.8 17.5,14.2 10,18.5 2.5,14.2 2.5,5.8" fill="rgba(77,115,150,0.16)" stroke="#85A6C4" stroke-width="1.6" />
+                </svg>
+                <h1 id="hub-title" class="wiki-h1">浦东星河实业有限公司</h1>
+                <span id="hub-id-chip" class="entity-id-chip tabular">ent:pudong-xinghe</span>
+                <span class="mention-pill">⟨星河实业⟩</span>
+                <span class="mention-pill">⟨Pudong Xinghe Corp⟩</span>
+              </div>
+              <div>
+                <button class="btn-tac primary" type="button" onclick="newCrToast(this)">+ 发起更改请求</button>
+              </div>
+            </div>
+
+            <div class="wiki-subnav-row">
+              <div class="wiki-subtabs">
+                <div class="wiki-subtab">词条阅读</div>
+                <div class="wiki-subtab">修订历史与 Diff (12)</div>
+                <div class="wiki-subtab active"><span class="samaritan-tri">▲</span> 更改请求与治理 <span id="subtab-open-count" class="tabular">(3)</span></div>
+              </div>
+              <div id="scope-queue-summary" class="tabular" style="font-family: var(--font-mono); font-size: 11px; color: var(--erya-text-secondary);">
+                当前视角队列: <strong style="color:#E8B554;">3 条待审核</strong> · <span style="color:#76AB95;">8 条已通过</span>
+              </div>
+            </div>
+          </section>
+
+          <!-- Unified Scope Filter Chips & Preset Pill Bar -->
+          <section class="scope-bar" aria-label="范围筛选胶囊">
+            <div class="scope-chips-group">
+              <span class="scope-label">SCOPE // 范围筛选</span>
+
+              <!-- Space Scope Chip -->
+              <div class="scope-chip-wrap">
+                <div id="chip-space" class="scope-chip">
+                  <button class="scope-chip-btn" type="button" onclick="toggleDropdown('dd-space')">
+                    <span id="btn-space-label">空间: /china/shanghai/pudong ▾</span>
+                  </button>
+                  <button id="btn-space-clear" class="scope-chip-clear" type="button" title="清空空间筛选（查看全部可读空间）" onclick="setSpaceScope('ALL')">×</button>
+                </div>
+                <div id="dd-space" class="scope-dropdown" hidden>
+                  <button class="scope-opt" type="button" onclick="setSpaceScope('ALL')">全部可读空间</button>
+                  <button class="scope-opt" type="button" onclick="setSpaceScope('/china')">/china</button>
+                  <button class="scope-opt active" type="button" onclick="setSpaceScope('/china/shanghai/pudong')">/china/shanghai/pudong</button>
+                  <button class="scope-opt" type="button" onclick="setSpaceScope('/overseas/singapore')">/overseas/singapore</button>
+                </div>
+              </div>
+
+              <!-- Entity Scope Chip -->
+              <div class="scope-chip-wrap">
+                <div id="chip-entity" class="scope-chip">
+                  <button class="scope-chip-btn" type="button" onclick="toggleDropdown('dd-entity')">
+                    <span id="btn-entity-label">词条: ⬡ 浦东星河实业有限公司 ▾</span>
+                  </button>
+                  <button id="btn-entity-clear" class="scope-chip-clear" type="button" title="清空词条筛选（查看当前空间全部词条）" onclick="setEntityScope('ALL')">×</button>
+                </div>
+                <div id="dd-entity" class="scope-dropdown" hidden>
+                  <button class="scope-opt" type="button" onclick="setEntityScope('ALL')">全部词条</button>
+                  <button class="scope-opt active" type="button" onclick="setEntityScope('浦东星河实业有限公司')">⬡ 浦东星河实业有限公司</button>
+                  <button class="scope-opt" type="button" onclick="setEntityScope('张江微电子产业园')">⬡ 张江微电子产业园</button>
+                  <button class="scope-opt" type="button" onclick="setEntityScope('新加坡阿尔法控股')">⬡ 新加坡阿尔法控股</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Quick Preset Pill Bar -->
+            <div class="preset-bar" role="group" aria-label="快捷视角预设">
+              <button id="preset-entity" class="preset-pill active" type="button" onclick="applyScopePreset('entity')">单词条视角</button>
+              <button id="preset-space" class="preset-pill" type="button" onclick="applyScopePreset('space')">当前空间视角</button>
+              <button id="preset-global" class="preset-pill" type="button" onclick="applyScopePreset('global')">全局治理视角 (全部)</button>
+            </div>
+          </section>
+
+          <!-- Shared Queue Toolbar (Status Tabs + Admin Bot Rollback Tab) -->
+          <div class="queue-toolbar">
+            <div class="status-tabs" role="tablist">
+              <button id="tab-open" class="status-tab active" type="button" onclick="setMode('open', this)">待审核 (<span id="count-open">3</span>)</button>
+              <button id="tab-drafts" class="status-tab" type="button" onclick="setMode('draft', this)">✎ 我的草稿 (<span id="count-draft">3</span>)</button>
+              <button id="tab-approved" class="status-tab" type="button" onclick="setMode('approved', this)">已通过 (<span id="count-approved">2</span>)</button>
+              <button id="tab-rejected" class="status-tab" type="button" onclick="setMode('rejected', this)">已退回 / 撤回 (<span id="count-rejected">1</span>)</button>
+              <button id="tab-rollback" class="status-tab rollback-tab" type="button" onclick="setMode('rollback', this)">▲ 故障 Bot 批量回退</button>
+            </div>
+
+            <div id="queue-filter-row" class="filter-row">
+              <div class="filter-pills">
+                <button class="filter-pill active" type="button" onclick="setAuthorFilter('all', this)">全部</button>
+                <button class="filter-pill" type="button" onclick="setAuthorFilter('human', this)">■ 人类发起</button>
+                <button class="filter-pill" type="button" onclick="setAuthorFilter('bot', this)">▲ [BOT] 自动提交</button>
+              </div>
+              <input id="cr-search-input" class="cr-search-input" type="text" placeholder="搜索标题、空间、修改人或对象..." oninput="renderCrList()" />
+            </div>
+          </div>
+
+          <!-- View 1: Split PR-Review Workspace -->
+          <div id="cr-split-view" class="cr-split">
+            <section class="queue-col" aria-label="更改请求队列">
+              <div id="cr-list" class="cr-list"></div>
+            </section>
+            <aside id="preview-col" class="preview-col" aria-label="更改请求快速预览"></aside>
+          </div>
+
+          <!-- View 2: Admin Bot Rollback Live Workspace -->
+          <div id="bot-rollback-view" class="bot-rollback-split" hidden>
+            <section class="rb-form-col" aria-label="故障 Bot 批量回退配置">
+              <div class="rb-banner">
+                <strong>▲ 管理员高危操作 · 故障 Bot 批量回退</strong><br />
+                按故障智能体、批次或时间窗批量撤回自动写入与待审草稿。系统会自动计算下游「撤回波及」范围并保护人类已批准词条。
+              </div>
+
+              <div class="rb-field">
+                <label class="rb-label" for="rb-agent-select">1. 选择故障 Agent</label>
+                <select id="rb-agent-select" class="rb-select" onchange="renderRollbackPreview()">
+                  <option value="extractor-01">▲ [BOT] extractor-01（文档自动抽取）</option>
+                  <option value="linker-02">▲ [BOT] linker-02（跨空间实体关联）</option>
+                </select>
+              </div>
+
+              <div class="rb-field">
+                <label class="rb-label" for="rb-batch-select">2. 批次 BatchID 或时间窗</label>
+                <select id="rb-batch-select" class="rb-select" onchange="renderRollbackPreview()">
+                  <option value="B-20261221-0940">Batch #B-20261221-0940 · 最近 2 小时 (10:30–12:40)</option>
+                  <option value="B-20261221-0715">Batch #B-20261221-0715 · 今日早间全量 (07:00–10:30)</option>
+                </select>
+              </div>
+
+              <div class="rb-field">
+                <label class="rb-label" for="rb-space-select">3. 空间范围前缀</label>
+                <select id="rb-space-select" class="rb-select" onchange="renderRollbackPreview()">
+                  <option value="ALL">全部可读空间（全局扫描）</option>
+                  <option value="/china/shanghai/pudong">/china/shanghai/pudong（仅当前空间）</option>
+                  <option value="/overseas/singapore">/overseas/singapore（新加坡节点）</option>
+                </select>
+              </div>
+
+              <label class="rb-check-row">
+                <input id="rb-skip-approved" type="checkbox" checked onchange="renderRollbackPreview()" style="margin-top:2px;" />
+                <div>
+                  <div style="font-weight:700; color:#76AB95;">默认跳过已被人类批准的修订</div>
+                  <div style="font-size:11px; color:var(--erya-text-secondary);">仅回退待审核或自动入账（AUTOPILOT）条目，防止误伤人工复核定稿。</div>
+                </div>
+              </label>
+
+              <button id="rb-exec-btn" class="rb-exec-btn" type="button" onclick="executeBotRollback()">
+                <span>▲ 执行一键批量回退</span>
+              </button>
+              <div id="rb-exec-status" style="font-size:11.5px; color:var(--erya-text-secondary); min-height:18px;"></div>
+            </section>
+
+            <section id="rb-preview-col" class="rb-preview-col" aria-label="受影响条目与撤回波及预览"></section>
+          </div>
+        </main>
+
+        <!-- ==================== 4. COLLAPSED BOTTOM TELEMETRY CONSOLE (36px) ==================== -->
+        <section class="bottom-console" aria-label="Telemetry Console">
+          <div class="console-header">
+            <div class="console-title">
+              <span class="ws-dot"></span>
+              <span>TELEMETRY CONSOLE // /api/v1/ws</span>
+              <span style="color: #76AB95;">LIVE · CURSOR #004912</span>
+              <span style="color: var(--erya-text-muted);">| 更改请求队列 · 3 条待审核 · 2026-12-21 12:42:18</span>
+            </div>
+            <button id="console-toggle-btn" class="btn-mini" type="button" onclick="toggleConsole()">▸ EXPAND</button>
+          </div>
+          <div class="console-stream tabular">
+            <div class="log-row">
+              <span style="color: var(--erya-text-muted);">2026-12-21 12:42:18</span>
+              <span style="color: #85A6C4;">CR_QUEUE</span>
+              <span>■ alice 查看「浦东星河实业有限公司」更改请求列表（3 条待审核）</span>
+              <span style="color: #76AB95;">CURSOR #004912</span>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- SPACE PACKAGE VISIBILITY & IMPORTS SETTINGS DRAWER -->
+  <div id="pkg-settings-modal" class="pkg-drawer-backdrop" hidden onclick="if(event.target===this) closePkgSettingsModal()">
+    <div class="pkg-drawer" role="dialog" aria-modal="true" aria-label="目录包可见性与 imports 设置">
+      <div class="pkg-drawer-head">
+        <span>⚙ 目录包设置 // /china/shanghai/pudong</span>
+        <button class="btn-mini" type="button" onclick="closePkgSettingsModal()">✕ 关闭</button>
+      </div>
+      <div class="pkg-drawer-body">
+        <div>
+          <span class="hp-label">PUT /api/v1/spaces/visibility · package_visibility (目录包可见性)</span>
+          <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:6px; margin-top:4px;" id="pkg-vis-row">
+            <button type="button" class="btn-mini" onclick="setPkgVis('PUBLIC', this)">PUBLIC (公开)</button>
+            <button type="button" class="btn-mini" style="border-color:#4D7396; color:#9AC0E0; background:rgba(77,115,150,0.16);" onclick="setPkgVis('INTERNAL', this)">INTERNAL (向下内部)</button>
+            <button type="button" class="btn-mini" onclick="setPkgVis('PRIVATE', this)">PRIVATE (封闭私有)</button>
+          </div>
+        </div>
+        <div>
+          <span class="hp-label">PUT /api/v1/spaces/visibility · default_object_visibility (新建对象默认可见性)</span>
+          <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:6px; margin-top:4px;" id="obj-def-vis-row">
+            <button type="button" class="btn-mini" onclick="setDefaultObjVis('PUBLIC', this)">PUBLIC (公开)</button>
+            <button type="button" class="btn-mini" style="border-color:#4D7396; color:#9AC0E0; background:rgba(77,115,150,0.16);" onclick="setDefaultObjVis('INTERNAL', this)">INTERNAL (默认)</button>
+            <button type="button" class="btn-mini" onclick="setDefaultObjVis('PRIVATE', this)">PRIVATE (封闭私有)</button>
+          </div>
+        </div>
+        <div>
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+            <span class="hp-label">PUT /api/v1/spaces/imports · imports[] 显式依赖列表</span>
+            <div style="display:flex; gap:4px;">
+              <button class="btn-mini" type="button" onclick="addSampleImport()">+ 添加包</button>
+              <button class="btn-mini" type="button" style="color:#EA8F91; border-color:#9E3E42;" onclick="clearAllImports()">清空 imports</button>
+            </div>
+          </div>
+          <div id="pkg-imports-list" class="preview-box tabular" style="padding:8px; font-family:var(--font-mono); font-size:11px; display:flex; flex-direction:column; gap:4px;">
+            <div>⏢ /general/compliance-rules (公开 PUBLIC)</div>
+            <div>⏢ /china/shanghai/entity-ontology (向下内部 INTERNAL)</div>
+          </div>
+          <div style="font-size:11px; color:var(--erya-text-muted); margin-top:4px;">
+            约束：禁止自引用 (/china/shanghai/pudong) 及无权/封闭私有与权限隔离目录。清空 imports 将发送 <span class="tabular">imports: []</span>。
+          </div>
+        </div>
+        <div id="pkg-settings-status" style="font-size:11.5px; color:#76AB95; min-height:16px;"></div>
+      </div>
+      <div style="padding:10px 14px; border-top:1px solid var(--erya-border-strong); display:flex; justify-content:flex-end; gap:8px;">
+        <button class="btn-mini" type="button" onclick="closePkgSettingsModal()">取消</button>
+        <button class="btn-tac primary" type="button" onclick="savePkgSettings()">✓ 保存目录包配置</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const CR_DATA = [
+      {
+        id: 'CR-19',
+        space: '/china/shanghai/pudong',
+        entity: '浦东星河实业有限公司',
+        status: 'open',
+        statusLabel: '▱ 待审核',
+        statusBadge: 'badge-rev',
+        authorType: 'human',
+        author: '■ alice',
+        extraBadge: { cls: 'badge-rev', text: 'v1 · PENDING_TARGET' },
+        title: '本目录修改 + 新增跨目录连线至 /finance/pe-funds（PENDING_TARGET · 待对方 Owner 握手）',
+        meta: '■ alice 发起 · 12 分钟前 · 本目录直接生效 + 跨目录握手审批',
+        chips: [
+          { cls: 'badge-auto', text: '+1 新增' },
+          { cls: 'badge-rev', text: '~1 替换' },
+          { cls: 'badge-rev', text: 'v1 · PENDING_TARGET' },
+          { cls: 'badge-rev', text: '💬 未解决批注 2/3' }
+        ],
+        quote: '“同步官网最新投资协定公告并更正 8 月划款金额；新增至 /finance/pe-funds 公开实体的跨目录边已发起双方握手。”',
+        digest: [
+          { cls: 'badge-rev', tag: '~', text: '02 股权与资金往来：划转金额 420 万元 → 480 万元（附 ◉ 银行回单原件）' },
+          { cls: 'badge-auto', tag: '+', text: '03 融资与合作动态：+ ⬡ 启明创投大基金 · ◇ 宣布达成投资协定（PENDING_TARGET）' },
+          { cls: 'badge-vault', tag: '−', text: '04 历史风险与澄清：− 删除同名壳公司传闻（波及 1 条下游结论）' }
+        ],
+        discussions: [
+          { who: '■ 张总 [审核人]', q: '公告里写没写具体投资金额和占股比例？如果写了顺便补一句。' },
+          { who: '■ 陈法务 [审核人]', q: '请补一张工商交叉核验截图确认仅为同名巧合后再批准。' }
+        ],
+        warnText: '尚有 2 条未解决批注；跨目录边需等待 /finance/pe-funds Owner 握手',
+        canEnter: true
+      },
+      {
+        id: 'CR-18',
+        space: '/china/shanghai/pudong',
+        entity: '浦东星河实业有限公司',
+        status: 'open',
+        statusLabel: '▱ 待审核',
+        statusBadge: 'badge-rev',
+        authorType: 'bot',
+        author: '▲ [BOT] extractor-01',
+        extraBadge: { cls: 'badge-auto', text: '▲ 自动提交' },
+        title: '补充张江二期产线环评备案原始依据，并关联「张江高科管委会」',
+        meta: '▲ [BOT] extractor-01（代理 ■ alice）提交 · 1 小时前',
+        chips: [
+          { cls: 'badge-auto', text: '+2 新增' },
+          { cls: 'badge-rw', text: '◉ 附 2 份公告原件' },
+          { cls: 'badge-ro', text: '💬 0 条讨论' }
+        ],
+        quote: '“自动抽取张江科学城官网 2026-12 环评公示文件，补充二期产线备案号并建立监管关联。”',
+        digest: [
+          { cls: 'badge-auto', tag: '+', text: '新增对象关联：⬡ 浦东星河实业有限公司 ◇ 接受备案监管 ⬡ 张江高科管委会' },
+          { cls: 'badge-rw', tag: '◉', text: '挂载原始依据：OBS-915（环评批复公告）、OBS-916（产线验收公示）' }
+        ],
+        discussions: [],
+        warnText: '自动抽取结果已附完整原文，可直接抽检后批准',
+        canEnter: true
+      },
+      {
+        id: 'CR-17',
+        space: '/china/shanghai/pudong',
+        entity: '浦东星河实业有限公司',
+        status: 'open',
+        statusLabel: '▱ 待重审',
+        statusBadge: 'badge-rev',
+        authorType: 'human',
+        author: '■ carol',
+        extraBadge: { cls: 'badge-rev', text: 'v1 → v2 修改重审 · PENDING_TARGET' },
+        title: 'ModifyPeerLink · v1 → v2 修改重审：接受投资 → 由其控股 · 重置为 PENDING_TARGET 待目标 Owner 重审',
+        meta: '■ carol (/overseas/singapore) 发起 · 昨天 17:40 · 边版本升级 v1 → v2',
+        chips: [
+          { cls: 'badge-rev', text: 'v1 → v2 修改重审' },
+          { cls: 'badge-rev', text: 'PENDING_TARGET' },
+          { cls: 'badge-rev', text: '💬 未解决批注 1/1' }
+        ],
+        quote: '“原 v1 ACTIVE 跨目录边由「接受投资」修改为「由其控股」，依据 ModifyPeerLink 规则版本递增至 v2 并重置为 PENDING_TARGET，须目标目录 Owner 重新审批后方可激活。”',
+        digest: [
+          { cls: 'badge-rev', tag: 'v2', text: '关系谓词变更：接受投资 → 由其控股（ACTIVE v1 重置为 PENDING_TARGET v2）' },
+          { cls: 'badge-rev', tag: '!', text: '权限边界检查：无权访问 /internal/hr 的读者将自动降级为 opaque:lnk-09 [REDACTED]' }
+        ],
+        discussions: [
+          { who: '■ 王法务 [审核人]', q: '由投资变为控股属于重大权属变更，请目标目录 Owner 核对最新章程后再重审批准。' }
+        ],
+        warnText: 'ModifyPeerLink 版本递增 v1 → v2，必须由目标目录 Owner 重新审批',
+        canEnter: true
+      },
+      {
+        id: 'CR-21',
+        space: '/china/shanghai/pudong',
+        entity: '张江微电子产业园',
+        status: 'open',
+        statusLabel: '▱ 待审核',
+        statusBadge: 'badge-rev',
+        authorType: 'human',
+        author: '■ alice',
+        extraBadge: { cls: 'badge-rw', text: '🚚 自由移动与可见性' },
+        title: '⬡ 张江微电子产业园 · 自由移动与可见性调整 (INTERNAL → PUBLIC)',
+        meta: '■ alice 发起 · 2 小时前 · 审阅人：■ 张总',
+        chips: [
+          { cls: 'badge-rw', text: '🚚 自由移动' },
+          { cls: 'badge-auto', text: '可见性: INTERNAL → PUBLIC' }
+        ],
+        quote: '“将张江微电子产业园可见性调整为公开 PUBLIC，并迁往 /china/shanghai 目录以供跨部门直接连线。”',
+        digest: [
+          { cls: 'badge-auto', tag: '👁', text: '可见性变更：向下内部 INTERNAL → 公开 PUBLIC（支持其他目录发起跨目录握手）' },
+          { cls: 'badge-rw', tag: '🚚', text: '自由移动：/china/shanghai/pudong → /china/shanghai（现有跨目录边 100% 保留，权属自动重锚定）' }
+        ],
+        discussions: [],
+        warnText: '迁出与迁入目录双方 Owner 权限已校验通过，现有有效边不受破坏',
+        canEnter: true
+      },
+      {
+        id: 'CR-22',
+        space: '/overseas/singapore',
+        entity: '新加坡阿尔法控股',
+        status: 'open',
+        statusLabel: '▱ 待审核',
+        statusBadge: 'badge-rev',
+        authorType: 'human',
+        author: '■ carol',
+        extraBadge: { cls: 'badge-vault', text: '✂ 单方撤回 · 不可逆' },
+        title: '单方撤回跨目录关系 (v1 ACTIVE → REVOKED) · 单方撤回不可逆，须填撤回理由',
+        meta: '■ carol 发起 · 3 小时前 · 单方 Review 断链审查',
+        chips: [
+          { cls: 'badge-vault', text: '✂ 单方断链 · 不可逆' },
+          { cls: 'badge-rev', text: '💬 未解决批注 1/1' }
+        ],
+        quote: '“中止与某外部合作节点的历史结算连线（撤回理由 reason：Q4 结算已清讫且协议到期）。注意：单方撤回不可逆，如需重建须重新发起握手。”',
+        digest: [
+          { cls: 'badge-vault', tag: '✂', text: '跨目录边状态变更：v1 ACTIVE → REVOKED（单方撤回不可逆，不可直接恢复，须重新发起握手）' }
+        ],
+        discussions: [
+          { who: '■ 新加坡合规官 [审核人]', q: '确认 reason 已登记且 Q4 结算已清讫，批准后将不可逆断链。' }
+        ],
+        warnText: '单方撤回不可逆（无法直接恢复为 ACTIVE），审批时须填写审批批注 (comment)',
+        canEnter: true
+      },
+      {
+        id: 'CR-20',
+        space: '/china/beijing',
+        entity: '启明医疗专项基金',
+        status: 'open',
+        statusLabel: '▱ 待审核',
+        statusBadge: 'badge-rev',
+        authorType: 'bot',
+        author: '▲ [BOT] linker-02',
+        extraBadge: { cls: 'badge-vault', text: '⚠ 误关联待核实' },
+        title: '/china/beijing 误关联待核实：疑似将「启明医疗专项基金」误并入「启明创投大基金」',
+        meta: '▲ [BOT] linker-02 自动提交 · 4 小时前',
+        chips: [
+          { cls: 'badge-vault', text: '⚠ 消歧冲突' },
+          { cls: 'badge-rev', text: '💬 1 条待核实' }
+        ],
+        quote: '“自动聚类将两支简称相近的基金合并为同一实体，人工标定为高风险误关联。”',
+        digest: [
+          { cls: 'badge-vault', tag: '!', text: '误关联风险：两支基金管理人统一社会信用代码不一致，建议退回或由批量回退清理' }
+        ],
+        discussions: [
+          { who: '■ 王法务 [审核人]', q: '管理人主体完全不同，建议直接退回或在 Bot 回退台按批次撤回。' }
+        ],
+        warnText: '疑似故障 Bot 误关联，建议退回或批量回退',
+        canEnter: true
+      },
+      {
+        id: 'CR-16',
+        space: '/china/shanghai/pudong',
+        entity: '浦东星河实业有限公司',
+        status: 'approved',
+        statusLabel: '◆ 已通过',
+        statusBadge: 'badge-auto',
+        authorType: 'human',
+        author: '■ alice',
+        extraBadge: { cls: 'badge-auto', text: 'v1 · ACTIVE ⚡' },
+        title: '建立与新加坡阿尔法控股的跨目录连线 (v1 · ACTIVE)',
+        meta: '■ alice 发起 · 2026-12-19 16:20 · ■ 张总 批准',
+        chips: [
+          { cls: 'badge-auto', text: '◆ 已合入 #REV-42' },
+          { cls: 'badge-auto', text: 'v1 ACTIVE · ⚡ auto_accepted' }
+        ],
+        quote: '“与 /overseas/singapore 公开实体建立跨目录关系边，对方开启 ⚡ 自动接收跨目录连线后已直接激活为 v1 ACTIVE。”',
+        digest: [
+          { cls: 'badge-auto', tag: '✓', text: '已批准并激活：跨目录边 v1 ACTIVE（任何一方目录 Owner 可随时单方不可逆撤回）' }
+        ],
+        discussions: [],
+        warnText: '该更改请求已于 2026-12-19 批准合并 (comment: 已核验结算主体与自动握手策略)',
+        canEnter: false
+      },
+      {
+        id: 'CR-14',
+        space: '/china/shanghai/pudong',
+        entity: '浦东星河实业有限公司',
+        status: 'approved',
+        statusLabel: '◆ 已通过',
+        statusBadge: 'badge-auto',
+        authorType: 'human',
+        author: '■ alice',
+        extraBadge: null,
+        title: '初始化核心高管与备案信息',
+        meta: '■ alice 发起 · 2026-12-15 11:05 · ■ 张总 批准',
+        chips: [
+          { cls: 'badge-auto', text: '◆ 已合入 #REV-39' },
+          { cls: 'badge-rw', text: '◉ 附 1 份备案原件' }
+        ],
+        quote: '“初始化浦东星河实业实控人陈明远及张江高科注册备案信息。”',
+        digest: [
+          { cls: 'badge-auto', tag: '✓', text: '已批准并生效：词条基础档案与实控人关系建立' }
+        ],
+        discussions: [],
+        warnText: '该更改请求已于 2026-12-15 批准合并',
+        canEnter: false
+      },
+      {
+        id: 'CR-15',
+        space: '/china/shanghai/pudong',
+        entity: '浦东星河实业有限公司',
+        status: 'rejected',
+        statusLabel: '⊘ REJECTED · v1',
+        statusBadge: 'badge-vault',
+        authorType: 'human',
+        author: '■ bob',
+        extraBadge: { cls: 'badge-vault', text: 'REJECTED · 退回握手' },
+        title: '未附可靠来源的股权传闻与跨目录握手请求',
+        meta: '■ bob 发起 · 2026-12-17 09:30 · ■ 王法务 REJECTED',
+        chips: [
+          { cls: 'badge-vault', text: '⊘ REJECTED · v1' },
+          { cls: 'badge-vault', text: '⊘ 缺少原始依据' }
+        ],
+        quote: '“拟补充市场传闻的早期代持协议并建立外部关联。”',
+        digest: [
+          { cls: 'badge-vault', tag: '⊘', text: 'REJECTED 批注 (comment)：仅凭匿名论坛截图无法作为词条事实依据，请补充官方或权威佐证。' }
+        ],
+        discussions: [
+          { who: '■ 王法务 [Owner]', q: '请先核实是否有工商变更或官方声明，否则不予合入词条正文。' }
+        ],
+        warnText: '该更改请求已被目标目录 Owner 退回 (REJECTED · v1)',
+        canEnter: false
+      },
+      {
+        id: 'CR-12',
+        space: '/china/shanghai/pudong',
+        entity: '浦东星河实业有限公司',
+        status: 'rejected',
+        statusLabel: '✂ REVOKED · v1',
+        statusBadge: 'badge-vault',
+        authorType: 'human',
+        author: '■ alice',
+        extraBadge: { cls: 'badge-vault', text: 'REVOKED · 不可逆断链' },
+        title: '单方撤回与「早期外包供应商」的历史跨目录边 (v1 REVOKED · 不可逆)',
+        meta: '■ alice 发起 · 2026-12-10 14:15 · 单方不可逆撤回完成',
+        chips: [
+          { cls: 'badge-vault', text: '✂ REVOKED · v1' },
+          { cls: 'badge-vault', text: '不可恢复 · 须重新握手' }
+        ],
+        quote: '“合作期满中止跨目录关联（撤回理由 reason：外包合同已于 2026-11 到期终止）。”',
+        digest: [
+          { cls: 'badge-vault', tag: '✂', text: 'REVOKED (不可逆)：该跨目录边已永久断链，不可直接恢复为 ACTIVE，如需重建须重新发起握手。' }
+        ],
+        discussions: [],
+        warnText: '该跨目录边已不可逆撤回 (REVOKED · v1)，不可直接恢复',
+        canEnter: false
+      },
+      {
+        id: 'DRAFT-04',
+        space: '/china/shanghai/pudong',
+        entity: '浦东星河实业有限公司',
+        status: 'draft',
+        statusLabel: '✎ 个人草稿',
+        statusBadge: 'badge-rev',
+        authorType: 'human',
+        author: '■ alice (仅自己可见)',
+        extraBadge: { cls: 'badge-ro', text: '私有草稿' },
+        title: '同步启明创投大基金投资协定公告、更正 8 月划款金额并清理同名传闻',
+        meta: '■ alice 保存于 2 分钟前 · 仅自己可见 · 尚未提交审核',
+        chips: [
+          { cls: 'badge-auto', text: '+1 新增' },
+          { cls: 'badge-rev', text: '~1 替换' },
+          { cls: 'badge-vault', text: '−1 删除' },
+          { cls: 'badge-rw', text: '📎 附 PDF / 录音 / 视频' }
+        ],
+        quote: '“正在补充启明创投大基金投资协定签字版 PDF P.4、电话核实录音 04:32 与签约录像 02:14。”',
+        digest: [
+          { cls: 'badge-rev', tag: '~', text: '02 股权与资金往来：420 万元 → 480 万元（附银行回单 PDF + Excel Sheet2）' },
+          { cls: 'badge-auto', tag: '+', text: '03 融资与合作动态：+ ⬡ 启明创投大基金（附签字版 PDF / 录音 / 录像）' },
+          { cls: 'badge-vault', tag: '−', text: '04 历史风险与澄清：− 待删同名传闻' }
+        ],
+        discussions: [],
+        warnText: '此草稿仅您自己可见，可随时继续编辑或直接提交审核',
+        canEnter: true
+      },
+      {
+        id: 'DRAFT-02',
+        space: '/china/shanghai/pudong',
+        entity: '张江微电子产业园',
+        status: 'draft',
+        statusLabel: '✎ 个人草稿',
+        statusBadge: 'badge-rev',
+        authorType: 'human',
+        author: '■ alice (仅自己可见)',
+        extraBadge: { cls: 'badge-ro', text: '私有草稿' },
+        title: '补充二期厂房验收视频与环评文档',
+        meta: '■ alice 保存于 昨天 19:20 · 仅自己可见 · 尚未提交审核',
+        chips: [
+          { cls: 'badge-auto', text: '+2 新增' },
+          { cls: 'badge-rw', text: '🎬 附验收录像.mp4 + PDF' }
+        ],
+        quote: '“补充张江微电子产业园二期厂房竣工验收现场录像与环评备案 PDF 原件。”',
+        digest: [
+          { cls: 'badge-auto', tag: '+', text: '02 园区建设进度：新增二期厂房竣工验收段落及 🎬 验收录像.mp4' },
+          { cls: 'badge-rw', tag: '◉', text: '挂载原始依据：环评验收备案表.pdf（P.12）' }
+        ],
+        discussions: [],
+        warnText: '此草稿仅您自己可见，可随时继续编辑或直接提交审核',
+        canEnter: true
+      },
+      {
+        id: 'DRAFT-01',
+        space: '/overseas/singapore',
+        entity: '新加坡阿尔法控股',
+        status: 'draft',
+        statusLabel: '✎ 个人草稿',
+        statusBadge: 'badge-rev',
+        authorType: 'human',
+        author: '■ alice (仅自己可见)',
+        extraBadge: { cls: 'badge-ro', text: '私有草稿' },
+        title: '更新跨境结算账户与银行回单',
+        meta: '■ alice 保存于 3 天前 · 仅自己可见 · 尚未提交审核',
+        chips: [
+          { cls: 'badge-rev', text: '~1 替换' },
+          { cls: 'badge-rw', text: '📎 附新加坡银行回单.pdf' }
+        ],
+        quote: '“核对新加坡阿尔法控股 2026-Q4 跨境结算托管账户及银行回单原件。”',
+        digest: [
+          { cls: 'badge-rev', tag: '~', text: '03 结算账户：更新 DBS 托管账户编号并附上银行回单 PDF' }
+        ],
+        discussions: [],
+        warnText: '此草稿仅您自己可见，可随时继续编辑或直接提交审核',
+        canEnter: true
+      }
+    ];
+
+    const ROLLBACK_ITEMS = [
+      {
+        id: 'RB-101',
+        agent: 'extractor-01',
+        batch: 'B-20261221-0940',
+        space: '/china/shanghai/pudong',
+        entity: '浦东星河实业有限公司',
+        crRef: '#CR-18',
+        humanApproved: false,
+        title: '自动抽取环评备案原始依据 OBS-915 / OBS-916 并关联张江高科管委会',
+        cascade: 1
+      },
+      {
+        id: 'RB-102',
+        agent: 'extractor-01',
+        batch: 'B-20261221-0940',
+        space: '/overseas/singapore',
+        entity: '新加坡阿尔法控股',
+        crRef: '#AUTOPILOT-88',
+        humanApproved: false,
+        title: 'AUTOPILOT 自动写入：新加坡主体 2026-Q4 税务登记编号',
+        cascade: 2
+      },
+      {
+        id: 'RB-103',
+        agent: 'extractor-01',
+        batch: 'B-20261221-0715',
+        space: '/china/shanghai/pudong',
+        entity: '浦东星河实业有限公司',
+        crRef: '#CR-14',
+        humanApproved: true,
+        title: '早间抽取：张江高科注册备案信息（■ 张总已批准定稿）',
+        cascade: 0
+      },
+      {
+        id: 'RB-201',
+        agent: 'linker-02',
+        batch: 'B-20261221-0940',
+        space: '/china/beijing',
+        entity: '启明医疗专项基金',
+        crRef: '#CR-20',
+        humanApproved: false,
+        title: '误关联候选：将「启明医疗专项基金」错误并入「启明创投大基金」',
+        cascade: 3
+      },
+      {
+        id: 'RB-202',
+        agent: 'linker-02',
+        batch: 'B-20261221-0715',
+        space: '/overseas/singapore',
+        entity: '新加坡阿尔法控股',
+        crRef: '#AUTOPILOT-91',
+        humanApproved: false,
+        title: 'AUTOPILOT 自动关联：跨境结算主体别名聚类',
+        cascade: 1
+      }
+    ];
+
+    let currentSpace = '/china/shanghai/pudong';
+    let currentEntity = '浦东星河实业有限公司';
+    let currentMode = 'open'; // 'open' | 'approved' | 'rejected' | 'rollback'
+    let currentAuthor = 'all';
+    let selectedCrId = 'CR-19';
+    let rollbackExecuted = false;
+
+    function toggleDropdown(id) {
+      const target = document.getElementById(id);
+      const isHidden = target.hasAttribute('hidden');
+      document.querySelectorAll('.scope-dropdown').forEach(d => d.setAttribute('hidden', ''));
+      if (isHidden) target.removeAttribute('hidden');
+    }
+
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('.scope-chip-wrap')) {
+        document.querySelectorAll('.scope-dropdown').forEach(d => d.setAttribute('hidden', ''));
+      }
+    });
+
+    function setSpaceScope(val) {
+      currentSpace = val;
+      if (val !== 'ALL' && currentEntity !== 'ALL') {
+        const hasMatch = CR_DATA.some(c => c.space.startsWith(val) && c.entity === currentEntity);
+        if (!hasMatch) currentEntity = 'ALL';
+      }
+      document.querySelectorAll('.scope-dropdown').forEach(d => d.setAttribute('hidden', ''));
+      syncScopeUI();
+    }
+
+    function setEntityScope(val) {
+      currentEntity = val;
+      document.querySelectorAll('.scope-dropdown').forEach(d => d.setAttribute('hidden', ''));
+      syncScopeUI();
+    }
+
+    function applyScopePreset(preset) {
+      if (preset === 'entity') {
+        currentSpace = '/china/shanghai/pudong';
+        currentEntity = '浦东星河实业有限公司';
+      } else if (preset === 'space') {
+        currentSpace = '/china/shanghai/pudong';
+        currentEntity = 'ALL';
+      } else {
+        currentSpace = 'ALL';
+        currentEntity = 'ALL';
+      }
+      syncScopeUI();
+    }
+
+    function syncScopeUI() {
+      // Update chips
+      const chipSpace = document.getElementById('chip-space');
+      const btnSpaceLabel = document.getElementById('btn-space-label');
+      const btnSpaceClear = document.getElementById('btn-space-clear');
+      if (currentSpace === 'ALL') {
+        chipSpace.classList.add('cleared');
+        btnSpaceLabel.textContent = '空间: 全部可读空间 ▾';
+        btnSpaceClear.style.display = 'none';
+      } else {
+        chipSpace.classList.remove('cleared');
+        btnSpaceLabel.textContent = `空间: ${currentSpace} ▾`;
+        btnSpaceClear.style.display = 'inline-flex';
+      }
+
+      const chipEntity = document.getElementById('chip-entity');
+      const btnEntityLabel = document.getElementById('btn-entity-label');
+      const btnEntityClear = document.getElementById('btn-entity-clear');
+      if (currentEntity === 'ALL') {
+        chipEntity.classList.add('cleared');
+        btnEntityLabel.textContent = '词条: 全部词条 ▾';
+        btnEntityClear.style.display = 'none';
+      } else {
+        chipEntity.classList.remove('cleared');
+        btnEntityLabel.textContent = `词条: ⬡ ${currentEntity} ▾`;
+        btnEntityClear.style.display = 'inline-flex';
+      }
+
+      // Update preset pills
+      const isEntityPreset = currentSpace === '/china/shanghai/pudong' && currentEntity === '浦东星河实业有限公司';
+      const isSpacePreset = currentSpace === '/china/shanghai/pudong' && currentEntity === 'ALL';
+      const isGlobalPreset = currentSpace === 'ALL' && currentEntity === 'ALL';
+      document.getElementById('preset-entity').classList.toggle('active', isEntityPreset);
+      document.getElementById('preset-space').classList.toggle('active', isSpacePreset);
+      document.getElementById('preset-global').classList.toggle('active', isGlobalPreset);
+
+      // Update dropdown option active states
+      document.querySelectorAll('#dd-space .scope-opt').forEach(opt => {
+        const val = opt.textContent === '全部可读空间' ? 'ALL' : opt.textContent;
+        opt.classList.toggle('active', val === currentSpace);
+      });
+      document.querySelectorAll('#dd-entity .scope-opt').forEach(opt => {
+        const val = opt.textContent === '全部词条' ? 'ALL' : opt.textContent.replace('⬡ ', '');
+        opt.classList.toggle('active', val === currentEntity);
+      });
+
+      // Update header title & counters
+      const hubTitle = document.getElementById('hub-title');
+      const hubIdChip = document.getElementById('hub-id-chip');
+      if (currentEntity !== 'ALL') {
+        hubTitle.textContent = currentEntity;
+        hubIdChip.textContent = '单词条审查视角';
+      } else if (currentSpace !== 'ALL') {
+        hubTitle.textContent = `空间队列 · ${currentSpace}`;
+        hubIdChip.textContent = '当前空间视角';
+      } else {
+        hubTitle.textContent = '全局更改请求与治理台';
+        hubIdChip.textContent = '全部可读空间 · 全局治理';
+      }
+
+      const scopedAll = getScopedBaseList();
+      const openCount = scopedAll.filter(i => i.status === 'open').length;
+      const draftCount = scopedAll.filter(i => i.status === 'draft').length;
+      const appCount = scopedAll.filter(i => i.status === 'approved').length;
+      const rejCount = scopedAll.filter(i => i.status === 'rejected').length;
+
+      document.getElementById('count-open').textContent = openCount;
+      document.getElementById('count-draft').textContent = draftCount;
+      document.getElementById('count-approved').textContent = appCount;
+      document.getElementById('count-rejected').textContent = rejCount;
+      document.getElementById('subtab-open-count').textContent = `(${openCount})`;
+      document.getElementById('scope-queue-summary').innerHTML =
+        `当前视角队列: <strong style="color:#E8B554;">${openCount} 条待审核</strong> · <span style="color:#9AC0E0;">${draftCount} 份草稿</span> · <span style="color:#76AB95;">${appCount} 条已通过</span>`;
+
+      if (currentMode !== 'rollback') {
+        const firstMatch = getFilteredList()[0];
+        if (firstMatch) selectedCrId = firstMatch.id;
+        renderCrList();
+        renderPreview();
+      }
+    }
+
+    function setMode(mode, btn) {
+      currentMode = mode;
+      document.querySelectorAll('.status-tab').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+
+      const crSplit = document.getElementById('cr-split-view');
+      const filterRow = document.getElementById('queue-filter-row');
+      const rbView = document.getElementById('bot-rollback-view');
+
+      if (mode === 'rollback') {
+        crSplit.setAttribute('hidden', '');
+        filterRow.setAttribute('hidden', '');
+        rbView.removeAttribute('hidden');
+        renderRollbackPreview();
+      } else {
+        rbView.setAttribute('hidden', '');
+        crSplit.removeAttribute('hidden');
+        filterRow.removeAttribute('hidden');
+        const firstMatch = getFilteredList()[0];
+        if (firstMatch) selectedCrId = firstMatch.id;
+        renderCrList();
+        renderPreview();
+      }
+    }
+
+    function setAuthorFilter(author, btn) {
+      currentAuthor = author;
+      document.querySelectorAll('.filter-pill').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      const firstMatch = getFilteredList()[0];
+      if (firstMatch) selectedCrId = firstMatch.id;
+      renderCrList();
+      renderPreview();
+    }
+
+    function getScopedBaseList() {
+      return CR_DATA.filter(item => {
+        if (currentSpace !== 'ALL' && !item.space.startsWith(currentSpace)) return false;
+        if (currentEntity !== 'ALL' && item.entity !== currentEntity) return false;
+        return true;
+      });
+    }
+
+    function getFilteredList() {
+      const q = (document.getElementById('cr-search-input').value || '').trim().toLowerCase();
+      return getScopedBaseList().filter(item => {
+        if (item.status !== currentMode) return false;
+        if (currentAuthor !== 'all' && item.authorType !== currentAuthor) return false;
+        if (q) {
+          const hay = (item.id + ' ' + item.space + ' ' + item.entity + ' ' + item.title + ' ' + item.meta).toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+    }
+
+    function selectCr(id) {
+      selectedCrId = id;
+      renderCrList();
+      renderPreview();
+    }
+
+    function renderCrList() {
+      const container = document.getElementById('cr-list');
+      const items = getFilteredList();
+      if (!items.length) {
+        container.innerHTML = `<div class="preview-box" style="text-align:center; color:var(--erya-text-muted); padding:24px;">当前范围与筛选条件下暂无更改请求</div>`;
+        return;
+      }
+      const showScopeBadges = currentEntity === 'ALL';
+      container.innerHTML = items.map(item => {
+        const isSel = item.id === selectedCrId;
+        const reticles = isSel ? `
+          <span class="reticle-c tl red"></span>
+          <span class="reticle-c tr red"></span>
+          <span class="reticle-c bl red"></span>
+          <span class="reticle-c br red"></span>
+        ` : '';
+        const scopeBadges = showScopeBadges ? `
+          <span class="badge badge-ro">□ ${item.space}</span>
+          <span class="badge badge-rw">⬡ ${item.entity}</span>
+        ` : '';
+        const extra = item.extraBadge ? `<span class="badge ${item.extraBadge.cls}">${item.extraBadge.text}</span>` : '';
+        const chipsHtml = item.chips.map(c => `<span class="badge ${c.cls}">${c.text}</span>`).join('');
+        const btnLabel = item.status === 'draft' ? '继续编辑 →' : '进入审查 →';
+        return `
+          <article class="cr-card ${isSel ? 'selected reticle-box' : ''}" onclick="selectCr('${item.id}')">
+            ${reticles}
+            <div class="cr-card-top">
+              <div class="cr-card-title-wrap">
+                <div class="cr-card-badges">
+                  <span class="cr-id-tag">#${item.id}</span>
+                  <span class="badge ${item.statusBadge}">${item.statusLabel}</span>
+                  ${scopeBadges}
+                  ${extra}
+                </div>
+                <div class="cr-card-title">${item.title}</div>
+                <div class="cr-card-meta">${item.meta}</div>
+              </div>
+              <button class="btn-mini" type="button" onclick="event.stopPropagation(); selectCr('${item.id}')">${btnLabel}</button>
+            </div>
+            <div class="cr-card-chips">${chipsHtml}</div>
+          </article>
+        `;
+      }).join('');
+    }
+
+    function renderPreview() {
+      const panel = document.getElementById('preview-col');
+      const filtered = getFilteredList();
+      const item = filtered.find(c => c.id === selectedCrId) || filtered[0] || CR_DATA[0];
+      if (!item) return;
+
+      const digestHtml = item.digest.map(d => `
+        <div class="digest-row">
+          <span class="badge ${d.cls}">${d.tag}</span>
+          <span>${d.text}</span>
+        </div>
+      `).join('');
+
+      const discussHtml = item.discussions.length
+        ? item.discussions.map(d => `
+            <div class="discuss-preview-item">
+              <div style="font-weight:700; color:#E8B554; margin-bottom:2px;">${d.who}</div>
+              <div style="color:var(--erya-text-primary);">${d.q}</div>
+            </div>
+          `).join('')
+        : `<div style="font-size:12px; color:var(--erya-text-muted);">${item.status === 'draft' ? '个人草稿尚未提交审核，暂无审阅批注。' : '暂无未解决批注讨论。'}</div>`;
+
+      let ctaHtml = `
+        <div class="preview-cta-stack">
+          <button class="btn-enter-full" type="button" onclick="enterToast(this, '正在打开全文语境修订审查...')">进入全文语境修订审查 →</button>
+          <button class="btn-enter-focused" type="button" onclick="enterToast(this, '正在打开集中审查变更 (3)...')">进入集中审查变更 (3)</button>
+        </div>
+      `;
+      let decisionHtml = '';
+
+      if (item.status === 'open') {
+        decisionHtml = `
+          <div class="decision-strip">
+            <div class="decision-warn">⚠ ${item.warnText}</div>
+            <div class="owner-gate-note">🔒 仅目标目录人类 Owner (PermGovern) 可审批（非 Owner 不可自批）</div>
+            <input id="approval-comment-input" class="approval-comment-input" type="text" placeholder="审批批注 (comment · 必填，例如：已核对原件与跨目录边界，准予通过)" />
+            <div id="approval-error-msg" style="font-size:11px; color:#EA8F91; display:none;">请填写审批批注 (comment) 后再执行审批操作。</div>
+            <div class="decision-btns">
+              <button class="btn-tac primary" style="justify-content:center;" type="button" onclick="quickDecision(this, '✓ 已批准合并', true)">批准通过</button>
+              <button class="btn-tac crimson" style="justify-content:center;" type="button" onclick="quickDecision(this, '⊘ REJECTED · 已退回', true)">退回修改</button>
+            </div>
+          </div>
+        `;
+      } else if (item.status === 'draft') {
+        ctaHtml = `
+          <div class="preview-cta-stack">
+            <button class="btn-enter-full" type="button" onclick="enterToast(this, '正在恢复草稿 #${item.id} 全文编辑器...')">继续编辑草稿 →</button>
+            <button class="btn-enter-focused" type="button" onclick="quickDecision(this, '✓ 已提交至待审核队列')">提交审核</button>
+          </div>
+        `;
+        decisionHtml = `
+          <div class="decision-strip">
+            <div class="decision-warn" style="color:#9AC0E0;">✎ ${item.warnText}</div>
+            <div class="decision-btns">
+              <button class="btn-tac primary" style="justify-content:center;" type="button" onclick="quickDecision(this, '✓ 已提交审核')">提交审核</button>
+              <button class="btn-tac crimson" style="justify-content:center;" type="button" onclick="deleteDraft('${item.id}')">删除草稿</button>
+            </div>
+          </div>
+        `;
+      } else {
+        decisionHtml = `
+          <div class="decision-strip">
+            <div style="font-size:12px; color:var(--erya-text-secondary);">${item.warnText}</div>
+          </div>
+        `;
+      }
+
+      panel.innerHTML = `
+        <div class="preview-head">
+          <div class="preview-title-row">
+            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+              <span class="cr-id-tag" style="font-size:14px;">#${item.id}</span>
+              <span class="badge ${item.statusBadge}">${item.statusLabel}</span>
+              <span class="badge badge-rw">⬡ ${item.entity}</span>
+            </div>
+            <span style="font-size:11.5px; color:var(--erya-text-secondary);">发起人：${item.author}</span>
+          </div>
+          <div style="font-family:var(--font-mono); font-size:11px; color:var(--erya-text-muted);">空间归属：${item.space}</div>
+          <div style="font-size:14px; font-weight:700; color:var(--erya-text-primary); line-height:1.45;">${item.title}</div>
+          <div class="preview-quote">${item.quote}</div>
+        </div>
+
+        <div class="preview-box">
+          <div class="preview-box-title">
+            <span>改动摘要</span>
+            <span style="font-family:var(--font-mono); font-size:10.5px; color:var(--erya-text-muted);">PLAIN CHINESE</span>
+          </div>
+          ${digestHtml}
+        </div>
+
+        <div class="preview-box">
+          <div class="preview-box-title">
+            <span>未解决批注预览</span>
+            <span class="tabular" style="font-family:var(--font-mono); font-size:10.5px; color:#E8B554;">${item.discussions.length} 条</span>
+          </div>
+          ${discussHtml}
+        </div>
+
+        ${ctaHtml}
+
+        ${decisionHtml}
+      `;
+    }
+
+    function deleteDraft(id) {
+      const idx = CR_DATA.findIndex(c => c.id === id);
+      if (idx >= 0) {
+        CR_DATA.splice(idx, 1);
+        syncScopeUI();
+      }
+    }
+
+    function renderRollbackPreview() {
+      const agent = document.getElementById('rb-agent-select').value;
+      const batch = document.getElementById('rb-batch-select').value;
+      const space = document.getElementById('rb-space-select').value;
+      const skipApproved = document.getElementById('rb-skip-approved').checked;
+
+      const matched = ROLLBACK_ITEMS.filter(it => {
+        if (it.agent !== agent) return false;
+        if (space !== 'ALL' && !it.space.startsWith(space)) return false;
+        return true;
+      });
+
+      const willRollback = matched.filter(it => !(skipApproved && it.humanApproved));
+      const skippedCount = matched.length - willRollback.length;
+      const totalCascade = willRollback.reduce((sum, it) => sum + it.cascade, 0);
+
+      const container = document.getElementById('rb-preview-col');
+      const rowsHtml = matched.map(it => {
+        const isSkipped = skipApproved && it.humanApproved;
+        const badgeHtml = isSkipped
+          ? `<span class="badge badge-auto">✓ 已跳过（人类已批准）</span>`
+          : `<span class="badge badge-vault">⊘ 将回退 · 撤回波及 ${it.cascade} 处</span>`;
+        return `
+          <div class="rb-item-row ${isSkipped ? 'skipped' : ''}">
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+              <div style="display:flex; align-items:center; gap:6px;">
+                <span class="cr-id-tag">${it.crRef}</span>
+                <span class="badge badge-ro">□ ${it.space}</span>
+                <span class="badge badge-rw">⬡ ${it.entity}</span>
+              </div>
+              ${badgeHtml}
+            </div>
+            <div style="font-size:13px; font-weight:700; color:var(--erya-text-primary);">${it.title}</div>
+            <div style="font-family:var(--font-mono); font-size:11px; color:var(--erya-text-muted);">
+              Agent: ▲ [BOT] ${it.agent} · Batch: #${it.batch}
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      container.innerHTML = `
+        <div class="rb-stats-strip">
+          <div class="rb-stat-card">
+            <span style="font-size:11px; color:var(--erya-text-secondary);">拟批量回退条目</span>
+            <span class="rb-stat-num tabular" style="color:#EA8F91;">${willRollback.length}</span>
+          </div>
+          <div class="rb-stat-card">
+            <span style="font-size:11px; color:var(--erya-text-secondary);">下游撤回波及（断链/降级）</span>
+            <span class="rb-stat-num tabular" style="color:#E8B554;">${totalCascade}</span>
+          </div>
+          <div class="rb-stat-card">
+            <span style="font-size:11px; color:var(--erya-text-secondary);">已保护跳过（人类已批）</span>
+            <span class="rb-stat-num tabular" style="color:#76AB95;">${skippedCount}</span>
+          </div>
+        </div>
+
+        <div class="preview-box">
+          <div class="preview-box-title">
+            <span>受影响条目与「撤回波及」实时预览</span>
+            <span style="font-family:var(--font-mono); font-size:10.5px; color:var(--erya-text-muted);">BATCH #${batch}</span>
+          </div>
+          ${rowsHtml || `<div style="padding:16px; text-align:center; color:var(--erya-text-muted);">当前筛选条件无匹配 Bot 提交记录</div>`}
+        </div>
+      `;
+    }
+
+    function executeBotRollback() {
+      const btn = document.getElementById('rb-exec-btn');
+      const status = document.getElementById('rb-exec-status');
+      btn.textContent = '✓ 已提交批量回退任务';
+      status.innerHTML = '<span style="color:#76AB95;">✓ 已按所选批次安全撤回 Bot 变更，并自动跳过人类已批准修订。</span>';
+      setTimeout(() => { btn.innerHTML = '<span>▲ 执行一键批量回退</span>'; }, 2400);
+    }
+
+    function quickDecision(btn, label, requiresComment) {
+      if (requiresComment) {
+        const input = document.getElementById('approval-comment-input');
+        const err = document.getElementById('approval-error-msg');
+        if (input && !input.value.trim()) {
+          if (err) err.style.display = 'block';
+          return;
+        }
+        if (err) err.style.display = 'none';
+      }
+      btn.textContent = label;
+    }
+
+    let pkgState = {
+      pkgVis: 'INTERNAL',
+      defaultObjVis: 'INTERNAL',
+      importsList: ['/general/compliance-rules (公开 PUBLIC)', '/china/shanghai/entity-ontology (向下内部 INTERNAL)']
+    };
+
+    function openPkgSettingsModal() {
+      const m = document.getElementById('pkg-settings-modal');
+      if (m) m.removeAttribute('hidden');
+      const s = document.getElementById('pkg-settings-status');
+      if (s) s.textContent = '';
+    }
+
+    function closePkgSettingsModal() {
+      const m = document.getElementById('pkg-settings-modal');
+      if (m) m.setAttribute('hidden', '');
+    }
+
+    function stylePkgRow(rowId, activeBtn) {
+      const row = document.getElementById(rowId);
+      if (!row) return;
+      row.querySelectorAll('button').forEach(b => {
+        b.style.borderColor = '';
+        b.style.color = '';
+        b.style.background = '';
+      });
+      if (activeBtn) {
+        activeBtn.style.borderColor = '#4D7396';
+        activeBtn.style.color = '#9AC0E0';
+        activeBtn.style.background = 'rgba(77,115,150,0.16)';
+      }
+    }
+
+    function setPkgVis(vis, btn) {
+      pkgState.pkgVis = vis;
+      stylePkgRow('pkg-vis-row', btn);
+    }
+
+    function setDefaultObjVis(vis, btn) {
+      pkgState.defaultObjVis = vis;
+      stylePkgRow('obj-def-vis-row', btn);
+    }
+
+    function renderPkgImports() {
+      const box = document.getElementById('pkg-imports-list');
+      if (!box) return;
+      if (!pkgState.importsList.length) {
+        box.innerHTML = '<div style="color:var(--erya-text-muted);">imports: [] (已清空全部显式依赖包)</div>';
+        return;
+      }
+      box.innerHTML = pkgState.importsList.map(p => `<div>⏢ ${p}</div>`).join('');
+    }
+
+    function addSampleImport() {
+      const c = '/finance/pe-funds/tax-rules (公开 PUBLIC)';
+      if (!pkgState.importsList.includes(c)) {
+        pkgState.importsList.push(c);
+        renderPkgImports();
+      }
+    }
+
+    function clearAllImports() {
+      pkgState.importsList = [];
+      renderPkgImports();
+    }
+
+    function savePkgSettings() {
+      const s = document.getElementById('pkg-settings-status');
+      if (s) {
+        s.textContent = `✓ 已保存：package_visibility=${pkgState.pkgVis}, default_object_visibility=${pkgState.defaultObjVis}, imports=${pkgState.importsList.length} 项`;
+      }
+    }
+
+    function enterToast(btn, msg) {
+      const orig = btn.textContent;
+      btn.textContent = msg;
+      setTimeout(() => { btn.textContent = orig; }, 1600);
+    }
+
+    function newCrToast(btn) {
+      btn.textContent = '✓ 已新建草稿 #CR-23';
+      setTimeout(() => { btn.textContent = '+ 发起更改请求'; }, 1800);
+    }
+
+    function toggleConsole() {
+      const stack = document.getElementById('right-stack');
+      const btn = document.getElementById('console-toggle-btn');
+      const expanded = stack.classList.toggle('console-expanded');
+      btn.textContent = expanded ? '▾ COLLAPSE' : '▸ EXPAND';
+    }
+
+    syncScopeUI();
+  </script>
+</body>
+</html>

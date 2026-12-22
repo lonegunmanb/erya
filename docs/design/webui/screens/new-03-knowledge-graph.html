@@ -1,0 +1,1718 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=1440, initial-scale=1.0" />
+  <title>new-03 关联图谱工作区 — erya (尔雅)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=IBM+Plex+Sans:wght@500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Noto+Sans+SC:wght@500;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-void: #0F1722;
+      --bg-surface: #151E2C;
+      --bg-elevated: #1B2638;
+      --bg-inset: #121A26;
+      --border-subtle: #222F42;
+      --border-strong: #2F3F57;
+      --reticle: #5A6F8C;
+      --text-primary: #C2CCD9;
+      --text-secondary: #8C9BAE;
+      --text-muted: #8394A9;
+
+      --sig-crimson: #9E3E42;
+      --sig-crimson-hi: #DF7B7E;
+      --sig-crimson-tint: rgba(158, 62, 66, 0.12);
+      --sig-amber: #9A7838;
+      --sig-amber-hi: #DFB564;
+      --sig-amber-tint: rgba(154, 120, 56, 0.12);
+      --sig-sage: #427562;
+      --sig-sage-hi: #7EC4A7;
+      --sig-sage-tint: rgba(66, 117, 98, 0.14);
+      --sig-ice: #4D7396;
+      --sig-ice-hi: #8DB4D6;
+      --sig-ice-tint: rgba(77, 115, 150, 0.14);
+      --sig-slate: #64748B;
+      --sig-slate-tint: rgba(100, 116, 139, 0.12);
+
+      --font-display: 'Chakra Petch', 'Noto Sans SC', sans-serif;
+      --font-body: 'IBM Plex Sans', 'Noto Sans SC', sans-serif;
+      --font-mono: 'JetBrains Mono', 'Noto Sans SC', monospace;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; border-radius: 0; }
+    [hidden] { display: none !important; }
+    * { scrollbar-width: thin; scrollbar-color: #2F3F57 #0F1722; }
+    *::-webkit-scrollbar { width: 6px; height: 6px; }
+    *::-webkit-scrollbar-track { background: #0F1722; }
+    *::-webkit-scrollbar-thumb { background: #2F3F57; }
+
+    html, body {
+      margin: 0; padding: 0; width: 1440px; height: 960px; overflow: hidden;
+      background: var(--bg-void); color: var(--text-primary);
+      font-family: var(--font-body); font-weight: 500; font-size: 13px; line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+    button, input, textarea, select { font-family: inherit; }
+    .tabular { font-variant-numeric: tabular-nums; }
+
+    @keyframes samaritan-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+    @keyframes edge-flow { to { stroke-dashoffset: -20; } }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; transition: none !important; }
+    }
+
+    .shell-root {
+      position: relative; width: 1440px; height: 960px;
+      display: grid; grid-template-rows: 44px 1fr;
+      background: var(--bg-void); border: 1px solid var(--border-subtle);
+    }
+
+    /* ==================== 1. TOP HUD BAR (3 CORE MODULES) ==================== */
+    .top-hud {
+      height: 44px; background: var(--bg-surface); border-bottom: 1px solid var(--border-strong);
+      display: flex; align-items: center; justify-content: space-between; padding: 0 12px; gap: 10px;
+    }
+    .hud-left { display: flex; align-items: center; gap: 10px; }
+    .brand-mark {
+      display: flex; align-items: center; gap: 6px; font-family: var(--font-display);
+      font-weight: 700; font-size: 14px; letter-spacing: 0.05em; color: var(--text-primary);
+      padding-right: 10px; border-right: 1px solid var(--border-subtle); white-space: nowrap;
+    }
+    .tri { color: var(--sig-crimson-hi); display: inline-block; }
+    .tri-pulse { animation: samaritan-pulse 2.4s ease-in-out infinite; }
+    .cmdk-trigger {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      width: 244px; height: 28px; padding: 0 8px; background: var(--bg-inset);
+      border: 1px solid var(--border-strong); color: var(--text-muted); font-size: 11.5px; cursor: pointer;
+    }
+    .cmdk-trigger:hover { border-color: var(--sig-ice); color: var(--text-primary); }
+    .keycap {
+      font-family: var(--font-mono); font-size: 10px; font-weight: 700; color: var(--text-secondary);
+      background: var(--bg-elevated); border: 1px solid var(--border-strong); padding: 1px 5px;
+    }
+    .hud-nav { display: flex; align-items: center; height: 44px; gap: 4px; }
+    .hud-tab {
+      height: 44px; padding: 0 14px; display: inline-flex; align-items: center; gap: 6px;
+      font-size: 12.5px; font-weight: 600; color: var(--text-secondary);
+      border: none; border-bottom: 2px solid transparent; background: transparent; cursor: pointer; white-space: nowrap;
+    }
+    .hud-tab:hover { color: var(--text-primary); background: rgba(27, 38, 56, 0.5); }
+    .hud-tab.active { color: var(--text-primary); background: var(--bg-elevated); border-bottom-color: var(--sig-crimson); }
+    .tab-pill {
+      font-family: var(--font-mono); font-size: 10px; font-weight: 700; padding: 1px 5px;
+      background: var(--sig-amber-tint); color: var(--sig-amber-hi); border: 1px solid var(--sig-amber);
+    }
+    .hud-right { display: flex; align-items: center; gap: 8px; }
+    .principal-pill {
+      display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 9px;
+      background: var(--bg-inset); border: 1px solid var(--border-strong);
+      font-family: var(--font-mono); font-size: 11px; font-weight: 600; color: var(--text-primary);
+    }
+    .sq-user { width: 8px; height: 8px; background: var(--sig-ice-hi); display: inline-block; }
+    .ws-pill {
+      display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 8px;
+      background: var(--bg-inset); border: 1px solid var(--border-strong); color: var(--sig-sage-hi);
+      font-family: var(--font-mono); font-size: 10.5px; font-weight: 700; cursor: pointer;
+    }
+    .ws-dot {
+      width: 6px; height: 6px; border-radius: 9999px; background: var(--sig-sage-hi);
+      animation: samaritan-pulse 2.4s ease-in-out infinite;
+    }
+
+    /* ==================== BADGES, BUTTONS & RETICLES ==================== */
+    .badge {
+      display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px;
+      font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.03em;
+      line-height: 1.25; border: 1px solid transparent; white-space: nowrap;
+    }
+    .b-sage { color: var(--sig-sage-hi); background: var(--sig-sage-tint); border-color: var(--sig-sage); }
+    .b-amber { color: var(--sig-amber-hi); background: var(--sig-amber-tint); border-color: var(--sig-amber); }
+    .b-crimson { color: var(--sig-crimson-hi); background: var(--sig-crimson-tint); border-color: var(--sig-crimson); }
+    .b-ice { color: var(--sig-ice-hi); background: var(--sig-ice-tint); border-color: var(--sig-ice); }
+    .b-slate { color: var(--text-secondary); background: var(--sig-slate-tint); border-color: var(--sig-slate); }
+    .mono-chip {
+      font-family: var(--font-mono); font-size: 10.5px; font-weight: 600; padding: 2px 6px;
+      background: var(--bg-inset); border: 1px solid var(--border-strong); color: var(--text-secondary);
+    }
+    .reticle { position: relative; }
+    .rc { position: absolute; width: 6px; height: 6px; border-color: var(--reticle); border-style: solid; pointer-events: none; }
+    .rc.tl { top: -1px; left: -1px; border-width: 1.5px 0 0 1.5px; }
+    .rc.tr { top: -1px; right: -1px; border-width: 1.5px 1.5px 0 0; }
+    .rc.bl { bottom: -1px; left: -1px; border-width: 0 0 1.5px 1.5px; }
+    .rc.br { bottom: -1px; right: -1px; border-width: 0 1.5px 1.5px 0; }
+
+    .btn {
+      height: 28px; padding: 0 10px; display: inline-flex; align-items: center; gap: 5px;
+      background: var(--bg-elevated); border: 1px solid var(--border-strong); color: var(--text-primary);
+      font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap;
+    }
+    .btn:hover:not(:disabled) { border-color: var(--sig-ice); background: #213047; }
+    .btn-sm { height: 24px; padding: 0 8px; font-size: 11px; }
+    .btn-sage-solid { background: #366453; border-color: var(--sig-sage-hi); color: #ECF6F2; }
+    .btn-sage-solid:hover { background: #427562; }
+    .btn-crimson { background: var(--sig-crimson-tint); border-color: var(--sig-crimson); color: var(--sig-crimson-hi); }
+    .btn-amber { background: var(--sig-amber-tint); border-color: var(--sig-amber); color: var(--sig-amber-hi); }
+    .btn-ice { background: var(--sig-ice-tint); border-color: var(--sig-ice); color: var(--sig-ice-hi); }
+
+    /* ==================== 2. BODY GRID ==================== */
+    .body-grid { display: grid; grid-template-columns: 246px 1fr; height: 914px; min-height: 0; }
+
+    /* LEFT SPACE PACKAGE TREE */
+    .sidebar {
+      width: 246px; background: var(--bg-surface); border-right: 1px solid var(--border-strong);
+      display: flex; flex-direction: column; min-height: 0;
+    }
+    .sidebar-head {
+      height: 36px; padding: 0 10px; background: var(--bg-inset); border-bottom: 1px solid var(--border-subtle);
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .sidebar-title { font-family: var(--font-mono); font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; color: var(--text-secondary); }
+    .tree-scroll { flex: 1; overflow-y: auto; padding: 8px 6px; display: flex; flex-direction: column; gap: 2px; }
+    .tree-item {
+      position: relative; display: flex; align-items: center; justify-content: space-between; gap: 4px;
+      min-height: 29px; padding: 4px 6px; font-family: var(--font-mono); font-size: 11px; font-weight: 600;
+      color: var(--text-secondary); border: 1px solid transparent; cursor: pointer;
+    }
+    .tree-item:hover { background: rgba(27, 38, 56, 0.55); color: var(--text-primary); }
+    .tree-item.i1 { padding-left: 14px; }
+    .tree-item.active { background: var(--bg-elevated); border-color: var(--border-strong); color: var(--text-primary); }
+    .tree-item.sub-meta {
+      margin-left: 22px; min-height: 25px; font-size: 10.5px;
+      background: var(--sig-ice-tint); border: 1px solid rgba(77, 115, 150, 0.45); color: var(--sig-ice-hi);
+    }
+    .tree-item.private-vault {
+      margin-top: 6px; border: 1px solid var(--sig-crimson); border-left: 3px solid var(--sig-crimson);
+      background: repeating-linear-gradient(-45deg, rgba(158, 62, 66, 0.11), rgba(158, 62, 66, 0.11) 4px, rgba(15, 23, 34, 0.5) 4px, rgba(15, 23, 34, 0.5) 8px);
+      color: var(--sig-crimson-hi);
+    }
+    .tree-name { display: flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .sidebar-foot {
+      border-top: 1px solid var(--border-strong); padding: 8px 10px; background: var(--bg-inset);
+      display: flex; flex-direction: column; gap: 5px; font-size: 11px; color: var(--text-muted);
+    }
+
+    /* ==================== 3. RIGHT WORKSPACE STACK ==================== */
+    .right-stack { display: grid; grid-template-rows: 1fr 34px; min-height: 0; min-width: 0; }
+    .right-stack.console-open { grid-template-rows: 1fr 176px; }
+    .graph-main { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--bg-void); }
+
+    /* GRAPH TOP CONTROL BAR */
+    .graph-toolbar {
+      padding: 6px 14px; background: var(--bg-surface); border-bottom: 1px solid var(--border-strong);
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-shrink: 0; flex-wrap: wrap;
+    }
+    .tb-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .hop-seg { display: inline-flex; border: 1px solid var(--border-strong); background: var(--bg-inset); }
+    .hop-btn {
+      height: 24px; padding: 0 9px; background: transparent; border: none; color: var(--text-secondary);
+      font-family: var(--font-mono); font-size: 11px; font-weight: 700; cursor: pointer;
+    }
+    .hop-btn.active { background: var(--sig-ice-tint); color: #DCE5F0; border-bottom: 2px solid var(--sig-ice-hi); }
+
+    /* DISMISSIBLE TOP SYMBOL LEGEND BAR (Reference: Knowledge Graph, Peering & Free Move) */
+    .legend-banner {
+      padding: 6px 14px; background: var(--bg-inset); border-bottom: 1px solid var(--border-strong);
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-shrink: 0;
+      font-size: 11.5px; color: var(--text-primary);
+    }
+    .legend-items { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+    .legend-chip { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+
+    /* GRAPH SPLIT: INTERACTIVE CANVAS + FIXED RIGHT INSPECTOR (368px) */
+    .graph-split { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 368px; }
+
+    .canvas-stage {
+      position: relative; overflow: hidden;
+      background-color: var(--bg-void);
+      background-image:
+        linear-gradient(to right, rgba(34, 47, 66, 0.36) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(34, 47, 66, 0.36) 1px, transparent 1px);
+      background-size: 36px 36px;
+      border-right: 1px solid var(--border-strong);
+      user-select: none;
+    }
+    .graph-svg { width: 100%; height: 100%; display: block; }
+    .g-node { cursor: grab; }
+    .g-node:active { cursor: grabbing; }
+    .g-node.dimmed { opacity: 0.25; }
+    .edge-pending-flow { animation: edge-flow 1.4s linear infinite; }
+
+    .canvas-hud-top {
+      position: absolute; left: 12px; top: 10px;
+      padding: 4px 9px; background: rgba(18, 26, 38, 0.90); border: 1px solid var(--border-strong);
+      font-size: 11px; color: var(--sig-ice-hi); font-weight: 600; pointer-events: none;
+    }
+
+    /* FIXED RIGHT INSPECTOR PANEL (368px) */
+    .inspector-col { background: var(--bg-surface); display: flex; flex-direction: column; min-height: 0; }
+    .insp-tabs { display: grid; grid-template-columns: 1fr 1fr; background: var(--bg-inset); border-bottom: 1px solid var(--border-strong); flex-shrink: 0; }
+    .insp-tab {
+      height: 36px; background: transparent; border: none; border-bottom: 2px solid transparent;
+      color: var(--text-secondary); font-size: 12px; font-weight: 700; cursor: pointer;
+    }
+    .insp-tab.active { background: var(--bg-elevated); color: #DCE5F0; border-bottom-color: var(--sig-crimson); }
+
+    .insp-scroll { flex: 1; overflow-y: auto; padding: 12px 13px; display: flex; flex-direction: column; gap: 11px; }
+    .box { background: var(--bg-inset); border: 1px solid var(--border-strong); display: flex; flex-direction: column; }
+    .box-head {
+      padding: 6px 10px; background: var(--bg-elevated); border-bottom: 1px solid var(--border-subtle);
+      display: flex; align-items: center; justify-content: space-between; font-family: var(--font-mono); font-size: 10.5px; font-weight: 700;
+    }
+    .kv-row { display: grid; grid-template-columns: 82px 1fr; border-bottom: 1px solid var(--border-subtle); font-size: 11.5px; }
+    .kv-row:last-child { border-bottom: none; }
+    .kv-k { padding: 6px 8px; background: var(--bg-surface); color: var(--text-muted); font-family: var(--font-mono); font-size: 10.5px; border-right: 1px solid var(--border-subtle); }
+    .kv-v { padding: 6px 8px; font-family: var(--font-mono); font-size: 11px; word-break: break-word; }
+
+    .select-box {
+      width: 100%; height: 30px; padding: 0 8px; background: var(--bg-inset);
+      border: 1px solid var(--border-strong); color: var(--text-primary); font-family: var(--font-mono); font-size: 11.5px; font-weight: 600;
+    }
+    .rel-row {
+      padding: 7px 9px; background: var(--bg-surface); border: 1px solid var(--border-subtle);
+      display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; cursor: pointer;
+    }
+    .rel-row:hover { border-color: var(--sig-ice); }
+
+    /* Embedded Tactical Audio / Video Player for Media OBS */
+    .media-player {
+      padding: 10px; background: var(--bg-void); border: 1px solid var(--border-strong);
+      border-left: 3px solid var(--sig-ice); display: flex; flex-direction: column; gap: 8px;
+    }
+    .video-stage {
+      height: 118px; background: repeating-linear-gradient(180deg, #101925, #101925 3px, #0D141F 3px, #0D141F 6px);
+      border: 1px solid var(--border-subtle); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+      position: relative;
+    }
+    .player-controls { display: flex; align-items: center; gap: 8px; }
+    .play-btn {
+      width: 28px; height: 28px; background: var(--sig-ice-tint); border: 1px solid var(--sig-ice);
+      color: #DCE5F0; font-size: 12px; font-weight: 700; cursor: pointer; flex-shrink: 0;
+    }
+    .play-btn:hover { background: rgba(77, 115, 150, 0.34); }
+    .scrubber-track {
+      position: relative; flex: 1; height: 8px; background: var(--bg-elevated); border: 1px solid var(--border-strong); cursor: pointer;
+    }
+    .scrubber-fill { height: 100%; background: var(--sig-ice-hi); width: 42%; }
+    .scrubber-marker {
+      position: absolute; top: -3px; left: 42%; width: 3px; height: 12px; background: var(--sig-amber-hi);
+    }
+    .wave-bars { display: flex; align-items: flex-end; gap: 3px; height: 34px; padding: 0 4px; }
+    .wave-bar { flex: 1; background: var(--sig-ice); opacity: 0.65; }
+    .wave-bar.hi { background: var(--sig-amber-hi); opacity: 1; }
+
+    /* File / Link OBS Card */
+    .file-link-box {
+      padding: 10px; background: var(--bg-void); border: 1px solid var(--border-strong);
+      border-left: 3px solid var(--sig-sage); display: flex; flex-direction: column; gap: 8px; font-size: 12px;
+    }
+
+    /* BOTTOM COLLAPSIBLE TELEMETRY DRAWER */
+    .bottom-console { background: var(--bg-surface); border-top: 1px solid var(--border-strong); display: flex; flex-direction: column; min-height: 0; }
+    .console-bar {
+      height: 34px; padding: 0 12px; background: var(--bg-inset); display: flex; align-items: center;
+      justify-content: space-between; font-family: var(--font-mono); font-size: 11px; flex-shrink: 0;
+    }
+    .console-stream {
+      flex: 1; overflow-y: auto; padding: 6px 12px; display: none; flex-direction: column; gap: 4px;
+      font-family: var(--font-mono); font-size: 11px; border-top: 1px solid var(--border-subtle);
+    }
+    .right-stack.console-open .console-stream { display: flex; }
+    .log-row { display: grid; grid-template-columns: 82px 150px 1fr 110px; gap: 10px; padding: 3px 8px; background: var(--bg-inset); border-left: 2px solid var(--sig-ice); }
+    .log-row.amber { border-left-color: var(--sig-amber); }
+    .log-row.sage { border-left-color: var(--sig-sage); }
+
+    .modal-backdrop {
+      position: absolute; inset: 0; background: rgba(9, 14, 21, 0.72);
+      display: flex; align-items: flex-start; justify-content: center; padding-top: 72px; z-index: 60;
+    }
+    .modal-card { width: 640px; background: var(--bg-elevated); border: 1px solid var(--sig-ice); display: flex; flex-direction: column; box-shadow: 0 16px 40px rgba(0,0,0,0.55); }
+    .modal-head { padding: 10px 14px; background: var(--bg-surface); border-bottom: 1px solid var(--border-strong); display: flex; align-items: center; justify-content: space-between; }
+    .toast {
+      position: absolute; right: 18px; bottom: 46px; z-index: 80; padding: 8px 14px;
+      background: var(--bg-elevated); border: 1px solid var(--sig-sage-hi); border-left: 4px solid var(--sig-sage-hi);
+      color: #DCE5F0; font-size: 12px; font-weight: 600; box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+    }
+  </style>
+</head>
+<body>
+  <div class="shell-root">
+    <!-- ==================== 1. GLOBAL TOP HUD BAR (3 CORE MODULES) ==================== -->
+    <header class="top-hud">
+      <div class="hud-left">
+        <div class="brand-mark">
+          <span class="tri tri-pulse">▲</span>
+          <span>ERYA // 尔雅</span>
+        </div>
+        <button class="cmdk-trigger" type="button" onclick="openCmdK()">
+          <span>在图谱中定位实体、声明或原始依据...</span>
+          <span class="keycap">⌘K</span>
+        </button>
+      </div>
+
+      <nav class="hud-nav" aria-label="核心工作区">
+        <button class="hud-tab" type="button" onclick="toast('跳转工作区 1：new-01 词条百科工作区')">词条百科</button>
+        <button class="hud-tab" type="button" onclick="toast('跳转工作区 2：new-02 审查与待办收件箱')">审查与待办 <span class="tab-pill tabular">5</span></button>
+        <button class="hud-tab active" type="button"><span class="tri">▲</span> 关联图谱</button>
+        <button class="hud-tab" type="button" onclick="toast('跳转工作区 4：new-04 目录与实体管理器（批量剪切粘贴/拖拽移动与成员权限）')">目录管理</button>
+      </nav>
+
+      <div class="hud-right">
+        <div class="principal-pill">
+          <span class="sq-user"></span>
+          <span>alice [Owner]</span>
+        </div>
+        <button class="ws-pill tabular" type="button" onclick="toggleConsole()">
+          <span class="ws-dot"></span>
+          <span>LIVE · #004912</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- ==================== 2. BODY ==================== -->
+    <div class="body-grid">
+      <!-- LEFT SPACE PACKAGE TREE -->
+      <aside class="sidebar" aria-label="按目录高亮图谱节点">
+        <div class="sidebar-head">
+          <span class="sidebar-title">目录包足迹 // PACKAGES</span>
+          <button class="btn btn-sm" type="button" onclick="highlightSpace(null)">全部</button>
+        </div>
+
+        <div class="tree-scroll">
+          <div class="tree-item active" id="gtree-all" onclick="highlightSpace(null)">
+            <span class="tree-name"><span class="tri">▲</span> 全部可见目录足迹</span>
+            <span class="badge b-ice tabular">全图</span>
+          </div>
+          <div class="tree-item i1" id="gtree-pudong" onclick="highlightSpace('/china/shanghai/pudong')">
+            <span class="tree-name">□ /china/shanghai/pudong</span>
+            <span class="badge b-ice">内部</span>
+          </div>
+          <div class="tree-item sub-meta">
+            <span class="tree-name">⏢ imports · 2 包</span>
+            <span style="font-size:10px;">规则+词典</span>
+          </div>
+          <div class="tree-item i1" id="gtree-pe" onclick="highlightSpace('/finance/pe-funds')">
+            <span class="tree-name">□ /finance/pe-funds</span>
+            <span class="badge b-sage">公开</span>
+          </div>
+          <div class="tree-item i1" id="gtree-sg" onclick="highlightSpace('/overseas/singapore')">
+            <span class="tree-name">□ /overseas/singapore</span>
+            <span class="badge b-sage">公开</span>
+          </div>
+          <div class="tree-item i1" id="gtree-gen" onclick="highlightSpace('/general')">
+            <span class="tree-name">□ /general</span>
+            <span class="badge b-slate">内部</span>
+          </div>
+          <div class="tree-item private-vault" onclick="selectNode('n_opaque'); toast('无权访问封闭私有包 /internal/hr：图谱仅保留零信息哑对象并在此硬截断 BFS')">
+            <span class="tree-name">▓ /internal/hr</span>
+            <span class="badge b-crimson">🔒 私有</span>
+          </div>
+        </div>
+
+        <div class="sidebar-foot">
+          <div><strong style="color:var(--text-primary);">统一图元文法 (方案 B)：</strong></div>
+          <div>• 全部关系统一表现为 <code>⬡ ──▶ ◇ ──▶ ⬡</code>，<code>◉ OBS</code> 直接指向对应 <code>◇</code> 声明。</div>
+          <div>• 点击 <code>◉ 录音/视频</code> 右侧内嵌播放器；点击 <code>◉ PDF/文档/链接</code> 直接跳转文件。</div>
+        </div>
+      </aside>
+
+      <!-- RIGHT MAIN GRAPH STAGE + COLLAPSIBLE TELEMETRY -->
+      <div class="right-stack" id="right-stack">
+        <main class="graph-main">
+          <!-- Row 1: UNION_EVAL Hop Controller + Budget + Drag & Legend Controls -->
+          <div class="graph-toolbar">
+            <div class="tb-group">
+              <span style="font-family:var(--font-mono); font-size:10.5px; font-weight:700; color:var(--text-muted);">关联探索深度:</span>
+              <div class="hop-seg">
+                <button class="hop-btn" id="hop-0" type="button" onclick="setHops(0)">0 跳</button>
+                <button class="hop-btn" id="hop-1" type="button" onclick="setHops(1)">1 跳</button>
+                <button class="hop-btn active" id="hop-3" type="button" onclick="setHops(3)">3 跳 (默认)</button>
+                <button class="hop-btn" id="hop-6" type="button" onclick="setHops(6)">6 跳</button>
+              </div>
+              <span class="mono-chip tabular" id="budget-chip" style="color:var(--sig-sage-hi);">预算 412 / 2000 事实 · 28 / 256 实体 · 3.4ms</span>
+            </div>
+
+            <div class="tb-group">
+              <button class="btn btn-sm btn-ice" id="reopen-legend-btn" type="button" hidden onclick="toggleLegend(true)">ⓘ 打开图元说明</button>
+              <button class="btn btn-sm" type="button" onclick="fitCanvasView()" title="缩放并居中显示全部已展开节点">⊞ 适应全图</button>
+              <button class="btn btn-sm" type="button" onclick="unpinAll()">解除全部定锚</button>
+              <button class="btn btn-sm btn-ice" type="button" onclick="relayoutGraph()">重新分布</button>
+            </div>
+          </div>
+
+          <!-- Dismissible Top Symbol & Color Legend Strip (Can be freely closed & reopened!) -->
+          <div class="legend-banner" id="legend-banner">
+            <div class="legend-items">
+              <span class="legend-chip">
+                <svg width="15" height="15" viewBox="0 0 16 16"><polygon points="8,1 14,4.5 14,11.5 8,15 2,11.5 2,4.5" fill="none" stroke="#8DB4D6" stroke-width="1.6"/></svg>
+                <strong>实体 ⬡</strong> <span style="color:var(--text-secondary);">（<span style="color:var(--sig-sage-hi);">绿框</span>=公开 · <span style="color:var(--sig-ice-hi);">蓝框</span>=内部/焦点 · 灰虚=哑对象）</span>
+              </span>
+              <span class="legend-chip">
+                <svg width="15" height="15" viewBox="0 0 16 16"><polygon points="8,1 15,8 8,15 1,8" fill="none" stroke="#DFB564" stroke-width="1.6"/></svg>
+                <strong>声明/关系 ◇</strong> <span style="color:var(--text-secondary);">（<span style="color:var(--sig-sage-hi);">绿</span>=激活 · <span style="color:var(--sig-amber-hi);">黄虚</span>=待握手/争议 · <span style="color:var(--sig-crimson-hi);">红虚</span>=撤回）</span>
+              </span>
+              <span class="legend-chip">
+                <svg width="14" height="14" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="#7EC4A7" stroke-width="1.6"/><circle cx="8" cy="8" r="2" fill="#7EC4A7"/></svg>
+                <strong>原始依据 ◉</strong> <span style="color:var(--text-secondary);">（<span style="color:var(--sig-sage-hi);">绿圆</span>=文档/链接 · <span style="color:var(--sig-ice-hi);">蓝圆</span>=音视频播放）</span>
+              </span>
+            </div>
+            <button class="btn btn-sm" type="button" onclick="toggleLegend(false)">✕ 关闭</button>
+          </div>
+
+          <!-- Split: Interactive SVG Canvas + Fixed Right Inspector (368px) -->
+          <div class="graph-split">
+            <div class="canvas-stage" id="canvas-stage">
+              <div class="canvas-hud-top" id="drag-status-hint">提示：点任意实体右上角「+」渐进展开其关联子图（现有图元不动）；拖空白处平移、滚轮缩放、拖节点定锚再分布</div>
+
+              <svg class="graph-svg" id="graph-svg" viewBox="0 0 820 760" aria-label="交互式知识图谱画布">
+                <defs>
+                  <marker id="m-sage" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+                    <path d="M0,1 L10,5 L0,9 z" fill="#7EC4A7" />
+                  </marker>
+                  <marker id="m-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+                    <path d="M1,1 L9,5 L1,9 z" fill="#151E2C" stroke="#DFB564" stroke-width="1.4" />
+                  </marker>
+                  <marker id="m-crimson" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+                    <path d="M0,1 L10,5 L0,9 z" fill="#DF7B7E" />
+                  </marker>
+                  <marker id="m-ice" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+                    <path d="M0,1 L10,5 L0,9 z" fill="#8DB4D6" />
+                  </marker>
+                  <marker id="m-slate" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+                    <path d="M0,1 L10,5 L0,9 z" fill="#8394A9" />
+                  </marker>
+                </defs>
+
+                <!-- Subtle Concentric Hop-Ring Radar Guides -->
+                <g id="radar-rings-layer"></g>
+                <g id="move-preview-layer"></g>
+                <g id="edges-layer"></g>
+                <g id="nodes-layer"></g>
+              </svg>
+            </div>
+
+            <!-- FIXED RIGHT INSPECTOR PANEL (368px — Entity Move moved to dedicated new-04 Space Explorer) -->
+            <aside class="inspector-col">
+              <div style="height:36px; padding:0 13px; background:var(--bg-elevated); border-bottom:1px solid var(--border-strong); display:flex; align-items:center; justify-content:space-between; flex-shrink:0;">
+                <strong style="font-family:var(--font-display); font-size:12.5px; color:#DCE5F0;">节点 / 声明 / 依据详情</strong>
+                <span class="badge b-ice">右侧原位检视</span>
+              </div>
+              <div class="insp-scroll" id="rtab-detail"></div>
+            </aside>
+          </div>
+        </main>
+
+        <!-- BOTTOM COLLAPSIBLE TELEMETRY DRAWER -->
+        <footer class="bottom-console">
+          <div class="console-bar">
+            <div style="display:flex; align-items:center; gap:10px; min-width:0;">
+              <span style="color:var(--sig-sage-hi); font-weight:700;">● /api/v1/ws LIVE</span>
+              <span style="color:var(--text-muted);">CURSOR #004912</span>
+              <span style="color:var(--text-secondary); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+                最新：[EntityPreview] 统一方案 B 全菱形关系图谱渲染完成 (3.4ms · 1 哑对象硬截断)
+              </span>
+            </div>
+            <button class="btn btn-sm" id="console-toggle-btn" type="button" onclick="toggleConsole()">展开事件流 ▲</button>
+          </div>
+          <div class="console-stream">
+            <div class="log-row sage"><span style="color:var(--text-muted);">11:02:14</span><span style="color:var(--sig-sage-hi); font-weight:700;">EntityPreview</span><span>POST /api/v1/entities/preview · 实体⬡ / 声明◇ / 依据◉ 全统一 (3.4ms)</span><span style="text-align:right; color:var(--text-muted);">#004912</span></div>
+            <div class="log-row amber"><span style="color:var(--text-muted);">10:41:52</span><span style="color:var(--sig-amber-hi); font-weight:700;">PeerLinkPending</span><span>lnk-204 · 启明创投二期基金 领投 浦东星河实业 (待握手)</span><span style="text-align:right; color:var(--text-muted);">#004911</span></div>
+          </div>
+        </footer>
+      </div>
+    </div>
+
+    <!-- CMD+K MODAL -->
+    <div class="modal-backdrop" id="cmdk-modal" hidden onclick="if(event.target===this) closeCmdK()">
+      <div class="modal-card reticle">
+        <span class="rc tl"></span><span class="rc tr"></span><span class="rc bl"></span><span class="rc br"></span>
+        <div class="modal-head">
+          <div style="display:flex; align-items:center; gap:8px; flex:1;">
+            <span class="tri">▲</span>
+            <input id="cmdk-input" type="text" placeholder="定位实体、声明 ◇ 或原始依据 ◉..." style="flex:1; background:transparent; border:none; color:#DCE5F0; font-size:13.5px; font-weight:600; outline:none;" />
+          </div>
+          <span class="badge b-ice">权限静默裁剪</span>
+          <button class="btn btn-sm" style="margin-left:8px;" type="button" onclick="closeCmdK()">ESC</button>
+        </div>
+        <div style="padding:12px 14px; display:flex; flex-direction:column; gap:7px; font-size:12px;">
+          <div style="padding:7px 9px; background:var(--bg-surface); border:1px solid var(--border-subtle); cursor:pointer;" onclick="closeCmdK(); selectNode('n_obs_audio')"><strong>◉ 签约核实录音.mp3 (04:12)</strong> — 音频依据（右侧内嵌播放器）</div>
+          <div style="padding:7px 9px; background:var(--bg-surface); border:1px solid var(--border-subtle); cursor:pointer;" onclick="closeCmdK(); selectNode('n_obs_pdf')"><strong>◉ 增资协议_签字版.pdf (P.4)</strong> — 文档依据（直接跳转原文件）</div>
+          <div style="padding:7px 9px; background:var(--bg-surface); border:1px solid var(--border-subtle); cursor:pointer;" onclick="closeCmdK(); selectNode('n_obs_video')"><strong>◉ 签约录像.mp4 (02:14)</strong> — 视频依据（右侧内嵌视频播放）</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="toast" id="toast" hidden></div>
+  </div>
+
+  <script>
+    let currentHops = 3;
+    let highlightedSpace = null;
+    let selectedId = 'n_obs_audio'; // Show embedded audio player right away or switchable on click!
+    let rightTab = 'detail';
+    let isPlaying = false;
+    let superExpanded = false;
+
+    // OPTION B: EVERY relation between entities is a ◇ Diamond node; EVERY ◉ OBS points directly to its ◇ Diamond!
+    const initialPositions = {
+      // Entities (Hexagons <= 6 sides)
+      n_xinghe:    { x: 410, y: 405 },
+      n_alpha:     { x: 110, y: 235 },
+      n_qiming:    { x: 705, y: 235 },
+      n_super:     { x: 120, y: 585 },
+      n_opaque:    { x: 705, y: 580 },
+      n_shell:     { x: 410, y: 695 },
+
+      // Claims / Relations (Uniform ◇ Diamonds on every connection!)
+      c_equity:    { x: 255, y: 345 },
+      c_guar:      { x: 285, y: 195 },
+      c_invest:    { x: 565, y: 315 },
+      c_park:      { x: 265, y: 505 },
+      c_hr:        { x: 565, y: 500 },
+      c_revoke:    { x: 410, y: 560 },
+
+      // Observations (◉ Circles pointing directly into ◇ Diamonds!)
+      n_obs_xlsx:  { x: 350, y: 72  },
+      n_obs_pdf:   { x: 145, y: 435 },
+      n_obs_audio: { x: 575, y: 118 },
+      n_obs_video: { x: 710, y: 390 }
+    };
+
+    const nodes = [
+      // Entities
+      { id: 'n_xinghe', shape: 'hex', kind: 'entity', label: '浦东星河实业', sub: '/china/shanghai/pudong', vis: 'INTERNAL', hop: 0, pinned: false, autoAccept: false, deg: 6, expandable: false, expanded: true, x: 410, y: 405, r: 40 },
+      { id: 'n_alpha',  shape: 'hex', kind: 'entity', label: '新加坡阿尔法控股', sub: '/overseas/singapore', vis: 'PUBLIC', hop: 1, pinned: false, autoAccept: true, deg: 12, expandable: true, expanded: false, x: 110, y: 235, r: 35 },
+      { id: 'n_qiming', shape: 'hex', kind: 'entity', label: '启明创投二期基金', sub: '/finance/pe-funds', vis: 'PUBLIC', hop: 1, pinned: false, autoAccept: false, deg: 19, expandable: true, expanded: false, x: 705, y: 235, r: 35 },
+      { id: 'n_super',  shape: 'superhex', kind: 'entity', label: '张江产业集团', sub: '/general · DEG 148', vis: 'INTERNAL', hop: 2, pinned: false, autoAccept: false, deg: 148, expandable: true, expanded: false, x: 120, y: 585, r: 38 },
+      { id: 'n_opaque', shape: 'opaque', kind: 'opaque', label: '[REDACTED]', sub: 'opaque:lnk-09 · 截断', vis: 'PRIVATE', hop: 1, pinned: false, autoAccept: false, deg: 0, expandable: false, expanded: false, x: 705, y: 580, r: 34 },
+      { id: 'n_shell',  shape: 'hex', kind: 'entity', label: '星河贸易壳公司', sub: '/general', vis: 'INTERNAL', hop: 2, pinned: false, autoAccept: false, deg: 3, expandable: true, expanded: false, x: 410, y: 695, r: 31 },
+
+      // Claims / Relations (ALL uniformly rendered as ◇ Diamonds!)
+      { id: 'c_equity', shape: 'diamond', kind: 'claim', state: 'ACTIVE',         label: '控股股东 51%',    sub: 'ACTIVE · v1',     hop: 1, pinned: false, x: 255, y: 345, r: 28,
+        subject: '⬡ 新加坡阿尔法控股 (/overseas/singapore)', predicate: '◇ 控股股东 51%', object: '⬡ 浦东星河实业有限公司', obsIds: ['n_obs_pdf'] },
+      { id: 'c_guar',   shape: 'diamond', kind: 'claim', state: 'CONTESTED',      label: '关联担保 1.2 亿', sub: '争议 1 VS 1',     hop: 1, pinned: false, x: 285, y: 195, r: 30,
+        subject: '⬡ 新加坡阿尔法控股 (/overseas/singapore)', predicate: '◇ 提供关联担保 1.2 亿', object: '⬡ 浦东星河实业有限公司', obsIds: ['n_obs_xlsx'] },
+      { id: 'c_invest', shape: 'diamond', kind: 'claim', state: 'PENDING_TARGET', label: '领投 B+ 轮 3.2 亿', sub: '⏳ 待握手 v1',   hop: 1, pinned: false, x: 565, y: 315, r: 30,
+        subject: '⬡ 启明创投二期基金 (/finance/pe-funds)', predicate: '◇ 领投 B+ 轮 3.2 亿元', object: '⬡ 浦东星河实业有限公司', obsIds: ['n_obs_audio', 'n_obs_video'] },
+      { id: 'c_park',   shape: 'diamond', kind: 'claim', state: 'ACTIVE',         label: '园区算力配套',     sub: 'ACTIVE · 同分支', hop: 2, pinned: false, x: 265, y: 505, r: 27,
+        subject: '⬡ 张江产业集团 (/general)', predicate: '◇ 园区算力配套', object: '⬡ 浦东星河实业有限公司', obsIds: [] },
+      { id: 'c_hr',     shape: 'diamond', kind: 'claim', state: 'OPAQUE',         label: '内部合规备案',     sub: 'BFS 硬截断',      hop: 1, pinned: false, x: 565, y: 500, r: 27,
+        subject: '⬡ 浦东星河实业有限公司', predicate: '◇ 内部合规备案', object: '⬡⊘ [REDACTED] (opaque:lnk-09)', obsIds: [] },
+      { id: 'c_revoke', shape: 'diamond', kind: 'claim', state: 'REVOKED',        label: '战略供应商',       sub: '✕ 已单方撤回',    hop: 2, pinned: false, x: 410, y: 560, r: 26,
+        subject: '⬡ 星河贸易壳公司 (/general)', predicate: '◇ 担任战略供应商（已撤回）', object: '⬡ 浦东星河实业有限公司', obsIds: [] },
+      { id: 'c_rumor',  shape: 'diamond', kind: 'claim', state: 'REFUTED',        label: '传闻：停建二期',   sub: '❖ REFUTED 已证伪', hop: 1, pinned: false, x: 560, y: 615, r: 27,
+        subject: '⬡ 浦东星河实业有限公司（单实体声明）', predicate: '◇ 市场传闻：暂停张江算力二期建设', object: '（无外部客体 · 单实体属性/传闻 Claim）', obsIds: ['n_obs_gov'] },
+
+      // Observations (Type-aware: PDF/XLSX/URL -> Direct File Link; Audio/Video -> Embedded Player!)
+      { id: 'n_obs_xlsx',  shape: 'circle', kind: 'obs', obsType: 'file',  fileExt: 'XLSX', label: 'Q3 授信台账', sub: '📊 折叠 ×3', hop: 0, pinned: false, x: 350, y: 72,  r: 23,
+        url: 'https://blob.erya.internal/obs/2026Q3-credit-ledger.xlsx#Sheet2', size: '420 KB · Sheet2', hash: 'sha256:4a1e...90c',
+        excerpt: 'Sheet2 第 14 行记载新加坡阿尔法控股提供 1.20 亿元跨境关联担保（3 份同源衍生报表已折叠为 1 个独立根）。', targetClaim: 'c_guar' },
+      { id: 'n_obs_pdf',   shape: 'circle', kind: 'obs', obsType: 'file',  fileExt: 'PDF',  label: '增资协议 P.4', sub: '📄 PDF 1.8MB', hop: 0, pinned: false, x: 145, y: 435, r: 23,
+        url: 'https://blob.erya.internal/obs/alpha-investment-agreement.pdf#page=4', size: '1.8 MB · 第 4 页', hash: 'sha256:9f2c...81e',
+        excerpt: '第 4 页第 2.1 条盖章原件：新加坡阿尔法控股认缴浦东星河实业 51% 股权，首期增资款于 2026-08 实缴完成。', targetClaim: 'c_equity' },
+      { id: 'n_obs_audio', shape: 'circle', kind: 'obs', obsType: 'audio', fileExt: 'MP3',  label: '签约核实录音', sub: '🎙 04:12', hop: 0, pinned: false, x: 575, y: 118, r: 23,
+        duration: '09:48', anchor: '04:12', size: '6.4 MB · M4A/MP3', hash: 'sha256:7d8b...31f',
+        excerpt: '【04:12 原声转写】“启明创投二期基金确认作为 B+ 轮领投方出资 3.2 亿元，交割后派驻一名董事，协议签字页已同步上传。”', targetClaim: 'c_invest' },
+      { id: 'n_obs_video', shape: 'circle', kind: 'obs', obsType: 'video', fileExt: 'MP4',  label: '签约现场录像', sub: '🎬 02:14', hop: 0, pinned: false, x: 710, y: 390, r: 23,
+        duration: '05:30', anchor: '02:14', size: '48.2 MB · 1080p MP4', hash: 'sha256:c30a...12b',
+        excerpt: '【02:14 画面锚点】浦东张江签约仪式现场视频：双方代表正式交换 B+ 轮投资协定文本并合影确认。', targetClaim: 'c_invest' },
+      { id: 'n_obs_gov',   shape: 'circle', kind: 'obs', obsType: 'audio', fileExt: 'MP3',  label: '管委会复函录音', sub: '🎙 08:25', hop: 0, pinned: false, x: 645, y: 695, r: 22,
+        duration: '14:10', anchor: '08:25', size: '8.9 MB · 复函+录音', hash: 'sha256:5e71...44c',
+        excerpt: '【08:25 原声转写】张江管委会明确证实二期工程通过阶段验收，正式证伪停工传闻。', targetClaim: 'c_rumor' }
+    ];
+
+    // Directed connections: Entity -> ◇ Claim -> Entity, and ◉ OBS -> ◇ Claim
+    const links = [
+      { from: 'n_alpha',     to: 'c_equity', style: 'ACTIVE' },
+      { from: 'c_equity',    to: 'n_xinghe', style: 'ACTIVE' },
+      { from: 'n_obs_pdf',   to: 'c_equity', style: 'CITES' },
+
+      { from: 'n_alpha',     to: 'c_guar',   style: 'CONTESTED' },
+      { from: 'c_guar',      to: 'n_xinghe', style: 'CONTESTED' },
+      { from: 'n_obs_xlsx',  to: 'c_guar',   style: 'CITES' },
+
+      { from: 'n_qiming',    to: 'c_invest', style: 'PENDING_TARGET' },
+      { from: 'c_invest',    to: 'n_xinghe', style: 'PENDING_TARGET' },
+      { from: 'n_obs_audio', to: 'c_invest', style: 'CITES' },
+      { from: 'n_obs_video', to: 'c_invest', style: 'CITES' },
+
+      { from: 'n_super',     to: 'c_park',   style: 'ACTIVE' },
+      { from: 'c_park',      to: 'n_xinghe', style: 'ACTIVE' },
+
+      { from: 'n_xinghe',    to: 'c_hr',     style: 'OPAQUE' },
+      { from: 'c_hr',        to: 'n_opaque', style: 'OPAQUE' },
+
+      { from: 'n_shell',     to: 'c_revoke', style: 'REVOKED' },
+      { from: 'c_revoke',    to: 'n_xinghe', style: 'REVOKED' },
+
+      { from: 'n_xinghe',    to: 'c_rumor',  style: 'REFUTED' },
+      { from: 'n_obs_gov',   to: 'c_rumor',  style: 'CITES' }
+    ];
+
+    // Progressive On-Demand Expansion Subgraphs (loaded ONLY when clicking '+' on an entity — existing nodes stay 100% frozen!)
+    const expansionCatalog = {
+      n_alpha: {
+        branches: [
+          {
+            claim: { id: 'c_alpha_lp', shape: 'diamond', kind: 'claim', state: 'ACTIVE', label: 'LP 出资 60%', sub: 'ACTIVE · v1', hop: 2, pinned: false, r: 27,
+              subject: '⬡ 淡马锡科技母基金 (/overseas/singapore)', predicate: '◇ LP 出资 60%', object: '⬡ 新加坡阿尔法控股', obsIds: ['obs_acra'] },
+            partner: { id: 'n_temasek', shape: 'hex', kind: 'entity', label: '淡马锡科技母基金', sub: '/overseas/singapore', vis: 'PUBLIC', hop: 2, pinned: false, autoAccept: false, deg: 42, expandable: true, expanded: false, r: 33 },
+            dir: 'in', // partner -> claim -> parent
+            obs: [
+              { id: 'obs_acra', shape: 'circle', kind: 'obs', obsType: 'file', fileExt: 'PDF', label: 'ACRA 股权备案', sub: '📄 PDF 640KB', hop: 2, pinned: false, r: 22,
+                url: 'https://blob.erya.internal/obs/acra-alpha-2026.pdf', size: '640 KB · 官方备案', hash: 'sha256:6b21...e4a',
+                excerpt: '新加坡 ACRA 2026 年度工商登记载明淡马锡科技母基金作为主要 LP 持有阿尔法控股 60% 份额。', targetClaim: 'c_alpha_lp' }
+            ]
+          },
+          {
+            claim: { id: 'c_alpha_asean', shape: 'diamond', kind: 'claim', state: 'ACTIVE', label: '设立海外中心', sub: 'ACTIVE · v1', hop: 2, pinned: false, r: 27,
+              subject: '⬡ 新加坡阿尔法控股', predicate: '◇ 设立海外算力中心', object: '⬡ 东盟算力运营公司 (/overseas/singapore)', obsIds: [] },
+            partner: { id: 'n_asean', shape: 'hex', kind: 'entity', label: '东盟算力运营公司', sub: '/overseas/singapore', vis: 'PUBLIC', hop: 2, pinned: false, autoAccept: false, deg: 7, expandable: true, expanded: false, r: 32 },
+            dir: 'out', // parent -> claim -> partner
+            obs: []
+          }
+        ]
+      },
+      n_qiming: {
+        branches: [
+          {
+            claim: { id: 'c_qm_suzhou', shape: 'diamond', kind: 'claim', state: 'ACTIVE', label: 'A 轮领投', sub: 'ACTIVE · v1', hop: 2, pinned: false, r: 26,
+              subject: '⬡ 启明创投二期基金', predicate: '◇ A 轮领投', object: '⬡ 苏州光子芯片科技 (/china/suzhou)', obsIds: ['obs_news_url'] },
+            partner: { id: 'n_suzhou', shape: 'hex', kind: 'entity', label: '苏州光子芯片科技', sub: '/china/suzhou', vis: 'PUBLIC', hop: 2, pinned: false, autoAccept: false, deg: 9, expandable: true, expanded: false, r: 32 },
+            dir: 'out',
+            obs: [
+              { id: 'obs_news_url', shape: 'circle', kind: 'obs', obsType: 'file', fileExt: 'URL', label: '创投日报公告', sub: '🔗 外部链接', hop: 2, pinned: false, r: 22,
+                url: 'https://news.vc-daily.example/2026/qiming-suzhou-photonics', size: '网页新闻 · 独立根', hash: 'sha256:1c9f...77d',
+                excerpt: '创投日报披露：启明创投二期基金完成对苏州光子芯片科技 A 轮 1.5 亿元领投。', targetClaim: 'c_qm_suzhou' }
+            ]
+          },
+          {
+            claim: { id: 'c_qm_gp', shape: 'diamond', kind: 'claim', state: 'ACTIVE', label: '基金管理人', sub: 'ACTIVE · 同目录', hop: 2, pinned: false, r: 26,
+              subject: '⬡ 启明创投管理公司 (/finance/pe-funds)', predicate: '◇ 担任基金管理人', object: '⬡ 启明创投二期基金', obsIds: [] },
+            partner: { id: 'n_qmgp', shape: 'hex', kind: 'entity', label: '启明创投管理公司', sub: '/finance/pe-funds', vis: 'PUBLIC', hop: 2, pinned: false, autoAccept: false, deg: 25, expandable: true, expanded: false, r: 32 },
+            dir: 'in',
+            obs: []
+          }
+        ]
+      },
+      n_super: {
+        branches: [
+          {
+            claim: { id: 'c_zj_center', shape: 'diamond', kind: 'claim', state: 'ACTIVE', label: '控股运营', sub: 'ACTIVE · v1', hop: 3, pinned: false, r: 26,
+              subject: '⬡ 张江产业集团', predicate: '◇ 控股运营', object: '⬡ 张江量子算力中心 (/china/shanghai/pudong)', obsIds: [] },
+            partner: { id: 'n_quantum', shape: 'hex', kind: 'entity', label: '张江量子算力中心', sub: '/china/shanghai/pudong', vis: 'INTERNAL', hop: 3, pinned: false, autoAccept: false, deg: 11, expandable: true, expanded: false, r: 32 },
+            dir: 'out',
+            obs: []
+          },
+          {
+            claim: { id: 'c_zj_priv', shape: 'diamond', kind: 'claim', state: 'OPAQUE', label: '补贴内部审批', sub: 'BFS 硬截断', hop: 3, pinned: false, r: 26,
+              subject: '⬡ 张江产业集团', predicate: '◇ 政策补贴审批', object: '⬡⊘ [REDACTED] (opaque:lnk-31)', obsIds: [] },
+            partner: { id: 'n_opaque_2', shape: 'opaque', kind: 'opaque', label: '[REDACTED]', sub: 'opaque:lnk-31 · 截断', vis: 'PRIVATE', hop: 3, pinned: false, autoAccept: false, deg: 0, expandable: false, expanded: false, r: 31 },
+            dir: 'out',
+            obs: []
+          }
+        ]
+      }
+    };
+
+    // Viewport Pan/Zoom state so progressive expansions always have limitless room!
+    let viewBox = { x: 0, y: 0, w: 820, h: 760 };
+    function applyViewBox() {
+      svgEl.setAttribute('viewBox', `${viewBox.x.toFixed(1)} ${viewBox.y.toFixed(1)} ${viewBox.w.toFixed(1)} ${viewBox.h.toFixed(1)}`);
+    }
+
+    function fitCanvasView() {
+      const vis = nodes.filter(isNodeVisible);
+      if (!vis.length) return;
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      vis.forEach(n => {
+        const pad = n.r + 58;
+        minX = Math.min(minX, n.x - pad); maxX = Math.max(maxX, n.x + pad);
+        minY = Math.min(minY, n.y - pad); maxY = Math.max(maxY, n.y + pad);
+      });
+      const bw = Math.max(820, maxX - minX);
+      const bh = Math.max(760, maxY - minY);
+      const aspect = 820 / 760;
+      let w = bw, h = bh;
+      if (w / h > aspect) h = w / aspect; else w = h * aspect;
+      const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+      animateViewBox({ x: cx - w / 2, y: cy - h / 2, w, h }, 320);
+    }
+
+    function animateViewBox(target, ms) {
+      const start = performance.now();
+      const s = { ...viewBox };
+      function step(now) {
+        const t = Math.min(1, (now - start) / ms);
+        const e = 1 - Math.pow(1 - t, 3);
+        viewBox.x = s.x + (target.x - s.x) * e;
+        viewBox.y = s.y + (target.y - s.y) * e;
+        viewBox.w = s.w + (target.w - s.w) * e;
+        viewBox.h = s.h + (target.h - s.h) * e;
+        applyViewBox();
+        if (t < 1) requestAnimationFrame(step);
+      }
+      requestAnimationFrame(step);
+    }
+
+    // Procedural Infinite Mock Generator (deterministic per entityId so ANY entity can expand infinitely!)
+    let mockSeq = 1;
+    const mockRegions = ['苏州', '无锡', '深圳', '杭州', '张江', '合肥', '成都', '香港', '新加坡', '南京', '宁波', '珠海'];
+    const mockStems = ['矽光微电', '鲲鹏算力', '云栖芯片', '天枢材料', '寒武光模块', '星海资本', '启航基金', '九章量子', '玄武封装', '华芯传感', '灵犀网络', '银河储能'];
+    const mockSuffixes = ['科技', '半导体', '创投基金', '实验室', '控股集团', '制造中心'];
+    const mockSpaces = ['/china/suzhou', '/china/shenzhen', '/china/hangzhou', '/finance/pe-funds', '/overseas/singapore', '/general', '/china/shanghai/pudong'];
+    const mockPredicates = [
+      { label: '核心晶圆供货', full: '◇ 上游核心晶圆供货', dir: 'in' },
+      { label: '战略跟投 8000万', full: '◇ B 轮战略跟投 8000 万元', dir: 'in' },
+      { label: '联合研发协议', full: '◇ 光互联芯片联合研发协议', dir: 'out' },
+      { label: '算力集群租赁', full: '◇ 智算集群长期租赁', dir: 'out' },
+      { label: '专利交叉许可', full: '◇ 硅光封装专利交叉许可', dir: 'out' },
+      { label: '股权穿透持股', full: '◇ 间接持股 22%', dir: 'in' }
+    ];
+
+    function strHash(s) {
+      let h = 2166136261;
+      for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+      return (h >>> 0);
+    }
+
+    function generateProceduralBranches(parent) {
+      const seed = strHash(parent.id);
+      const count = 2 + (seed % 2); // 2 or 3 branches per expansion
+      const branches = [];
+      for (let i = 0; i < count; i++) {
+        const s = seed + i * 7919 + mockSeq * 31;
+        const uid = `m${mockSeq++}`;
+        const isOpaque = (i === count - 1 && (s % 5 === 0)); // ~20% chance of an opaque private stub leaf!
+        const pred = mockPredicates[s % mockPredicates.length];
+        const nextHop = (parent.hop || 1) + 1;
+
+        if (isOpaque) {
+          const cid = `c_${uid}`, oid = `op_${uid}`;
+          branches.push({
+            claim: {
+              id: cid, shape: 'diamond', kind: 'claim', state: 'OPAQUE', label: '保密内部关联', sub: 'BFS 硬截断',
+              hop: nextHop, manualExpand: true, pinned: false, r: 25,
+              subject: `⬡ ${parent.label}`, predicate: '◇ 受限合规/内部关联', object: `⬡⊘ [REDACTED] (opaque:${uid})`, obsIds: []
+            },
+            partner: {
+              id: oid, shape: 'opaque', kind: 'opaque', label: '[REDACTED]', sub: `opaque:${uid} · 截断`,
+              vis: 'PRIVATE', hop: nextHop, manualExpand: true, pinned: false, autoAccept: false, deg: 0, expandable: false, expanded: false, r: 30
+            },
+            dir: 'out',
+            obs: []
+          });
+          continue;
+        }
+
+        const region = mockRegions[s % mockRegions.length];
+        const stem = mockStems[(s >> 3) % mockStems.length];
+        const suffix = mockSuffixes[(s >> 6) % mockSuffixes.length];
+        const pName = `${region}${stem}${suffix}`;
+        const pSpace = mockSpaces[(s >> 2) % mockSpaces.length];
+        const vis = (s % 3 === 0) ? 'INTERNAL' : 'PUBLIC';
+        const stateRoll = s % 7;
+        const state = stateRoll === 0 ? 'PENDING_TARGET' : stateRoll === 1 ? 'CONTESTED' : 'ACTIVE';
+        const stateSub = state === 'PENDING_TARGET' ? '⏳ 待握手 v1' : state === 'CONTESTED' ? '争议 1 VS 1' : `ACTIVE · ${nextHop}跳`;
+
+        const cid = `c_${uid}`, pid = `e_${uid}`;
+        const obsArr = [];
+        const obsIds = [];
+        // Attach a realistic PDF / URL / Audio / Video OBS on first branch (or every other branch)
+        if (i === 0 || (s % 2 === 0)) {
+          const obsId = `obs_${uid}`;
+          const oKind = s % 4;
+          if (oKind === 0) {
+            obsArr.push({
+              id: obsId, shape: 'circle', kind: 'obs', obsType: 'file', fileExt: 'PDF', label: `${region}尽调报告`, sub: '📄 PDF 1.2MB',
+              hop: nextHop, manualExpand: true, pinned: false, r: 21,
+              url: `https://blob.erya.internal/obs/dd-${uid}.pdf#page=3`, size: '1.2 MB · 第 3 页', hash: `sha256:${uid}f4...9a`,
+              excerpt: `尽调底稿第 3 页确认「${pName}」与「${parent.label}」之间的「${pred.label}」条款已正式签署备案。`, targetClaim: cid
+            });
+          } else if (oKind === 1) {
+            obsArr.push({
+              id: obsId, shape: 'circle', kind: 'obs', obsType: 'audio', fileExt: 'MP3', label: `访谈核实录音`, sub: '🎙 03:18',
+              hop: nextHop, manualExpand: true, pinned: false, r: 21,
+              duration: '07:45', anchor: '03:18', size: '5.1 MB · MP3', hash: `sha256:${uid}a8...2c`,
+              excerpt: `【03:18 原声转写】项目负责人确认「${pName}」围绕「${pred.label}」的季度交付排期与结算口径。`, targetClaim: cid
+            });
+          } else if (oKind === 2) {
+            obsArr.push({
+              id: obsId, shape: 'circle', kind: 'obs', obsType: 'video', fileExt: 'MP4', label: `产线现场视频`, sub: '🎬 01:42',
+              hop: nextHop, manualExpand: true, pinned: false, r: 21,
+              duration: '04:10', anchor: '01:42', size: '31.4 MB · 1080p MP4', hash: `sha256:${uid}c1...7e`,
+              excerpt: `【01:42 画面锚点】实地走访「${pName}」产线核验录像，确认合作设备已进场调试。`, targetClaim: cid
+            });
+          } else {
+            obsArr.push({
+              id: obsId, shape: 'circle', kind: 'obs', obsType: 'file', fileExt: 'URL', label: `官方披露公告`, sub: '🔗 外部链接',
+              hop: nextHop, manualExpand: true, pinned: false, r: 21,
+              url: `https://disclosure.industry.example/filings/${uid}`, size: '公开网页 · 独立根', hash: `sha256:${uid}9e...0b`,
+              excerpt: `公开披露公告：确认「${pName}」与「${parent.label}」就「${pred.label}」达成正式合作。`, targetClaim: cid
+            });
+          }
+          obsIds.push(obsId);
+        }
+
+        const subj = pred.dir === 'in' ? `⬡ ${pName} (${pSpace})` : `⬡ ${parent.label}`;
+        const obj  = pred.dir === 'in' ? `⬡ ${parent.label}` : `⬡ ${pName} (${pSpace})`;
+        branches.push({
+          claim: {
+            id: cid, shape: 'diamond', kind: 'claim', state, label: pred.label, sub: stateSub,
+            hop: nextHop, manualExpand: true, pinned: false, r: 25,
+            subject: subj, predicate: pred.full, object: obj, obsIds
+          },
+          partner: {
+            id: pid, shape: 'hex', kind: 'entity', label: pName, sub: pSpace, vis,
+            hop: nextHop, manualExpand: true, pinned: false, autoAccept: (s % 4 === 0), deg: 4 + (s % 28),
+            expandable: true, expanded: false, r: 31
+          },
+          dir: pred.dir,
+          obs: obsArr
+        });
+      }
+      return { branches };
+    }
+
+    function pickBestOutwardAngle(parent) {
+      // Score 24 candidate radial angles around parent; prefer outward direction AND max clearance from all existing nodes!
+      const focal = nodes.find(n => n.id === 'n_xinghe') || { x: 410, y: 380 };
+      const preferred = Math.atan2(parent.y - focal.y, parent.x - focal.x);
+      let bestAngle = preferred;
+      let bestScore = -Infinity;
+      for (let k = 0; k < 24; k++) {
+        const a = (Math.PI * 2 * k) / 24;
+        // Sample test points along the fan center & wings
+        let minClearance = Infinity;
+        [-0.35, 0, 0.35].forEach(da => {
+          [145, 280].forEach(dist => {
+            const tx = parent.x + Math.cos(a + da) * dist;
+            const ty = parent.y + Math.sin(a + da) * dist;
+            nodes.forEach(ex => {
+              if (ex.id === parent.id) return;
+              const d = Math.hypot(tx - ex.x, ty - ex.y);
+              if (d < minClearance) minClearance = d;
+            });
+          });
+        });
+        // Bonus for continuing smoothly outward from focal center
+        const angleDiff = Math.abs(Math.atan2(Math.sin(a - preferred), Math.cos(a - preferred)));
+        const score = minClearance + (Math.PI - angleDiff) * 32;
+        if (score > bestScore) { bestScore = score; bestAngle = a; }
+      }
+      return bestAngle;
+    }
+
+    function collectDescendantIds(rootId) {
+      const removed = new Set();
+      const queue = [rootId];
+      while (queue.length) {
+        const cur = queue.shift();
+        nodes.forEach(n => {
+          if (n.parentExpandId === cur && !removed.has(n.id)) {
+            removed.add(n.id);
+            queue.push(n.id);
+          }
+        });
+      }
+      return removed;
+    }
+
+    function toggleExpandEntity(entityId, evt) {
+      if (evt) { evt.stopPropagation(); evt.preventDefault(); }
+      const parent = nodes.find(n => n.id === entityId);
+      if (!parent || !parent.expandable) return;
+
+      if (parent.expanded) {
+        // Recursively collapse this node's expanded subtree — existing ancestor/sibling nodes stay 100% untouched!
+        const removeIds = collectDescendantIds(entityId);
+        for (let i = nodes.length - 1; i >= 0; i--) {
+          if (removeIds.has(nodes[i].id)) nodes.splice(i, 1);
+        }
+        for (let i = links.length - 1; i >= 0; i--) {
+          if (removeIds.has(links[i].from) || removeIds.has(links[i].to)) links.splice(i, 1);
+        }
+        parent.expanded = false;
+        if (removeIds.has(selectedId)) selectedId = parent.id;
+        updateLiveBudgetChip();
+        renderGraph();
+        renderDetailInspector();
+        fitCanvasView();
+        toast(`已收起「${parent.label}」及其下游 ${removeIds.size} 个扩展节点`);
+        return;
+      }
+
+      // Use handcrafted catalog for first-ring demo entities, OR infinite procedural generator for ANY other entity (e.g. 苏州光子芯片科技 -> 无限深挖!)
+      const pack = expansionCatalog[entityId] || generateProceduralBranches(parent);
+      const outAngle = pickBestOutwardAngle(parent);
+      const bCount = pack.branches.length;
+      const fanSweep = bCount >= 3 ? Math.PI * 0.72 : Math.PI * 0.52;
+      const animTargets = [];
+
+      pack.branches.forEach((br, bi) => {
+        const frac = bCount === 1 ? 0 : (bi / (bCount - 1) - 0.5);
+        const theta = outAngle + frac * fanSweep;
+
+        const cTarget = { x: parent.x + Math.cos(theta) * 142, y: parent.y + Math.sin(theta) * 142 };
+        const pTarget = { x: parent.x + Math.cos(theta) * 282, y: parent.y + Math.sin(theta) * 282 };
+
+        const claimObj = { ...br.claim, manualExpand: true, x: parent.x, y: parent.y, parentExpandId: entityId };
+        const partnerObj = { ...br.partner, manualExpand: true, x: parent.x, y: parent.y, parentExpandId: entityId };
+        nodes.push(claimObj, partnerObj);
+        animTargets.push({ node: claimObj, tx: cTarget.x, ty: cTarget.y });
+        animTargets.push({ node: partnerObj, tx: pTarget.x, ty: pTarget.y });
+
+        if (br.dir === 'in') {
+          links.push({ from: partnerObj.id, to: claimObj.id, style: claimObj.state });
+          links.push({ from: claimObj.id, to: parent.id, style: claimObj.state });
+        } else {
+          links.push({ from: parent.id, to: claimObj.id, style: claimObj.state });
+          links.push({ from: claimObj.id, to: partnerObj.id, style: claimObj.state });
+        }
+
+        br.obs.forEach((o, oi) => {
+          const flankSign = (bi === 0 ? -1 : 1) * (oi % 2 === 0 ? 1 : -1);
+          const obsTheta = theta + flankSign * 0.34;
+          const obsObj = { ...o, manualExpand: true, x: parent.x, y: parent.y, parentExpandId: entityId };
+          nodes.push(obsObj);
+          animTargets.push({ node: obsObj, tx: parent.x + Math.cos(obsTheta) * 188, ty: parent.y + Math.sin(obsTheta) * 188 });
+          links.push({ from: obsObj.id, to: claimObj.id, style: 'CITES' });
+        });
+      });
+
+      parent.expanded = true;
+      updateLiveBudgetChip();
+      const start = performance.now();
+      function popStep(now) {
+        const t = Math.min(1, (now - start) / 360);
+        const e = 1 - Math.pow(1 - t, 3);
+        animTargets.forEach(item => {
+          item.node.x = parent.x + (item.tx - parent.x) * e;
+          item.node.y = parent.y + (item.ty - parent.y) * e;
+        });
+        renderGraph();
+        if (t < 1) requestAnimationFrame(popStep);
+        else {
+          fitCanvasView();
+          renderDetailInspector();
+        }
+      }
+      requestAnimationFrame(popStep);
+      document.getElementById('drag-status-hint').textContent = `已以「${parent.label}」为核心展开 ${bCount} 条新分支（现有图元纹丝不动 · 新实体可继续点「+」无限深挖）`;
+      toast(`+ 已渐进展开「${parent.label}」(${bCount} 条新分支，支持无限继续展开)`);
+    }
+
+    function updateLiveBudgetChip() {
+      const ncnt = nodes.filter(isNodeVisible).length;
+      const facts = Math.min(2000, 180 + ncnt * 18);
+      document.getElementById('budget-chip').textContent = `预算 ${facts} / 2000 事实 · ${ncnt} / 256 实体 · 3.4ms`;
+    }
+
+    function toast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.hidden = false;
+      clearTimeout(window._t);
+      window._t = setTimeout(() => { el.hidden = true; }, 3200);
+    }
+
+    function toggleLegend(show) {
+      document.getElementById('legend-banner').hidden = !show;
+      document.getElementById('reopen-legend-btn').hidden = show;
+    }
+
+    function hexPoints(cx, cy, r) {
+      const pts = [];
+      for (let i = 0; i < 6; i++) {
+        const a = (Math.PI / 3) * i - Math.PI / 6;
+        pts.push(`${(cx + r * Math.cos(a)).toFixed(1)},${(cy + r * Math.sin(a)).toFixed(1)}`);
+      }
+      return pts.join(' ');
+    }
+
+    function isNodeVisible(n) { return n.manualExpand || n.hop <= currentHops; }
+
+    function renderGraph() {
+      const edgesLayer = document.getElementById('edges-layer');
+      const nodesLayer = document.getElementById('nodes-layer');
+      const moveLayer = document.getElementById('move-preview-layer');
+      const ringsLayer = document.getElementById('radar-rings-layer');
+
+      // Subtle concentric hop-distance radar guides centered on focal node (浦东星河实业)
+      const focal = nodes.find(n => n.id === 'n_xinghe');
+      if (focal) {
+        const radii = getRingRadii(focal.x, focal.y);
+        ringsLayer.innerHTML = `
+          <circle cx="${focal.x.toFixed(1)}" cy="${focal.y.toFixed(1)}" r="${radii.r1}" fill="none" stroke="rgba(77,115,150,0.20)" stroke-width="1" stroke-dasharray="4 6" />
+          <circle cx="${focal.x.toFixed(1)}" cy="${focal.y.toFixed(1)}" r="${radii.r2}" fill="none" stroke="rgba(77,115,150,0.14)" stroke-width="1" stroke-dasharray="4 6" />
+          <text x="${(focal.x + radii.r1 * 0.72).toFixed(1)}" y="${(focal.y - radii.r1 * 0.72).toFixed(1)}" fill="rgba(131,148,169,0.55)" font-family="JetBrains Mono" font-size="9" font-weight="600">HOP 1 · 关系 ◇</text>
+          <text x="${(focal.x + radii.r2 * 0.72).toFixed(1)}" y="${(focal.y - radii.r2 * 0.72).toFixed(1)}" fill="rgba(131,148,169,0.45)" font-family="JetBrains Mono" font-size="9" font-weight="600">HOP 2 · 关联实体 ⬡</text>
+        `;
+      }
+
+      moveLayer.innerHTML = '';
+
+      // Render Edges
+      let eHtml = '';
+      links.forEach(l => {
+        const a = nodes.find(n => n.id === l.from);
+        const b = nodes.find(n => n.id === l.to);
+        if (!isNodeVisible(a) || !isNodeVisible(b)) return;
+        // Dynamically inherit state from claim node if claim mutated
+        const claimNode = a.kind === 'claim' ? a : (b.kind === 'claim' ? b : null);
+        const st = l.style === 'CITES' ? 'CITES' : (claimNode ? claimNode.state : l.style);
+
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const dist = Math.hypot(dx, dy) || 1;
+        const ux = dx / dist, uy = dy / dist;
+        const x1 = a.x + ux * (a.r + 3), y1 = a.y + uy * (a.r + 3);
+        const x2 = b.x - ux * (b.r + 6), y2 = b.y - uy * (b.r + 6);
+
+        let stroke = '#7EC4A7', dash = '', marker = 'url(#m-sage)', cls = '';
+        if (st === 'PENDING_TARGET' || st === 'CONTESTED') { stroke = '#DFB564'; dash = '6 4'; marker = 'url(#m-amber)'; cls = 'edge-pending-flow'; }
+        else if (st === 'REVOKED' || st === 'REFUTED') { stroke = '#DF7B7E'; dash = '5 4'; marker = 'url(#m-crimson)'; }
+        else if (st === 'OPAQUE') { stroke = '#8394A9'; dash = '3 3'; marker = 'url(#m-slate)'; }
+        else if (st === 'CITES') { stroke = '#5A6F8C'; marker = 'url(#m-ice)'; }
+
+        eHtml += `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${stroke}" stroke-width="${st === 'CITES' ? 1.5 : 1.9}" ${dash ? `stroke-dasharray="${dash}"` : ''} class="${cls}" marker-end="${marker}" />`;
+      });
+      edgesLayer.innerHTML = eHtml;
+
+      // Render Nodes (Entities = Hexagons, Relations = Uniform ◇ Diamonds, Evidence = ◉ Circles)
+      let nHtml = '';
+      nodes.forEach(n => {
+        if (!isNodeVisible(n)) return;
+        const isSel = selectedId === n.id;
+        const dim = highlightedSpace && n.kind === 'entity' && !n.sub.includes(highlightedSpace);
+        let shapeSvg = '';
+        if (n.shape === 'hex') {
+          const stroke = n.id === 'n_xinghe' ? '#8DB4D6' : n.vis === 'PUBLIC' ? '#7EC4A7' : '#5A6F8C';
+          shapeSvg = `<polygon points="${hexPoints(0, 0, n.r)}" fill="${isSel ? 'rgba(77,115,150,0.28)' : '#151E2C'}" stroke="${stroke}" stroke-width="${isSel ? 2.4 : 1.8}" />`;
+        } else if (n.shape === 'superhex') {
+          shapeSvg = `
+            <polygon points="${hexPoints(0, 0, n.r)}" fill="#151E2C" stroke="#8DB4D6" stroke-width="${isSel ? 2.4 : 1.8}" />
+            <polygon points="${hexPoints(0, 0, n.r - 5)}" fill="rgba(77,115,150,0.14)" stroke="#5A6F8C" stroke-width="1.2" />`;
+        } else if (n.shape === 'opaque') {
+          shapeSvg = `
+            <polygon points="${hexPoints(0, 0, n.r)}" fill="#121A26" stroke="#8394A9" stroke-width="1.8" stroke-dasharray="5 3" />
+            <text x="0" y="-11" text-anchor="middle" fill="#DF7B7E" font-family="JetBrains Mono" font-size="9" font-weight="700">⊘ 截断</text>`;
+        } else if (n.shape === 'diamond') {
+          let stroke = '#7EC4A7', fill = 'rgba(66,117,98,0.16)', dash = '';
+          if (n.state === 'PENDING_TARGET' || n.state === 'CONTESTED') { stroke = '#DFB564'; fill = 'rgba(154,120,56,0.18)'; dash = '4 3'; }
+          else if (n.state === 'REVOKED' || n.state === 'REFUTED') { stroke = '#DF7B7E'; fill = 'rgba(158,62,66,0.16)'; dash = '4 3'; }
+          else if (n.state === 'OPAQUE') { stroke = '#8394A9'; fill = 'rgba(100,116,139,0.16)'; }
+          const rx = n.r + 22, ry = n.r - 3;
+          shapeSvg = `<polygon points="0,${-ry} ${rx},0 0,${ry} ${-rx},0" fill="${isSel ? '#1B2638' : fill}" stroke="${stroke}" stroke-width="${isSel ? 2.3 : 1.6}" ${dash ? `stroke-dasharray="${dash}"` : ''} />`;
+        } else if (n.shape === 'circle') {
+          const stroke = (n.obsType === 'audio' || n.obsType === 'video') ? '#8DB4D6' : '#7EC4A7';
+          const fill = (n.obsType === 'audio' || n.obsType === 'video') ? 'rgba(77,115,150,0.22)' : 'rgba(66,117,98,0.20)';
+          shapeSvg = `<circle cx="0" cy="0" r="${n.r}" fill="${fill}" stroke="${stroke}" stroke-width="${isSel ? 2.4 : 1.7}" />`;
+        }
+
+        const boxR = n.shape === 'diamond' ? n.r + 18 : n.r + 5;
+        const boxY = n.shape === 'diamond' ? n.r : n.r + 5;
+        const ret = isSel
+          ? `<path d="M ${-boxR},${-boxY+8} L ${-boxR},${-boxY} L ${-boxR+8},${-boxY} M ${boxR-8},${-boxY} L ${boxR},${-boxY} L ${boxR},${-boxY+8} M ${-boxR},${boxY-8} L ${-boxR},${boxY} L ${-boxR+8},${boxY} M ${boxR-8},${boxY} L ${boxR},${boxY} L ${boxR},${boxY-8}" fill="none" stroke="#DF7B7E" stroke-width="1.8" />`
+          : '';
+        const pinBadge = n.pinned
+          ? `<rect x="${-n.r-4}" y="${n.r-10}" width="16" height="14" fill="#1B2638" stroke="#8DB4D6" stroke-width="1" /><text x="${-n.r+4}" y="${n.r}" text-anchor="middle" fill="#8DB4D6" font-family="JetBrains Mono" font-size="9.5" font-weight="700">⌖</text>`
+          : '';
+        const autoBadge = n.autoAccept
+          ? `<rect x="${-n.r-4}" y="${-n.r-4}" width="16" height="14" fill="#1B2638" stroke="#7EC4A7" stroke-width="1" /><text x="${-n.r+4}" y="${-n.r+6}" text-anchor="middle" fill="#7EC4A7" font-family="JetBrains Mono" font-size="9" font-weight="700">⚡</text>`
+          : '';
+        // Progressive Expand (+) / Collapse (−) corner button on expandable entities!
+        const expandBadge = n.expandable
+          ? `<g class="g-expand-btn" data-expid="${n.id}" style="cursor:pointer;">
+               <rect x="${n.r-6}" y="${-n.r-6}" width="19" height="19" fill="${n.expanded ? '#1B2638' : '#366453'}" stroke="${n.expanded ? '#DFB564' : '#7EC4A7'}" stroke-width="1.4" />
+               <text x="${n.r+3.5}" y="${-n.r+7.5}" text-anchor="middle" fill="#ECF6F2" font-family="JetBrains Mono" font-size="13" font-weight="700">${n.expanded ? '−' : '+'}</text>
+             </g>`
+          : '';
+
+        const subY = n.shape === 'diamond' ? n.r + 10 : n.shape === 'circle' ? -n.r - 6 : n.r + 14;
+        nHtml += `
+          <g class="g-node${dim ? ' dimmed' : ''}" data-nid="${n.id}" transform="translate(${n.x.toFixed(1)}, ${n.y.toFixed(1)})">
+            ${ret}
+            ${shapeSvg}
+            ${pinBadge}
+            ${autoBadge}
+            ${expandBadge}
+            <text x="0" y="3" text-anchor="middle" fill="${n.shape === 'opaque' ? '#9BA6B4' : '#E2EAF4'}" font-family="Noto Sans SC, IBM Plex Sans" font-size="${n.shape === 'diamond' ? 10 : 10.5}" font-weight="700">${n.label}</text>
+            <text x="0" y="${subY}" text-anchor="middle" fill="#8C9BAE" font-family="JetBrains Mono" font-size="9" font-weight="600">${n.sub}</text>
+          </g>`;
+      });
+      nodesLayer.innerHTML = nHtml;
+    }
+
+    /* ==================== REAL DRAG, PAN/ZOOM & PROGRESSIVE + EXPANSION ==================== */
+    let draggingNode = null;
+    let dragMoved = false;
+    let panning = false;
+    let panStart = null;
+    const svgEl = document.getElementById('graph-svg');
+
+    function clientToSvg(evt) {
+      const pt = svgEl.createSVGPoint();
+      pt.x = evt.clientX; pt.y = evt.clientY;
+      return pt.matrixTransform(svgEl.getScreenCTM().inverse());
+    }
+
+    svgEl.addEventListener('pointerdown', evt => {
+      // 1. Check if user clicked the progressive '+' / '−' expand badge on an entity!
+      const expBtn = evt.target.closest('.g-expand-btn');
+      if (expBtn) {
+        toggleExpandEntity(expBtn.dataset.expid, evt);
+        return;
+      }
+      // 2. Check if user grabbed a node
+      const g = evt.target.closest('.g-node');
+      if (g) {
+        const n = nodes.find(it => it.id === g.dataset.nid);
+        if (!n) return;
+        draggingNode = n;
+        dragMoved = false;
+        svgEl.setPointerCapture(evt.pointerId);
+        return;
+      }
+      // 3. Otherwise pan empty canvas background!
+      panning = true;
+      panStart = { clientX: evt.clientX, clientY: evt.clientY, vx: viewBox.x, vy: viewBox.y };
+      svgEl.setPointerCapture(evt.pointerId);
+    });
+
+    svgEl.addEventListener('pointermove', evt => {
+      if (panning && panStart) {
+        const rect = svgEl.getBoundingClientRect();
+        const dx = (evt.clientX - panStart.clientX) * (viewBox.w / rect.width);
+        const dy = (evt.clientY - panStart.clientY) * (viewBox.h / rect.height);
+        viewBox.x = panStart.vx - dx;
+        viewBox.y = panStart.vy - dy;
+        applyViewBox();
+        return;
+      }
+      if (!draggingNode) return;
+      const p = clientToSvg(evt);
+      if (Math.hypot(p.x - draggingNode.x, p.y - draggingNode.y) > 3) dragMoved = true;
+      draggingNode.x = p.x;
+      draggingNode.y = p.y;
+      draggingNode.pinned = true;
+      renderGraph();
+    });
+
+    svgEl.addEventListener('pointerup', () => {
+      if (panning) { panning = false; panStart = null; return; }
+      if (!draggingNode) return;
+      const n = draggingNode;
+      draggingNode = null;
+      if (!dragMoved) selectNode(n.id);
+      else redistributeAround(n);
+    });
+
+    svgEl.addEventListener('wheel', evt => {
+      evt.preventDefault();
+      const factor = evt.deltaY > 0 ? 1.12 : 0.89;
+      const nw = Math.max(420, Math.min(4800, viewBox.w * factor));
+      const nh = nw * (760 / 820);
+      const p = clientToSvg(evt);
+      viewBox.x = p.x - ((p.x - viewBox.x) / viewBox.w) * nw;
+      viewBox.y = p.y - ((p.y - viewBox.y) / viewBox.h) * nh;
+      viewBox.w = nw;
+      viewBox.h = nh;
+      applyViewBox();
+    }, { passive: false });
+
+    /* ==================== WEIGHTED PLANAR HOP-RING LAYOUT (ZERO EDGE CROSSINGS!) ==================== */
+    const W_CANVAS = 820, H_CANVAS = 760, PAD_X = 64, PAD_Y = 54;
+
+    function getRingRadii(fx, fy) {
+      const edgeDist = Math.min(fx - PAD_X, W_CANVAS - PAD_X - fx, fy - PAD_Y, H_CANVAS - PAD_Y - fy);
+      const isCorner = edgeDist < 140;
+      return isCorner
+        ? { r1: 185, r2: 365 }
+        : { r1: 155, r2: 300 };
+    }
+
+    function findRootSpokeEntity(nodeId) {
+      let cur = nodes.find(x => x.id === nodeId);
+      while (cur && cur.parentExpandId) {
+        cur = nodes.find(x => x.id === cur.parentExpandId);
+      }
+      if (!cur) return null;
+      if (['n_alpha','n_qiming','n_opaque','n_shell','n_super'].includes(cur.id)) return cur.id;
+      // If user dragged a base claim or base OBS, map to its owning spoke entity
+      const claimToSpoke = {
+        c_guar: 'n_alpha', c_equity: 'n_alpha', n_obs_xlsx: 'n_alpha', n_obs_pdf: 'n_alpha',
+        c_invest: 'n_qiming', n_obs_audio: 'n_qiming', n_obs_video: 'n_qiming',
+        c_hr: 'n_opaque', c_revoke: 'n_shell', c_park: 'n_super'
+      };
+      return claimToSpoke[cur.id] || null;
+    }
+
+    function computeHopOrderedTargets(focalX, focalY, draggedId) {
+      const minX = viewBox.x + PAD_X, maxX = viewBox.x + viewBox.w - PAD_X;
+      const minY = viewBox.y + PAD_Y, maxY = viewBox.y + viewBox.h - PAD_Y;
+      const clampX = x => Math.max(minX, Math.min(maxX, x));
+      const clampY = y => Math.max(minY, Math.min(maxY, y));
+      const fx = draggedId === 'n_xinghe' ? focalX : clampX(focalX);
+      const fy = draggedId === 'n_xinghe' ? focalY : clampY(focalY);
+
+      const viewCx = viewBox.x + viewBox.w / 2;
+      const viewCy = viewBox.y + viewBox.h / 2;
+      const dxCenter = viewCx - fx;
+      const dyCenter = viewCy - fy;
+      const distFromCenter = Math.hypot(dxCenter, dyCenter);
+      const baseAngle = distFromCenter > 24 ? Math.atan2(dyCenter, dxCenter) : -Math.PI * 0.75;
+
+      let sweep = Math.PI * 2;
+      if (distFromCenter > viewBox.w * 0.27) sweep = Math.PI * 0.74;
+      else if (distFromCenter > viewBox.w * 0.17) sweep = Math.PI * 1.15;
+      else if (distFromCenter > viewBox.w * 0.09) sweep = Math.PI * 1.58;
+
+      const fullCircle = sweep >= Math.PI * 1.99;
+
+      // Base spokes with dynamic weight (grows if a spoke has expanded descendants so subtrees NEVER collide!)
+      const spokes = [
+        { entity: 'n_alpha',  baseW: 2.3, claims: ['c_guar', 'c_equity'], obs: { c_guar: ['n_obs_xlsx'], c_equity: ['n_obs_pdf'] } },
+        { entity: 'n_qiming', baseW: 1.7, claims: ['c_invest'],           obs: { c_invest: ['n_obs_audio', 'n_obs_video'] } },
+        { entity: 'n_opaque', baseW: 1.0, claims: ['c_hr'],               obs: {} },
+        { entity: null,       baseW: 1.1, claims: ['c_rumor'],            obs: { c_rumor: ['n_obs_gov'] }, standaloneId: 'c_rumor' },
+        { entity: 'n_shell',  baseW: 1.0, claims: ['c_revoke'],           obs: {} },
+        { entity: 'n_super',  baseW: 1.0, claims: ['c_park'],             obs: {} }
+      ];
+
+      // Compute dynamic weight & CURRENT angular order for every spoke -> eliminates crossing when any node is dragged to the opposite side!
+      const draggedSpokeEntity = draggedId ? findRootSpokeEntity(draggedId) : null;
+      const draggedNodeObj = draggedId ? nodes.find(x => x.id === draggedId) : null;
+      const refStart = fullCircle ? -Math.PI : (baseAngle - sweep / 2);
+
+      function normAngle(a) {
+        let d = a - refStart;
+        while (d < 0) d += Math.PI * 2;
+        while (d >= Math.PI * 2) d -= Math.PI * 2;
+        return d;
+      }
+
+      spokes.forEach(sp => {
+        const descCount = sp.entity ? collectDescendantIds(sp.entity).size : 0;
+        sp.weight = sp.baseW + Math.min(2.0, descCount * 0.22);
+        const refId = sp.entity || sp.standaloneId;
+        const refNode = (sp.entity && sp.entity === draggedSpokeEntity && draggedNodeObj)
+          ? draggedNodeObj
+          : nodes.find(x => x.id === refId);
+        sp.curAngle = Math.atan2(refNode.y - fy, refNode.x - fx);
+        sp.sortKey = normAngle(sp.curAngle);
+      });
+
+      // Sort spokes monotonically by their current angular order around (fx, fy) => ZERO spoke-to-spoke edge crossings!
+      spokes.sort((a, b) => a.sortKey - b.sortKey);
+
+      const totalWeight = spokes.reduce((s, sp) => s + sp.weight, 0);
+
+      // Anchor startAngle so the dragged spoke lands RIGHT AT its dragged angle (zero surprise jump!)
+      let startAngle = fullCircle ? -Math.PI * 0.85 : (baseAngle - sweep / 2);
+      if (fullCircle && draggedSpokeEntity && draggedNodeObj) {
+        let accW = 0;
+        for (const sp of spokes) {
+          const halfW = sp.weight / 2;
+          if (sp.entity === draggedSpokeEntity) {
+            const targetFrac = (accW + halfW) / totalWeight;
+            startAngle = sp.curAngle - targetFrac * Math.PI * 2;
+            break;
+          }
+          accW += sp.weight;
+        }
+      }
+
+      function maxRayToWall(theta) {
+        const c = Math.cos(theta), s = Math.sin(theta);
+        let tMax = 9999;
+        if (c > 0.001) tMax = Math.min(tMax, (maxX - fx) / c);
+        if (c < -0.001) tMax = Math.min(tMax, (minX - fx) / c);
+        if (s > 0.001) tMax = Math.min(tMax, (maxY - fy) / s);
+        if (s < -0.001) tMax = Math.min(tMax, (minY - fy) / s);
+        return Math.max(200, tMax);
+      }
+
+      const radii = getRingRadii(fx, fy);
+      const map = new Map();
+      nodes.forEach(n => map.set(n.id, { x: n.x, y: n.y }));
+      map.set('n_xinghe', { x: fx, y: fy });
+
+      // Track each spoke's exclusive angular wedge [sliceStart, sliceEnd] so ALL expanded descendants stay strictly inside their own pie slice!
+      const spokeWedge = new Map();
+      let cursor = startAngle;
+
+      spokes.forEach(sp => {
+        const sliceSpan = (sp.weight / totalWeight) * sweep;
+        const sliceStart = cursor;
+        const sliceMid = cursor + sliceSpan / 2;
+        spokeWedge.set(sp.entity, { start: sliceStart, span: sliceSpan, mid: sliceMid });
+
+        const usableRay = maxRayToWall(sliceMid);
+        const rEntity = Math.min(radii.r2, usableRay - 8);
+        const rClaim = Math.min(radii.r1, rEntity * 0.54);
+
+        if (sp.entity) {
+          map.set(sp.entity, {
+            x: fx + Math.cos(sliceMid) * rEntity,
+            y: fy + Math.sin(sliceMid) * rEntity
+          });
+        }
+
+        const cLen = sp.claims.length;
+        sp.claims.forEach((cid, ci) => {
+          const cOffset = cLen === 1 ? 0 : (ci === 0 ? -sliceSpan * 0.21 : sliceSpan * 0.21);
+          const cTheta = sliceMid + cOffset;
+          const rThisClaim = Math.min(rClaim, maxRayToWall(cTheta) * 0.55);
+          map.set(cid, {
+            x: fx + Math.cos(cTheta) * rThisClaim,
+            y: fy + Math.sin(cTheta) * rThisClaim
+          });
+
+          const obsArr = sp.obs[cid] || [];
+          obsArr.forEach((oid, oi) => {
+            const obsTheta = (cLen === 2)
+              ? cTheta + (ci === 0 ? -sliceSpan * 0.20 : sliceSpan * 0.20)
+              : cTheta + (oi % 2 === 0 ? -sliceSpan * 0.28 : sliceSpan * 0.28);
+            const rObs = rThisClaim + 44;
+            map.set(oid, {
+              x: fx + Math.cos(obsTheta) * rObs,
+              y: fy + Math.sin(obsTheta) * rObs
+            });
+          });
+        });
+
+        // Recursively re-fan ALL expanded descendants strictly outward inside THIS spoke's wedge (mathematically 0 crossings!)
+        function layoutExpandedSubtree(parentId, wedgeMid, wedgeSpan, depth) {
+          const pPos = map.get(parentId);
+          const directClaims = nodes.filter(c => c.parentExpandId === parentId && c.kind === 'claim');
+          if (!directClaims.length) return;
+          const subSpan = Math.min(wedgeSpan * 0.92, Math.PI * 0.58);
+          const stepSpan = subSpan / directClaims.length;
+          directClaims.forEach((c, ci) => {
+            const subMid = wedgeMid - subSpan / 2 + stepSpan * (ci + 0.5);
+            const cPos = { x: pPos.x + Math.cos(subMid) * 142, y: pPos.y + Math.sin(subMid) * 142 };
+            map.set(c.id, cPos);
+
+            // Partner entity strictly straight outward along subMid
+            const partner = nodes.find(x => x.parentExpandId === parentId && (x.kind === 'entity' || x.kind === 'opaque') &&
+              links.some(l => (l.from === c.id && l.to === x.id) || (l.to === c.id && l.from === x.id)));
+            if (partner) {
+              map.set(partner.id, { x: pPos.x + Math.cos(subMid) * 282, y: pPos.y + Math.sin(subMid) * 282 });
+              layoutExpandedSubtree(partner.id, subMid, stepSpan * 0.95, depth + 1);
+            }
+
+            // OBS circles on outer flank of this claim
+            const obsKids = nodes.filter(o => o.parentExpandId === parentId && o.kind === 'obs' && o.targetClaim === c.id);
+            obsKids.forEach((o, oi) => {
+              const flank = (ci === 0 ? -1 : 1) * (oi % 2 === 0 ? 1 : -1);
+              const oTheta = subMid + flank * Math.min(0.32, stepSpan * 0.42);
+              map.set(o.id, { x: pPos.x + Math.cos(oTheta) * 185, y: pPos.y + Math.sin(oTheta) * 185 });
+            });
+          });
+        }
+        if (sp.entity) layoutExpandedSubtree(sp.entity, sliceMid, sliceSpan, 1);
+
+        cursor += sliceSpan;
+      });
+
+      // Gentle clearance pass (strictly small nudges so planar wedge ordering is NEVER broken!)
+      const vis = nodes.filter(isNodeVisible);
+      for (let it = 0; it < 16; it++) {
+        for (let i = 0; i < vis.length; i++) {
+          for (let j = i + 1; j < vis.length; j++) {
+            const ni = vis[i], nj = vis[j];
+            const pi = map.get(ni.id), pj = map.get(nj.id);
+            if (!pi || !pj) continue;
+            const dx = pi.x - pj.x, dy = pi.y - pj.y;
+            const d = Math.hypot(dx, dy) || 1;
+            const minD = ni.r + nj.r + 34;
+            if (d < minD) {
+              const push = (minD - d) * 0.25;
+              const ux = dx / d, uy = dy / d;
+              if (ni.id !== 'n_xinghe') { pi.x += ux * push; pi.y += uy * push; }
+              if (nj.id !== 'n_xinghe') { pj.x -= ux * push; pj.y -= uy * push; }
+            }
+          }
+        }
+      }
+
+      return nodes.map(n => map.get(n.id) || { x: n.x, y: n.y });
+    }
+
+    function redistributeAround(anchor) {
+      // Clear stale pins on other nodes so the entire spoke rotates cleanly to anchor's new side with ZERO crossing!
+      nodes.forEach(n => { n.pinned = (n.id === anchor.id); });
+      const focal = nodes.find(n => n.id === 'n_xinghe');
+      const targets = computeHopOrderedTargets(focal.x, focal.y, anchor.id);
+      document.getElementById('drag-status-hint').textContent = `已按新方位自动重排分支扇区：整条关联分支随「${anchor.label}」转向，零交叉收束...`;
+      animateToTargets(targets, 440, () => {
+        fitCanvasView();
+        document.getElementById('drag-status-hint').textContent = `已完成零交叉扇区再分布：「${anchor.label}」所属分支已整体转至新方位`;
+      });
+    }
+
+    function animateToTargets(targets, durationMs, done) {
+      const start = performance.now();
+      const starts = nodes.map(n => ({ x: n.x, y: n.y }));
+      function step(now) {
+        const t = Math.min(1, (now - start) / durationMs);
+        const ease = 1 - Math.pow(1 - t, 3);
+        nodes.forEach((n, i) => {
+          n.x = starts[i].x + (targets[i].x - starts[i].x) * ease;
+          n.y = starts[i].y + (targets[i].y - starts[i].y) * ease;
+        });
+        renderGraph();
+        if (t < 1) requestAnimationFrame(step);
+        else if (done) done();
+      }
+      requestAnimationFrame(step);
+    }
+
+    function unpinAll() {
+      nodes.forEach(n => { n.pinned = false; });
+      const targets = computeHopOrderedTargets(410, 390, null);
+      animateToTargets(targets, 420, () => toast('已解除全部定锚并按跳数同心环展开'));
+    }
+    function relayoutGraph() {
+      const focal = nodes.find(n => n.id === 'n_xinghe');
+      nodes.forEach(n => { n.pinned = (n.id === 'n_xinghe' && focal.pinned); });
+      const targets = computeHopOrderedTargets(focal.x, focal.y, null);
+      animateToTargets(targets, 420, () => toast('已按跳数由近及远重新均匀分布'));
+    }
+
+    /* ==================== TYPE-AWARE RIGHT INSPECTOR ==================== */
+    function selectNode(id) {
+      selectedId = id;
+      isPlaying = false;
+      renderGraph();
+      renderDetailInspector();
+    }
+
+    function toggleMediaPlay() {
+      isPlaying = !isPlaying;
+      const btn = document.getElementById('media-play-btn');
+      if (btn) btn.textContent = isPlaying ? '❚❚' : '▶';
+      const st = document.getElementById('media-state-lbl');
+      if (st) st.textContent = isPlaying ? '播放中 · 已定位关键锚点' : '已暂停 · 点击继续播放';
+    }
+
+    function renderDetailInspector() {
+      const pane = document.getElementById('rtab-detail');
+      const n = nodes.find(i => i.id === selectedId);
+      if (!n) return;
+
+      // 1. OPAQUE STUB
+      if (n.kind === 'opaque') {
+        pane.innerHTML = `
+          <div class="box reticle">
+            <span class="rc tl"></span><span class="rc tr"></span><span class="rc bl"></span><span class="rc br"></span>
+            <div class="box-head"><span>⬡⊘ 零信息哑对象</span><span class="badge b-slate">REDACTED</span></div>
+            <div class="kv-row"><div class="kv-k">句柄</div><div class="kv-v">opaque:lnk-09</div></div>
+            <div class="kv-row"><div class="kv-k">原因</div><div class="kv-v">目标位于无权目录或封闭私有包</div></div>
+            <div class="kv-row"><div class="kv-k">BFS 行为</div><div class="kv-v" style="color:var(--sig-crimson-hi); font-weight:700;">硬截断（绝不继续外跳）</div></div>
+            <div class="kv-row"><div class="kv-k">Mangle 事实</div><div class="kv-v">零加载（0 facts）</div></div>
+          </div>`;
+        return;
+      }
+
+      // 2. OBSERVATION (OBS): FILE/URL -> DIRECT FILE LINK (NO WIKI/MOVE!); AUDIO/VIDEO -> EMBEDDED PLAYER!
+      if (n.kind === 'obs') {
+        const claim = nodes.find(c => c.id === n.targetClaim);
+        let mediaBlock = '';
+        if (n.obsType === 'audio') {
+          const bars = [14,22,18,30,26,34,20,16,28,32,24,18,29,34,22,15,25,19,14,20];
+          mediaBlock = `
+            <div class="media-player">
+              <div style="display:flex; justify-content:space-between; align-items:center; font-family:var(--font-mono); font-size:10.5px;">
+                <span style="color:var(--sig-ice-hi); font-weight:700;">🎙 内嵌音频播放器</span>
+                <span style="color:var(--sig-amber-hi);">关键锚点 ${n.anchor} / ${n.duration}</span>
+              </div>
+              <div class="wave-bars">
+                ${bars.map((h, i) => `<div class="wave-bar${i >= 7 && i <= 11 ? ' hi' : ''}" style="height:${h}px;"></div>`).join('')}
+              </div>
+              <div class="player-controls">
+                <button class="play-btn" id="media-play-btn" type="button" onclick="toggleMediaPlay()">▶</button>
+                <div class="scrubber-track" onclick="toast('已跳转至关键音频时间戳 ${n.anchor}')"><div class="scrubber-fill"></div><div class="scrubber-marker"></div></div>
+                <span class="tabular" style="font-family:var(--font-mono); font-size:10.5px; color:var(--text-secondary);">${n.anchor}</span>
+              </div>
+              <div id="media-state-lbl" style="font-size:11px; color:var(--text-muted);">已自动定位至证据摘录时间点（${n.anchor}），点击 ▶ 原位试听</div>
+            </div>`;
+        } else if (n.obsType === 'video') {
+          mediaBlock = `
+            <div class="media-player">
+              <div style="display:flex; justify-content:space-between; align-items:center; font-family:var(--font-mono); font-size:10.5px;">
+                <span style="color:var(--sig-ice-hi); font-weight:700;">🎬 内嵌视频播放器 (1080p)</span>
+                <span style="color:var(--sig-amber-hi);">画面锚点 ${n.anchor} / ${n.duration}</span>
+              </div>
+              <div class="video-stage">
+                <button class="play-btn" id="media-play-btn" style="width:42px; height:42px; font-size:16px;" type="button" onclick="toggleMediaPlay()">▶</button>
+                <span style="font-family:var(--font-mono); font-size:10.5px; color:var(--text-secondary);">签约现场录像.mp4 · 帧锚点 ${n.anchor}</span>
+              </div>
+              <div class="player-controls">
+                <div class="scrubber-track" onclick="toast('已跳转至视频关键帧 ${n.anchor}')"><div class="scrubber-fill"></div><div class="scrubber-marker"></div></div>
+                <span class="tabular" style="font-family:var(--font-mono); font-size:10.5px; color:var(--text-secondary);">${n.anchor} / ${n.duration}</span>
+              </div>
+              <div id="media-state-lbl" style="font-size:11px; color:var(--text-muted);">点击画面中央 ▶ 直接在右侧原位播放核验录像</div>
+            </div>`;
+        } else {
+          mediaBlock = `
+            <div class="file-link-box">
+              <div style="display:flex; justify-content:space-between; align-items:center;">
+                <strong style="color:#DCE5F0;">📄 原始文档直链 (${n.fileExt})</strong>
+                <span class="badge b-sage">${n.size}</span>
+              </div>
+              <div style="font-family:var(--font-mono); font-size:10.5px; color:var(--sig-ice-hi); word-break:break-all;">${n.url}</div>
+              <button class="btn btn-sage-solid" style="justify-content:center;" type="button" onclick="toast('已在新标签页打开原始文件：${n.url}')">
+                ↗ 跳转到原文件 / 网页链接 (${n.fileExt})
+              </button>
+            </div>`;
+        }
+
+        pane.innerHTML = `
+          <div class="box reticle">
+            <span class="rc tl"></span><span class="rc tr"></span><span class="rc bl"></span><span class="rc br"></span>
+            <div class="box-head"><span>◉ 原始依据 OBS</span><span class="badge b-ice">${n.fileExt}</span></div>
+            <div class="kv-row"><div class="kv-k">文件名称</div><div class="kv-v"><strong style="color:#DCE5F0;">${n.label}</strong></div></div>
+            <div class="kv-row"><div class="kv-k">规格 / 摘要</div><div class="kv-v">${n.size}</div></div>
+            <div class="kv-row"><div class="kv-k">不可变哈希</div><div class="kv-v">${n.hash}</div></div>
+          </div>
+          ${mediaBlock}
+          <div class="box">
+            <div class="box-head"><span>关键摘录 / 原声转写</span></div>
+            <div style="padding:9px 10px; font-size:12px; color:var(--text-primary); line-height:1.6;">${n.excerpt}</div>
+          </div>
+          ${claim ? `
+            <div class="box">
+              <div class="box-head"><span>所支持的声明 / 关系</span></div>
+              <div style="padding:8px;">
+                <div class="rel-row" onclick="selectNode('${claim.id}')">
+                  <strong style="color:#DCE5F0;">◇ ${claim.label} (${claim.state})</strong>
+                  <div style="color:var(--text-secondary); font-size:11px;">主体：${claim.subject} → 客体：${claim.object}</div>
+                </div>
+              </div>
+            </div>` : ''}`;
+        return;
+      }
+
+      // 3. CLAIM / RELATION DIAMOND (◇)
+      if (n.kind === 'claim') {
+        const obsList = (n.obsIds || []).map(oid => nodes.find(x => x.id === oid)).filter(Boolean);
+        let actionHtml = '';
+        if (n.state === 'PENDING_TARGET') {
+          actionHtml = `
+            <input id="claim-note" type="text" value="已核验附带音频与录像，批准跨目录连入" placeholder="填写审批批注（必填）..." style="width:100%; height:28px; padding:0 8px; background:var(--bg-inset); border:1px solid var(--border-strong); color:var(--text-primary); font-size:12px;" />
+            <div style="display:flex; gap:6px;">
+              <button class="btn btn-sage-solid" style="flex:1; justify-content:center;" onclick="mutateClaim('${n.id}', 'ACTIVE')">✓ 批准连入 (ACTIVE)</button>
+              <button class="btn btn-crimson" style="flex:1; justify-content:center;" onclick="mutateClaim('${n.id}', 'REVOKED')">✕ 驳回</button>
+            </div>`;
+        } else if (n.state === 'ACTIVE') {
+          actionHtml = `
+            <input id="claim-note" type="text" placeholder="填写必填单方撤回理由 (reason)..." style="width:100%; height:28px; padding:0 8px; background:var(--bg-inset); border:1px solid var(--border-strong); color:var(--text-primary); font-size:12px;" />
+            <button class="btn btn-crimson" style="justify-content:center;" onclick="mutateClaim('${n.id}', 'REVOKED')">✕ 单方撤回断链 (REVOKED · 不可逆)</button>`;
+        }
+        pane.innerHTML = `
+          <div class="box reticle">
+            <span class="rc tl"></span><span class="rc tr"></span><span class="rc bl"></span><span class="rc br"></span>
+            <div class="box-head"><span>◇ 关系与声明详情</span><span class="badge ${n.state==='ACTIVE'?'b-sage':n.state==='REVOKED'?'b-crimson':n.state==='OPAQUE'?'b-slate':'b-amber'}">${n.state}</span></div>
+            <div class="kv-row"><div class="kv-k">主体 (谁)</div><div class="kv-v"><strong style="color:#DCE5F0;">${n.subject}</strong></div></div>
+            <div class="kv-row"><div class="kv-k">关系动作</div><div class="kv-v"><span class="badge b-amber">${n.predicate}</span></div></div>
+            <div class="kv-row"><div class="kv-k">客体 (对谁)</div><div class="kv-v"><strong style="color:var(--sig-ice-hi);">${n.object}</strong></div></div>
+          </div>
+          <div class="box">
+            <div class="box-head"><span>◉ 关联原始依据 (${obsList.length} 份)</span><span>点击直达/播放</span></div>
+            <div style="padding:8px; display:flex; flex-direction:column; gap:6px;">
+              ${obsList.length ? obsList.map(o => `
+                <div class="rel-row" onclick="selectNode('${o.id}')">
+                  <div style="display:flex; justify-content:space-between; align-items:center;">
+                    <strong style="color:#DCE5F0;">◉ ${o.label}</strong>
+                    <span class="badge b-ice">${o.obsType === 'audio' ? '🎙 内嵌播放' : o.obsType === 'video' ? '🎬 内嵌播放' : '↗ 跳转 ' + o.fileExt}</span>
+                  </div>
+                  <div style="color:var(--text-secondary); font-size:11px;">${o.size}</div>
+                </div>`).join('') : '<div style="font-size:11.5px; color:var(--text-muted);">无可见原始依据或依据已受权限脱敏</div>'}
+            </div>
+          </div>
+          ${actionHtml}`;
+        return;
+      }
+
+      // 4. ENTITY HEXAGON (⬡)
+      const relClaims = nodes.filter(c => c.kind === 'claim' && links.some(l => (l.from === n.id && l.to === c.id) || (l.from === c.id && l.to === n.id)));
+      pane.innerHTML = `
+        <div class="box reticle">
+          <span class="rc tl"></span><span class="rc tr"></span><span class="rc bl"></span><span class="rc br"></span>
+          <div class="box-head"><span>⬡ 实体节点</span><span class="badge ${n.vis==='PUBLIC'?'b-sage':'b-ice'}">${n.vis}</span></div>
+          <div class="kv-row"><div class="kv-k">名称</div><div class="kv-v"><strong style="color:#DCE5F0;">${n.label}</strong></div></div>
+          <div class="kv-row"><div class="kv-k">归属目录</div><div class="kv-v">${n.sub}</div></div>
+          <div class="kv-row"><div class="kv-k">跳数 / 度数</div><div class="kv-v tabular">第 ${n.hop} 跳 · 总度数 ${n.deg}</div></div>
+          <div class="kv-row"><div class="kv-k">自动接收</div><div class="kv-v">${n.autoAccept ? '<span class="badge b-sage">⚡ 已开启</span>' : '<span class="badge b-slate">需 Owner 批准</span>'}</div></div>
+        </div>
+        ${n.expandable ? `<button class="btn ${n.expanded ? 'btn-amber' : 'btn-sage-solid'}" style="justify-content:center;" onclick="toggleExpandEntity('${n.id}')">${n.expanded ? '− 收起该实体的渐进扩展子图' : '+ 以此实体为核心渐进展开关联子图（现有图元不动）'}</button>` : ''}
+        <div class="box">
+          <div class="box-head"><span>关联的 ◇ 声明 / 关系 (${relClaims.length})</span></div>
+          <div style="padding:8px; display:flex; flex-direction:column; gap:6px;">
+            ${relClaims.map(c => `
+              <div class="rel-row" onclick="selectNode('${c.id}')">
+                <div style="display:flex; justify-content:space-between; align-items:center;">
+                  <strong style="color:#DCE5F0;">◇ ${c.label}</strong>
+                  <span class="badge ${c.state==='ACTIVE'?'b-sage':c.state==='REVOKED'?'b-crimson':c.state==='OPAQUE'?'b-slate':'b-amber'}">${c.state}</span>
+                </div>
+                <div style="color:var(--text-secondary); font-size:11px;">主体：${c.subject} → 客体：${c.object}</div>
+              </div>`).join('')}
+          </div>
+        </div>
+        <div style="display:flex; gap:6px;">
+          <button class="btn btn-sage-solid" style="flex:1; justify-content:center;" onclick="toast('跳转至「${n.label}」词条百科工作区 (new-01)')">打开词条百科 →</button>
+          <button class="btn" onclick="toast('跳转至「目录管理 (new-04)」定位「${n.sub}」执行移动或权限管理')">在目录管理中查看</button>
+        </div>`;
+    }
+
+    function mutateClaim(id, nextState) {
+      const note = (document.getElementById('claim-note')?.value || '').trim();
+      if (!note) { toast('请填写必填批注或撤回理由'); return; }
+      const c = nodes.find(i => i.id === id);
+      c.state = nextState;
+      c.sub = nextState === 'ACTIVE' ? 'ACTIVE · 已激活' : '✕ 已单方撤回';
+      renderGraph();
+      renderDetailInspector();
+      toast(nextState === 'ACTIVE' ? '✓ 已批准跨目录连入，菱形与连线已转为实线激活态' : '✕ 已执行单方撤回，连线切断为红虚线');
+    }
+
+    function setHops(h) {
+      currentHops = h;
+      [0, 1, 3, 6].forEach(k => document.getElementById('hop-' + k).classList.toggle('active', k === h));
+      const facts = h === 0 ? 124 : h === 1 ? 268 : h === 3 ? 412 : 790;
+      const ncnt = h === 0 ? 6 : h === 1 ? 16 : h === 3 ? 28 : 54;
+      document.getElementById('budget-chip').textContent = `预算 ${facts} / 2000 事实 · ${ncnt} / 256 实体 · 3.4ms`;
+      renderGraph();
+    }
+
+    function highlightSpace(sp) {
+      highlightedSpace = sp;
+      document.querySelectorAll('.tree-item').forEach(i => i.classList.remove('active'));
+      if (!sp) document.getElementById('gtree-all').classList.add('active');
+      else if (sp === '/china/shanghai/pudong') document.getElementById('gtree-pudong').classList.add('active');
+      else if (sp === '/finance/pe-funds') document.getElementById('gtree-pe').classList.add('active');
+      else if (sp === '/overseas/singapore') document.getElementById('gtree-sg').classList.add('active');
+      else if (sp === '/general') document.getElementById('gtree-gen').classList.add('active');
+      renderGraph();
+    }
+
+    function toggleConsole() {
+      const open = document.getElementById('right-stack').classList.toggle('console-open');
+      document.getElementById('console-toggle-btn').textContent = open ? '收起事件流 ▼' : '展开事件流 ▲';
+    }
+    function openCmdK() { document.getElementById('cmdk-modal').hidden = false; setTimeout(() => document.getElementById('cmdk-input').focus(), 20); }
+    function closeCmdK() { document.getElementById('cmdk-modal').hidden = true; }
+    document.addEventListener('keydown', e => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openCmdK(); }
+      if (e.key === 'Escape') closeCmdK();
+    });
+
+    // Initialize with clean hop-ordered concentric layout from the very first frame!
+    const initTargets = computeHopOrderedTargets(410, 390, null);
+    nodes.forEach((n, i) => { n.x = initTargets[i].x; n.y = initTargets[i].y; });
+    renderGraph();
+    renderDetailInspector();
+  </script>
+</body>
+</html>

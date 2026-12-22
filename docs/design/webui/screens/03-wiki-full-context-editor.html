@@ -1,0 +1,4626 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=1440, initial-scale=1.0" />
+  <title>erya (尔雅) — 词条全文语境修订与批注 (#CR-19)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=IBM+Plex+Sans:wght@500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Noto+Sans+SC:wght@500;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --erya-bg-void: #0F1722;
+      --erya-bg-surface: #151E2C;
+      --erya-bg-elevated: #1B2638;
+      --erya-bg-inset: #121A26;
+      --erya-border-subtle: #222F42;
+      --erya-border-strong: #2F3F57;
+      --erya-reticle-corner: #5A6F8C;
+      --erya-text-primary: #C2CCD9;
+      --erya-text-secondary: #8C9BAE;
+      --erya-text-muted: #9BA6B4;
+
+      --erya-sig-crimson: #9E3E42;
+      --erya-sig-crimson-tint: rgba(158, 62, 66, 0.10);
+      --erya-sig-amber: #9A7838;
+      --erya-sig-amber-tint: rgba(154, 120, 56, 0.10);
+      --erya-sig-steel-sage: #427562;
+      --erya-sig-steel-sage-tint: rgba(66, 117, 98, 0.12);
+      --erya-sig-tactical-ice: #4D7396;
+      --erya-sig-tactical-ice-tint: rgba(77, 115, 150, 0.12);
+      --erya-sig-slate-neutral: #64748B;
+      --erya-sig-slate-neutral-tint: rgba(100, 116, 139, 0.10);
+
+      --font-display: 'Chakra Petch', 'Noto Sans SC', sans-serif;
+      --font-body: 'IBM Plex Sans', 'Noto Sans SC', sans-serif;
+      --font-mono: 'JetBrains Mono', 'Noto Sans SC', monospace;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; border-radius: 0; }
+    [hidden] { display: none !important; }
+    * { scrollbar-width: thin; scrollbar-color: #2F3F57 #0F1722; }
+    *::-webkit-scrollbar { width: 6px; height: 6px; }
+    *::-webkit-scrollbar-track { background: #0F1722; }
+    *::-webkit-scrollbar-thumb { background: #2F3F57; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 1440px;
+      height: 960px;
+      overflow: hidden;
+      background: var(--erya-bg-void);
+      color: var(--erya-text-primary);
+      font-family: var(--font-body);
+      font-weight: 500;
+      font-size: 13px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .tabular { font-variant-numeric: tabular-nums; }
+
+    .shell-root {
+      width: 1440px;
+      height: 960px;
+      display: grid;
+      grid-template-rows: 44px 1fr;
+      background: var(--erya-bg-void);
+      border: 1px solid var(--erya-border-subtle);
+    }
+
+    /* ==================== TOP TACTICAL HUD BAR (44px) ==================== */
+    .top-hud {
+      height: 44px;
+      background: var(--erya-bg-surface);
+      border-bottom: 1px solid var(--erya-border-strong);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 10px;
+      gap: 6px;
+    }
+    .hud-left { display: flex; align-items: center; gap: 6px; min-width: 0; }
+    .brand-mark {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      font-family: var(--font-display);
+      font-weight: 700;
+      font-size: 13.5px;
+      letter-spacing: 0.05em;
+      color: var(--erya-text-primary);
+      padding-right: 8px;
+      border-right: 1px solid var(--erya-border-subtle);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .samaritan-tri { display: inline-block; color: #EA8F91; }
+    .breadcrumb-group {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      min-width: 0;
+    }
+    .breadcrumb-path {
+      color: var(--erya-text-secondary);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 245px;
+    }
+    .breadcrumb-path strong { color: var(--erya-text-primary); font-weight: 700; }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 6px;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      line-height: 1.2;
+      border: 1px solid transparent;
+      white-space: nowrap;
+    }
+    .badge-rev { color: #C7A35E; background: var(--erya-sig-amber-tint); border-color: var(--erya-sig-amber); }
+    .badge-rev-dashed { color: #C7A35E; background: rgba(154, 120, 56, 0.06); border-color: var(--erya-sig-amber); border-style: dashed; }
+    .badge-ro { color: #9BA6B4; background: var(--erya-sig-slate-neutral-tint); border-color: var(--erya-sig-slate-neutral); }
+    .badge-auto { color: #76AB95; background: var(--erya-sig-steel-sage-tint); border-color: var(--erya-sig-steel-sage); }
+    .badge-vault { color: #D67476; background: var(--erya-sig-crimson-tint); border-color: var(--erya-sig-crimson); }
+    .badge-rw { color: #85A6C4; background: var(--erya-sig-tactical-ice-tint); border-color: var(--erya-sig-tactical-ice); }
+
+    .cmdk-slot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+      width: 158px;
+      height: 28px;
+      padding: 0 6px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-strong);
+      color: var(--erya-text-muted);
+      font-family: var(--font-body);
+      font-size: 11px;
+      font-weight: 500;
+      white-space: nowrap;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .cmdk-slot > span:first-child {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .cmdk-keycap {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--erya-text-secondary);
+      background: var(--erya-bg-elevated);
+      border: 1px solid var(--erya-border-strong);
+      padding: 1px 4px;
+    }
+
+    .hud-nav { display: flex; align-items: center; height: 44px; gap: 2px; flex-shrink: 0; }
+    .hud-tab {
+      position: relative;
+      height: 44px;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 0 8px;
+      font-family: var(--font-body);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--erya-text-secondary);
+      border-bottom: 2px solid transparent;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    .hud-tab.active {
+      color: var(--erya-text-primary);
+      background: var(--erya-bg-elevated);
+      border-bottom-color: var(--erya-sig-crimson);
+    }
+    .hud-tab-count {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      padding: 1px 4px;
+      background: var(--erya-sig-amber-tint);
+      color: #C7A35E;
+      border: 1px solid var(--erya-sig-amber);
+    }
+
+    .hud-right { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
+    .principal-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      height: 28px;
+      padding: 0 6px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-strong);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      color: var(--erya-text-primary);
+    }
+    .user-sq { display: inline-block; width: 7px; height: 7px; background: var(--erya-sig-tactical-ice); }
+    .ws-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      height: 28px;
+      padding: 0 6px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-subtle);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      color: #76AB95;
+    }
+    .ws-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 9999px;
+      background: var(--erya-sig-steel-sage);
+      animation: samaritan-pulse 2.4s ease-in-out infinite;
+    }
+    .drawer-toggle-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      height: 28px;
+      padding: 0 7px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-strong);
+      color: var(--erya-text-secondary);
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      cursor: pointer;
+    }
+
+    @keyframes samaritan-pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.45; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .ws-dot { animation: none !important; }
+      * { transition: none !important; }
+    }
+
+    /* ==================== BODY GRID ==================== */
+    .body-grid-b {
+      display: grid;
+      grid-template-columns: 256px 1fr;
+      height: 914px;
+      min-height: 0;
+    }
+
+    /* ==================== LEFT SPACE TREE (256px) ==================== */
+    .space-sidebar {
+      width: 256px;
+      background: var(--erya-bg-surface);
+      border-right: 1px solid var(--erya-border-strong);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    .sidebar-header {
+      height: 36px;
+      padding: 0 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--erya-border-subtle);
+      background: var(--erya-bg-inset);
+    }
+    .sidebar-title {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      color: var(--erya-text-secondary);
+    }
+    .btn-mini {
+      padding: 2px 7px;
+      background: var(--erya-bg-elevated);
+      border: 1px solid var(--erya-border-strong);
+      color: var(--erya-text-primary);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .tree-list {
+      padding: 8px 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      overflow-y: auto;
+      flex: 1;
+    }
+    .tree-row {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+      min-height: 32px;
+      padding: 4px 6px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--erya-text-secondary);
+      border: 1px solid transparent;
+    }
+    .tree-row.indent-1 { padding-left: 14px; }
+    .tree-row.indent-2 { padding-left: 20px; }
+    .tree-row.indent-3 { padding-left: 28px; }
+    .tree-row.indent-1::before,
+    .tree-row.indent-2::before,
+    .tree-row.indent-3::before {
+      content: '';
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      border-left: 1px solid var(--erya-border-subtle);
+    }
+    .tree-row.indent-1::before { left: 8px; }
+    .tree-row.indent-2::before { left: 14px; }
+    .tree-row.indent-3::before { left: 22px; }
+    .tree-label {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      min-width: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .tree-row.active-space {
+      background: var(--erya-bg-elevated);
+      border-color: var(--erya-border-strong);
+      color: var(--erya-text-primary);
+    }
+    .reticle-box { position: relative; }
+    .reticle-c { position: absolute; width: 7px; height: 7px; pointer-events: none; }
+    .reticle-c.tl { top: -1px; left: -1px; border-top: 2px solid var(--erya-reticle-corner); border-left: 2px solid var(--erya-reticle-corner); }
+    .reticle-c.tr { top: -1px; right: -1px; border-top: 2px solid var(--erya-reticle-corner); border-right: 2px solid var(--erya-reticle-corner); }
+    .reticle-c.bl { bottom: -1px; left: -1px; border-bottom: 2px solid var(--erya-reticle-corner); border-left: 2px solid var(--erya-reticle-corner); }
+    .reticle-c.br { bottom: -1px; right: -1px; border-bottom: 2px solid var(--erya-reticle-corner); border-right: 2px solid var(--erya-reticle-corner); }
+
+    .tree-row.case-overlay {
+      margin-left: 22px;
+      padding-left: 8px;
+      background: rgba(77, 115, 150, 0.06);
+      border: 1px dashed var(--erya-sig-tactical-ice);
+      color: #85A6C4;
+      min-height: 30px;
+    }
+    .tree-row.imports-row {
+      margin-left: 22px;
+      padding-left: 8px;
+      color: #85A6C4;
+      min-height: 28px;
+      border-left: 2px solid var(--erya-sig-tactical-ice);
+      background: rgba(77, 115, 150, 0.05);
+      font-size: 11px;
+    }
+    .tree-row.vault-fence {
+      margin-left: 16px;
+      padding-left: 10px;
+      background: rgba(158, 62, 66, 0.06);
+      border: 1px solid rgba(158, 62, 66, 0.35);
+      border-left: 4px double var(--erya-sig-crimson);
+      color: #D67476;
+    }
+    .sidebar-footer {
+      padding: 10px;
+      border-top: 1px solid var(--erya-border-subtle);
+      background: var(--erya-bg-inset);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .legend-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--erya-text-muted);
+    }
+
+    /* ==================== RIGHT STACK ==================== */
+    .right-stack {
+      display: grid;
+      grid-template-rows: 1fr 36px;
+      min-width: 0;
+      min-height: 0;
+    }
+    .right-stack.console-expanded {
+      grid-template-rows: 1fr 180px;
+    }
+
+    .cr-workspace {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      min-height: 0;
+      background: var(--erya-bg-void);
+    }
+
+    /* ==================== CHANGE REQUEST HEADER STRIP ==================== */
+    .cr-header {
+      background: var(--erya-bg-surface);
+      border-bottom: 1px solid var(--erya-border-strong);
+      padding: 9px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .cr-title-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .cr-title-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .cr-h1 {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: 18px;
+      font-weight: 700;
+      color: var(--erya-text-primary);
+      white-space: nowrap;
+    }
+    .cr-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .btn-tac {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 28px;
+      padding: 0 10px;
+      background: var(--erya-bg-elevated);
+      border: 1px solid var(--erya-border-strong);
+      color: var(--erya-text-primary);
+      font-family: var(--font-body);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .btn-tac.primary {
+      background: var(--erya-sig-steel-sage);
+      border-color: #76AB95;
+      color: #E8F1EE;
+      font-weight: 700;
+    }
+    .btn-tac.crimson {
+      background: var(--erya-sig-crimson-tint);
+      border-color: var(--erya-sig-crimson);
+      color: #D67476;
+    }
+
+    .cr-control-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-top: 6px;
+      border-top: 1px solid var(--erya-border-subtle);
+    }
+    .seg-toggle {
+      display: inline-flex;
+      border: 1px solid var(--erya-border-strong);
+      background: var(--erya-bg-inset);
+    }
+    .seg-btn {
+      height: 26px;
+      padding: 0 11px;
+      border: none;
+      background: transparent;
+      color: var(--erya-text-secondary);
+      font-family: var(--font-body);
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .seg-btn.active {
+      background: var(--erya-sig-tactical-ice-tint);
+      color: #C2CCD9;
+      border-bottom: 2px solid #85A6C4;
+    }
+    .undo-redo-group {
+      display: inline-flex;
+      align-items: center;
+      border: 1px solid var(--erya-border-strong);
+      background: var(--erya-bg-inset);
+      flex-shrink: 0;
+    }
+    .btn-undo-redo {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 26px;
+      padding: 0 9px;
+      border: none;
+      background: transparent;
+      color: var(--erya-text-primary);
+      font-family: var(--font-body);
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 120ms ease, color 120ms ease, opacity 120ms ease;
+    }
+    .btn-undo-redo + .btn-undo-redo {
+      border-left: 1px solid var(--erya-border-subtle);
+    }
+    .btn-undo-redo:hover:not(:disabled) {
+      background: var(--erya-bg-elevated);
+      color: #E2EAF4;
+    }
+    .btn-undo-redo:disabled {
+      color: var(--erya-text-muted);
+      opacity: 0.42;
+      cursor: not-allowed;
+    }
+    .btn-undo-redo svg {
+      flex-shrink: 0;
+    }
+    .kbd-hint {
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      font-weight: 600;
+      padding: 1px 4px;
+      border: 1px solid var(--erya-border-strong);
+      background: var(--erya-bg-surface);
+      color: var(--erya-text-secondary);
+      line-height: 1.2;
+    }
+    .btn-undo-redo:disabled .kbd-hint {
+      border-color: var(--erya-border-subtle);
+      color: var(--erya-text-muted);
+    }
+    .undo-toast {
+      position: fixed;
+      bottom: 50px;
+      right: 24px;
+      z-index: 90;
+      padding: 6px 12px;
+      background: var(--erya-bg-elevated);
+      border: 1px solid var(--erya-sig-tactical-ice);
+      color: #C2CCD9;
+      font-family: var(--font-body);
+      font-size: 12px;
+      font-weight: 600;
+      pointer-events: none;
+      opacity: 0;
+      transform: translateY(4px);
+      transition: opacity 140ms ease, transform 140ms ease;
+    }
+    .undo-toast.show {
+      opacity: 1;
+      transform: translateY(0);
+    }
+    .comment-jumper-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .unresolved-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 26px;
+      padding: 0 10px;
+      background: var(--erya-sig-amber-tint);
+      border: 1px solid var(--erya-sig-amber);
+      color: #E8B554;
+      font-size: 12px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    /* ==================== 3-COLUMN FULL-CONTEXT READING AREA ==================== */
+    .fc-split {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 152px 1fr 264px;
+    }
+
+    /* Left Compact TOC */
+    .fc-toc {
+      background: var(--erya-bg-inset);
+      border-right: 1px solid var(--erya-border-strong);
+      padding: 12px 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      overflow-y: auto;
+    }
+    .toc-title {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 700;
+      color: var(--erya-text-muted);
+      padding: 0 4px 4px 4px;
+      border-bottom: 1px solid var(--erya-border-subtle);
+    }
+    .toc-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+      padding: 6px 6px;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--erya-text-secondary);
+      border-left: 2px solid transparent;
+      cursor: pointer;
+    }
+    .toc-item:hover, .toc-item.active {
+      background: var(--erya-bg-surface);
+      color: var(--erya-text-primary);
+      border-left-color: #85A6C4;
+    }
+    .toc-dot {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      padding: 0 4px;
+    }
+    .toc-dot.mod { color: #E8B554; }
+    .toc-dot.add { color: #76AB95; }
+    .toc-dot.del { color: #D67476; }
+
+    /* Center Continuous Full Wiki Article */
+    .fc-article {
+      overflow-y: auto;
+      padding: 16px 22px 26px 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+      border-right: 1px solid var(--erya-border-strong);
+    }
+
+    .wiki-sec {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .wiki-sec-h2 {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--erya-text-primary);
+      padding-bottom: 4px;
+      border-bottom: 1px solid var(--erya-border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .para-row {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 10px;
+      align-items: start;
+      padding: 4px 8px;
+    }
+    .para-row.redline-mod {
+      background: rgba(154, 120, 56, 0.06);
+      border-left: 3px solid var(--erya-sig-amber);
+    }
+    .para-row.redline-add {
+      background: rgba(66, 117, 98, 0.10);
+      border-left: 3px solid var(--erya-sig-steel-sage);
+    }
+    .para-row.redline-del {
+      background: rgba(158, 62, 66, 0.08);
+      border-left: 3px solid var(--erya-sig-crimson);
+    }
+
+    .para-text {
+      font-size: 13.5px;
+      line-height: 1.78;
+      color: var(--erya-text-primary);
+    }
+    .para-text del {
+      background: rgba(158, 62, 66, 0.18);
+      color: #D47A7D;
+      text-decoration: line-through;
+      padding: 1px 4px;
+      margin: 0 2px;
+    }
+    .para-text ins {
+      background: rgba(66, 117, 98, 0.20);
+      color: #9ED4BE;
+      text-decoration: none;
+      border-bottom: 2px solid #78B89E;
+      padding: 1px 4px;
+      margin: 0 2px;
+    }
+    .para-text.del-muted {
+      color: var(--erya-text-muted);
+      text-decoration: line-through;
+    }
+
+    /* Final Preview Mode overrides */
+    .fc-article.final-preview .para-text del,
+    .fc-article.final-preview .redline-del,
+    .fc-article.final-preview .impact-warn,
+    .fc-article.final-preview .add-only-tag { display: none; }
+    .fc-article.final-preview .para-row.redline-mod,
+    .fc-article.final-preview .para-row.redline-add {
+      background: transparent;
+      border-left: none;
+      padding-left: 8px;
+    }
+    .fc-article.final-preview .para-text ins {
+      background: transparent;
+      border-bottom: none;
+      color: var(--erya-text-primary);
+      padding: 0;
+      margin: 0;
+    }
+
+    .margin-plus-btn {
+      padding: 2px 7px;
+      background: var(--erya-bg-surface);
+      border: 1px solid var(--erya-border-subtle);
+      color: var(--erya-text-muted);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      margin-top: 3px;
+    }
+    .margin-plus-btn:hover {
+      border-color: var(--erya-sig-tactical-ice);
+      color: #85A6C4;
+    }
+
+    .entity-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 0 6px;
+      background: var(--erya-sig-tactical-ice-tint);
+      border: 1px solid rgba(77, 115, 150, 0.55);
+      color: #9AC0E0;
+      font-weight: 600;
+      font-size: 12.5px;
+    }
+    .rel-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 0 6px;
+      background: var(--erya-sig-steel-sage-tint);
+      border: 1px solid var(--erya-sig-steel-sage);
+      color: #9ED4BE;
+      font-weight: 700;
+      font-size: 12px;
+    }
+    .cite-chip {
+      display: inline-flex;
+      align-items: center;
+      padding: 0 5px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-strong);
+      color: #C7A35E;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+    }
+
+    .impact-warn {
+      margin-left: 8px;
+      padding: 6px 10px;
+      background: rgba(154, 120, 56, 0.10);
+      border: 1px solid var(--erya-sig-amber);
+      border-left: 3px solid var(--erya-sig-crimson);
+      font-size: 12px;
+      color: #E8C988;
+    }
+
+    /* Draft Save Button & Status */
+    .btn-save-draft {
+      height: 28px;
+      padding: 0 11px;
+      background: var(--erya-bg-elevated);
+      border: 1px solid var(--erya-sig-amber);
+      color: #E8B554;
+      font-family: var(--font-body);
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+    }
+    .btn-save-draft:hover { background: var(--erya-sig-amber-tint); }
+    .draft-status-pill {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      color: #9ED4BE;
+      padding: 2px 7px;
+      background: rgba(66, 117, 98, 0.12);
+      border: 1px solid rgba(66, 117, 98, 0.45);
+      white-space: nowrap;
+    }
+
+    /* Multi-format Attachment Chips & Redacted Pill */
+    .attach-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 1px 6px;
+      background: var(--erya-bg-elevated);
+      border: 1px solid var(--erya-border-strong);
+      color: #E8B554;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      cursor: pointer;
+      margin: 0 2px;
+    }
+    .attach-chip:hover { border-color: #E8B554; background: var(--erya-sig-amber-tint); }
+    .redacted-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 1px 8px;
+      border-radius: 9999px;
+      background: repeating-linear-gradient(
+        -45deg,
+        rgba(34, 47, 66, 0.85),
+        rgba(34, 47, 66, 0.85) 4px,
+        rgba(18, 26, 38, 0.95) 4px,
+        rgba(18, 26, 38, 0.95) 8px
+      );
+      border: 1px dashed var(--erya-border-strong);
+      color: var(--erya-text-muted);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      cursor: help;
+    }
+
+    /* High-Visibility Elevated Comment Boxes */
+    .pr-thread {
+      margin: 6px 0 6px 8px;
+      background: var(--erya-bg-elevated);
+      border: 1px solid var(--erya-border-strong);
+      border-left: 4px solid var(--erya-sig-amber);
+      box-shadow: 0 8px 24px rgba(6, 11, 18, 0.55);
+      display: flex;
+      flex-direction: column;
+    }
+    .pr-thread.resolved {
+      border-left-color: var(--erya-sig-steel-sage);
+      background: var(--erya-bg-inset);
+      box-shadow: none;
+    }
+    .pr-resolved-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 12px;
+      font-size: 12px;
+      color: #9ED4BE;
+      font-weight: 600;
+    }
+    .pr-thread-head {
+      padding: 8px 12px;
+      background: rgba(18, 26, 38, 0.9);
+      border-bottom: 1px solid var(--erya-border-strong);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12.5px;
+      font-weight: 700;
+      color: #E8B554;
+    }
+    .pr-quote-anchor {
+      padding: 6px 12px;
+      background: var(--erya-bg-inset);
+      border-bottom: 1px solid var(--erya-border-subtle);
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--erya-text-secondary);
+    }
+    .pr-msg-list {
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .pr-msg {
+      padding: 8px 10px;
+      background: var(--erya-bg-surface);
+      border: 1px solid var(--erya-border-subtle);
+      font-size: 12.5px;
+      line-height: 1.55;
+    }
+    .pr-msg-meta {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 11px;
+      margin-bottom: 3px;
+    }
+    .pr-reply-row {
+      padding: 9px 12px;
+      background: var(--erya-bg-inset);
+      border-top: 1px solid var(--erya-border-strong);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .pr-reply-input {
+      flex: 1;
+      height: 28px;
+      padding: 0 9px;
+      background: var(--erya-bg-void);
+      border: 1px solid var(--erya-border-strong);
+      color: var(--erya-text-primary);
+      font-family: var(--font-body);
+      font-size: 12px;
+      outline: none;
+    }
+    .pr-reply-input:focus { border-color: var(--erya-sig-amber); }
+    .pr-reply-input::placeholder { color: var(--erya-text-muted); }
+    .btn-send-reply {
+      height: 28px;
+      padding: 0 12px;
+      background: var(--erya-sig-tactical-ice);
+      border: 1px solid #85A6C4;
+      color: #EEF4FA;
+      font-family: var(--font-body);
+      font-size: 11.5px;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .btn-resolve {
+      height: 26px;
+      padding: 0 10px;
+      background: var(--erya-sig-steel-sage);
+      border: 1px solid #76AB95;
+      color: #E8F1EE;
+      font-family: var(--font-body);
+      font-size: 11.5px;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    /* Multi-Format Evidence Dropzone & Preview */
+    .dropzone {
+      padding: 9px 10px;
+      background: var(--erya-bg-inset);
+      border: 1px dashed var(--erya-sig-tactical-ice);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      text-align: center;
+      cursor: pointer;
+    }
+    .dropzone-title { font-size: 12px; font-weight: 700; color: #9AC0E0; }
+    .format-pills { display: flex; flex-wrap: wrap; justify-content: center; gap: 5px; }
+    .format-pill {
+      padding: 2px 6px;
+      background: var(--erya-bg-elevated);
+      border: 1px solid var(--erya-border-strong);
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 600;
+      color: var(--erya-text-secondary);
+    }
+    .voucher-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+    }
+    .voucher-row {
+      padding: 7px 9px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-strong);
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      cursor: pointer;
+    }
+    .voucher-row:hover { border-color: var(--erya-sig-tactical-ice); }
+    .voucher-row.active {
+      background: var(--erya-bg-elevated);
+      border-color: #76AB95;
+      box-shadow: inset 3px 0 0 #76AB95;
+    }
+    .preview-pane {
+      background: var(--erya-bg-void);
+      border: 1px solid var(--erya-border-strong);
+      padding: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .preview-doc-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 700;
+      color: #E8B554;
+      padding-bottom: 5px;
+      border-bottom: 1px solid var(--erya-border-subtle);
+    }
+    .preview-clause {
+      padding: 6px 8px;
+      background: rgba(66, 117, 98, 0.10);
+      border-left: 3px solid var(--erya-sig-steel-sage);
+      font-size: 11.5px;
+      line-height: 1.55;
+      color: var(--erya-text-primary);
+    }
+    .preview-clause mark {
+      background: rgba(154, 120, 56, 0.28);
+      color: #F2D08A;
+      padding: 0 3px;
+    }
+    .xlsx-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+    }
+    .xlsx-table th, .xlsx-table td {
+      padding: 4px 5px;
+      border: 1px solid var(--erya-border-subtle);
+      text-align: left;
+    }
+    .xlsx-table th { background: var(--erya-bg-elevated); color: var(--erya-text-secondary); }
+    .xlsx-table tr.row-hi { background: rgba(66, 117, 98, 0.16); color: #C7E8DA; font-weight: 700; }
+
+    /* Quick Inline Comment Composer */
+    .inline-composer {
+      margin-left: 8px;
+      padding: 8px 10px;
+      background: var(--erya-bg-elevated);
+      border: 1px solid var(--erya-sig-tactical-ice);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    /* Sources List */
+    .obs-list {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      padding: 6px 8px;
+      background: var(--erya-bg-surface);
+      border: 1px solid var(--erya-border-subtle);
+      font-size: 12px;
+    }
+    .obs-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--erya-text-secondary);
+    }
+
+    /* Inline Prose Toolbar & In-Place Floating Popovers */
+    .final-preview .inline-prose-toolbar,
+    .final-preview .inline-popover-anchor {
+      display: none !important;
+    }
+    .inline-prose-toolbar {
+      margin-top: 6px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+    .inline-prose-btn {
+      height: 24px;
+      padding: 0 8px;
+      background: var(--erya-bg-elevated);
+      border: 1px solid var(--erya-border-strong);
+      color: #9AC0E0;
+      font-family: var(--font-body);
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .inline-prose-btn:hover,
+    .inline-prose-btn.active {
+      background: rgba(77, 115, 150, 0.20);
+      border-color: var(--erya-sig-tactical-ice);
+      color: #E2EEF8;
+    }
+    .entity-chip.interactive-chip,
+    .rel-pill.interactive-rel {
+      cursor: pointer;
+      transition: border-color 0.12s ease, background 0.12s ease;
+    }
+    .entity-chip.interactive-chip:hover {
+      border-color: #85A6C4;
+      background: rgba(77, 115, 150, 0.22);
+    }
+    .rel-pill.interactive-rel:hover {
+      border-color: #76AB95;
+      background: rgba(66, 117, 98, 0.22);
+    }
+    .inline-popover-anchor {
+      position: relative;
+      width: 100%;
+    }
+    .inline-float-popover {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 4px;
+      z-index: 45;
+      background: var(--erya-bg-elevated);
+      border: 1px solid var(--erya-sig-tactical-ice);
+      box-shadow: 0 12px 30px rgba(6, 10, 16, 0.78);
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .inline-float-popover[hidden] { display: none; }
+    .popover-head-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 6px;
+      border-bottom: 1px solid var(--erya-border-subtle);
+      font-size: 12px;
+      font-weight: 700;
+      color: #D6E6F5;
+    }
+    .cb-filter-row {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 6px;
+      align-items: center;
+    }
+    .cb-search-input,
+    .cb-scope-select {
+      height: 26px;
+      padding: 0 8px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-strong);
+      color: var(--erya-text-primary);
+      font-family: var(--font-body);
+      font-size: 11.5px;
+    }
+    .cb-group {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .cb-group-title {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 700;
+      color: var(--erya-text-muted);
+      padding-top: 2px;
+    }
+    .cb-item {
+      padding: 6px 8px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11.5px;
+    }
+    .cb-item:hover:not(.locked) {
+      border-color: var(--erya-sig-tactical-ice);
+      background: rgba(77, 115, 150, 0.10);
+    }
+    .cb-item.selected {
+      border-color: #76AB95;
+      background: rgba(66, 117, 98, 0.12);
+    }
+    .cb-item.locked {
+      border-color: rgba(158, 62, 66, 0.45);
+      background: rgba(158, 62, 66, 0.08);
+      cursor: not-allowed;
+    }
+    .cb-ro-rw-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-top: 4px;
+      font-size: 11px;
+      color: var(--erya-text-secondary);
+    }
+    .cb-ro-rw-row label {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      cursor: pointer;
+    }
+    .rel-readback-box {
+      padding: 7px 9px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-strong);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+    }
+    .rel-choice-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .rel-choice-btn {
+      height: 26px;
+      padding: 0 9px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-strong);
+      color: var(--erya-text-primary);
+      font-family: var(--font-body);
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .rel-choice-btn.active {
+      background: var(--erya-sig-steel-sage);
+      border-color: #76AB95;
+      color: #E8F1EE;
+    }
+    .ev-type-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+    .ev-type-tab {
+      height: 24px;
+      padding: 0 8px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-strong);
+      color: var(--erya-text-secondary);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .ev-type-tab.active {
+      background: rgba(77, 115, 150, 0.20);
+      border-color: var(--erya-sig-tactical-ice);
+      color: #D6E6F5;
+    }
+    .ev-demo-row {
+      padding: 6px 8px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11.5px;
+    }
+
+    /* Comment Box @-Mention Read-Only Popover */
+    .pr-reply-row {
+      position: relative;
+    }
+    .btn-at-mention {
+      height: 28px;
+      padding: 0 8px;
+      background: var(--erya-bg-elevated);
+      border: 1px solid var(--erya-border-strong);
+      color: #9AC0E0;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .btn-at-mention:hover {
+      border-color: var(--erya-sig-tactical-ice);
+      background: rgba(77, 115, 150, 0.18);
+    }
+    .mention-popover {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: calc(100% + 4px);
+      z-index: 50;
+      background: var(--erya-bg-elevated);
+      border: 1px solid var(--erya-sig-tactical-ice);
+      box-shadow: 0 -10px 26px rgba(6, 10, 16, 0.78);
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .mention-popover[hidden] { display: none; }
+    .mention-ro-banner {
+      padding: 4px 7px;
+      background: rgba(77, 115, 150, 0.12);
+      border-left: 3px solid var(--erya-sig-tactical-ice);
+      font-size: 11px;
+      color: #9AC0E0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .mention-item {
+      padding: 5px 7px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11.5px;
+      cursor: pointer;
+    }
+    .mention-item:hover {
+      border-color: var(--erya-sig-tactical-ice);
+      background: rgba(77, 115, 150, 0.12);
+    }
+    .mention-chip {
+      display: inline-flex;
+      align-items: center;
+      padding: 0 5px;
+      background: rgba(77, 115, 150, 0.16);
+      border: 1px solid var(--erya-sig-tactical-ice);
+      color: #9AC0E0;
+      font-size: 11.5px;
+      font-weight: 600;
+    }
+
+    /* Section 02 Editable Chips, Mention-Only Chips & Section 03 Always-Visible Lightweight Composer */
+    .entity-chip.mention-only-chip {
+      background: rgba(100, 116, 139, 0.10);
+      border: 1px solid #3C4D63;
+      color: #A6B8CC;
+      cursor: default;
+    }
+    .entity-chip.mention-only-chip:hover {
+      background: rgba(100, 116, 139, 0.14);
+      border-color: #5A6F8C;
+    }
+    .insert-rel-step {
+      margin-top: 8px;
+      padding: 8px 10px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-strong);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .insert-rel-step-title {
+      font-size: 11px;
+      font-weight: 700;
+      color: #9AC0E0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .insert-mode-opt {
+      display: flex;
+      align-items: flex-start;
+      gap: 6px;
+      font-size: 11.5px;
+      color: var(--erya-text-primary);
+      cursor: pointer;
+    }
+    .entity-chip.editable-chip {
+      border-color: var(--erya-sig-tactical-ice);
+      cursor: pointer;
+    }
+    .entity-chip.editable-chip:hover {
+      background: rgba(77, 115, 150, 0.24);
+      border-color: #9AC0E0;
+    }
+    .rel-pill.editable-rel {
+      border-color: var(--erya-sig-tactical-ice);
+      cursor: pointer;
+    }
+    .rel-pill.editable-rel:hover {
+      background: rgba(66, 117, 98, 0.24);
+      border-color: #9ED4BE;
+    }
+    .sec2-edit-btn {
+      height: 22px;
+      padding: 0 7px;
+      background: var(--erya-bg-elevated);
+      border: 1px solid var(--erya-sig-tactical-ice);
+      color: #9AC0E0;
+      font-family: var(--font-body);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .sec2-edit-btn:hover {
+      background: rgba(77, 115, 150, 0.22);
+      color: #E2EEF8;
+    }
+    .final-preview .sec2-edit-btn,
+    .final-preview .sec3-live-composer {
+      display: none !important;
+    }
+    .sec3-live-composer {
+      margin-top: 8px;
+      padding: 10px 12px;
+      background: var(--erya-bg-surface);
+      border: 1px solid var(--erya-sig-tactical-ice);
+      box-shadow: inset 3px 0 0 var(--erya-sig-tactical-ice);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      position: relative;
+    }
+    .sec3-composer-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 700;
+      color: #D6E6F5;
+    }
+    .sec3-quickfill-chip {
+      height: 22px;
+      padding: 0 8px;
+      background: rgba(77, 115, 150, 0.14);
+      border: 1px dashed var(--erya-sig-tactical-ice);
+      color: #9AC0E0;
+      font-family: var(--font-body);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .sec3-quickfill-chip:hover {
+      background: rgba(77, 115, 150, 0.26);
+      color: #E2EEF8;
+    }
+    .sec3-composer-textarea {
+      width: 100%;
+      min-height: 46px;
+      padding: 7px 10px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-strong);
+      color: var(--erya-text-primary);
+      font-family: var(--font-body);
+      font-size: 13px;
+      line-height: 1.55;
+      resize: vertical;
+    }
+    .sec3-composer-textarea:focus {
+      outline: none;
+      border-color: var(--erya-sig-tactical-ice);
+    }
+    .sec3-readback-line {
+      padding: 5px 8px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-subtle);
+      font-size: 11.5px;
+      color: var(--erya-text-secondary);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 5px;
+    }
+    .sec3-step-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .sec3-step-btns {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+    .sec3-step-btn {
+      height: 26px;
+      padding: 0 9px;
+      background: var(--erya-bg-elevated);
+      border: 1px solid var(--erya-border-strong);
+      color: #C2CCD9;
+      font-family: var(--font-body);
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .sec3-step-btn.highlighted {
+      border-color: #76AB95;
+      color: #9ED4BE;
+      background: rgba(66, 117, 98, 0.14);
+    }
+    .sec3-step-btn:hover,
+    .sec3-step-btn.active {
+      border-color: var(--erya-sig-tactical-ice);
+      background: rgba(77, 115, 150, 0.20);
+      color: #E2EEF8;
+    }
+    .btn-add-to-wiki {
+      height: 26px;
+      padding: 0 12px;
+      background: var(--erya-sig-steel-sage);
+      border: 1px solid #76AB95;
+      color: #E8F1EE;
+      font-family: var(--font-body);
+      font-size: 11.5px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn-add-to-wiki:hover {
+      background: #4E8A74;
+    }
+
+    /* ==================== PERMANENT TOP DOCUMENT EDITOR TOOLBAR ==================== */
+    .doc-editor-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 14px;
+      background: var(--erya-bg-inset);
+      border-bottom: 1px solid var(--erya-border-strong);
+      flex-shrink: 0;
+    }
+    .doc-tb-sep {
+      width: 1px;
+      height: 16px;
+      background: var(--erya-border-strong);
+      margin: 0 2px;
+    }
+    .doc-tb-btn {
+      height: 24px;
+      padding: 0 8px;
+      background: var(--erya-bg-elevated);
+      border: 1px solid var(--erya-border-strong);
+      color: var(--erya-text-primary);
+      font-family: var(--font-body);
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      white-space: nowrap;
+    }
+    .doc-tb-btn:hover:not(:disabled) {
+      border-color: var(--erya-sig-tactical-ice);
+      background: rgba(77, 115, 150, 0.20);
+      color: #E2EEF8;
+    }
+    .doc-tb-btn:disabled {
+      opacity: 0.42;
+      cursor: not-allowed;
+    }
+    .doc-tb-btn.accent-sage {
+      border-color: #427562;
+      color: #9ED4BE;
+    }
+    .doc-tb-btn.accent-crimson {
+      border-color: rgba(158, 62, 66, 0.65);
+      color: #EA8F91;
+    }
+
+    /* Feishu-Style Left Gutter & Full-Document Contenteditable Paragraphs */
+    .para-row {
+      position: relative;
+      padding-left: 44px;
+    }
+    .para-row.is-active-para {
+      background: rgba(77, 115, 150, 0.06);
+      box-shadow: inset 2px 0 0 var(--erya-sig-tactical-ice);
+    }
+    .para-gutter {
+      position: absolute;
+      left: 4px;
+      top: 7px;
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      opacity: 1;
+      transition: opacity 0.12s ease;
+    }
+    .para-grip {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--erya-text-secondary);
+      cursor: grab;
+      user-select: none;
+      line-height: 1;
+    }
+    .para-gutter-plus {
+      width: 16px;
+      height: 16px;
+      padding: 0;
+      background: var(--erya-bg-elevated);
+      border: 1px solid var(--erya-border-strong);
+      color: #9ED4BE;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+      line-height: 1;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .para-gutter-plus:hover {
+      border-color: #76AB95;
+      background: rgba(66, 117, 98, 0.22);
+    }
+    .para-editable {
+      outline: none;
+      min-height: 22px;
+    }
+    .para-editable:focus {
+      background: rgba(18, 26, 38, 0.55);
+    }
+    .para-row-actions {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      align-items: flex-end;
+      flex-shrink: 0;
+    }
+    .para-del-btn {
+      height: 20px;
+      padding: 0 6px;
+      background: transparent;
+      border: 1px solid var(--erya-border-subtle);
+      color: var(--erya-text-secondary);
+      font-family: var(--font-body);
+      font-size: 10.5px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      opacity: 1;
+    }
+    .para-row:hover .para-del-btn,
+    .para-row.redline-del .para-del-btn {
+      opacity: 1;
+      border-color: rgba(158, 62, 66, 0.55);
+      color: #EA8F91;
+    }
+    .final-preview .para-gutter,
+    .final-preview .para-del-btn,
+    .final-preview .doc-editor-toolbar,
+    .final-preview .doc-footer-hint {
+      display: none !important;
+    }
+    .final-preview .para-row {
+      padding-left: 8px;
+    }
+    .rel-scope-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+    .rel-scope-pill {
+      height: 24px;
+      padding: 0 8px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-strong);
+      color: var(--erya-text-secondary);
+      font-family: var(--font-body);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .rel-scope-pill.active {
+      background: rgba(77, 115, 150, 0.22);
+      border-color: var(--erya-sig-tactical-ice);
+      color: #D6E6F5;
+    }
+    .doc-footer-hint {
+      padding: 8px 10px;
+      background: var(--erya-bg-inset);
+      border: 1px dashed var(--erya-border-strong);
+      font-size: 11.5px;
+      color: var(--erya-text-muted);
+      text-align: center;
+    }
+
+    /* ==================== RIGHT SLIM REVIEW & NAVIGATION RAIL (264px) ==================== */
+    .fc-rail {
+      background: var(--erya-bg-surface);
+      overflow-y: auto;
+      padding: 12px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .rail-card {
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-strong);
+      padding: 9px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .rail-title {
+      font-family: var(--font-display);
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--erya-text-primary);
+    }
+    .rail-jump-item {
+      padding: 5px 7px;
+      background: var(--erya-bg-surface);
+      border: 1px solid var(--erya-border-subtle);
+      font-size: 11.5px;
+      cursor: pointer;
+      display: flex;
+      align-items: flex-start;
+      gap: 5px;
+    }
+    .rail-jump-item:hover { border-color: var(--erya-sig-tactical-ice); }
+    .ledger-accordion-btn {
+      width: 100%;
+      padding: 6px 8px;
+      background: var(--erya-bg-elevated);
+      border: 1px solid var(--erya-border-strong);
+      color: var(--erya-text-secondary);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      text-align: left;
+      cursor: pointer;
+    }
+    .ledger-drawer-body {
+      padding: 7px;
+      background: var(--erya-bg-void);
+      border: 1px solid var(--erya-border-subtle);
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--erya-text-secondary);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .cr-back-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      height: 24px;
+      padding: 0 8px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-strong);
+      color: #85A6C4;
+      font-family: var(--font-body);
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .cr-back-link:hover {
+      background: var(--erya-bg-elevated);
+      border-color: var(--erya-sig-tactical-ice);
+      color: #C2CCD9;
+    }
+
+    /* ==================== FOCUSED CHANGES & COMPOSER VIEW (LIVE TAB 2) ==================== */
+    .focused-split {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 1fr 324px;
+    }
+    .doc-canvas {
+      overflow-y: auto;
+      padding: 14px 18px 22px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      border-right: 1px solid var(--erya-border-strong);
+    }
+    .edit-block {
+      background: var(--erya-bg-surface);
+      border: 1px solid var(--erya-border-strong);
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      position: relative;
+    }
+    .edit-block.mod-block { border-left: 3px solid var(--erya-sig-amber); }
+    .edit-block.add-block { border-left: 3px solid var(--erya-sig-steel-sage); }
+    .edit-block.del-block { border-left: 3px solid var(--erya-sig-crimson); }
+    .block-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .block-head-left { display: flex; align-items: center; gap: 8px; }
+    .sec-title {
+      font-family: var(--font-display);
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--erya-text-primary);
+    }
+    .block-tools { display: flex; align-items: center; gap: 4px; }
+    .prose-line {
+      font-size: 13.5px;
+      line-height: 1.75;
+      color: var(--erya-text-primary);
+      padding: 4px 2px;
+    }
+    .prose-line del {
+      background: rgba(158, 62, 66, 0.18);
+      color: #D47A7D;
+      text-decoration: line-through;
+      padding: 1px 4px;
+      margin: 0 2px;
+    }
+    .prose-line ins {
+      background: rgba(66, 117, 98, 0.20);
+      color: #9ED4BE;
+      text-decoration: none;
+      border-bottom: 2px solid #78B89E;
+      padding: 1px 4px;
+      margin: 0 2px;
+    }
+    .prose-line.del-muted { color: var(--erya-text-muted); text-decoration: line-through; }
+    .entity-chip.active-editing {
+      background: rgba(77, 115, 150, 0.24);
+      border-color: #85A6C4;
+      color: #D6E6F5;
+    }
+    .caret-bar {
+      display: inline-block;
+      width: 2px;
+      height: 14px;
+      background: #EA8F91;
+      vertical-align: middle;
+      margin-left: 2px;
+    }
+    .source-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 1px 7px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-strong);
+      color: #C7A35E;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .zero-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 8px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-subtle);
+      flex-wrap: wrap;
+    }
+    .zero-btns { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .zero-btn {
+      height: 25px;
+      padding: 0 9px;
+      background: var(--erya-bg-elevated);
+      border: 1px solid var(--erya-border-strong);
+      color: var(--erya-text-primary);
+      font-family: var(--font-body);
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .zero-btn.active {
+      background: var(--erya-sig-tactical-ice-tint);
+      border-color: #85A6C4;
+      color: #D6E6F5;
+    }
+    .zero-hint { font-size: 11px; color: var(--erya-text-muted); }
+    .entity-picker-popover {
+      background: var(--erya-bg-elevated);
+      border: 1px solid var(--erya-sig-tactical-ice);
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .picker-search-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 5px 8px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-strong);
+      font-size: 12px;
+    }
+    .picker-match {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 5px 8px;
+      background: var(--erya-bg-surface);
+      border: 1px solid var(--erya-border-subtle);
+      font-size: 12px;
+    }
+    .picker-match.selected {
+      border-color: var(--erya-sig-steel-sage);
+      background: rgba(66, 117, 98, 0.14);
+    }
+    .picker-create-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-top: 6px;
+      border-top: 1px solid var(--erya-border-subtle);
+      flex-wrap: wrap;
+    }
+    .cat-pills { display: flex; align-items: center; gap: 4px; }
+    .cat-pill {
+      padding: 2px 8px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-strong);
+      color: var(--erya-text-secondary);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .cat-pill.active {
+      background: var(--erya-sig-tactical-ice-tint);
+      border-color: #85A6C4;
+      color: #D6E6F5;
+    }
+    .relation-strip {
+      padding: 7px 10px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-strong);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 12px;
+    }
+    .relation-flow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .rel-dropdown-btn {
+      padding: 3px 9px;
+      background: var(--erya-sig-steel-sage-tint);
+      border: 1px solid var(--erya-sig-steel-sage);
+      color: #9ED4BE;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .rel-menu {
+      padding: 6px 8px;
+      background: var(--erya-bg-elevated);
+      border: 1px solid var(--erya-border-strong);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      font-size: 11.5px;
+    }
+    .rel-opt {
+      padding: 2px 8px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-subtle);
+      color: var(--erya-text-secondary);
+      cursor: pointer;
+    }
+    .rel-opt.active {
+      border-color: #76AB95;
+      color: #9ED4BE;
+      background: rgba(66, 117, 98, 0.16);
+    }
+    .source-strip {
+      padding: 7px 10px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+    }
+    .impact-notice {
+      padding: 7px 10px;
+      background: rgba(154, 120, 56, 0.10);
+      border: 1px solid var(--erya-sig-amber);
+      border-left: 3px solid var(--erya-sig-crimson);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12px;
+      color: #E8C988;
+    }
+    .nav-sidebar {
+      background: var(--erya-bg-surface);
+      overflow-y: auto;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .side-card {
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-strong);
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .side-card-title {
+      font-family: var(--font-display);
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--erya-text-primary);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .change-nav-item {
+      padding: 6px 8px;
+      background: var(--erya-bg-surface);
+      border: 1px solid var(--erya-border-subtle);
+      font-size: 12px;
+      cursor: pointer;
+      display: flex;
+      align-items: flex-start;
+      gap: 6px;
+    }
+    .change-nav-item:hover { border-color: var(--erya-sig-tactical-ice); }
+    .summary-textarea {
+      width: 100%;
+      min-height: 58px;
+      padding: 7px 8px;
+      background: var(--erya-bg-surface);
+      border: 1px solid var(--erya-border-strong);
+      color: var(--erya-text-primary);
+      font-family: var(--font-body);
+      font-size: 12px;
+      line-height: 1.5;
+      resize: none;
+      outline: none;
+    }
+    .reticle-c.red { border-color: #EA8F91; }
+
+    /* ==================== COLLAPSIBLE BOTTOM TELEMETRY BAR ==================== */
+    .bottom-console {
+      background: var(--erya-bg-surface);
+      border-top: 1px solid var(--erya-border-strong);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    .console-header {
+      height: 36px;
+      padding: 0 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: var(--erya-bg-inset);
+      border-bottom: 1px solid var(--erya-border-subtle);
+      flex-shrink: 0;
+    }
+    .console-title {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--erya-text-secondary);
+    }
+    .console-stream {
+      flex: 1;
+      padding: 6px 12px;
+      overflow-y: auto;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      display: none;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .right-stack.console-expanded .console-stream { display: flex; }
+    .log-row {
+      display: grid;
+      grid-template-columns: 145px 96px 1fr 120px;
+      gap: 8px;
+      padding: 3px 6px;
+      background: var(--erya-bg-inset);
+      border-left: 2px solid var(--erya-sig-tactical-ice);
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="shell-root">
+    <!-- ==================== 1. TOP TACTICAL HUD BAR (44px) ==================== -->
+    <header class="top-hud">
+      <div class="hud-left">
+        <div class="brand-mark">
+          <span class="samaritan-tri">▲</span>
+          <span>ERYA // 尔雅</span>
+        </div>
+        <div class="breadcrumb-group">
+          <span class="breadcrumb-path">/china/shanghai/pudong/<strong>浦东星河实业有限公司</strong></span>
+          <span class="badge badge-rev">▱ REVIEW_REQUIRED</span>
+        </div>
+        <div class="cmdk-slot" role="button" aria-label="Global Command Search">
+          <span>检索实体 / 词条 / 原始依据...</span>
+          <span class="cmdk-keycap">⌘K</span>
+        </div>
+      </div>
+
+      <nav class="hud-nav" aria-label="Primary Modules">
+        <div class="hud-tab active"><span class="samaritan-tri">▲</span> 词条与溯源</div>
+        <div class="hud-tab">更改请求与治理 <span class="hud-tab-count tabular">4</span></div>
+        <div class="hud-tab">知识图谱与搬家</div>
+        <div class="hud-tab">检索与事件流</div>
+      </nav>
+
+      <div class="hud-right">
+        <div class="principal-pill" title="当前目录 Owner：本目录更改可直接生效，或发起更改请求进行协作审查">
+          <span class="user-sq"></span>
+          <span>alice [Owner]</span>
+        </div>
+        <div class="ws-pill tabular">
+          <span class="ws-dot"></span>
+          <span>LIVE · CURSOR #004912</span>
+        </div>
+        <button class="drawer-toggle-btn" type="button">
+          <span>◧</span>
+          <span>浮层详情 OFF</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- ==================== BODY ==================== -->
+    <div class="body-grid-b">
+      <!-- ==================== 2. LEFT SPACE TREE SIDEBAR (256px) ==================== -->
+      <aside class="space-sidebar" aria-label="Space Directory Tree">
+        <div class="sidebar-header">
+          <span class="sidebar-title">SPACE PACKAGES // 目录包</span>
+          <button class="btn-mini" type="button">+ 新建</button>
+        </div>
+
+        <div class="tree-list">
+          <div class="tree-row">
+            <span class="tree-label">□ /</span>
+            <span style="display:flex; gap:3px;">
+              <span class="badge badge-auto">公开</span>
+              <span class="badge badge-ro">■ 只读</span>
+            </span>
+          </div>
+          <div class="tree-row indent-1">
+            <span class="tree-label">□ /general</span>
+            <span style="display:flex; gap:3px;">
+              <span class="badge badge-ro">向下内部</span>
+              <span class="badge badge-auto">▲ 自动</span>
+            </span>
+          </div>
+          <div class="tree-row indent-1">
+            <span class="tree-label">□ /china</span>
+            <span style="display:flex; gap:3px;">
+              <span class="badge badge-ro">向下内部</span>
+              <span class="badge badge-rev">▱ 需审核</span>
+            </span>
+          </div>
+          <div class="tree-row indent-2">
+            <span class="tree-label">□ /china/shanghai</span>
+            <span class="badge badge-ro">向下内部</span>
+          </div>
+          <div class="tree-row indent-3 active-space reticle-box">
+            <span class="reticle-c tl"></span>
+            <span class="reticle-c tr"></span>
+            <span class="reticle-c bl"></span>
+            <span class="reticle-c br"></span>
+            <span class="tree-label">
+              <span class="samaritan-tri">▲</span>
+              <span style="color: #C2CCD9; font-weight: 700;">pudong</span>
+            </span>
+            <span class="badge badge-rev tabular">▱ 需审核 · 4</span>
+          </div>
+          <div class="tree-row imports-row">
+            <span class="tree-label">⏢ imports: 2</span>
+            <span class="badge badge-ro">向下内部</span>
+          </div>
+          <div class="tree-row case-overlay">
+            <span class="tree-label">┌┄┐ @case-42</span>
+            <span style="font-size: 10px; font-weight: 700;">描图纸</span>
+          </div>
+          <div class="tree-row indent-1">
+            <span class="tree-label">□ /finance/pe-funds</span>
+            <span style="display:flex; gap:3px;">
+              <span class="badge badge-auto">公开</span>
+              <span class="badge badge-rev">▱ 需审核</span>
+            </span>
+          </div>
+          <div class="tree-row indent-1">
+            <span class="tree-label">□ /overseas/singapore</span>
+            <span style="display:flex; gap:3px;">
+              <span class="badge badge-auto">公开</span>
+              <span class="badge badge-auto">▲ 自动</span>
+            </span>
+          </div>
+          <div class="tree-row vault-fence">
+            <span class="tree-label">▓ /internal/hr</span>
+            <span class="badge badge-vault">🔒 权限隔离</span>
+          </div>
+        </div>
+
+        <div class="sidebar-footer">
+          <div class="legend-row">
+            <span>⬡ 实体 · ◇ 声明 · ◉ 依据</span>
+            <span>3-HOP</span>
+          </div>
+          <div class="legend-row">
+            <span style="color: #D67476;">▓ 封闭私有: 权限隔离</span>
+            <span>PUBLIC/INTERNAL</span>
+          </div>
+        </div>
+      </aside>
+
+      <!-- ==================== 3. RIGHT STACK ==================== -->
+      <div id="right-stack" class="right-stack">
+        <main class="cr-workspace">
+          <!-- Top Change Request Control Bar -->
+          <section class="cr-header" aria-label="更改请求控制栏">
+            <div class="cr-title-row">
+              <div class="cr-title-left">
+                <button class="cr-back-link" type="button" onclick="showUndoToast('← 返回：更改请求列表 (3)')">← 更改请求 (3)</button>
+                <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true">
+                  <polygon points="10,1.5 17.5,5.8 17.5,14.2 10,18.5 2.5,14.2 2.5,5.8" fill="rgba(77,115,150,0.16)" stroke="#85A6C4" stroke-width="1.6" />
+                </svg>
+                <h1 class="cr-h1">更改请求 #CR-19 · ⬡ 浦东星河实业有限公司</h1>
+                <span class="badge badge-rev">▱ 审核中 · 待处理</span>
+                <span class="badge badge-ro" title="Owner 在本目录可直接写生效 (200 OK)，也可发起更改请求留痕协作讨论；非 Owner 成员强制入队 PR (202) 且严禁自批；READ_ONLY 拒绝 Agent 提交 PR">■ alice [Owner] · 本目录直写 (200) / 发起更改请求讨论</span>
+              </div>
+              <div class="cr-actions">
+                <button class="btn-tac" type="button">✎ 发起新修改</button>
+                <button class="btn-tac crimson" type="button">退回修改</button>
+                <button class="btn-tac primary" type="button" onclick="approveToast(this)">批准通过</button>
+              </div>
+            </div>
+
+            <div class="cr-control-bar">
+              <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                <div class="seg-toggle" role="tablist" aria-label="视图模式切换">
+                  <button id="btn-mode-full" class="seg-btn active" type="button" onclick="setViewMode('full')">全文语境修订</button>
+                  <button id="btn-mode-focused" class="seg-btn" type="button" onclick="setViewMode('focused')">集中审查变更 (3)</button>
+                  <button id="btn-mode-final" class="seg-btn" type="button" onclick="setViewMode('final')">最终成稿预览</button>
+                </div>
+
+                <div class="undo-redo-group" role="group" aria-label="草稿撤销与重做">
+                  <button id="btn-undo" class="btn-undo-redo" type="button" onclick="undoDraft()" title="撤销上一步操作 (Ctrl+Z / ⌘Z)" disabled>
+                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                      <path d="M5.5 4.5L2.5 7.5L5.5 10.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
+                      <path d="M3 7.5H10C12.2091 7.5 14 9.29086 14 11.5C14 12.6 13.5 13.5 12.8 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="square"/>
+                    </svg>
+                    <span>撤销</span>
+                    <kbd class="kbd-hint">Ctrl+Z</kbd>
+                  </button>
+                  <button id="btn-redo" class="btn-undo-redo" type="button" onclick="redoDraft()" title="重做上一步操作 (Ctrl+Y / ⌘⇧Z)" disabled>
+                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                      <path d="M10.5 4.5L13.5 7.5L10.5 10.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
+                      <path d="M13 7.5H6C3.79086 7.5 2 9.29086 2 11.5C2 12.6 2.5 13.5 3.2 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="square"/>
+                    </svg>
+                    <span>重做</span>
+                    <kbd class="kbd-hint">Ctrl+Y</kbd>
+                  </button>
+                </div>
+
+                <button id="btn-save-draft" class="btn-save-draft" type="button" onclick="saveDraftAction()">✎ 保存为草稿</button>
+                <span id="draft-status-pill" class="draft-status-pill">草稿已自动保存 · 仅自己可见</span>
+              </div>
+
+              <div class="comment-jumper-group">
+                <span id="unresolved-counter" class="unresolved-pill tabular">💬 未解决批注 2 / 3</span>
+                <button class="btn-mini" type="button" onclick="jumpComment(-1)">↑</button>
+                <button class="btn-mini" type="button" onclick="jumpComment(1)">↓</button>
+              </div>
+            </div>
+
+            <!-- Permanent Top Document Editor Toolbar -->
+            <div id="doc-editor-toolbar" class="doc-editor-toolbar" role="toolbar" aria-label="全文文档编辑工具栏">
+              <button id="doc-btn-undo" class="doc-tb-btn" type="button" onclick="undoDraft()" disabled title="撤销 (Ctrl+Z)">↶ 撤销 <kbd class="kbd-hint">Ctrl+Z</kbd></button>
+              <button id="doc-btn-redo" class="doc-tb-btn" type="button" onclick="redoDraft()" disabled title="重做 (Ctrl+Y)">↷ 重做 <kbd class="kbd-hint">Ctrl+Y</kbd></button>
+              <span class="doc-tb-sep" aria-hidden="true"></span>
+              <button class="doc-tb-btn accent-sage" type="button" onclick="insertNewParaAtActive()" title="在当前段落下方插入新段落">+ 插入新段</button>
+              <button class="doc-tb-btn accent-crimson" type="button" onclick="deleteActivePara()" title="将当前段落标记为删除">🗑 删除当前段</button>
+              <span class="doc-tb-sep" aria-hidden="true"></span>
+              <button class="doc-tb-btn" type="button" onclick="openToolbarPopover('entity', event)" title="在当前段落插入对象，并设定与当前词条的关系或设为「仅提及（无关系）」">+ ⬡ 插入对象</button>
+              <button class="doc-tb-btn" type="button" onclick="openToolbarPopover('evidence', event)" title="为当前段落附上多格式依据">+ 📎 附依据</button>
+              <button class="doc-tb-btn" type="button" onclick="openActiveParaComment()" title="为当前段落添加批注">+ 💬 加批注</button>
+            </div>
+          </section>
+
+          <!-- Main 3-Column Reading Area -->
+          <div id="fc-full-view" class="fc-split">
+            <!-- Left Compact TOC -->
+            <nav class="fc-toc" aria-label="目录大纲">
+              <div class="toc-title">目录大纲 (TOC)</div>
+              <div class="toc-item active" onclick="scrollToSec('sec-1', this)">
+                <span>01 词条概述</span>
+              </div>
+              <div class="toc-item" onclick="scrollToSec('sec-2', this)">
+                <span>02 股权与资金往来</span>
+                <span class="toc-dot mod">~</span>
+              </div>
+              <div class="toc-item" onclick="scrollToSec('sec-3', this)">
+                <span>03 融资与合作动态</span>
+                <span class="toc-dot add">+</span>
+              </div>
+              <div class="toc-item" onclick="scrollToSec('sec-4', this)">
+                <span>04 历史风险与澄清</span>
+                <span class="toc-dot del">−</span>
+              </div>
+              <div class="toc-item" onclick="scrollToSec('sec-5', this)">
+                <span>05 原始依据清单</span>
+                <span class="toc-dot add">+</span>
+              </div>
+            </nav>
+
+            <!-- Center Continuous Full Wiki Article -->
+            <section id="fc-article" class="fc-article" aria-label="维基词条全文">
+              <!-- 01 词条概述 -->
+              <div id="sec-1" class="wiki-sec">
+                <h2 class="wiki-sec-h2">
+                  <span>01 词条概述</span>
+                  <span style="font-size:11px; color:var(--erya-text-muted); font-weight:500;">原文上下文 · 无改动</span>
+                </h2>
+                <div class="para-row is-active-para" data-sec-id="sec-1">
+                  <div class="para-gutter" contenteditable="false">
+                    <span class="para-grip" title="段落拖拽句柄">⋮⋮</span>
+                    <button class="para-gutter-plus" type="button" title="在此段下方插入新段落" onclick="insertNewParaAfter(this)">+</button>
+                  </div>
+                  <div class="para-text para-editable" contenteditable="true">
+                    浦东星河实业有限公司（简称「星河实业」，英文名 Pudong Xinghe Corp）成立于 2019 年 4 月，注册地位于上海市浦东新区张江科学城，主营智能传感模组研发与跨境供应链服务 <span class="cite-chip" contenteditable="false">[1]</span>。公司实际控制人为 <span class="entity-chip" contenteditable="false">⬡ 陈明远</span>，目前在新加坡设有业务协同节点 <span class="cite-chip" contenteditable="false">[3]</span>。
+                  </div>
+                  <div class="para-row-actions" contenteditable="false">
+                    <button class="margin-plus-btn" type="button" onclick="openInlineComment('sec-1-composer')">+ 批注</button>
+                    <button class="para-del-btn" type="button" onclick="toggleParaDelete(this)">🗑 删除此段</button>
+                  </div>
+                </div>
+                <div id="sec-1-composer" class="inline-composer" hidden>
+                  <input class="pr-reply-input" type="text" placeholder="针对「01 词条概述」添加行内批注..." />
+                  <button class="btn-send-reply" type="button" onclick="submitInlineComment('sec-1-composer')">发送</button>
+                  <button class="btn-mini" type="button" onclick="closeInlineComment('sec-1-composer')">取消</button>
+                </div>
+              </div>
+
+              <!-- 02 股权与资金往来 -->
+              <div id="sec-2" class="wiki-sec">
+                <h2 class="wiki-sec-h2">
+                  <span>02 股权与资金往来</span>
+                  <span class="badge badge-rev">~ 含 1 处替换</span>
+                </h2>
+                <div id="sec2-rel-para" class="para-row" data-sec-id="sec-2" style="position:relative;">
+                  <div class="para-gutter" contenteditable="false">
+                    <span class="para-grip" title="段落拖拽句柄">⋮⋮</span>
+                    <button class="para-gutter-plus" type="button" title="在此段下方插入新段落" onclick="insertNewParaAfter(this)">+</button>
+                  </div>
+                  <div class="para-text para-editable" contenteditable="true">
+                    截至 2026 年第二季度，公司已完成两轮产业融资，与
+                    <span id="sec2-alpha-chip" class="entity-chip editable-chip" contenteditable="false" title="点击修改与新加坡阿尔法控股的关系" onclick="openSec2RelationPicker(event)">⬡ 新加坡阿尔法控股 ✎</span>
+                    的关系为
+                    <span id="sec2-rel-slot" contenteditable="false"><span id="sec2-rel-pill" class="rel-pill editable-rel" title="点击修改关系（修改已激活跨目录关系将升级 v1→v2 并重置为 PENDING_TARGET 重审；目标已开 ⚡ 自动接收则直通 ACTIVE）" onclick="openSec2RelationPicker(event)">◇ 核心海外结算主体 / 划转款项 ✎</span></span>（跨目录边 · <span class="badge badge-auto" contenteditable="false" style="font-size:10px;">ACTIVE v1 · ⚡ 自动接收</span>），内部经办人核验涉及 <span class="redacted-pill" contenteditable="false" title="该对象位于受限目录，您当前无查看权限（零信息哑对象 [REDACTED]，BFS 在此截断且零外部事实加载）">⬡⊘ [REDACTED] 哑对象 · 无权查看</span>。
+                  </div>
+                  <div class="para-row-actions" contenteditable="false">
+                    <button class="sec2-edit-btn" type="button" onclick="openSec2RelationPicker(event)">✎ 修改关系</button>
+                    <button class="margin-plus-btn" type="button" onclick="openInlineComment('sec-2-composer')">+ 批注</button>
+                    <button class="para-del-btn" type="button" onclick="toggleParaDelete(this)">🗑 删除此段</button>
+                  </div>
+                </div>
+                <div class="para-row redline-mod" data-sec-id="sec-2">
+                  <div class="para-gutter" contenteditable="false">
+                    <span class="para-grip" title="段落拖拽句柄">⋮⋮</span>
+                    <button class="para-gutter-plus" type="button" title="在此段下方插入新段落" onclick="insertNewParaAfter(this)">+</button>
+                  </div>
+                  <div class="para-text para-editable" contenteditable="true">
+                    2026 年 8 月，本公司向 <span class="entity-chip" contenteditable="false">⬡ 新加坡阿尔法控股</span> 划转项目专项款项
+                    <del>420 万元</del><ins>480 万元</ins>，依据由
+                    <del>[媒体转述]</del>
+                    <ins class="attach-chip" contenteditable="false" onclick="selectFcEvidence('pdf')">[📎 2026-08 银行回单.pdf]</ins>
+                    <ins class="attach-chip" contenteditable="false" onclick="selectFcEvidence('xlsx')">[📊 财务对账明细.xlsx · Sheet2]</ins> 予以确认。
+                  </div>
+                  <div class="para-row-actions" contenteditable="false">
+                    <button class="margin-plus-btn" type="button" onclick="openInlineComment('sec-2-composer')">+ 批注</button>
+                    <button class="para-del-btn" type="button" onclick="toggleParaDelete(this)">🗑 删除此段</button>
+                  </div>
+                </div>
+                <div id="sec-2-composer" class="inline-composer" hidden>
+                  <input class="pr-reply-input" type="text" placeholder="针对「02 股权与资金往来」添加行内批注..." />
+                  <button class="btn-send-reply" type="button" onclick="submitInlineComment('sec-2-composer')">发送</button>
+                  <button class="btn-mini" type="button" onclick="closeInlineComment('sec-2-composer')">取消</button>
+                </div>
+
+                <!-- Collapsed RESOLVED Comment Bar -->
+                <div id="fc-thread-a" class="pr-thread resolved" data-resolved="true">
+                  <div class="pr-resolved-bar">
+                    <span>✓ 已解决 · 💬 王法务等 2 条讨论</span>
+                    <button id="fc-btn-expand-a" class="btn-mini" type="button" onclick="toggleResolvedThread('fc-thread-a', 'fc-btn-expand-a')">展开查看</button>
+                  </div>
+                  <div class="pr-resolved-details" hidden>
+                    <div class="pr-msg-list">
+                      <div class="pr-msg">
+                        <div class="pr-msg-meta"><strong style="color:#85A6C4;">■ 王法务 [审核人]</strong> <span style="color:var(--erya-text-muted);">10:18:02</span></div>
+                        <div>金额是否含税？请按回单核对后再提交。</div>
+                      </div>
+                      <div class="pr-msg">
+                        <div class="pr-msg-meta"><strong style="color:#76AB95;">■ alice [修改者]</strong> <span style="color:var(--erya-text-muted);">10:21:45</span></div>
+                        <div>已按浦东支行 2026-08 回单原件含税总额更正为 480 万元。</div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 03 融资与合作动态 -->
+              <div id="sec-3" class="wiki-sec">
+                <h2 class="wiki-sec-h2">
+                  <span>03 融资与合作动态</span>
+                  <span class="badge badge-auto">+ 含 1 处新增</span>
+                </h2>
+                <div class="para-row" data-sec-id="sec-3">
+                  <div class="para-gutter" contenteditable="false">
+                    <span class="para-grip" title="段落拖拽句柄">⋮⋮</span>
+                    <button class="para-gutter-plus" type="button" title="在此段下方插入新段落" onclick="insertNewParaAfter(this)">+</button>
+                  </div>
+                  <div class="para-text para-editable" contenteditable="true">
+                    2025 年 11 月，公司曾与 <span class="entity-chip mention-only-chip" contenteditable="false" title="仅文中提及（Mention）：展示为实体引用，无 ✎ 铅笔符号、不可编辑关系，存储上与当前词条无关联关系">⬡ 浦东科创引导基金</span> 签署早期研发补贴备忘录 <span class="cite-chip" contenteditable="false">[3]</span>。
+                  </div>
+                  <div class="para-row-actions" contenteditable="false">
+                    <button class="margin-plus-btn" type="button" onclick="openInlineComment('sec-3-composer')">+ 批注</button>
+                    <button class="para-del-btn" type="button" onclick="toggleParaDelete(this)">🗑 删除此段</button>
+                  </div>
+                </div>
+                <div id="sec3-added-para" class="para-row redline-add" data-sec-id="sec-3">
+                  <div class="para-gutter" contenteditable="false">
+                    <span class="para-grip" title="段落拖拽句柄">⋮⋮</span>
+                    <button class="para-gutter-plus" type="button" title="在此段下方插入新段落" onclick="insertNewParaAfter(this)">+</button>
+                  </div>
+                  <div class="para-text para-editable" contenteditable="true" style="position:relative;">
+                    <span class="badge badge-auto add-only-tag" contenteditable="false" style="margin-right:4px;">+ 新增</span>
+                    2026 年 12 月 21 日，<span id="fc-sec3-subj" class="entity-chip" contenteditable="false">⬡ 浦东星河实业有限公司</span> 正式宣布与
+                    <span id="fc-sec3-obj" class="entity-chip editable-chip" contenteditable="false" title="已建立实体关系：点击原地切换对象或调整关系" onclick="toggleSec3Popover('relation', event)">⬡ 启明创投大基金 ✎</span> <span id="fc-sec3-rel-wrap" contenteditable="false">达成
+                    <span id="fc-sec3-rel" class="rel-pill editable-rel" contenteditable="false" title="点击原地调整关系与方向（或转为仅提及）" onclick="toggleSec3Popover('relation', event)">◇ 宣布达成投资协定 ✎</span></span><span id="fc-sec3-peering-tag" class="badge badge-rev" contenteditable="false" style="margin-left:4px;" title="跨目录边需双方目录 Owner 握手审批（若目标开启 ⚡ 自动接收跨目录连线则免审批）">⏳ 待对方目录握手</span><span id="fc-sec3-denial-tag" class="badge badge-vault" contenteditable="false" style="margin-left:4px;" hidden>辟谣/否认陈述</span>，资金将用于张江二期产线扩建
+                    <span id="fc-sec3-attachments" contenteditable="false">
+                      <ins class="attach-chip" onclick="selectFcEvidence('pdf')">[+ 📎 投资协定签字版.pdf · P.4]</ins>
+                      <ins class="attach-chip" onclick="selectFcEvidence('audio')">[+ 🎙 核实录音.m4a · 04:32]</ins>
+                      <ins class="attach-chip" onclick="selectFcEvidence('video')">[+ 🎬 签约录像.mp4 · 02:14]</ins>
+                    </span>。
+
+                    <!-- Inline Prose Toolbar -->
+                    <div id="fc-sec3-toolbar" class="inline-prose-toolbar add-only-tag" contenteditable="false">
+                      <button id="fc-btn-pop-entity" class="inline-prose-btn" type="button" onclick="toggleSec3Popover('entity', event)">+ 插入对象 ⬡（含关系/仅提及）</button>
+                      <button id="fc-btn-pop-evidence" class="inline-prose-btn" type="button" onclick="toggleSec3Popover('evidence', event)">+ 附上依据 📎/🎙/🎬</button>
+                    </div>
+
+                    <!-- Reusable In-Place Floating Popover Anchor (dynamically moves to active paragraph) -->
+                    <div id="fc-floating-anchor" class="inline-popover-anchor" contenteditable="false">
+                      <!-- 1. Unified v2 Insert Entity + Relation-or-Mention Popover -->
+                      <div id="fc-popover-entity" class="inline-float-popover" hidden onclick="event.stopPropagation()">
+                        <div class="popover-head-bar">
+                          <span>⬡ 插入对象并设定关系（或仅提及）</span>
+                          <div style="display:flex; align-items:center; gap:6px;">
+                            <span style="font-size:11px; color:var(--erya-text-muted); font-weight:500;">Esc 收起</span>
+                            <button class="btn-mini" type="button" onclick="closeAllPopovers()">✕</button>
+                          </div>
+                        </div>
+                        <div class="cb-filter-row">
+                          <input id="fc-cb-search" class="cb-search-input" type="text" placeholder="① 搜索要插入的可见对象（如：启明创投、张江、阿尔法）..." oninput="filterCbPicker('fc', this.value)" />
+                          <select id="fc-cb-scope" class="cb-scope-select" onchange="filterCbScope('fc', this.value)">
+                            <option value="all">全部可见目录 (3 个来源)</option>
+                            <option value="local">本目录与上级可见</option>
+                            <option value="peer">其他目录公开对象</option>
+                          </select>
+                        </div>
+
+                        <div class="cb-group" data-cb-group="local">
+                          <div class="cb-group-title">Group 1 · 本目录与上级可见对象（INTERNAL / PUBLIC）</div>
+                          <div class="cb-item" data-name="张江微电子产业园 /general" onclick="stageInsertEntity(this, '⬡ 张江微电子产业园', 'LOCAL')">
+                            <span><strong>⬡ 张江微电子产业园</strong> <span style="color:var(--erya-text-muted);">· /general</span> <span class="badge badge-ro">向下内部</span></span>
+                            <button class="btn-mini" type="button" onclick="event.stopPropagation(); stageInsertEntity(this.closest('.cb-item'), '⬡ 张江微电子产业园', 'LOCAL')">选中</button>
+                          </div>
+                          <div class="cb-item" data-name="浦东科创引导基金 /china/shanghai" onclick="stageInsertEntity(this, '⬡ 浦东科创引导基金', 'LOCAL')">
+                            <span><strong>⬡ 浦东科创引导基金</strong> <span style="color:var(--erya-text-muted);">· /china/shanghai</span> <span class="badge badge-ro">向下内部</span></span>
+                            <button class="btn-mini" type="button" onclick="event.stopPropagation(); stageInsertEntity(this.closest('.cb-item'), '⬡ 浦东科创引导基金', 'LOCAL')">选中</button>
+                          </div>
+                        </div>
+
+                        <div class="cb-group" data-cb-group="peer">
+                          <div class="cb-group-title">Group 2 · 其他目录公开对象（PUBLIC · 若建立关系需双方握手）</div>
+                          <div class="cb-item" data-name="新加坡阿尔法控股 /overseas/singapore" onclick="stageInsertEntity(this, '⬡ 新加坡阿尔法控股', 'AUTO_PEERING')">
+                            <span><strong>⬡ 新加坡阿尔法控股</strong> <span style="color:var(--erya-text-muted);">· /overseas/singapore</span> <span class="badge badge-auto">公开 · ⚡ 自动接收</span></span>
+                            <button class="btn-mini" type="button" onclick="event.stopPropagation(); stageInsertEntity(this.closest('.cb-item'), '⬡ 新加坡阿尔法控股', 'AUTO_PEERING')">选中</button>
+                          </div>
+                          <div class="cb-item selected" style="flex-direction:column; align-items:stretch;" data-name="启明创投大基金 /finance/pe-funds" onclick="stageInsertEntity(this, '⬡ 启明创投大基金', 'PENDING_PEERING')">
+                            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                              <span><strong style="color:#9AC0E0;">⬡ 启明创投大基金</strong> <span style="color:var(--erya-text-muted);">· /finance/pe-funds</span> <span class="badge badge-rev">公开 · ⏳ 需对方握手</span></span>
+                              <span class="badge badge-auto">已选中 ✓</span>
+                            </div>
+                          </div>
+                          <div class="cb-item" data-name="启明创投一期人民币基金 /finance/pe-funds" onclick="stageInsertEntity(this, '⬡ 启明创投一期人民币基金', 'PENDING_PEERING')">
+                            <span><strong>⬡ 启明创投一期人民币基金</strong> <span style="color:var(--erya-text-muted);">· /finance/pe-funds</span> <span class="badge badge-rev">公开 · ⏳ 需对方握手</span></span>
+                            <button class="btn-mini" type="button" onclick="event.stopPropagation(); stageInsertEntity(this.closest('.cb-item'), '⬡ 启明创投一期人民币基金', 'PENDING_PEERING')">选中</button>
+                          </div>
+                          <div style="font-size:10.5px; color:var(--erya-text-muted); padding:2px 4px;">
+                            ℹ 其他目录的「封闭私有 PRIVATE」或无权访问的「向下内部 INTERNAL」对象已由权限边界静默隐藏。
+                          </div>
+                        </div>
+
+                        <!-- Step 2: Mandatory Relation vs Mention-Only choice inside Entity Insertion -->
+                        <div class="insert-rel-step">
+                          <div class="insert-rel-step-title">
+                            <span>② 设定与当前词条（浦东星河实业）的关系：<strong id="staged-ent-label" style="color:#E2EEF8;">⬡ 启明创投大基金</strong></span>
+                            <span style="font-size:10.5px; color:var(--erya-text-muted); font-weight:500;">二选一</span>
+                          </div>
+                          <label class="insert-mode-opt">
+                            <input type="radio" name="fc-insert-rel-mode" value="mention" onchange="toggleInsertRelMode('mention')" />
+                            <span>
+                              <strong>仅在文中提及（Mention · 无关系）</strong>
+                              <span style="color:var(--erya-text-muted); font-size:11px; display:block;">仍展示为实体胶囊，但<strong>无 ✎ 铅笔符号、不可编辑关系</strong>；存储上与当前词条<strong>无任何关联关系</strong>，也不触发跨目录握手。</span>
+                            </span>
+                          </label>
+                          <label class="insert-mode-opt">
+                            <input type="radio" name="fc-insert-rel-mode" value="relation" checked onchange="toggleInsertRelMode('relation')" />
+                            <span>
+                              <strong>建立关联关系（生成结构化关系 · 带 ✎ 可随时修改）</strong>
+                            </span>
+                          </label>
+                          <div id="insert-rel-select-box" style="display:flex; flex-direction:column; gap:5px; padding-left:18px;">
+                            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                              <select id="fc-insert-rel-select" class="cb-scope-select" style="flex:1; min-width:210px;">
+                                <option value="◇ 宣布达成投资协定">◇ 宣布达成投资协定 · imports /finance/pe-funds</option>
+                                <option value="◇ 战略合作">◇ 战略合作 · 定义于 / (集团通用)</option>
+                                <option value="◇ 专项合作">◇ 专项合作 · 定义于 /china/shanghai/pudong (本目录)</option>
+                                <option value="◇ 资金划转">◇ 资金划转 · 定义于 /china (华东区)</option>
+                                <option value="◇ 穿透实控人">◇ 穿透实控人 · imports /legal/compliance</option>
+                              </select>
+                              <button class="btn-mini" type="button" style="border-color:#76AB95; color:#9ED4BE;" onclick="flipStagedDir()">⇄ 互换方向</button>
+                            </div>
+                            <div id="staged-rel-hint" style="font-size:10.5px; color:#E8B554;">
+                              ⏳ 跨目录连线提示：建立关系将进入 PENDING_TARGET 向 /finance/pe-funds Owner 发起握手（若目标已开 ⚡ 自动接收则直通 ACTIVE）。
+                            </div>
+                          </div>
+                          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:2px;">
+                            <div style="display:flex; align-items:center; gap:5px;">
+                              <span style="font-size:10.5px; color:var(--erya-text-muted);">效果预览：</span>
+                              <span id="staged-preview-chip" class="entity-chip editable-chip" style="font-size:11px;">⬡ 启明创投大基金 ✎</span>
+                            </div>
+                            <button class="btn-send-reply" style="height:26px; padding:0 12px; font-size:11.5px;" type="button" onclick="confirmUnifiedEntityInsert()">✓ 确认插入到正文</button>
+                          </div>
+                        </div>
+
+                        <div class="picker-create-row">
+                          <span style="font-size:11px; color:var(--erya-text-secondary);">+ 在当前目录新建对象：</span>
+                          <div class="cat-pills">
+                            <button class="cat-pill" type="button" onclick="selectCat(this)">公司</button>
+                            <button class="cat-pill active" type="button" onclick="selectCat(this)">基金</button>
+                            <button class="cat-pill" type="button" onclick="selectCat(this)">人物</button>
+                            <button class="cat-pill" type="button" onclick="selectCat(this)">机构</button>
+                          </div>
+                        </div>
+                      </div>
+
+                      <!-- 2. Symmetrical Directory & Imports Relation Picker -->
+                      <div id="fc-popover-relation" class="inline-float-popover" hidden onclick="event.stopPropagation()">
+                        <div class="popover-head-bar">
+                          <span>◇ 目录关系词典与 imports 引入选择器</span>
+                          <div style="display:flex; align-items:center; gap:6px;">
+                            <span style="font-size:11px; color:var(--erya-text-muted); font-weight:500;">Esc 收起</span>
+                            <button class="btn-mini" type="button" onclick="closeAllPopovers()">✕</button>
+                          </div>
+                        </div>
+
+                        <div class="rel-readback-box">
+                          <div id="fc-rel-readback" style="display:flex; flex-wrap:wrap; align-items:center; gap:5px;">
+                            <span style="color:var(--erya-text-muted);">完整语义回读：</span>
+                            <span class="entity-chip" id="fc-rb-subj">⬡ 浦东星河实业有限公司</span>
+                            <span class="rel-pill" id="fc-rb-rel">◇ 宣布达成投资协定</span>
+                            <span class="entity-chip" id="fc-rb-obj">⬡ 启明创投大基金</span>
+                          </div>
+                          <button class="btn-mini" type="button" style="border-color:#76AB95; color:#9ED4BE;" onclick="swapRelationDirection()">⇄ 互换方向</button>
+                        </div>
+
+                        <div class="cb-filter-row">
+                          <input id="fc-rel-search" class="cb-search-input" type="text" placeholder="搜索本目录或 imports 包中的关系名称（如：投资、合作、合规）..." oninput="filterRelPicker(this.value)" />
+                        </div>
+                        <div class="rel-scope-pills" role="group" aria-label="关系词典作用域">
+                          <button id="rel-scope-all" class="rel-scope-pill active" type="button" onclick="setRelScope('all', this)">全部可用关系 (本目录 + imports 2包)</button>
+                          <button id="rel-scope-local" class="rel-scope-pill" type="button" onclick="setRelScope('local', this)">本目录与上级词典</button>
+                        </div>
+
+                        <div class="cb-group" data-rel-group="local">
+                          <div class="cb-group-title">Group 1 · 本目录与上级词典（直接引用）</div>
+                          <div class="cb-item rel-cb-item" data-rel-name="战略合作 / 集团通用">
+                            <span><strong>◇ 战略合作</strong> <span style="color:var(--erya-text-muted);">· 定义于 / (集团通用) · 一般性业务框架合作</span></span>
+                            <button class="btn-mini" type="button" onclick="pickSymRelation('◇ 战略合作', 'LOCAL')">选用</button>
+                          </div>
+                          <div class="cb-item rel-cb-item" data-rel-name="专项合作 /china/shanghai/pudong 本目录">
+                            <span><strong>◇ 专项合作</strong> <span style="color:var(--erya-text-muted);">· 定义于 /china/shanghai/pudong (本目录) · 浦东专项业务往来</span></span>
+                            <button class="btn-mini" type="button" onclick="pickSymRelation('◇ 专项合作', 'LOCAL')">选用</button>
+                          </div>
+                          <div class="cb-item rel-cb-item" data-rel-name="资金划转 /china 华东区">
+                            <span><strong>◇ 资金划转</strong> <span style="color:var(--erya-text-muted);">· 定义于 /china (华东区) · 跨主体专项款项拨付</span></span>
+                            <button class="btn-mini" type="button" onclick="pickSymRelation('◇ 资金划转', 'LOCAL')">选用</button>
+                          </div>
+                        </div>
+
+                        <div class="cb-group" data-rel-group="peer">
+                          <div class="cb-group-title">Group 2 · 已显式 imports 外部包词典（直接复用）</div>
+                          <div class="cb-item selected rel-cb-item" data-rel-name="宣布达成投资协定 /finance/pe-funds imports">
+                            <span><strong style="color:#9AC0E0;">◇ 宣布达成投资协定</strong> <span style="color:var(--erya-text-muted);">· 来自 /finance/pe-funds</span> <span class="badge badge-ro">⏢ imports</span></span>
+                            <button class="btn-send-reply" style="height:22px; padding:0 8px; font-size:11px;" type="button" onclick="pickSymRelation('◇ 宣布达成投资协定', 'IMPORT')">选用</button>
+                          </div>
+                          <div class="cb-item rel-cb-item" data-rel-name="穿透实控人 /legal/compliance imports">
+                            <span><strong style="color:#9AC0E0;">◇ 穿透实控人</strong> <span style="color:var(--erya-text-muted);">· 来自 /legal/compliance</span> <span class="badge badge-ro">⏢ imports</span></span>
+                            <button class="btn-mini" type="button" onclick="pickSymRelation('◇ 穿透实控人', 'IMPORT')">选用</button>
+                          </div>
+                          <div style="font-size:10.5px; color:#85A6C4; padding:2px 4px;">
+                            ℹ Mangle 推理仅加载本目录与显式 imports (2包) 的关系本体（禁止自导入与权限隔离目录，支持清空 imports []）；如需其他公开目录关系，请先引入该包。
+                          </div>
+                        </div>
+
+                        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+                          <label style="display:inline-flex; align-items:center; gap:6px; font-size:11.5px; color:var(--erya-text-secondary); cursor:pointer;">
+                            <input id="fc-denial-checkbox" type="checkbox" onchange="toggleDenialClaim(this.checked)" />
+                            <span>这是辟谣/否认陈述</span>
+                          </label>
+                          <button class="btn-mini" type="button" style="border-color:var(--erya-sig-crimson); color:#E58C8F;" onclick="downgradeActiveToMentionOnly()">转为仅提及（移除实体关系与 ✎）</button>
+                        </div>
+
+                        <div class="picker-create-row" style="flex-direction:column; align-items:stretch; gap:5px;">
+                          <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap;">
+                            <span style="font-size:11px; color:var(--erya-text-secondary);">+ 在当前目录提议新关系 (/china/shanghai/pudong)：</span>
+                            <div style="display:flex; align-items:center; gap:5px;">
+                              <input id="new-rel-name-input" class="cb-search-input" style="width:140px; height:22px;" type="text" placeholder="输入新关系名称..." oninput="checkDuplicateRelHint(this.value)" />
+                              <button class="btn-mini" type="button" onclick="proposeNewRelation()">提议并选用</button>
+                              <button class="btn-mini" type="button" style="border-color:var(--erya-sig-tactical-ice); color:#85A6C4;" onclick="showUndoToast('已打开公开包 imports 引入列表')">+ 引入其他可见包到 imports</button>
+                            </div>
+                          </div>
+                          <div id="rel-dup-hint" style="font-size:10.5px; color:#E8B554;" hidden>
+                            ⚠ 提示：上级词典已有相似关系「◇ 战略合作」，建议优先复用以免重复造词。
+                          </div>
+                        </div>
+                      </div>
+
+                      <!-- 3. In-Place Multi-Format Evidence Upload Popover -->
+                      <div id="fc-popover-evidence" class="inline-float-popover" hidden onclick="event.stopPropagation()">
+                        <div class="popover-head-bar">
+                          <span>📎 原地附上多格式依据</span>
+                          <button class="btn-mini" type="button" onclick="closeAllPopovers()">✕</button>
+                        </div>
+                        <div class="ev-type-tabs">
+                          <button class="ev-type-tab active" type="button" onclick="selectEvUploadTab(this)">PDF</button>
+                          <button class="ev-type-tab" type="button" onclick="selectEvUploadTab(this)">录音 m4a</button>
+                          <button class="ev-type-tab" type="button" onclick="selectEvUploadTab(this)">视频 mp4</button>
+                          <button class="ev-type-tab" type="button" onclick="selectEvUploadTab(this)">Office xlsx</button>
+                          <button class="ev-type-tab" type="button" onclick="selectEvUploadTab(this)">链接</button>
+                        </div>
+                        <div style="display:flex; align-items:center; gap:6px;">
+                          <input id="fc-ev-loc-input" class="cb-search-input" style="flex:1;" type="text" placeholder="定位页码或时间戳（如：P.8 或 01:15 · Sheet3）" value="P.2" />
+                        </div>
+                        <div class="ev-demo-row">
+                          <span>📎 工商股权穿透截图.pdf · <span style="color:#76AB95;">P.2</span></span>
+                          <button class="btn-mini" type="button" onclick="attachDemoEvidence('pdf', '📎 工商股权穿透截图.pdf · P.2')">+ 插入到句末</button>
+                        </div>
+                        <div class="ev-demo-row">
+                          <span>🎙 高管访谈录音.m4a · <span style="color:#85A6C4;">01:15</span></span>
+                          <button class="btn-mini" type="button" onclick="attachDemoEvidence('audio', '🎙 高管访谈录音.m4a · 01:15')">+ 插入到句末</button>
+                        </div>
+                        <div class="ev-demo-row">
+                          <span>📊 尽调财务底稿.xlsx · <span style="color:#E8B554;">Sheet3</span></span>
+                          <button class="btn-mini" type="button" onclick="attachDemoEvidence('xlsx', '📊 尽调财务底稿.xlsx · Sheet3')">+ 插入到句末</button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="para-row-actions" contenteditable="false">
+                    <button class="margin-plus-btn" type="button" onclick="openInlineComment('sec-3-composer')">+ 批注</button>
+                    <button class="para-del-btn" type="button" onclick="toggleParaDelete(this)">🗑 删除此段</button>
+                  </div>
+                </div>
+                <div id="sec3-appended-list"></div>
+                <div id="sec-3-composer" class="inline-composer" hidden>
+                  <input class="pr-reply-input" type="text" placeholder="针对「03 融资与合作动态」添加行内批注..." />
+                  <button class="btn-send-reply" type="button" onclick="submitInlineComment('sec-3-composer')">发送</button>
+                  <button class="btn-mini" type="button" onclick="closeInlineComment('sec-3-composer')">取消</button>
+                </div>
+
+                <!-- Expanded UNRESOLVED GitHub PR Comment Card #1 -->
+                <div id="fc-thread-b" class="pr-thread" data-thread-key="thread-b" data-resolved="false">
+                  <div class="pr-thread-head">
+                    <span>💬 批注讨论 · 待解决（2 条发言）</span>
+                    <button class="btn-resolve" type="button" onclick="resolveThreadByKey('thread-b', '■ 张总：“公告里写没写具体投资金额和占股比例？”')">✓ 标记已解决</button>
+                  </div>
+                  <div class="pr-quote-anchor">
+                    ↳ 针对正文：「浦东星河实业有限公司 正式宣布与 启明创投大基金 达成 宣布达成投资协定」
+                  </div>
+                  <div class="pr-msg-list">
+                    <div class="pr-msg">
+                      <div class="pr-msg-meta">
+                        <strong style="color:#85A6C4;">■ alice [修改者]</strong>
+                        <span class="badge badge-ro">解释说明</span>
+                        <span style="color:var(--erya-text-muted);">2 分钟前</span>
+                      </div>
+                      <div>今天上午官网刚发的通稿，已附上签字版 PDF P.4 与电话核实录音 04:32；请同步核对关联方 <span class="redacted-pill" title="该对象位于受限目录，您当前无查看权限（零信息哑对象）">⬡⊘ 哑对象 · 无权查看</span> 的托管账户备注。</div>
+                    </div>
+                    <div class="pr-msg">
+                      <div class="pr-msg-meta">
+                        <strong style="color:#E8B554;">■ 张总 [审核人]</strong>
+                        <span class="badge badge-rev">提问</span>
+                        <span style="color:var(--erya-text-muted);">刚刚</span>
+                      </div>
+                      <div>公告里写没写具体投资金额和占股比例？如果写了顺便补一句。</div>
+                    </div>
+                  </div>
+                  <div class="pr-reply-row">
+                    <button class="btn-at-mention" type="button" onclick="toggleMentionPopover(this, event)">+ @对象</button>
+                    <input class="pr-reply-input" type="text" placeholder="输入回复或键入 @ 提及跨分支对象..." oninput="handleReplyMentionInput(this)" />
+                    <button class="btn-send-reply" type="button" onclick="sendThreadReply(this)">发送</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 04 历史风险与澄清 -->
+              <div id="sec-4" class="wiki-sec">
+                <h2 class="wiki-sec-h2">
+                  <span>04 历史风险与澄清</span>
+                  <span class="badge badge-vault">− 含 1 处删除</span>
+                </h2>
+                <div class="para-row" data-sec-id="sec-4">
+                  <div class="para-gutter" contenteditable="false">
+                    <span class="para-grip" title="段落拖拽句柄">⋮⋮</span>
+                    <button class="para-gutter-plus" type="button" title="在此段下方插入新段落" onclick="insertNewParaAfter(this)">+</button>
+                  </div>
+                  <div class="para-text para-editable" contenteditable="true">
+                    2026 年上半年公司曾因名称相近被外部舆情误归入某商贸集团名下。
+                  </div>
+                  <div class="para-row-actions" contenteditable="false">
+                    <button class="margin-plus-btn" type="button" onclick="openInlineComment('sec-4-composer')">+ 批注</button>
+                    <button class="para-del-btn" type="button" onclick="toggleParaDelete(this)">🗑 删除此段</button>
+                  </div>
+                </div>
+                <div id="fc-del-row" class="para-row redline-del" data-sec-id="sec-4">
+                  <div class="para-gutter" contenteditable="false">
+                    <span class="para-grip" title="段落拖拽句柄">⋮⋮</span>
+                    <button class="para-gutter-plus" type="button" title="在此段下方插入新段落" onclick="insertNewParaAfter(this)">+</button>
+                  </div>
+                  <div class="para-text para-editable del-muted" contenteditable="true">
+                    <span id="fc-del-badge" class="badge badge-vault" contenteditable="false" style="margin-right:4px;">− 已删除</span>
+                    2026 年 7 月，传闻本公司与「星河贸易壳公司」共用财务总监。
+                  </div>
+                  <div class="para-row-actions" contenteditable="false">
+                    <button id="fc-del-btn" class="margin-plus-btn" type="button" onclick="toggleDeleteBlock()">↺ 撤销</button>
+                  </div>
+                </div>
+                <div id="fc-del-impact" class="impact-warn">
+                  ⚠ 删掉后，下游 1 条结论「存在未披露关联方」将自动转为“待核实”。
+                </div>
+
+                <!-- Expanded UNRESOLVED GitHub PR Comment Card #2 -->
+                <div id="fc-thread-c" class="pr-thread" data-thread-key="thread-c" data-resolved="false">
+                  <div class="pr-thread-head">
+                    <span>💬 批注讨论 · 待解决（1 条发言）</span>
+                    <button class="btn-resolve" type="button" onclick="resolveThreadByKey('thread-c', '■ 陈法务：“请补一张工商交叉核验截图后再批准。”')">✓ 标记已解决</button>
+                  </div>
+                  <div class="pr-quote-anchor">
+                    ↳ 针对正文：「2026 年 7 月，传闻本公司与「星河贸易壳公司」共用财务总监。」
+                  </div>
+                  <div class="pr-msg-list">
+                    <div class="pr-msg">
+                      <div class="pr-msg-meta">
+                        <strong style="color:#E8B554;">■ 陈法务 [审核人]</strong>
+                        <span class="badge badge-rev">提问</span>
+                        <span style="color:var(--erya-text-muted);">8 分钟前</span>
+                      </div>
+                      <div>请补一张工商交叉核验截图确认仅为同名巧合，补完我直接批准。</div>
+                    </div>
+                  </div>
+                  <div class="pr-reply-row">
+                    <button class="btn-at-mention" type="button" onclick="toggleMentionPopover(this, event)">+ @对象</button>
+                    <input class="pr-reply-input" type="text" placeholder="回复陈法务或键入 @ 提及跨分支对象..." oninput="handleReplyMentionInput(this)" />
+                    <button class="btn-send-reply" type="button" onclick="sendThreadReply(this)">发送</button>
+                  </div>
+                </div>
+                <div id="sec-4-composer" class="inline-composer" hidden>
+                  <input class="pr-reply-input" type="text" placeholder="针对「04 历史风险与澄清」添加行内批注..." />
+                  <button class="btn-send-reply" type="button" onclick="submitInlineComment('sec-4-composer')">发送</button>
+                  <button class="btn-mini" type="button" onclick="closeInlineComment('sec-4-composer')">取消</button>
+                </div>
+              </div>
+
+              <div class="doc-footer-hint">
+                ＋ 点击任意段落左侧 <strong>+</strong> 号或顶栏 <strong>[+ 插入新段]</strong> 即可在任意章节补充内容；选中段落可直接打字修改，点 <strong>[+ ⬡ 插入对象]</strong> 可在插入时一并设定关系或设为「仅提及（无 ✎ 符号、零存储关联）」；点击带 <strong>✎</strong> 的已关联对象可直接修改关系。
+              </div>
+
+              <!-- 05 原始依据清单 -->
+              <div id="sec-5" class="wiki-sec">
+                <h2 class="wiki-sec-h2">
+                  <span>05 原始依据清单</span>
+                  <span class="badge badge-auto">+ 新增 4 份多格式附件</span>
+                </h2>
+                <div class="obs-list">
+                  <div class="obs-row"><span class="cite-chip">[1]</span> <span>◉ OBS-881 · 张江高科企业备案公告（×3 同源转发已折叠）</span></div>
+                  <div class="obs-row" style="cursor:pointer;" onclick="selectFcEvidence('pdf')"><span class="cite-chip">[2]</span> <span class="badge badge-auto">+ 新增依据</span> <span>📎 2026-08 银行回单与投资协定签字版.pdf（P.4）</span></div>
+                  <div class="obs-row" style="cursor:pointer;" onclick="selectFcEvidence('xlsx')"><span class="cite-chip">[3]</span> <span class="badge badge-auto">+ 新增依据</span> <span>📊 8月资金对账明细.xlsx（Sheet2 · B14:E22）</span></div>
+                  <div class="obs-row" style="cursor:pointer;" onclick="selectFcEvidence('audio')"><span class="cite-chip">[4]</span> <span class="badge badge-auto">+ 新增依据</span> <span>🎙 投资方电话核实录音.m4a（关键时间戳 04:32）</span></div>
+                  <div class="obs-row" style="cursor:pointer;" onclick="selectFcEvidence('video')"><span class="cite-chip">[5]</span> <span class="badge badge-auto">+ 新增依据</span> <span>🎬 签约仪式现场录像.mp4（关键点 02:14）</span></div>
+                </div>
+              </div>
+            </section>
+
+            <!-- Right Slim Review & Navigation Rail (264px) -->
+            <aside class="fc-rail" aria-label="审阅进度与多格式依据核验">
+              <div class="rail-card">
+                <div class="rail-title">审阅进度一览</div>
+                <div style="font-size:12px; color:var(--erya-text-secondary);">
+                  <strong>3 处正文改动</strong>（<span style="color:#76AB95;">+1 新增</span> / <span style="color:#E8B554;">~1 替换</span> / <span style="color:#D67476;">−1 删除</span>）
+                </div>
+                <div id="rail-thread-summary" class="tabular" style="font-size:12px; color:#E8B554; font-weight:700;">
+                  2 条待解决批注 · 1 条已解决
+                </div>
+              </div>
+
+              <!-- Live Multi-Format Evidence Preview Card -->
+              <div class="rail-card" style="border-color: var(--erya-sig-tactical-ice);">
+                <div style="display:flex; align-items:center; justify-content:space-between;">
+                  <div class="rail-title" style="color:#9AC0E0;">◈ 多格式依据核验预览</div>
+                  <span class="badge badge-rw">点击左侧附件切换</span>
+                </div>
+                <div style="display:flex; flex-wrap:wrap; gap:4px;">
+                  <button class="btn-mini fc-ev-btn active" data-ev="pdf" type="button" onclick="selectFcEvidence('pdf')">📎 PDF</button>
+                  <button class="btn-mini fc-ev-btn" data-ev="audio" type="button" onclick="selectFcEvidence('audio')">🎙 录音</button>
+                  <button class="btn-mini fc-ev-btn" data-ev="video" type="button" onclick="selectFcEvidence('video')">🎬 视频</button>
+                  <button class="btn-mini fc-ev-btn" data-ev="xlsx" type="button" onclick="selectFcEvidence('xlsx')">📊 Excel</button>
+                </div>
+
+                <div class="preview-pane" id="fc-ev-pdf">
+                  <div class="preview-doc-head">
+                    <span>投资协定签字版.pdf · P.4</span>
+                    <span class="badge badge-auto">PDF</span>
+                  </div>
+                  <div class="preview-clause">
+                    3.2 甲方（启明创投大基金）向乙方投资 <mark>480 万元整</mark>，首期资金于签署后 5 个工作日内汇入共管账户。
+                  </div>
+                </div>
+
+                <div class="preview-pane" id="fc-ev-audio" hidden>
+                  <div class="preview-doc-head">
+                    <span>核实录音.m4a · 04:32</span>
+                    <span class="badge badge-rw">M4A</span>
+                  </div>
+                  <svg width="100%" height="36" viewBox="0 0 220 36" aria-label="音频波形图">
+                    <rect x="0" y="17" width="220" height="2" fill="#222F42"/>
+                    <rect x="10" y="10" width="3" height="16" fill="#4D7396"/>
+                    <rect x="20" y="6" width="3" height="24" fill="#4D7396"/>
+                    <rect x="30" y="12" width="3" height="12" fill="#4D7396"/>
+                    <rect x="40" y="4" width="3" height="28" fill="#76AB95"/>
+                    <rect x="50" y="9" width="3" height="18" fill="#76AB95"/>
+                    <rect x="60" y="7" width="3" height="22" fill="#76AB95"/>
+                    <rect x="70" y="11" width="3" height="14" fill="#76AB95"/>
+                    <rect x="80" y="5" width="3" height="26" fill="#76AB95"/>
+                    <rect x="90" y="10" width="3" height="16" fill="#E8B554"/>
+                    <rect x="100" y="4" width="3" height="28" fill="#E8B554"/>
+                    <rect x="110" y="8" width="3" height="20" fill="#E8B554"/>
+                    <rect x="120" y="12" width="3" height="12" fill="#2F3F57"/>
+                    <rect x="130" y="9" width="3" height="18" fill="#2F3F57"/>
+                    <rect x="140" y="11" width="3" height="14" fill="#2F3F57"/>
+                    <line x1="114" y1="2" x2="114" y2="34" stroke="#E8B554" stroke-width="1.5"/>
+                  </svg>
+                  <div class="preview-clause">[04:32] “确认本次 <mark>480 万元</mark> 由启明创投大基金本部直付。”</div>
+                </div>
+
+                <div class="preview-pane" id="fc-ev-video" hidden>
+                  <div class="preview-doc-head">
+                    <span>签约录像.mp4 · 02:14</span>
+                    <span class="badge badge-rw">MP4</span>
+                  </div>
+                  <svg width="100%" height="74" viewBox="0 0 220 74" aria-label="视频帧预览">
+                    <rect x="0" y="0" width="220" height="74" fill="#0F1722"/>
+                    <rect x="8" y="6" width="204" height="50" fill="#151E2C" stroke="#2F3F57"/>
+                    <polygon points="103,23 103,41 119,32" fill="#9AC0E0"/>
+                    <text x="14" y="20" fill="#8C9BAE" font-family="JetBrains Mono, monospace" font-size="8.5">REC · 张江科学会堂 02:14</text>
+                    <rect x="8" y="62" width="204" height="3" fill="#2F3F57"/>
+                    <rect x="8" y="62" width="84" height="3" fill="#4D7396"/>
+                    <rect x="90" y="59" width="4" height="9" fill="#E8B554"/>
+                  </svg>
+                </div>
+
+                <div class="preview-pane" id="fc-ev-xlsx" hidden>
+                  <div class="preview-doc-head">
+                    <span>对账明细.xlsx · Sheet2</span>
+                    <span class="badge badge-rev">XLSX</span>
+                  </div>
+                  <table class="xlsx-table">
+                    <thead><tr><th>行</th><th>主体</th><th>金额(万)</th></tr></thead>
+                    <tbody>
+                      <tr><td>14</td><td>浦东星河实业</td><td class="tabular">120.00</td></tr>
+                      <tr class="row-hi"><td>15</td><td>启明创投大基金</td><td class="tabular">480.00</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div class="rail-card">
+                <div class="rail-title">快速定位改动与批注</div>
+                <div class="rail-jump-item" onclick="scrollToSec('sec-2')">
+                  <span class="badge badge-rev">~</span>
+                  <span>02 划转金额 420万 → 480万</span>
+                </div>
+                <div class="rail-jump-item" onclick="scrollToSec('sec-3')">
+                  <span class="badge badge-auto">+</span>
+                  <span>03 与启明创投大基金达成协定</span>
+                </div>
+                <div class="rail-jump-item" onclick="scrollToSec('fc-thread-b')">
+                  <span class="badge badge-rev">💬</span>
+                  <span>■ 张总：投资金额与占股比例？</span>
+                </div>
+                <div class="rail-jump-item" onclick="scrollToSec('fc-thread-c')">
+                  <span class="badge badge-vault">−</span>
+                  <span>04 删除传闻 · ■ 陈法务待核验</span>
+                </div>
+              </div>
+
+              <div class="rail-card" style="padding:7px;">
+                <button id="fc-ledger-btn" class="ledger-accordion-btn" type="button" onclick="toggleLedgerAccordion()">
+                  ▸ 高级：查看底层账本变更
+                </button>
+                <div id="fc-ledger-body" class="ledger-drawer-body" hidden>
+                  <div>+ Observation(OBS-904, OBS-912)</div>
+                  <div>+ ScopedMention(⟨启明创投大基金⟩)</div>
+                  <div>+ Claim: invest_agreement</div>
+                  <div>⊘ Tombstone: alias_rumor</div>
+                </div>
+              </div>
+            </aside>
+          </div>
+
+          <!-- Live Tab 2: Focused Changes & Zero-Syntax Composer -->
+          <div id="fc-focused-view" class="focused-split" hidden>
+            <!-- Left Document & Inline Review Canvas -->
+            <section class="doc-canvas" aria-label="集中审查变更与零语法编排">
+              <!-- BLOCK A: Modified Paragraph + Collapsed Resolved Comment -->
+              <article id="foc-block-a" class="edit-block mod-block">
+                <div class="block-head">
+                  <div class="block-head-left">
+                    <span class="sec-title">02 股权与资金往来</span>
+                    <span class="badge badge-rev">~ 已修改</span>
+                  </div>
+                  <div class="block-tools">
+                    <button class="btn-mini" type="button" onclick="scrollToSec('sec-2'); setViewMode('full');">查看全文语境</button>
+                  </div>
+                </div>
+
+                <div class="prose-line">
+                  2026 年 8 月，本公司向 <span class="entity-chip">⬡ 新加坡阿尔法控股</span> 划转项目专项款项
+                  <del>420 万元</del><ins>480 万元</ins>，依据由
+                  <del>[媒体转述]</del>
+                  <ins class="attach-chip" onclick="selectFcEvidence('pdf')">[📎 2026-08 银行回单.pdf]</ins>
+                  <ins class="attach-chip" onclick="selectFcEvidence('xlsx')">[📊 财务对账明细.xlsx · Sheet2]</ins> 予以确认。
+                </div>
+
+                <div id="foc-thread-a" class="pr-thread resolved" data-resolved="true">
+                  <div class="pr-resolved-bar">
+                    <span>✓ 已解决 · 💬 王法务等 2 条讨论</span>
+                    <button id="foc-btn-expand-a" class="btn-mini" type="button" onclick="toggleResolvedThread('foc-thread-a', 'foc-btn-expand-a')">展开查看</button>
+                  </div>
+                  <div class="pr-resolved-details" hidden>
+                    <div class="pr-msg-list">
+                      <div class="pr-msg">
+                        <div class="pr-msg-meta"><strong style="color:#85A6C4;">■ 王法务 [审核人]</strong> <span style="color:var(--erya-text-muted);">10:18:02</span></div>
+                        <div>金额是否含税？请按回单核对后再提交。</div>
+                      </div>
+                      <div class="pr-msg">
+                        <div class="pr-msg-meta"><strong style="color:#76AB95;">■ alice [修改者]</strong> <span style="color:var(--erya-text-muted);">10:21:45</span></div>
+                        <div>已按浦东支行 2026-08 回单原件含税总额更正为 480 万元。</div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </article>
+
+              <!-- BLOCK B: Added Paragraph + Zero-Syntax Entity & Relation Composer -->
+              <article id="foc-block-b" class="edit-block add-block">
+                <div class="block-head">
+                  <div class="block-head-left">
+                    <span class="sec-title">03 融资与合作动态</span>
+                    <span class="badge badge-auto">+ 新增</span>
+                  </div>
+                  <div class="block-tools">
+                    <button class="btn-mini" type="button" onclick="scrollToSec('sec-3'); setViewMode('full');">查看全文语境</button>
+                  </div>
+                </div>
+
+                <!-- Zero-Syntax Composer Toolbar -->
+                <div class="zero-toolbar">
+                  <div class="zero-btns">
+                    <button class="zero-btn active" type="button">@ 关联已知对象</button>
+                    <button class="zero-btn active" type="button">◇ 设定两者关系</button>
+                    <button class="zero-btn" type="button">◉ 附上消息来源</button>
+                    <button class="zero-btn" type="button">+ 普通文本</button>
+                  </div>
+                  <span class="zero-hint">无需任何代码或标记符号，像聊天一样点选对象与关系即可</span>
+                </div>
+
+                <div class="prose-line">
+                  2026 年 12 月 21 日，<span id="foc-sec3-subj" class="entity-chip">⬡ 浦东星河实业有限公司</span> 正式宣布与
+                  <span id="foc-sec3-obj" class="entity-chip active-editing">⬡ 启明创投大基金<span class="caret-bar"></span></span> 达成
+                  <span id="foc-inline-rel-pill" class="rel-pill">◇ 宣布达成投资协定</span>，资金将用于张江二期产线扩建
+                  <span id="foc-sec3-attachments">
+                    <ins class="attach-chip" onclick="selectFcEvidence('pdf')">[+ 📎 投资协定签字版.pdf · P.4]</ins>
+                    <ins class="attach-chip" onclick="selectFcEvidence('audio')">[+ 🎙 核实录音.m4a · 04:32]</ins>
+                    <ins class="attach-chip" onclick="selectFcEvidence('video')">[+ 🎬 签约录像.mp4 · 02:14]</ins>
+                  </span>。
+                </div>
+
+                <!-- Synced v2 Visibility-Based Entity Picker -->
+                <div class="entity-picker-popover" aria-label="关联对象选择器">
+                  <div class="cb-filter-row">
+                    <input id="foc-cb-search" class="cb-search-input" type="text" placeholder="搜索可见对象（如：启明创投、张江、阿尔法）..." oninput="filterCbPicker('foc', this.value)" />
+                    <select id="foc-cb-scope" class="cb-scope-select" onchange="filterCbScope('foc', this.value)">
+                      <option value="all">全部可见目录 (3 个来源)</option>
+                      <option value="local">本目录与上级可见</option>
+                      <option value="peer">其他目录公开对象</option>
+                    </select>
+                  </div>
+
+                  <div class="cb-group" data-cb-group="local">
+                    <div class="cb-group-title">Group 1 · 本目录与上级可见对象（INTERNAL / PUBLIC · 直接建立关系）</div>
+                    <div class="cb-item" data-name="浦东星河实业有限公司 /china/shanghai/pudong">
+                      <span><strong>⬡ 浦东星河实业有限公司</strong> <span style="color:var(--erya-text-muted);">· /china/shanghai/pudong</span> <span class="badge badge-ro">本目录 · INTERNAL</span></span>
+                      <button class="btn-mini" type="button" onclick="applySec3Entity('⬡ 浦东星河实业有限公司', 'LOCAL')">插入到正文</button>
+                    </div>
+                  </div>
+
+                  <div class="cb-group" data-cb-group="peer">
+                    <div class="cb-group-title">Group 2 · 其他目录公开对象（PUBLIC · 新建/修改跨目录关系需双方握手）</div>
+                    <div class="cb-item" data-name="新加坡阿尔法控股 /overseas/singapore">
+                      <span><strong>⬡ 新加坡阿尔法控股</strong> <span style="color:var(--erya-text-muted);">· /overseas/singapore</span> <span class="badge badge-auto">公开 PUBLIC · ⚡ 自动接收跨目录连线</span></span>
+                      <button class="btn-mini" type="button" onclick="applySec3Entity('⬡ 新加坡阿尔法控股', 'AUTO_PEERING')">插入到正文</button>
+                    </div>
+                    <div class="cb-item selected" style="flex-direction:column; align-items:stretch;" data-name="启明创投大基金 /finance/pe-funds">
+                      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                        <span><strong style="color:#9AC0E0;">⬡ 启明创投大基金</strong> <span style="color:var(--erya-text-muted);">· /finance/pe-funds</span> <span class="badge badge-rev">公开 PUBLIC · ⏳ 需对方目录握手</span></span>
+                        <button class="btn-send-reply" style="height:22px; padding:0 8px; font-size:11px;" type="button" onclick="applySec3Entity('⬡ 启明创投大基金', 'PENDING_PEERING')">插入到正文</button>
+                      </div>
+                      <div style="font-size:10.5px; color:#E8B554; margin-top:4px;">
+                        ⏳ 跨目录连线提示：提交后将向 /finance/pe-funds 目录 Owner 发起握手审批；若对方开启「⚡ 自动接收跨目录连线」则直接激活。
+                      </div>
+                    </div>
+                    <div style="font-size:10.5px; color:var(--erya-text-muted); padding:2px 4px;">
+                      ℹ 其他目录的「封闭私有 PRIVATE」或无权访问的「向下内部 INTERNAL」对象已由权限边界静默隐藏，不可见亦不泄露路径。
+                    </div>
+                  </div>
+
+                  <div class="picker-create-row">
+                    <span style="font-size:11.5px; color:var(--erya-text-secondary);">+ 若库内尚无此对象，在当前目录新建并选择分类：</span>
+                    <div class="cat-pills">
+                      <button class="cat-pill" type="button" onclick="selectCat(this)">公司</button>
+                      <button class="cat-pill active" type="button" onclick="selectCat(this)">基金</button>
+                      <button class="cat-pill" type="button" onclick="selectCat(this)">人物</button>
+                      <button class="cat-pill" type="button" onclick="selectCat(this)">机构</button>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Plain-Language Relation Strip with Swap -->
+                <div class="relation-strip">
+                  <div class="relation-flow">
+                    <span style="color:var(--erya-text-muted);">两者关系：</span>
+                    <span id="foc-rel-subj" class="entity-chip">⬡ 浦东星河实业有限公司</span>
+                    <button id="foc-rel-btn" class="rel-dropdown-btn" type="button" onclick="toggleRelMenu()">◇ 宣布达成投资协定 ▾</button>
+                    <span id="foc-rel-obj" class="entity-chip">⬡ 启明创投大基金</span>
+                  </div>
+                  <button class="btn-mini" type="button" style="border-color:#76AB95; color:#9ED4BE;" onclick="swapRelationDirection()">⇄ 互换方向</button>
+                </div>
+
+                <div id="foc-rel-menu" class="rel-menu">
+                  <span style="color:var(--erya-text-muted);">常见关系预设：</span>
+                  <button class="rel-opt active" type="button" onclick="pickRelation(this, '◇ 宣布达成投资协定')">◇ 宣布达成投资协定</button>
+                  <button class="rel-opt" type="button" onclick="pickRelation(this, '◇ 获得融资投资')">◇ 获得融资投资</button>
+                  <button class="rel-opt" type="button" onclick="pickRelation(this, '◇ 签署合作协议')">◇ 签署合作协议</button>
+                  <button class="rel-opt" type="button" onclick="pickRelation(this, '◇ 否认存在关联')">◇ 否认存在关联</button>
+                </div>
+
+                <!-- Multi-Format Evidence Dropzone & Voucher Cards -->
+                <div class="dropzone" onclick="showUndoToast('已打开多格式证据上传窗口')">
+                  <div class="dropzone-title">+ 上传 PDF / Word / Excel / 录音 / 视频，或粘贴链接</div>
+                  <div class="format-pills">
+                    <span class="format-pill">PDF</span>
+                    <span class="format-pill">DOCX</span>
+                    <span class="format-pill">XLSX</span>
+                    <span class="format-pill">M4A / MP3</span>
+                    <span class="format-pill">MP4</span>
+                  </div>
+                </div>
+
+                <div class="voucher-grid">
+                  <div class="voucher-row active" data-ev="pdf" onclick="selectFcEvidence('pdf')">
+                    <div style="display:flex; justify-content:space-between; font-size:12px; font-weight:700;">
+                      <span>📎 投资协定签字版.pdf</span>
+                      <span class="badge badge-auto">P.4</span>
+                    </div>
+                    <div style="font-family:var(--font-mono); font-size:10.5px; color:var(--erya-text-secondary);">2.4 MB · 第三章 3.2 交割条款</div>
+                  </div>
+                  <div class="voucher-row" data-ev="audio" onclick="selectFcEvidence('audio')">
+                    <div style="display:flex; justify-content:space-between; font-size:12px; font-weight:700;">
+                      <span>🎙 电话核实录音.m4a</span>
+                      <span class="badge badge-rw">04:32</span>
+                    </div>
+                    <div style="font-family:var(--font-mono); font-size:10.5px; color:var(--erya-text-secondary);">6.1 MB · 语音转写已对齐</div>
+                  </div>
+                  <div class="voucher-row" data-ev="video" onclick="selectFcEvidence('video')">
+                    <div style="display:flex; justify-content:space-between; font-size:12px; font-weight:700;">
+                      <span>🎬 签约录像.mp4</span>
+                      <span class="badge badge-rw">02:14</span>
+                    </div>
+                    <div style="font-family:var(--font-mono); font-size:10.5px; color:var(--erya-text-secondary);">14.8 MB · 张江科学会堂</div>
+                  </div>
+                  <div class="voucher-row" data-ev="xlsx" onclick="selectFcEvidence('xlsx')">
+                    <div style="display:flex; justify-content:space-between; font-size:12px; font-weight:700;">
+                      <span>📊 财务对账明细.xlsx</span>
+                      <span class="badge badge-rev">Sheet2</span>
+                    </div>
+                    <div style="font-family:var(--font-mono); font-size:10.5px; color:var(--erya-text-secondary);">482 KB · B14:E22 台账</div>
+                  </div>
+                </div>
+
+                <!-- Expanded Unresolved PR Thread #1 (Synced with #fc-thread-b) -->
+                <div id="foc-thread-b" class="pr-thread" data-thread-key="thread-b" data-resolved="false">
+                  <div class="pr-thread-head">
+                    <span>💬 批注讨论 · 待解决（2 条发言）</span>
+                    <button class="btn-resolve" type="button" onclick="resolveThreadByKey('thread-b', '■ 张总：“公告里写没写具体投资金额和占股比例？”')">✓ 标记已解决</button>
+                  </div>
+                  <div class="pr-quote-anchor">
+                    ↳ 针对正文：「浦东星河实业有限公司 正式宣布与 启明创投大基金 达成 宣布达成投资协定」
+                  </div>
+                  <div class="pr-msg-list">
+                    <div class="pr-msg">
+                      <div class="pr-msg-meta">
+                        <strong style="color:#85A6C4;">■ alice [修改者]</strong>
+                        <span class="badge badge-ro">解释说明</span>
+                        <span style="color:var(--erya-text-muted);">2 分钟前</span>
+                      </div>
+                      <div>今天上午官网刚发的通稿，已附上签字版 PDF P.4 与电话核实录音 04:32；请同步核对关联方 <span class="redacted-pill" title="该对象位于受限目录，您当前无查看权限（零信息哑对象）">⬡⊘ 哑对象 · 无权查看</span> 的托管账户备注。</div>
+                    </div>
+                    <div class="pr-msg">
+                      <div class="pr-msg-meta">
+                        <strong style="color:#E8B554;">■ 张总 [审核人]</strong>
+                        <span class="badge badge-rev">提问</span>
+                        <span style="color:var(--erya-text-muted);">刚刚</span>
+                      </div>
+                      <div>公告里写没写具体投资金额和占股比例？如果写了顺便补一句。</div>
+                    </div>
+                  </div>
+                  <div class="pr-reply-row">
+                    <button class="btn-at-mention" type="button" onclick="toggleMentionPopover(this, event)">+ @对象</button>
+                    <input class="pr-reply-input" type="text" placeholder="输入回复或键入 @ 提及跨分支对象..." oninput="handleReplyMentionInput(this)" />
+                    <button class="btn-send-reply" type="button" onclick="sendThreadReply(this)">发送</button>
+                  </div>
+                </div>
+              </article>
+
+              <!-- BLOCK C: Deleted Paragraph + Impact Notice + Unresolved Comment -->
+              <article id="foc-block-c" class="edit-block del-block">
+                <div class="block-head">
+                  <div class="block-head-left">
+                    <span class="sec-title">04 历史风险与澄清</span>
+                    <span id="foc-del-badge" class="badge badge-vault">− 已删除</span>
+                  </div>
+                  <div class="block-tools">
+                    <button id="foc-del-btn" class="btn-mini" type="button" onclick="toggleDeleteBlock()">↺ 撤销删除</button>
+                  </div>
+                </div>
+
+                <div id="foc-del-prose" class="prose-line del-muted">
+                  2026 年 7 月，传闻本公司与「星河贸易壳公司」共用财务总监。
+                </div>
+
+                <div id="foc-del-impact" class="impact-notice">
+                  <span>⚠ 删掉后，下游 1 条结论「存在未披露关联方」将自动转为“待核实”。</span>
+                </div>
+
+                <div id="foc-thread-c" class="pr-thread" data-thread-key="thread-c" data-resolved="false">
+                  <div class="pr-thread-head">
+                    <span>💬 批注讨论 · 待解决（1 条发言）</span>
+                    <button class="btn-resolve" type="button" onclick="resolveThreadByKey('thread-c', '■ 陈法务：“请补一张工商交叉核验截图后再批准。”')">✓ 标记已解决</button>
+                  </div>
+                  <div class="pr-quote-anchor">
+                    ↳ 针对正文：「2026 年 7 月，传闻本公司与「星河贸易壳公司」共用财务总监。」
+                  </div>
+                  <div class="pr-msg-list">
+                    <div class="pr-msg">
+                      <div class="pr-msg-meta">
+                        <strong style="color:#E8B554;">■ 陈法务 [审核人]</strong>
+                        <span class="badge badge-rev">提问</span>
+                        <span style="color:var(--erya-text-muted);">8 分钟前</span>
+                      </div>
+                      <div>请补一张工商交叉核验截图确认仅为同名巧合，补完我直接批准。</div>
+                    </div>
+                  </div>
+                  <div class="pr-reply-row">
+                    <button class="btn-at-mention" type="button" onclick="toggleMentionPopover(this, event)">+ @对象</button>
+                    <input class="pr-reply-input" type="text" placeholder="回复陈法务或键入 @ 提及跨分支对象..." oninput="handleReplyMentionInput(this)" />
+                    <button class="btn-send-reply" type="button" onclick="sendThreadReply(this)">发送</button>
+                  </div>
+                </div>
+              </article>
+            </section>
+
+            <!-- Right Change Navigation & Summary Sidebar (324px) -->
+            <aside class="nav-sidebar" aria-label="本次改动一览与讨论汇总">
+              <div class="side-card">
+                <div class="side-card-title">
+                  <span>本次改动一览 (3 处)</span>
+                  <span class="tabular" style="font-size:11px; color:var(--erya-text-muted);">+1 / ~1 / −1</span>
+                </div>
+                <div class="change-nav-item" onclick="scrollToSec('foc-block-a')">
+                  <span class="badge badge-rev">~</span>
+                  <span>02 划转金额 420万 → 480万</span>
+                </div>
+                <div class="change-nav-item" onclick="scrollToSec('foc-block-b')">
+                  <span class="badge badge-auto">+</span>
+                  <span>03 与启明创投大基金达成协定</span>
+                </div>
+                <div class="change-nav-item" onclick="scrollToSec('foc-block-c')">
+                  <span class="badge badge-vault">−</span>
+                  <span>04 删除无依据共用财务传闻</span>
+                </div>
+              </div>
+
+              <div class="side-card">
+                <div class="side-card-title">
+                  <span>批注与讨论汇总</span>
+                  <span id="foc-rail-thread-summary" class="tabular" style="font-size:11px; color:#E8B554;">2 待解决 · 1 已解决</span>
+                </div>
+                <div class="change-nav-item" onclick="scrollToSec('foc-thread-b')">
+                  <span class="badge badge-rev">💬</span>
+                  <span>■ 张总：投资金额与占股比例？</span>
+                </div>
+                <div class="change-nav-item" onclick="scrollToSec('foc-thread-c')">
+                  <span class="badge badge-rev">💬</span>
+                  <span>■ 陈法务：补工商交叉核验截图</span>
+                </div>
+              </div>
+
+              <div class="side-card">
+                <div class="side-card-title">本次更改说明</div>
+                <textarea class="summary-textarea" aria-label="本次更改说明">1. 按 2026-08 浦东支行回单原件更正划转金额为 480 万元；2. 补充官网今日发布的启明创投大基金投资协定；3. 删除缺乏原始依据的同名公司传闻。</textarea>
+              </div>
+
+              <div class="side-card" style="padding:7px;">
+                <button id="foc-ledger-btn" class="ledger-accordion-btn" type="button" onclick="toggleFocLedgerAccordion()">
+                  ▸ 高级：查看底层账本变更
+                </button>
+                <div id="foc-ledger-body" class="ledger-drawer-body" hidden>
+                  <div>+ Observation(OBS-904, OBS-912)</div>
+                  <div>+ ScopedMention(⟨启明创投大基金⟩)</div>
+                  <div>+ Claim: invest_agreement</div>
+                  <div>⊘ Tombstone: alias_rumor</div>
+                </div>
+              </div>
+            </aside>
+          </div>
+        </main>
+
+        <!-- ==================== 4. COLLAPSED BOTTOM TELEMETRY CONSOLE (36px) ==================== -->
+        <section class="bottom-console" aria-label="Telemetry Console">
+          <div class="console-header">
+            <div class="console-title">
+              <span class="ws-dot"></span>
+              <span>TELEMETRY CONSOLE // /api/v1/ws</span>
+              <span style="color: #76AB95;">LIVE · CURSOR #004912</span>
+              <span style="color: var(--erya-text-muted);">| 更改请求 #CR-19 全文语境审阅中 · 2026-12-21 12:30:05</span>
+            </div>
+            <button id="console-toggle-btn" class="btn-mini" type="button" onclick="toggleConsole()">▸ EXPAND</button>
+          </div>
+          <div class="console-stream tabular">
+            <div class="log-row">
+              <span style="color: var(--erya-text-muted);">2026-12-21 12:30:05</span>
+              <span style="color: #85A6C4;">CR_REVIEW</span>
+              <span>■ alice 打开 #CR-19 全文语境修订视图 (2 条待解决批注)</span>
+              <span style="color: #76AB95;">CURSOR #004912</span>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <div id="undo-toast" class="undo-toast" role="status" aria-live="polite"></div>
+
+  <script>
+    const TOTAL_THREADS = 3;
+    let jumpIdx = 0;
+
+    // ==================== UNDO / REDO HISTORY STACK ====================
+    const historyStack = [];
+    let historyIndex = -1;
+    let toastTimer = null;
+
+    function updateUndoRedoButtons() {
+      const canUndo = historyIndex >= 0;
+      const canRedo = historyIndex < historyStack.length - 1;
+      ['btn-undo', 'doc-btn-undo'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.disabled = !canUndo;
+      });
+      ['btn-redo', 'doc-btn-redo'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.disabled = !canRedo;
+      });
+    }
+
+    function showUndoToast(msg) {
+      const toast = document.getElementById('undo-toast');
+      if (!toast) return;
+      toast.textContent = msg;
+      toast.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { toast.classList.remove('show'); }, 1800);
+    }
+
+    function pushHistory(action) {
+      historyStack.length = historyIndex + 1;
+      historyStack.push(action);
+      historyIndex = historyStack.length - 1;
+      updateUndoRedoButtons();
+    }
+
+    function undoDraft() {
+      if (historyIndex < 0) return;
+      const action = historyStack[historyIndex];
+      action.undo();
+      historyIndex--;
+      updateUndoRedoButtons();
+      showUndoToast(`↶ 已撤销：${action.label} (Ctrl+Z)`);
+    }
+
+    function redoDraft() {
+      if (historyIndex >= historyStack.length - 1) return;
+      historyIndex++;
+      const action = historyStack[historyIndex];
+      action.redo();
+      updateUndoRedoButtons();
+      showUndoToast(`↷ 已重做：${action.label} (Ctrl+Y)`);
+    }
+
+    document.addEventListener('keydown', (e) => {
+      const tag = (e.target && e.target.tagName) || '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      const mod = e.ctrlKey || e.metaKey;
+      if (!mod) return;
+      const key = e.key.toLowerCase();
+      if (key === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        undoDraft();
+      } else if (key === 'y' || (key === 'z' && e.shiftKey)) {
+        e.preventDefault();
+        redoDraft();
+      }
+    });
+
+    // ==================== DRAFT ACTIONS ====================
+    let currentViewMode = 'full';
+
+    function updateCounters() {
+      const unresolvedCount = document.querySelectorAll('#fc-full-view .pr-thread[data-resolved="false"]').length;
+      const resolvedCount = TOTAL_THREADS - unresolvedCount;
+      const topCounter = document.getElementById('unresolved-counter');
+      const railSummary = document.getElementById('rail-thread-summary');
+      const focRailSummary = document.getElementById('foc-rail-thread-summary');
+      if (topCounter) topCounter.textContent = `💬 未解决批注 ${unresolvedCount} / ${TOTAL_THREADS}`;
+      if (railSummary) railSummary.textContent = `${unresolvedCount} 条待解决批注 · ${resolvedCount} 条已解决`;
+      if (focRailSummary) focRailSummary.textContent = `${unresolvedCount} 待解决 · ${resolvedCount} 已解决`;
+    }
+
+    function applyThreadStatesByKey(key, resolved, htmlById) {
+      document.querySelectorAll(`.pr-thread[data-thread-key="${key}"]`).forEach((el) => {
+        el.setAttribute('data-resolved', resolved ? 'true' : 'false');
+        el.classList.toggle('resolved', resolved);
+        if (htmlById && htmlById[el.id] !== undefined) {
+          el.innerHTML = htmlById[el.id];
+        }
+      });
+      updateCounters();
+    }
+
+    function saveDraftAction() {
+      const pill = document.getElementById('draft-status-pill');
+      if (pill) pill.textContent = '草稿已手动保存 (刚刚) · 仅自己可见';
+      showUndoToast('✓ 草稿已保存至「我的草稿」，随时可回来继续编辑');
+    }
+
+    function selectFcEvidence(kind) {
+      ['pdf', 'audio', 'video', 'xlsx'].forEach((k) => {
+        const pane = document.getElementById(`fc-ev-${k}`);
+        if (pane) pane.toggleAttribute('hidden', k !== kind);
+      });
+      document.querySelectorAll('.fc-ev-btn').forEach((btn) => {
+        btn.classList.toggle('active', btn.getAttribute('data-ev') === kind);
+      });
+      document.querySelectorAll('#fc-focused-view .voucher-row').forEach((row) => {
+        row.classList.toggle('active', row.getAttribute('data-ev') === kind);
+      });
+    }
+
+    function formatReplyWithMentions(rawText) {
+      const escaped = rawText.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      return escaped.replace(/@(⬡\s*[^\s@]+)/g, '<span class="mention-chip">$1</span>');
+    }
+
+    function sendThreadReply(btn) {
+      const row = btn.closest('.pr-reply-row');
+      const thread = btn.closest('.pr-thread');
+      if (!row || !thread) return;
+      const input = row.querySelector('.pr-reply-input');
+      const text = (input && input.value || '').trim();
+      if (!text) return;
+      const list = thread.querySelector('.pr-msg-list');
+      if (list) {
+        const msg = document.createElement('div');
+        msg.className = 'pr-msg';
+        msg.innerHTML = `
+          <div class="pr-msg-meta">
+            <strong style="color:#76AB95;">■ alice [修改者]</strong>
+            <span class="badge badge-ro">补充回复</span>
+            <span style="color:var(--erya-text-muted);">刚刚</span>
+          </div>
+          <div>${formatReplyWithMentions(text)}</div>
+        `;
+        list.appendChild(msg);
+        pushHistory({
+          label: '发送批注回复',
+          undo: () => { if (msg.parentNode) msg.parentNode.removeChild(msg); },
+          redo: () => { list.appendChild(msg); }
+        });
+      }
+      input.value = '';
+      closeMentionPopovers();
+      showUndoToast('✓ 已发送批注回复');
+    }
+
+    function resolveThreadByKey(key, summaryText) {
+      const targets = Array.from(document.querySelectorAll(`.pr-thread[data-thread-key="${key}"]`));
+      if (!targets.length) return;
+      const prevResolved = targets[0].getAttribute('data-resolved') === 'true';
+      const prevHtmlById = {};
+      const nextHtmlById = {};
+      const nextHtml = `
+        <div class="pr-resolved-bar">
+          <span>✓ 已解决 · ${summaryText}（由 ■ alice 刚刚解决）</span>
+          <button class="btn-mini" type="button" onclick="reopenThreadByKey('${key}')">重新打开</button>
+        </div>
+      `;
+      targets.forEach((el) => {
+        prevHtmlById[el.id] = el.innerHTML;
+        nextHtmlById[el.id] = nextHtml;
+      });
+      applyThreadStatesByKey(key, true, nextHtmlById);
+      pushHistory({
+        label: '标记批注已解决',
+        undo: () => applyThreadStatesByKey(key, prevResolved, prevHtmlById),
+        redo: () => applyThreadStatesByKey(key, true, nextHtmlById)
+      });
+    }
+
+    function reopenThreadByKey(key) {
+      const targets = Array.from(document.querySelectorAll(`.pr-thread[data-thread-key="${key}"]`));
+      if (!targets.length) return;
+      const prevResolved = targets[0].getAttribute('data-resolved') === 'true';
+      const prevHtmlById = {};
+      const nextHtmlById = {};
+      const nextHtml = `
+        <div class="pr-thread-head">
+          <span>💬 批注讨论 · 已重新打开</span>
+          <button class="btn-resolve" type="button" onclick="resolveThreadByKey('${key}', '已重新核对')">✓ 标记已解决</button>
+        </div>
+        <div class="pr-msg-list"></div>
+        <div class="pr-reply-row">
+          <button class="btn-at-mention" type="button" onclick="toggleMentionPopover(this, event)">+ @对象</button>
+          <input class="pr-reply-input" type="text" placeholder="输入回复或键入 @ 提及跨分支对象..." oninput="handleReplyMentionInput(this)" />
+          <button class="btn-send-reply" type="button" onclick="sendThreadReply(this)">发送</button>
+        </div>
+      `;
+      targets.forEach((el) => {
+        prevHtmlById[el.id] = el.innerHTML;
+        nextHtmlById[el.id] = nextHtml;
+      });
+      applyThreadStatesByKey(key, false, nextHtmlById);
+      pushHistory({
+        label: '重新打开批注',
+        undo: () => applyThreadStatesByKey(key, prevResolved, prevHtmlById),
+        redo: () => applyThreadStatesByKey(key, false, nextHtmlById)
+      });
+    }
+
+    let sec4Deleted = true;
+    function setDeleteBlockState(isDeleted) {
+      sec4Deleted = isDeleted;
+      // Full-context view
+      const row = document.getElementById('fc-del-row');
+      const badge = document.getElementById('fc-del-badge');
+      const btn = document.getElementById('fc-del-btn');
+      const impact = document.getElementById('fc-del-impact');
+      const prose = row ? row.querySelector('.para-text') : null;
+      if (row && prose && badge && btn) {
+        if (isDeleted) {
+          row.classList.add('redline-del');
+          prose.classList.add('del-muted');
+          badge.className = 'badge badge-vault';
+          badge.textContent = '− 已删除';
+          btn.textContent = '↺ 撤销';
+          if (impact) impact.style.display = 'block';
+        } else {
+          row.classList.remove('redline-del');
+          prose.classList.remove('del-muted');
+          badge.className = 'badge badge-ro';
+          badge.textContent = '已保留';
+          btn.textContent = '− 删除';
+          if (impact) impact.style.display = 'none';
+        }
+      }
+      // Focused view
+      const focBadge = document.getElementById('foc-del-badge');
+      const focBtn = document.getElementById('foc-del-btn');
+      const focProse = document.getElementById('foc-del-prose');
+      const focImpact = document.getElementById('foc-del-impact');
+      if (focBadge && focBtn && focProse) {
+        if (isDeleted) {
+          focProse.classList.add('del-muted');
+          focBadge.className = 'badge badge-vault';
+          focBadge.textContent = '− 已删除';
+          focBtn.textContent = '↺ 撤销删除';
+          if (focImpact) focImpact.style.display = 'flex';
+        } else {
+          focProse.classList.remove('del-muted');
+          focBadge.className = 'badge badge-ro';
+          focBadge.textContent = '已保留';
+          focBtn.textContent = '− 删除此段';
+          if (focImpact) focImpact.style.display = 'none';
+        }
+      }
+    }
+
+    function toggleDeleteBlock() {
+      const prev = sec4Deleted;
+      const next = !prev;
+      setDeleteBlockState(next);
+      pushHistory({
+        label: next ? '删除传闻段落' : '撤销删除传闻段落',
+        undo: () => setDeleteBlockState(prev),
+        redo: () => setDeleteBlockState(next)
+      });
+    }
+
+    function toggleResolvedThread(threadId, btnId) {
+      const el = document.getElementById(threadId);
+      const details = el.querySelector('.pr-resolved-details');
+      const btn = document.getElementById(btnId);
+      const isHidden = details.hasAttribute('hidden');
+      if (isHidden) {
+        details.removeAttribute('hidden');
+        btn.textContent = '收起';
+      } else {
+        details.setAttribute('hidden', '');
+        btn.textContent = '展开查看';
+      }
+    }
+
+    function jumpComment(dir) {
+      const scope = currentViewMode === 'focused' ? '#fc-focused-view' : '#fc-full-view';
+      const openThreads = Array.from(document.querySelectorAll(`${scope} .pr-thread[data-resolved="false"]`));
+      if (!openThreads.length) return;
+      jumpIdx = (jumpIdx + dir + openThreads.length) % openThreads.length;
+      openThreads[jumpIdx].scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+
+    function setViewMode(mode) {
+      currentViewMode = mode;
+      const fullView = document.getElementById('fc-full-view');
+      const focusedView = document.getElementById('fc-focused-view');
+      const article = document.getElementById('fc-article');
+      const btnFull = document.getElementById('btn-mode-full');
+      const btnFocused = document.getElementById('btn-mode-focused');
+      const btnFinal = document.getElementById('btn-mode-final');
+
+      btnFull.classList.toggle('active', mode === 'full');
+      btnFocused.classList.toggle('active', mode === 'focused');
+      btnFinal.classList.toggle('active', mode === 'final');
+
+      if (mode === 'focused') {
+        fullView.setAttribute('hidden', '');
+        focusedView.removeAttribute('hidden');
+        article.classList.remove('final-preview');
+      } else {
+        focusedView.setAttribute('hidden', '');
+        fullView.removeAttribute('hidden');
+        article.classList.toggle('final-preview', mode === 'final');
+      }
+    }
+
+    function applyRelation(label) {
+      const relBtn = document.getElementById('foc-rel-btn');
+      const inlinePill = document.getElementById('foc-inline-rel-pill');
+      if (relBtn) relBtn.textContent = label + ' ▾';
+      if (inlinePill) inlinePill.textContent = label;
+      document.querySelectorAll('#foc-rel-menu .rel-opt').forEach((opt) => {
+        opt.classList.toggle('active', opt.textContent.trim() === label);
+      });
+    }
+
+    function toggleRelMenu() {
+      const menu = document.getElementById('foc-rel-menu');
+      if (menu) menu.style.display = menu.style.display === 'none' ? 'flex' : 'none';
+    }
+
+    function pickRelation(el, label) {
+      const prevEl = document.querySelector('#foc-rel-menu .rel-opt.active');
+      const prevLabel = prevEl ? prevEl.textContent.trim() : '◇ 宣布达成投资协定';
+      if (prevLabel === label) return;
+      applyRelation(label);
+      pushHistory({
+        label: `切换关系为「${label}」`,
+        undo: () => applyRelation(prevLabel),
+        redo: () => applyRelation(label)
+      });
+    }
+
+    function applyCat(catText) {
+      document.querySelectorAll('#fc-focused-view .cat-pill').forEach((p) => {
+        p.classList.toggle('active', p.textContent.trim() === catText);
+      });
+    }
+
+    function selectCat(el) {
+      const prevEl = document.querySelector('#fc-focused-view .cat-pill.active');
+      const prevCat = prevEl ? prevEl.textContent.trim() : '基金';
+      const nextCat = el.textContent.trim();
+      if (prevCat === nextCat) return;
+      applyCat(nextCat);
+      pushHistory({
+        label: `切换新建对象分类为「${nextCat}」`,
+        undo: () => applyCat(prevCat),
+        redo: () => applyCat(nextCat)
+      });
+    }
+
+    function scrollToSec(id, tocEl) {
+      const el = document.getElementById(id);
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (tocEl) {
+        document.querySelectorAll('.toc-item').forEach(i => i.classList.remove('active'));
+        tocEl.classList.add('active');
+      }
+    }
+
+    function openInlineComment(id) {
+      const box = document.getElementById(id);
+      if (box) box.removeAttribute('hidden');
+    }
+
+    function closeInlineComment(id) {
+      const box = document.getElementById(id);
+      if (box) box.setAttribute('hidden', '');
+    }
+
+    function toggleLedgerAccordion() {
+      const body = document.getElementById('fc-ledger-body');
+      const btn = document.getElementById('fc-ledger-btn');
+      const isHidden = body.hasAttribute('hidden');
+      if (isHidden) {
+        body.removeAttribute('hidden');
+        btn.textContent = '▾ 高级：收起底层账本变更';
+      } else {
+        body.setAttribute('hidden', '');
+        btn.textContent = '▸ 高级：查看底层账本变更';
+      }
+    }
+
+    function toggleFocLedgerAccordion() {
+      const body = document.getElementById('foc-ledger-body');
+      const btn = document.getElementById('foc-ledger-btn');
+      const isHidden = body.hasAttribute('hidden');
+      if (isHidden) {
+        body.removeAttribute('hidden');
+        btn.textContent = '▾ 高级：收起底层账本变更';
+      } else {
+        body.setAttribute('hidden', '');
+        btn.textContent = '▸ 高级：查看底层账本变更';
+      }
+    }
+
+    function approveToast(btn) {
+      btn.textContent = '✓ 已批准合并';
+      setTimeout(() => { btn.textContent = '批准通过'; }, 2000);
+    }
+
+    function toggleConsole() {
+      const stack = document.getElementById('right-stack');
+      const btn = document.getElementById('console-toggle-btn');
+      const expanded = stack.classList.toggle('console-expanded');
+      btn.textContent = expanded ? '▾ COLLAPSE' : '▸ EXPAND';
+    }
+
+    // ==================== IN-PLACE FLOATING POPOVERS & PICKERS ====================
+    const sec3State = {
+      subj: '⬡ 浦东星河实业有限公司',
+      obj: '⬡ 启明创投大基金',
+      rel: '◇ 宣布达成投资协定',
+      denial: false
+    };
+
+    function syncSec3UI() {
+      const fcSubj = document.getElementById('fc-sec3-subj');
+      const fcObj = document.getElementById('fc-sec3-obj');
+      const fcRel = document.getElementById('fc-sec3-rel');
+      const fcDenial = document.getElementById('fc-sec3-denial-tag');
+      const rbSubj = document.getElementById('fc-rb-subj');
+      const rbObj = document.getElementById('fc-rb-obj');
+      const rbRel = document.getElementById('fc-rb-rel');
+      const focSubj = document.getElementById('foc-sec3-subj');
+      const focObj = document.getElementById('foc-sec3-obj');
+      const focRelSubj = document.getElementById('foc-rel-subj');
+      const focRelObj = document.getElementById('foc-rel-obj');
+
+      if (fcSubj) fcSubj.textContent = sec3State.subj;
+      if (fcObj) {
+        fcObj.textContent = sec3State.mentionOnly ? sec3State.obj : `${sec3State.obj} ✎`;
+        fcObj.className = sec3State.mentionOnly ? 'entity-chip mention-only-chip' : 'entity-chip editable-chip';
+        fcObj.onclick = sec3State.mentionOnly ? null : (ev) => toggleSec3Popover('relation', ev);
+        fcObj.title = sec3State.mentionOnly
+          ? '仅文中提及（Mention）：展示为实体引用，无 ✎ 铅笔符号、不可编辑关系，存储上无关联关系'
+          : '已建立实体关系：点击原地调整关系或转为仅提及';
+      }
+      const fcRelWrap = document.getElementById('fc-sec3-rel-wrap');
+      if (fcRelWrap) fcRelWrap.toggleAttribute('hidden', !!sec3State.mentionOnly);
+      if (fcRel) fcRel.textContent = `${sec3State.rel} ✎`;
+      if (fcDenial) fcDenial.toggleAttribute('hidden', !sec3State.denial || !!sec3State.mentionOnly);
+      const fcPeerTag = document.getElementById('fc-sec3-peering-tag');
+      if (fcPeerTag && sec3State.mentionOnly) fcPeerTag.hidden = true;
+      if (rbSubj) rbSubj.textContent = sec3State.subj;
+      if (rbObj) rbObj.textContent = sec3State.obj;
+      if (rbRel) rbRel.textContent = sec3State.rel;
+      if (focSubj) focSubj.textContent = sec3State.subj;
+      if (focObj) focObj.innerHTML = `${sec3State.obj}<span class="caret-bar"></span>`;
+      if (focRelSubj) focRelSubj.textContent = sec3State.subj;
+      if (focRelObj) focRelObj.textContent = sec3State.obj;
+
+      applyRelation(sec3State.rel);
+      document.querySelectorAll('#fc-popover-relation .rel-choice-btn').forEach((btn) => {
+        btn.classList.toggle('active', '◇ ' + btn.textContent.trim() === sec3State.rel);
+      });
+      const denialCb = document.getElementById('fc-denial-checkbox');
+      if (denialCb) denialCb.checked = sec3State.denial;
+    }
+
+    // ==================== ACTIVE PARAGRAPH & FULL-DOCUMENT EDITING ====================
+    let activeParaRow = document.querySelector('#fc-article .para-row');
+    let activeContextKind = 'sec3'; // 'sec2' | 'sec3' | 'generic'
+
+    function setActiveParaRow(row) {
+      if (!row) return;
+      document.querySelectorAll('#fc-article .para-row.is-active-para').forEach((r) => r.classList.remove('is-active-para'));
+      row.classList.add('is-active-para');
+      activeParaRow = row;
+    }
+
+    document.getElementById('fc-article')?.addEventListener('mousedown', (e) => {
+      const row = e.target.closest('.para-row');
+      if (row) setActiveParaRow(row);
+    });
+    document.getElementById('fc-article')?.addEventListener('focusin', (e) => {
+      const row = e.target.closest('.para-row');
+      if (row) setActiveParaRow(row);
+    });
+
+    function moveFloatingAnchorTo(row) {
+      const anchor = document.getElementById('fc-floating-anchor');
+      if (!anchor || !row) return;
+      const paraText = row.querySelector('.para-text');
+      if (paraText && anchor.parentNode !== paraText) {
+        paraText.appendChild(anchor);
+      }
+    }
+
+    function insertNewParaAfter(btn) {
+      const refRow = btn.closest('.para-row');
+      if (!refRow) return;
+      insertNewParaAfterRow(refRow);
+    }
+
+    function insertNewParaAtActive() {
+      const target = activeParaRow || document.querySelector('#fc-article .para-row');
+      if (!target) return;
+      insertNewParaAfterRow(target);
+    }
+
+    function insertNewParaAfterRow(refRow) {
+      const secId = refRow.getAttribute('data-sec-id') || 'sec-3';
+      const newRow = document.createElement('div');
+      newRow.className = 'para-row redline-add';
+      newRow.setAttribute('data-sec-id', secId);
+      newRow.innerHTML = `
+        <div class="para-gutter" contenteditable="false">
+          <span class="para-grip" title="段落拖拽句柄">⋮⋮</span>
+          <button class="para-gutter-plus" type="button" title="在此段下方插入新段落" onclick="insertNewParaAfter(this)">+</button>
+        </div>
+        <div class="para-text para-editable" contenteditable="true">
+          <span class="badge badge-auto add-only-tag" contenteditable="false" style="margin-right:4px;">+ 新增</span>
+          请在此输入补充内容（可直接打字，或使用顶栏 [+ ⬡ 插入对象] 插入实体并设定关系/仅提及）...
+        </div>
+        <div class="para-row-actions" contenteditable="false">
+          <button class="margin-plus-btn" type="button" onclick="openInlineComment('${secId}-composer')">+ 批注</button>
+          <button class="para-del-btn" type="button" onclick="toggleParaDelete(this)">🗑 删除此段</button>
+        </div>
+      `;
+      refRow.insertAdjacentElement('afterend', newRow);
+      setActiveParaRow(newRow);
+      const editable = newRow.querySelector('.para-editable');
+      if (editable) editable.focus();
+
+      pushHistory({
+        label: '插入新段落',
+        undo: () => { if (newRow.parentNode) newRow.parentNode.removeChild(newRow); },
+        redo: () => { refRow.insertAdjacentElement('afterend', newRow); setActiveParaRow(newRow); }
+      });
+      showUndoToast('✓ 已插入新「+ 新增」段落（可直接打字编辑，Ctrl+Z 可撤销）');
+    }
+
+    function toggleParaDelete(btn) {
+      const row = btn.closest('.para-row');
+      if (!row) return;
+      if (row.id === 'fc-del-row') {
+        toggleDeleteBlock();
+        return;
+      }
+      const isCurrentlyDel = row.classList.contains('redline-del');
+      const setDelState = (del) => {
+        const prose = row.querySelector('.para-text');
+        row.classList.toggle('redline-del', del);
+        if (prose) prose.classList.toggle('del-muted', del);
+        let badge = row.querySelector('.para-del-badge');
+        if (del) {
+          if (!badge && prose) {
+            badge = document.createElement('span');
+            badge.className = 'badge badge-vault para-del-badge';
+            badge.setAttribute('contenteditable', 'false');
+            badge.style.marginRight = '4px';
+            badge.textContent = '− 已删除';
+            prose.insertBefore(badge, prose.firstChild);
+          }
+          btn.textContent = '↺ 恢复';
+        } else {
+          if (badge && badge.parentNode) badge.parentNode.removeChild(badge);
+          btn.textContent = '🗑 删除此段';
+        }
+      };
+
+      const nextDel = !isCurrentlyDel;
+      setDelState(nextDel);
+      pushHistory({
+        label: nextDel ? '删除段落' : '恢复段落',
+        undo: () => setDelState(isCurrentlyDel),
+        redo: () => setDelState(nextDel)
+      });
+      showUndoToast(nextDel ? '− 已标记删除该段落（可 Ctrl+Z 撤销）' : '↺ 已恢复该段落');
+    }
+
+    function deleteActivePara() {
+      const target = activeParaRow || document.querySelector('#fc-article .para-row');
+      if (!target) return;
+      if (target.id === 'fc-del-row') {
+        toggleDeleteBlock();
+        return;
+      }
+      const delBtn = target.querySelector('.para-del-btn');
+      if (delBtn) toggleParaDelete(delBtn);
+    }
+
+    function openActiveParaComment() {
+      const target = activeParaRow || document.querySelector('#fc-article .para-row');
+      const secId = (target && target.getAttribute('data-sec-id')) || 'sec-1';
+      openInlineComment(`${secId}-composer`);
+      const box = document.getElementById(`${secId}-composer`);
+      const inp = box ? box.querySelector('.pr-reply-input') : null;
+      if (inp) inp.focus();
+    }
+
+    function submitInlineComment(composerId) {
+      const box = document.getElementById(composerId);
+      if (!box) return;
+      const inp = box.querySelector('.pr-reply-input');
+      const text = (inp && inp.value || '').trim();
+      if (!text) {
+        closeInlineComment(composerId);
+        return;
+      }
+      const thread = document.createElement('div');
+      thread.className = 'pr-thread';
+      thread.setAttribute('data-resolved', 'false');
+      thread.innerHTML = `
+        <div class="pr-thread-head">
+          <span>💬 批注讨论 · 待解决（1 条发言）</span>
+          <button class="btn-resolve" type="button" onclick="this.closest('.pr-thread').setAttribute('data-resolved','true'); this.closest('.pr-thread').classList.add('resolved'); this.closest('.pr-thread').innerHTML='<div class=\\'pr-resolved-bar\\'><span>✓ 已解决 · 新增批注</span></div>'; updateCounters();">✓ 标记已解决</button>
+        </div>
+        <div class="pr-msg-list">
+          <div class="pr-msg">
+            <div class="pr-msg-meta">
+              <strong style="color:#76AB95;">■ alice [修改者]</strong>
+              <span class="badge badge-ro">行内批注</span>
+              <span style="color:var(--erya-text-muted);">刚刚</span>
+            </div>
+            <div>${formatReplyWithMentions(text)}</div>
+          </div>
+        </div>
+      `;
+      box.insertAdjacentElement('afterend', thread);
+      inp.value = '';
+      closeInlineComment(composerId);
+      updateCounters();
+      pushHistory({
+        label: '新增行内批注',
+        undo: () => { if (thread.parentNode) thread.parentNode.removeChild(thread); updateCounters(); },
+        redo: () => { box.insertAdjacentElement('afterend', thread); updateCounters(); }
+      });
+      showUndoToast('✓ 已添加行内批注');
+    }
+
+    function closeAllPopovers() {
+      ['fc-popover-entity', 'fc-popover-relation', 'fc-popover-evidence'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.setAttribute('hidden', '');
+      });
+      ['fc-btn-pop-entity', 'fc-btn-pop-relation', 'fc-btn-pop-evidence'].forEach((id) => {
+        const btn = document.getElementById(id);
+        if (btn) btn.classList.remove('active');
+      });
+      closeMentionPopovers();
+    }
+
+    function openToolbarPopover(kind, e) {
+      if (e) e.stopPropagation();
+      const target = activeParaRow || document.getElementById('sec3-added-para');
+      if (target) {
+        if (target.id === 'sec2-rel-para') {
+          activeContextKind = 'sec2';
+          syncSec2ReadbackToPopover();
+        } else if (target.id === 'sec3-added-para') {
+          activeContextKind = 'sec3';
+          syncSec3UI();
+        } else {
+          activeContextKind = 'generic';
+          syncGenericReadbackToPopover();
+        }
+        moveFloatingAnchorTo(target);
+      }
+      openPopoverById(kind);
+    }
+
+    function openSec2RelationPicker(e) {
+      if (e) e.stopPropagation();
+      const row = document.getElementById('sec2-rel-para');
+      if (row) {
+        setActiveParaRow(row);
+        moveFloatingAnchorTo(row);
+      }
+      activeContextKind = 'sec2';
+      syncSec2ReadbackToPopover();
+      openPopoverById('relation');
+    }
+
+    function toggleSec3Popover(kind, e) {
+      if (e) e.stopPropagation();
+      const row = document.getElementById('sec3-added-para');
+      if (row) {
+        setActiveParaRow(row);
+        moveFloatingAnchorTo(row);
+      }
+      activeContextKind = 'sec3';
+      syncSec3UI();
+      openPopoverById(kind);
+    }
+
+    function openPopoverById(kind) {
+      const map = {
+        entity: ['fc-popover-entity', 'fc-btn-pop-entity'],
+        relation: ['fc-popover-relation', 'fc-btn-pop-relation'],
+        evidence: ['fc-popover-evidence', 'fc-btn-pop-evidence']
+      };
+      const target = map[kind];
+      if (!target) return;
+      const pop = document.getElementById(target[0]);
+      const btn = document.getElementById(target[1]);
+      const wasHidden = pop ? pop.hasAttribute('hidden') : true;
+      closeAllPopovers();
+      if (wasHidden && pop) {
+        pop.removeAttribute('hidden');
+        if (btn && activeContextKind === 'sec3') btn.classList.add('active');
+      }
+    }
+
+    function syncSec2ReadbackToPopover() {
+      const rbSubj = document.getElementById('fc-rb-subj');
+      const rbObj = document.getElementById('fc-rb-obj');
+      const rbRel = document.getElementById('fc-rb-rel');
+      if (rbSubj) rbSubj.textContent = sec2State.subj;
+      if (rbObj) rbObj.textContent = sec2State.obj;
+      if (rbRel) rbRel.textContent = '◇ ' + sec2State.currentRel;
+    }
+
+    function syncGenericReadbackToPopover() {
+      const rbSubj = document.getElementById('fc-rb-subj');
+      const rbObj = document.getElementById('fc-rb-obj');
+      const rbRel = document.getElementById('fc-rb-rel');
+      if (rbSubj) rbSubj.textContent = '⬡ 浦东星河实业有限公司';
+      if (rbObj) rbObj.textContent = '⬡ 当前段落关联对象';
+      if (rbRel) rbRel.textContent = '◇ 待选关系';
+    }
+
+    function filterCbPicker(prefix, query) {
+      const container = prefix === 'fc'
+        ? document.getElementById('fc-popover-entity')
+        : document.querySelector('#fc-focused-view .entity-picker-popover');
+      if (!container) return;
+      const q = (query || '').trim().toLowerCase();
+      container.querySelectorAll('.cb-item').forEach((item) => {
+        const text = (item.getAttribute('data-name') || item.textContent || '').toLowerCase();
+        item.style.display = !q || text.includes(q) ? 'flex' : 'none';
+      });
+    }
+
+    function filterCbScope(prefix, scope) {
+      const container = prefix === 'fc'
+        ? document.getElementById('fc-popover-entity')
+        : document.querySelector('#fc-focused-view .entity-picker-popover');
+      if (!container) return;
+      container.querySelectorAll('.cb-group').forEach((grp) => {
+        const g = grp.getAttribute('data-cb-group');
+        grp.style.display = (scope === 'all' || g === scope || g === 'locked') ? 'flex' : 'none';
+      });
+    }
+
+    function getSelectedPeerMode(prefix) {
+      const checked = document.querySelector(`input[name="${prefix}-peer-mode"]:checked`);
+      return checked ? checked.value : 'PENDING_PEERING';
+    }
+
+    function updatePeerApprovalNote(prefix, mode) {
+      const note = document.getElementById(`${prefix}-peer-note`);
+      if (!note) return;
+      if (mode === 'AUTO_PEERING') {
+        note.style.color = '#76AB95';
+        note.textContent = '⚡ 目标目录已开启「自动接收跨目录连线」，提交后直接激活 ACTIVE。';
+      } else {
+        note.style.color = '#E8B554';
+        note.textContent = '⏳ 提交后将向目标目录 Owner 发起握手审批（PENDING_PEERING），单方审查即可断链。';
+      }
+    }
+
+    // ==================== UNIFIED INSERT ENTITY + RELATION-OR-MENTION ====================
+    const stagedInsert = {
+      entity: '⬡ 启明创投大基金',
+      peerMode: 'PENDING_PEERING',
+      relMode: 'relation', // 'mention' | 'relation'
+      flipped: false
+    };
+
+    function stageInsertEntity(rowEl, entityName, peerMode) {
+      stagedInsert.entity = entityName;
+      stagedInsert.peerMode = peerMode;
+      const pop = document.getElementById('fc-popover-entity');
+      if (pop) {
+        pop.querySelectorAll('.cb-item').forEach((it) => it.classList.remove('selected'));
+        if (rowEl) rowEl.classList.add('selected');
+      }
+      syncStagedInsertPreview();
+    }
+
+    function toggleInsertRelMode(mode) {
+      stagedInsert.relMode = mode;
+      const selBox = document.getElementById('insert-rel-select-box');
+      if (selBox) selBox.style.display = mode === 'relation' ? 'flex' : 'none';
+      syncStagedInsertPreview();
+    }
+
+    function flipStagedDir() {
+      stagedInsert.flipped = !stagedInsert.flipped;
+      syncStagedInsertPreview();
+      showUndoToast(stagedInsert.flipped ? '⇄ 已互换方向：被插入对象 → 当前词条' : '⇄ 已恢复方向：当前词条 → 被插入对象');
+    }
+
+    function syncStagedInsertPreview() {
+      const lbl = document.getElementById('staged-ent-label');
+      if (lbl) lbl.textContent = stagedInsert.entity;
+      const chip = document.getElementById('staged-preview-chip');
+      const hint = document.getElementById('staged-rel-hint');
+      if (chip) {
+        if (stagedInsert.relMode === 'mention') {
+          chip.className = 'entity-chip mention-only-chip';
+          chip.textContent = `${stagedInsert.entity}（仅提及 · 无 ✎）`;
+        } else {
+          chip.className = 'entity-chip editable-chip';
+          chip.textContent = `${stagedInsert.entity} ✎`;
+        }
+      }
+      if (hint) {
+        if (stagedInsert.peerMode === 'PENDING_PEERING') {
+          hint.style.color = '#E8B554';
+          hint.textContent = '⏳ 跨目录连线提示：建立关系将进入 PENDING_TARGET 向目标目录 Owner 发起握手（仅提及则不建边）。';
+        } else if (stagedInsert.peerMode === 'AUTO_PEERING') {
+          hint.style.color = '#76AB95';
+          hint.textContent = '⚡ 目标目录已开启「自动接收跨目录连线」，建立关系将直通 ACTIVE。';
+        } else {
+          hint.style.color = '#85A6C4';
+          hint.textContent = 'ℹ 本目录/上级可见对象，建立关系直接生效无需跨目录握手。';
+        }
+      }
+    }
+
+    function confirmUnifiedEntityInsert() {
+      const entityName = stagedInsert.entity;
+      const isMention = stagedInsert.relMode === 'mention';
+      const relSelect = document.getElementById('fc-insert-rel-select');
+      const chosenRel = relSelect ? relSelect.value : '◇ 宣布达成投资协定';
+      const mode = stagedInsert.peerMode;
+
+      if (activeContextKind === 'sec3' && activeParaRow && activeParaRow.id === 'sec3-added-para') {
+        const prev = { obj: sec3State.obj, rel: sec3State.rel, mentionOnly: !!sec3State.mentionOnly };
+        sec3State.obj = entityName;
+        sec3State.rel = chosenRel;
+        sec3State.mentionOnly = isMention;
+        syncSec3UI();
+        const peeringBadge = document.getElementById('fc-sec3-peering-tag');
+        if (peeringBadge && !isMention) {
+          peeringBadge.hidden = mode === 'LOCAL';
+          peeringBadge.className = mode === 'AUTO_PEERING' ? 'badge badge-auto' : 'badge badge-rev';
+          peeringBadge.textContent = mode === 'AUTO_PEERING' ? '⚡ 跨目录已激活' : '⏳ 待对方目录握手';
+        }
+        pushHistory({
+          label: isMention ? `将「${entityName}」设为仅提及 (无关系)` : `插入关联对象「${entityName}」(${chosenRel})`,
+          undo: () => { Object.assign(sec3State, prev); syncSec3UI(); },
+          redo: () => { sec3State.obj = entityName; sec3State.rel = chosenRel; sec3State.mentionOnly = isMention; syncSec3UI(); }
+        });
+      } else if (activeParaRow) {
+        const prose = activeParaRow.querySelector('.para-text');
+        if (prose) {
+          const wrap = document.createElement('span');
+          wrap.setAttribute('contenteditable', 'false');
+          wrap.style.marginLeft = '4px';
+          if (isMention) {
+            wrap.innerHTML = `<ins class="entity-chip mention-only-chip" title="仅文中提及（Mention）：展示为实体引用，无 ✎ 铅笔符号、不可编辑关系，存储上与当前词条无关联关系">${entityName}</ins>`;
+          } else {
+            const peerTag = mode === 'PENDING_PEERING'
+              ? ` <span class="badge badge-rev" style="font-size:10px;">⏳ 待对方握手</span>`
+              : mode === 'AUTO_PEERING'
+                ? ` <span class="badge badge-auto" style="font-size:10px;">⚡ 自动接收</span>`
+                : '';
+            wrap.innerHTML = `<ins class="entity-chip editable-chip" onclick="openToolbarPopover('relation', event)" title="已建立实体关系：点击修改关系">${entityName} ✎</ins> <ins class="rel-pill editable-rel" onclick="openToolbarPopover('relation', event)" title="点击修改关系">${chosenRel} ✎</ins>${peerTag}`;
+          }
+          const anchor = prose.querySelector('#fc-floating-anchor');
+          if (anchor) prose.insertBefore(wrap, anchor);
+          else prose.appendChild(wrap);
+          pushHistory({
+            label: isMention ? `插入仅提及对象「${entityName}」` : `插入关联对象「${entityName}」与关系「${chosenRel}」`,
+            undo: () => { if (wrap.parentNode) wrap.parentNode.removeChild(wrap); },
+            redo: () => { if (anchor) prose.insertBefore(wrap, anchor); else prose.appendChild(wrap); }
+          });
+        }
+      }
+      closeAllPopovers();
+      showUndoToast(isMention
+        ? `✓ 已以「仅提及 (Mention)」插入 ${entityName}（无 ✎ 不可编辑，存储无关联关系）`
+        : `✓ 已插入 ${entityName} ✎ 与 ${chosenRel} ✎`);
+    }
+
+    function downgradeActiveToMentionOnly() {
+      if (activeContextKind === 'sec2') {
+        const prevDel = sec2State.deleted;
+        sec2State.deleted = true;
+        renderSec2Slot();
+        const alpha = document.getElementById('sec2-alpha-chip');
+        if (alpha) {
+          alpha.className = 'entity-chip mention-only-chip';
+          alpha.textContent = '⬡ 新加坡阿尔法控股';
+          alpha.onclick = null;
+          alpha.title = '已转为仅文中提及（Mention）：无 ✎ 符号、不可编辑，存储上不再关联';
+        }
+        pushHistory({
+          label: '将新加坡阿尔法控股转为仅提及（移除实体关系）',
+          undo: () => {
+            sec2State.deleted = prevDel;
+            renderSec2Slot();
+            if (alpha) {
+              alpha.className = 'entity-chip editable-chip';
+              alpha.textContent = '⬡ 新加坡阿尔法控股 ✎';
+              alpha.onclick = (ev) => openSec2RelationPicker(ev);
+            }
+          },
+          redo: () => {
+            sec2State.deleted = true;
+            renderSec2Slot();
+            if (alpha) {
+              alpha.className = 'entity-chip mention-only-chip';
+              alpha.textContent = '⬡ 新加坡阿尔法控股';
+              alpha.onclick = null;
+            }
+          }
+        });
+      } else {
+        const prevM = !!sec3State.mentionOnly;
+        sec3State.mentionOnly = true;
+        syncSec3UI();
+        pushHistory({
+          label: `将「${sec3State.obj}」转为仅提及（移除实体关系）`,
+          undo: () => { sec3State.mentionOnly = prevM; syncSec3UI(); },
+          redo: () => { sec3State.mentionOnly = true; syncSec3UI(); }
+        });
+      }
+      closeAllPopovers();
+      showUndoToast('✓ 已转为「仅提及 (Mention)」，移除 ✎ 与存储关系（Ctrl+Z 可恢复）');
+    }
+
+    function applySec3Entity(entityName, mode) {
+      const modeTag = mode === 'PENDING_PEERING'
+        ? '（跨目录边 · ⏳ 待对方目录握手）'
+        : mode === 'AUTO_PEERING'
+          ? '（跨目录边 · ⚡ 自动接收已激活）'
+          : '（本目录/上级可见 · 直接建立关系）';
+      const peeringBadge = document.getElementById('fc-sec3-peering-tag');
+      if (peeringBadge) {
+        if (mode === 'PENDING_PEERING') {
+          peeringBadge.hidden = false;
+          peeringBadge.className = 'badge badge-rev';
+          peeringBadge.textContent = '⏳ 待对方目录握手';
+        } else if (mode === 'AUTO_PEERING') {
+          peeringBadge.hidden = false;
+          peeringBadge.className = 'badge badge-auto';
+          peeringBadge.textContent = '⚡ 跨目录已激活';
+        } else {
+          peeringBadge.hidden = true;
+        }
+      }
+      if (activeContextKind === 'sec3' || !activeParaRow || activeParaRow.id === 'sec3-added-para') {
+        const prevObj = sec3State.obj;
+        if (prevObj !== entityName) {
+          sec3State.obj = entityName;
+          syncSec3UI();
+          pushHistory({
+            label: `切换关联对象为「${entityName}」`,
+            undo: () => { sec3State.obj = prevObj; syncSec3UI(); },
+            redo: () => { sec3State.obj = entityName; syncSec3UI(); }
+          });
+        }
+      } else {
+        const prose = activeParaRow.querySelector('.para-text');
+        if (prose) {
+          const chip = document.createElement('ins');
+          chip.className = 'entity-chip';
+          chip.setAttribute('contenteditable', 'false');
+          chip.textContent = entityName;
+          const anchor = prose.querySelector('#fc-floating-anchor');
+          if (anchor) prose.insertBefore(chip, anchor);
+          else prose.appendChild(chip);
+          pushHistory({
+            label: `在段落插入对象「${entityName}」`,
+            undo: () => { if (chip.parentNode) chip.parentNode.removeChild(chip); },
+            redo: () => { if (anchor) prose.insertBefore(chip, anchor); else prose.appendChild(chip); }
+          });
+        }
+      }
+      closeAllPopovers();
+      showUndoToast(`✓ 已在正文插入 ${entityName}${modeTag}`);
+    }
+
+    // ==================== SYMMETRICAL CROSS-BRANCH RELATION PICKER ====================
+    function filterRelPicker(query) {
+      const container = document.getElementById('fc-popover-relation');
+      if (!container) return;
+      const q = (query || '').trim().toLowerCase();
+      container.querySelectorAll('.rel-cb-item').forEach((item) => {
+        const text = (item.getAttribute('data-rel-name') || item.textContent || '').toLowerCase();
+        item.style.display = !q || text.includes(q) ? 'flex' : 'none';
+      });
+    }
+
+    function setRelScope(scope, btn) {
+      document.querySelectorAll('.rel-scope-pill').forEach((p) => p.classList.remove('active'));
+      if (btn) btn.classList.add('active');
+      const container = document.getElementById('fc-popover-relation');
+      if (!container) return;
+      container.querySelectorAll('[data-rel-group]').forEach((grp) => {
+        const g = grp.getAttribute('data-rel-group');
+        if (scope === 'local') {
+          grp.style.display = (g === 'local') ? 'flex' : 'none';
+        } else {
+          grp.style.display = 'flex';
+        }
+      });
+    }
+
+    function checkDuplicateRelHint(val) {
+      const hint = document.getElementById('rel-dup-hint');
+      if (!hint) return;
+      const v = (val || '').trim();
+      hint.toggleAttribute('hidden', !(v.includes('合作') || v.includes('投资')));
+    }
+
+    function proposeNewRelation() {
+      const inp = document.getElementById('new-rel-name-input');
+      const raw = (inp && inp.value || '').trim();
+      if (!raw) {
+        showUndoToast('请先输入要提议的新关系名称');
+        return;
+      }
+      const cleanRel = raw.startsWith('◇ ') ? raw : `◇ ${raw}`;
+      inp.value = '';
+      checkDuplicateRelHint('');
+      pickSymRelation(cleanRel, 'LOCAL');
+    }
+
+    function pickSymRelation(label, mode) {
+      const cleanText = label.replace(/^◇\s*/, '');
+      const modeMsg = mode === 'IMPORT' ? '（已显式 imports 外部包词典）' : '（本目录/上级词典）';
+      if (activeContextKind === 'sec2') {
+        const prevRel = sec2State.currentRel;
+        const prevDel = sec2State.deleted;
+        sec2State.currentRel = cleanText;
+        sec2State.deleted = false;
+        renderSec2Slot();
+        syncSec2ReadbackToPopover();
+        pushHistory({
+          label: `修改第 02 节关系为「${cleanText}」`,
+          undo: () => { sec2State.currentRel = prevRel; sec2State.deleted = prevDel; renderSec2Slot(); },
+          redo: () => { sec2State.currentRel = cleanText; sec2State.deleted = false; renderSec2Slot(); }
+        });
+      } else if (activeContextKind === 'sec3') {
+        const prevRel = sec3State.rel;
+        sec3State.rel = label;
+        syncSec3UI();
+        pushHistory({
+          label: `切换关系为「${label}」`,
+          undo: () => { sec3State.rel = prevRel; syncSec3UI(); },
+          redo: () => { sec3State.rel = label; syncSec3UI(); }
+        });
+      } else if (activeParaRow) {
+        const prose = activeParaRow.querySelector('.para-text');
+        if (prose) {
+          const pill = document.createElement('ins');
+          pill.className = 'rel-pill editable-rel';
+          pill.setAttribute('contenteditable', 'false');
+          pill.textContent = label;
+          const anchor = prose.querySelector('#fc-floating-anchor');
+          if (anchor) prose.insertBefore(pill, anchor);
+          else prose.appendChild(pill);
+          pushHistory({
+            label: `在段落插入关系「${label}」`,
+            undo: () => { if (pill.parentNode) pill.parentNode.removeChild(pill); },
+            redo: () => { if (anchor) prose.insertBefore(pill, anchor); else prose.appendChild(pill); }
+          });
+        }
+      }
+      closeAllPopovers();
+      showUndoToast(`✓ 已选用关系 ${label}${modeMsg}`);
+    }
+
+    function swapRelationDirection() {
+      if (activeContextKind === 'sec2') {
+        const prevS = sec2State.subj;
+        sec2State.subj = sec2State.obj;
+        sec2State.obj = prevS;
+        syncSec2ReadbackToPopover();
+        showUndoToast(`⇄ 已互换方向：${sec2State.subj} ◇ ${sec2State.currentRel} ${sec2State.obj}`);
+        return;
+      }
+      const prevSubj = sec3State.subj;
+      const prevObj = sec3State.obj;
+      sec3State.subj = prevObj;
+      sec3State.obj = prevSubj;
+      syncSec3UI();
+      pushHistory({
+        label: '互换关系主客体方向',
+        undo: () => { sec3State.subj = prevSubj; sec3State.obj = prevObj; syncSec3UI(); },
+        redo: () => { sec3State.subj = prevObj; sec3State.obj = prevSubj; syncSec3UI(); }
+      });
+      showUndoToast(`⇄ 已互换方向：${sec3State.subj} ${sec3State.rel} ${sec3State.obj}`);
+    }
+
+    function toggleDenialClaim(checked) {
+      const prev = sec3State.denial;
+      sec3State.denial = !!checked;
+      syncSec3UI();
+      pushHistory({
+        label: checked ? '标注为辟谣/否认陈述' : '取消辟谣/否认标注',
+        undo: () => { sec3State.denial = prev; syncSec3UI(); },
+        redo: () => { sec3State.denial = !!checked; syncSec3UI(); }
+      });
+    }
+
+    function selectEvUploadTab(btn) {
+      const bar = btn.closest('.ev-type-tabs');
+      if (!bar) return;
+      bar.querySelectorAll('.ev-type-tab').forEach((t) => t.classList.remove('active'));
+      btn.classList.add('active');
+    }
+
+    function attachDemoEvidence(kind, label) {
+      if (activeContextKind === 'sec3' || !activeParaRow || activeParaRow.id === 'sec3-added-para') {
+        const fcBox = document.getElementById('fc-sec3-attachments');
+        const focBox = document.getElementById('foc-sec3-attachments');
+        const mkChip = () => {
+          const chip = document.createElement('ins');
+          chip.className = 'attach-chip';
+          chip.textContent = `[+ ${label}]`;
+          chip.onclick = () => selectFcEvidence(kind);
+          return chip;
+        };
+        const fcChip = fcBox ? mkChip() : null;
+        const focChip = focBox ? mkChip() : null;
+        if (fcBox && fcChip) fcBox.appendChild(document.createTextNode(' '));
+        if (fcBox && fcChip) fcBox.appendChild(fcChip);
+        if (focBox && focChip) focBox.appendChild(document.createTextNode(' '));
+        if (focBox && focChip) focBox.appendChild(focChip);
+
+        pushHistory({
+          label: `附上依据「${label}」`,
+          undo: () => {
+            if (fcChip && fcChip.parentNode) fcChip.parentNode.removeChild(fcChip);
+            if (focChip && focChip.parentNode) focChip.parentNode.removeChild(focChip);
+          },
+          redo: () => {
+            if (fcBox && fcChip) fcBox.appendChild(fcChip);
+            if (focBox && focChip) focBox.appendChild(focChip);
+          }
+        });
+      } else {
+        const prose = activeParaRow.querySelector('.para-text');
+        if (prose) {
+          const chip = document.createElement('ins');
+          chip.className = 'attach-chip';
+          chip.setAttribute('contenteditable', 'false');
+          chip.textContent = `[+ ${label}]`;
+          chip.onclick = () => selectFcEvidence(kind);
+          const anchor = prose.querySelector('#fc-floating-anchor');
+          if (anchor) prose.insertBefore(chip, anchor);
+          else prose.appendChild(chip);
+          pushHistory({
+            label: `附上依据「${label}」`,
+            undo: () => { if (chip.parentNode) chip.parentNode.removeChild(chip); },
+            redo: () => { if (anchor) prose.insertBefore(chip, anchor); else prose.appendChild(chip); }
+          });
+        }
+      }
+      selectFcEvidence(kind);
+      closeAllPopovers();
+      showUndoToast(`✓ 已附上多格式依据：${label}`);
+    }
+
+    // ==================== COMMENT @-MENTION READ-ONLY POPOVER ====================
+    let activeMentionInput = null;
+
+    function buildMentionPopoverEl() {
+      const pop = document.createElement('div');
+      pop.className = 'mention-popover';
+      pop.onclick = (e) => e.stopPropagation();
+      pop.innerHTML = `
+        <div class="mention-ro-banner">
+          <span>🔒 仅讨论提及 · 不建立跨目录边 · 无权读者自动脱敏为 [⬡⊘ 哑对象 · 无权查看]</span>
+          <button class="btn-mini" type="button" onclick="closeMentionPopovers()">✕</button>
+        </div>
+        <div class="mention-item" onclick="insertMentionToken('⬡ 启明创投大基金')">
+          <span><strong style="color:#9AC0E0;">⬡ 启明创投大基金</strong> <span style="color:var(--erya-text-muted);">· /finance/funds/pe-team</span></span>
+          <span class="badge badge-ro">只读讨论</span>
+        </div>
+        <div class="mention-item" onclick="insertMentionToken('⬡ 浦东科创引导基金')">
+          <span><strong style="color:#9AC0E0;">⬡ 浦东科创引导基金</strong> <span style="color:var(--erya-text-muted);">· /china/shanghai</span></span>
+          <span class="badge badge-ro">只读讨论</span>
+        </div>
+        <div class="mention-item" onclick="insertMentionToken('⬡ 新加坡阿尔法控股')">
+          <span><strong style="color:#9AC0E0;">⬡ 新加坡阿尔法控股</strong> <span style="color:var(--erya-text-muted);">· /overseas/singapore</span></span>
+          <span class="badge badge-ro">只读讨论</span>
+        </div>
+        <div class="mention-item" onclick="insertMentionToken('⬡ 浦东星河内部激励池')">
+          <span><strong style="color:#E8B554;">⬡ 浦东星河内部激励池</strong> <span style="color:var(--erya-text-muted);">· /internal/hr</span></span>
+          <span class="badge badge-vault">无权者自动脱敏</span>
+        </div>
+      `;
+      return pop;
+    }
+
+    function closeMentionPopovers() {
+      document.querySelectorAll('.mention-popover').forEach((p) => p.remove());
+      activeMentionInput = null;
+    }
+
+    function openMentionPopoverForRow(row, input) {
+      const already = row.querySelector('.mention-popover');
+      closeMentionPopovers();
+      if (already) return;
+      activeMentionInput = input;
+      row.appendChild(buildMentionPopoverEl());
+    }
+
+    function toggleMentionPopover(btn, e) {
+      if (e) e.stopPropagation();
+      const row = btn.closest('.pr-reply-row');
+      if (!row) return;
+      const input = row.querySelector('.pr-reply-input');
+      openMentionPopoverForRow(row, input);
+    }
+
+    function handleReplyMentionInput(input) {
+      const val = input.value || '';
+      const row = input.closest('.pr-reply-row');
+      if (!row) return;
+      if (val.endsWith('@') || val.endsWith('＠')) {
+        if (!row.querySelector('.mention-popover')) {
+          openMentionPopoverForRow(row, input);
+        }
+      }
+    }
+
+    function insertMentionToken(entityName) {
+      if (!activeMentionInput) return;
+      let val = activeMentionInput.value || '';
+      if (val.endsWith('@') || val.endsWith('＠')) {
+        val = val.slice(0, -1);
+      }
+      const sep = val && !val.endsWith(' ') ? ' ' : '';
+      activeMentionInput.value = `${val}${sep}@${entityName} `;
+      activeMentionInput.focus();
+      closeMentionPopovers();
+    }
+
+    // ==================== SECTION 02 STATE ====================
+    const sec2State = {
+      subj: '⬡ 浦东星河实业有限公司',
+      obj: '⬡ 新加坡阿尔法控股',
+      origRel: '核心海外结算主体 / 划转款项',
+      currentRel: '核心海外结算主体 / 划转款项',
+      deleted: false
+    };
+
+    function renderSec2Slot() {
+      const slot = document.getElementById('sec2-rel-slot');
+      if (!slot) return;
+      if (sec2State.deleted) {
+        slot.innerHTML = `<del>◇ ${sec2State.origRel}</del> <span class="badge badge-vault editable-rel" style="cursor:pointer;" onclick="openSec2RelationPicker(event)">− 已删除关系 ✎</span>`;
+      } else if (sec2State.currentRel === sec2State.origRel) {
+        slot.innerHTML = `<span id="sec2-rel-pill" class="rel-pill editable-rel" title="点击修改关系（支持目录 imports 关系词典）" onclick="openSec2RelationPicker(event)">◇ ${sec2State.origRel} ✎</span>`;
+      } else {
+        slot.innerHTML = `<del>◇ ${sec2State.origRel}</del> <ins class="rel-pill editable-rel" style="cursor:pointer;" onclick="openSec2RelationPicker(event)">◇ ${sec2State.currentRel} ✎</ins>`;
+      }
+    }
+
+    document.addEventListener('click', () => {
+      closeAllPopovers();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        closeAllPopovers();
+      }
+    });
+  </script>
+</body>
+</html>

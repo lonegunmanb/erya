@@ -1,0 +1,2589 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=1440, initial-scale=1.0" />
+  <title>new-01 词条百科工作区 — erya (尔雅)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=IBM+Plex+Sans:wght@500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Noto+Sans+SC:wght@500;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-void: #0F1722;
+      --bg-surface: #151E2C;
+      --bg-elevated: #1B2638;
+      --bg-inset: #121A26;
+      --border-subtle: #222F42;
+      --border-strong: #2F3F57;
+      --reticle: #5A6F8C;
+      --text-primary: #C2CCD9;
+      --text-secondary: #8C9BAE;
+      --text-muted: #8394A9;
+
+      --sig-crimson: #9E3E42;
+      --sig-crimson-hi: #DF7B7E;
+      --sig-crimson-tint: rgba(158, 62, 66, 0.12);
+      --sig-amber: #9A7838;
+      --sig-amber-hi: #DFB564;
+      --sig-amber-tint: rgba(154, 120, 56, 0.12);
+      --sig-sage: #427562;
+      --sig-sage-hi: #7EC4A7;
+      --sig-sage-tint: rgba(66, 117, 98, 0.14);
+      --sig-ice: #4D7396;
+      --sig-ice-hi: #8DB4D6;
+      --sig-ice-tint: rgba(77, 115, 150, 0.14);
+      --sig-slate: #64748B;
+      --sig-slate-tint: rgba(100, 116, 139, 0.12);
+
+      --font-display: 'Chakra Petch', 'Noto Sans SC', sans-serif;
+      --font-body: 'IBM Plex Sans', 'Noto Sans SC', sans-serif;
+      --font-mono: 'JetBrains Mono', 'Noto Sans SC', monospace;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; border-radius: 0; }
+    [hidden] { display: none !important; }
+    * { scrollbar-width: thin; scrollbar-color: #2F3F57 #0F1722; }
+    *::-webkit-scrollbar { width: 6px; height: 6px; }
+    *::-webkit-scrollbar-track { background: #0F1722; }
+    *::-webkit-scrollbar-thumb { background: #2F3F57; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 1440px;
+      height: 960px;
+      overflow: hidden;
+      background: var(--bg-void);
+      color: var(--text-primary);
+      font-family: var(--font-body);
+      font-weight: 500;
+      font-size: 13.5px;
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button, input, textarea, select { font-family: inherit; }
+    .tabular { font-variant-numeric: tabular-nums; }
+
+    @keyframes samaritan-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+    @keyframes dash-flow { to { stroke-dashoffset: -18; } }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; transition: none !important; }
+    }
+
+    /* ==================== SHELL ROOT ==================== */
+    .shell-root {
+      position: relative;
+      width: 1440px;
+      height: 960px;
+      display: grid;
+      grid-template-rows: 44px 1fr;
+      background: var(--bg-void);
+      border: 1px solid var(--border-subtle);
+    }
+
+    /* ==================== 1. TOP HUD BAR (44px, 3 CORE MODULES) ==================== */
+    .top-hud {
+      height: 44px;
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border-strong);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 12px;
+      gap: 10px;
+    }
+    .hud-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .brand-mark {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--font-display);
+      font-weight: 700;
+      font-size: 14px;
+      letter-spacing: 0.05em;
+      color: var(--text-primary);
+      padding-right: 10px;
+      border-right: 1px solid var(--border-subtle);
+      white-space: nowrap;
+    }
+    .tri { color: var(--sig-crimson-hi); display: inline-block; }
+    .tri-pulse { animation: samaritan-pulse 2.4s ease-in-out infinite; }
+
+    .cmdk-trigger {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      width: 244px;
+      height: 28px;
+      padding: 0 8px;
+      background: var(--bg-inset);
+      border: 1px solid var(--border-strong);
+      color: var(--text-muted);
+      font-size: 11.5px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .cmdk-trigger:hover { border-color: var(--sig-ice); color: var(--text-primary); }
+    .keycap {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--text-secondary);
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-strong);
+      padding: 1px 5px;
+    }
+
+    .hud-nav { display: flex; align-items: center; height: 44px; gap: 4px; }
+    .hud-tab {
+      height: 44px;
+      padding: 0 14px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      border: none;
+      border-bottom: 2px solid transparent;
+      background: transparent;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .hud-tab:hover { color: var(--text-primary); background: rgba(27, 38, 56, 0.5); }
+    .hud-tab.active {
+      color: var(--text-primary);
+      background: var(--bg-elevated);
+      border-bottom-color: var(--sig-crimson);
+    }
+    .tab-pill {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      padding: 1px 5px;
+      background: var(--sig-amber-tint);
+      color: var(--sig-amber-hi);
+      border: 1px solid var(--sig-amber);
+    }
+
+    .hud-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+    .role-switch-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 28px;
+      padding: 0 9px;
+      background: var(--bg-inset);
+      border: 1px solid var(--border-strong);
+      color: var(--text-primary);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .role-switch-btn:hover { border-color: var(--sig-ice); }
+    .sq-user { width: 8px; height: 8px; background: var(--sig-ice-hi); display: inline-block; }
+    .sq-member { width: 8px; height: 8px; background: var(--sig-amber-hi); display: inline-block; }
+
+    .ws-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 28px;
+      padding: 0 8px;
+      background: var(--bg-inset);
+      border: 1px solid var(--border-strong);
+      color: var(--sig-sage-hi);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .ws-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 9999px;
+      background: var(--sig-sage-hi);
+      animation: samaritan-pulse 2.4s ease-in-out infinite;
+    }
+
+    /* ==================== BADGES, BUTTONS & RETICLES ==================== */
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 6px;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      line-height: 1.25;
+      border: 1px solid transparent;
+      white-space: nowrap;
+    }
+    .b-sage { color: var(--sig-sage-hi); background: var(--sig-sage-tint); border-color: var(--sig-sage); }
+    .b-amber { color: var(--sig-amber-hi); background: var(--sig-amber-tint); border-color: var(--sig-amber); }
+    .b-crimson { color: var(--sig-crimson-hi); background: var(--sig-crimson-tint); border-color: var(--sig-crimson); }
+    .b-ice { color: var(--sig-ice-hi); background: var(--sig-ice-tint); border-color: var(--sig-ice); }
+    .b-slate { color: var(--text-secondary); background: var(--sig-slate-tint); border-color: var(--sig-slate); }
+    .b-dashed { border-style: dashed; }
+
+    .reticle { position: relative; }
+    .rc {
+      position: absolute;
+      width: 6px;
+      height: 6px;
+      border-color: var(--reticle);
+      border-style: solid;
+      pointer-events: none;
+    }
+    .rc.tl { top: -1px; left: -1px; border-width: 1.5px 0 0 1.5px; }
+    .rc.tr { top: -1px; right: -1px; border-width: 1.5px 1.5px 0 0; }
+    .rc.bl { bottom: -1px; left: -1px; border-width: 0 0 1.5px 1.5px; }
+    .rc.br { bottom: -1px; right: -1px; border-width: 0 1.5px 1.5px 0; }
+
+    .btn {
+      height: 28px;
+      padding: 0 10px;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-strong);
+      color: var(--text-primary);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .btn:hover:not(:disabled) { border-color: var(--sig-ice); background: #213047; }
+    .btn-sm { height: 24px; padding: 0 8px; font-size: 11.5px; }
+    .btn-sage { background: var(--sig-sage-tint); border-color: var(--sig-sage); color: var(--sig-sage-hi); }
+    .btn-sage-solid { background: #366453; border-color: var(--sig-sage-hi); color: #ECF6F2; }
+    .btn-sage-solid:hover { background: #427562; }
+    .btn-amber { background: var(--sig-amber-tint); border-color: var(--sig-amber); color: var(--sig-amber-hi); }
+    .btn-crimson { background: var(--sig-crimson-tint); border-color: var(--sig-crimson); color: var(--sig-crimson-hi); }
+    .btn-ice { background: var(--sig-ice-tint); border-color: var(--sig-ice); color: var(--sig-ice-hi); }
+
+    /* ==================== 2. BODY GRID ==================== */
+    .body-grid {
+      display: grid;
+      grid-template-columns: 246px 1fr;
+      height: 914px;
+      min-height: 0;
+    }
+
+    /* LEFT SPACE TREE */
+    .sidebar {
+      width: 246px;
+      background: var(--bg-surface);
+      border-right: 1px solid var(--border-strong);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    .sidebar-head {
+      height: 36px;
+      padding: 0 10px;
+      background: var(--bg-inset);
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .sidebar-title {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      color: var(--text-secondary);
+    }
+    .tree-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 8px 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .tree-item {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+      min-height: 29px;
+      padding: 4px 6px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      border: 1px solid transparent;
+      cursor: pointer;
+    }
+    .tree-item:hover { background: rgba(27, 38, 56, 0.55); color: var(--text-primary); }
+    .tree-item.i1 { padding-left: 14px; }
+    .tree-item.i2 { padding-left: 22px; }
+    .tree-item.i3 { padding-left: 30px; }
+    .tree-item.i1::before, .tree-item.i2::before, .tree-item.i3::before {
+      content: ''; position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--border-subtle);
+    }
+    .tree-item.i1::before { left: 8px; }
+    .tree-item.i2::before { left: 16px; }
+    .tree-item.i3::before { left: 24px; }
+    .tree-item.active { background: var(--bg-elevated); border-color: var(--border-strong); color: var(--text-primary); }
+    .tree-item.sub-meta {
+      margin-left: 30px; min-height: 25px; font-size: 10.5px;
+      background: var(--sig-ice-tint); border: 1px solid rgba(77, 115, 150, 0.45); color: var(--sig-ice-hi);
+    }
+    .tree-item.sub-case {
+      margin-left: 30px; min-height: 25px; font-size: 10.5px;
+      background: rgba(154, 120, 56, 0.06); border: 1px dashed var(--sig-amber); color: var(--sig-amber-hi);
+    }
+    .tree-item.private-vault {
+      margin-top: 6px; border: 1px solid var(--sig-crimson); border-left: 3px solid var(--sig-crimson);
+      background: repeating-linear-gradient(-45deg, rgba(158, 62, 66, 0.11), rgba(158, 62, 66, 0.11) 4px, rgba(15, 23, 34, 0.5) 4px, rgba(15, 23, 34, 0.5) 8px);
+      color: var(--sig-crimson-hi);
+    }
+    .tree-name { display: flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    .sidebar-entities {
+      border-top: 1px solid var(--border-subtle);
+      padding: 8px;
+      background: var(--bg-inset);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .sidebar-section-label {
+      font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.05em;
+      color: var(--text-muted); display: flex; justify-content: space-between;
+    }
+    .ent-nav-row {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 4px 6px; font-size: 11.5px; font-weight: 600; color: var(--text-secondary);
+      border: 1px solid transparent; cursor: pointer;
+    }
+    .ent-nav-row.active { background: var(--bg-elevated); border-color: var(--border-strong); color: var(--text-primary); }
+    .ent-nav-row:hover { border-color: var(--border-strong); }
+
+    .sidebar-foot {
+      border-top: 1px solid var(--border-strong); padding: 7px 10px; background: var(--bg-surface);
+      display: flex; flex-direction: column; gap: 4px;
+    }
+    .foot-legend { display: flex; justify-content: space-between; font-family: var(--font-mono); font-size: 10px; color: var(--text-muted); }
+
+    /* ==================== 3. RIGHT WORKSPACE STACK ==================== */
+    .right-stack { display: grid; grid-template-rows: 1fr 34px; min-height: 0; min-width: 0; }
+    .right-stack.console-open { grid-template-rows: 1fr 176px; }
+    .wiki-main { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--bg-void); }
+
+    /* WIKI HEADER & WIKIPEDIA 4 TABS */
+    .wiki-header {
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border-strong);
+      padding: 10px 16px 0 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .wiki-top-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .wiki-id-group { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
+    .wiki-h1 {
+      margin: 0; font-family: var(--font-display); font-size: 20px; font-weight: 700;
+      letter-spacing: 0.02em; color: #DCE5F0; line-height: 1.2;
+    }
+    .mono-chip {
+      font-family: var(--font-mono); font-size: 10.5px; font-weight: 600; padding: 2px 6px;
+      background: var(--bg-inset); border: 1px solid var(--border-strong); color: var(--text-secondary);
+    }
+    .mention-pill {
+      display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 999px;
+      background: var(--sig-ice-tint); border: 1px solid rgba(77, 115, 150, 0.45);
+      color: var(--sig-ice-hi); font-size: 11px; font-weight: 600;
+    }
+    .wiki-header-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+
+    .wiki-tabs-row { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
+    .wiki-tabs { display: flex; align-items: center; gap: 2px; }
+    .wiki-tab {
+      position: relative; height: 34px; padding: 0 14px; display: inline-flex; align-items: center; gap: 6px;
+      background: transparent; border: 1px solid transparent; border-bottom: none;
+      color: var(--text-secondary); font-size: 12.5px; font-weight: 600; cursor: pointer;
+    }
+    .wiki-tab:hover { color: var(--text-primary); background: rgba(27, 38, 56, 0.45); }
+    .wiki-tab.active {
+      background: var(--bg-void); border-color: var(--border-strong); color: #DCE5F0;
+      border-top: 2px solid var(--sig-crimson); margin-bottom: -1px; padding-bottom: 1px;
+    }
+    .wiki-meta-right {
+      display: flex; align-items: center; gap: 8px; padding-bottom: 6px;
+      font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary);
+    }
+
+    /* FlaggedRevs Contextual Banner */
+    .flagged-banner {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 6px 16px; background: rgba(154, 120, 56, 0.10);
+      border-bottom: 1px solid var(--sig-amber); flex-shrink: 0;
+    }
+    .flagged-left { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #E2C789; }
+    .draft-inline-chip {
+      display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px;
+      background: var(--sig-ice-tint); border: 1px solid var(--sig-ice);
+      color: var(--sig-ice-hi); font-size: 11.5px; font-weight: 600; cursor: pointer;
+    }
+
+    /* ==================== PANE 1: WIKIPEDIA FLOWING PROSE READ MODE ==================== */
+    .tab-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+
+    .read-control-strip {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 6px 16px; background: var(--bg-inset); border-bottom: 1px solid var(--border-subtle); flex-shrink: 0;
+    }
+    .asof-group { display: flex; align-items: center; gap: 5px; font-family: var(--font-mono); font-size: 11px; }
+    .asof-tick {
+      padding: 2px 7px; background: var(--bg-surface); border: 1px solid var(--border-subtle);
+      color: var(--text-secondary); font-family: var(--font-mono); font-size: 10.5px; font-weight: 600; cursor: pointer;
+    }
+    .asof-tick.active { background: var(--sig-ice-tint); border-color: var(--sig-ice); color: var(--sig-ice-hi); }
+    .union-group { display: flex; align-items: center; gap: 8px; font-family: var(--font-mono); font-size: 10.5px; color: var(--text-secondary); }
+    .hop-select {
+      background: var(--bg-surface); border: 1px solid var(--border-strong); color: var(--text-primary);
+      font-family: var(--font-mono); font-size: 10.5px; font-weight: 600; padding: 2px 6px; cursor: pointer;
+    }
+
+    .read-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: 150px 1fr 348px; }
+
+    /* Left Article TOC (Parsed from H2 headings + auto References) */
+    .article-toc {
+      background: var(--bg-inset); border-right: 1px solid var(--border-subtle);
+      padding: 14px 10px; display: flex; flex-direction: column; gap: 5px; overflow-y: auto;
+    }
+    .toc-heading {
+      font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.06em;
+      color: var(--text-muted); padding-bottom: 6px; border-bottom: 1px solid var(--border-subtle);
+      display: flex; justify-content: space-between;
+    }
+    .toc-link {
+      padding: 5px 6px; font-size: 12px; font-weight: 600; color: var(--text-secondary);
+      border-left: 2px solid transparent; cursor: pointer; display: flex; align-items: center; gap: 6px;
+    }
+    .toc-link:hover { color: var(--text-primary); }
+    .toc-link.active { background: var(--bg-elevated); border-left-color: var(--sig-ice); color: var(--text-primary); }
+    .toc-footnote {
+      margin-top: auto; padding-top: 8px; border-top: 1px solid var(--border-subtle);
+      font-size: 10.5px; color: var(--text-muted); line-height: 1.45;
+    }
+
+    /* Center Wikipedia-Style Continuous Prose Article (NO artificial boxes around paragraphs!) */
+    .article-scroll {
+      padding: 18px 28px 30px 28px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+      min-width: 0;
+    }
+    .wiki-sec { display: flex; flex-direction: column; gap: 10px; }
+    .wiki-h2 {
+      margin: 4px 0 0 0;
+      padding-bottom: 5px;
+      border-bottom: 1px solid var(--border-strong);
+      font-family: var(--font-display);
+      font-size: 16px;
+      font-weight: 700;
+      color: #DCE5F0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .wiki-h2-edit {
+      font-family: var(--font-mono); font-size: 10.5px; font-weight: 600; color: var(--sig-ice-hi);
+      background: transparent; border: none; cursor: pointer; padding: 0 4px;
+    }
+    .wiki-h2-edit:hover { text-decoration: underline; }
+
+    /* Natural Flowing Paragraphs (Subtle left accent only when locked/selected!) */
+    .prose-p {
+      margin: 0;
+      padding: 4px 8px 4px 10px;
+      border-left: 2px solid transparent;
+      font-size: 14px;
+      line-height: 1.85;
+      color: var(--text-primary);
+      transition: background 0.14s ease, border-color 0.14s ease;
+    }
+    .prose-p.focused-p {
+      background: rgba(27, 38, 56, 0.55);
+      border-left-color: var(--sig-ice);
+    }
+    .prose-p.blast-hit {
+      background: rgba(158, 62, 66, 0.14);
+      border-left-color: var(--sig-crimson-hi);
+      outline: 1px dashed var(--sig-crimson-hi);
+    }
+
+    /* Inline Clickable Entity Links (Wikipedia Blue-Link equivalent) */
+    .ent-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 0 6px;
+      margin: 0 1px;
+      background: rgba(77, 115, 150, 0.15);
+      border-bottom: 1.5px solid var(--sig-ice-hi);
+      color: #B9D6F0;
+      font-weight: 600;
+      font-size: 13.5px;
+      cursor: pointer;
+      vertical-align: baseline;
+      line-height: 1.45;
+    }
+    .ent-link:hover { background: rgba(77, 115, 150, 0.32); color: #E8F2FC; }
+
+    /* Mention-Only Entity (Entity link with NO relation stored and NO pencil in edit mode) */
+    .ent-mention {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 0 5px;
+      margin: 0 1px;
+      background: rgba(100, 116, 139, 0.14);
+      border-bottom: 1.5px dotted var(--text-secondary);
+      color: #C2CCD9;
+      font-weight: 600;
+      font-size: 13.5px;
+      cursor: pointer;
+      line-height: 1.45;
+    }
+    .ent-mention:hover { background: rgba(100, 116, 139, 0.28); color: #DCE5F0; }
+
+    /* Inline Relation / Claim Pill (Click -> locks right Provenance Inspector!) */
+    .rel-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 0 6px;
+      margin: 0 2px;
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+      vertical-align: baseline;
+      line-height: 1.45;
+    }
+    .rel-pill.supported {
+      background: var(--sig-sage-tint);
+      border: 1px solid var(--sig-sage);
+      color: var(--sig-sage-hi);
+    }
+    .rel-pill.contested {
+      background: var(--sig-amber-tint);
+      border: 1px dashed var(--sig-amber);
+      color: var(--sig-amber-hi);
+    }
+    .rel-pill.refuted {
+      background: var(--sig-crimson-tint);
+      border: 1px solid var(--sig-crimson);
+      color: var(--sig-crimson-hi);
+    }
+    .rel-pill.active-rel {
+      outline: 1.5px solid #DCE5F0;
+      outline-offset: 1px;
+    }
+
+    /* Dynamic Per-Reader Redacted Stub (Replaces inaccessible entity or OBS inline!) */
+    .redacted-entity {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 0 6px;
+      margin: 0 2px;
+      background: repeating-linear-gradient(-45deg, rgba(100,116,139,0.18), rgba(100,116,139,0.18) 4px, rgba(18,26,38,0.95) 4px, rgba(18,26,38,0.95) 8px);
+      border: 1px dashed var(--sig-slate);
+      color: var(--text-muted);
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 700;
+      cursor: not-allowed;
+      line-height: 1.45;
+    }
+    .redacted-cite {
+      display: inline-flex;
+      align-items: center;
+      padding: 0 5px;
+      margin: 0 2px;
+      background: rgba(100, 116, 139, 0.14);
+      border: 1px dashed var(--sig-slate);
+      color: var(--text-muted);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 700;
+      cursor: not-allowed;
+    }
+
+    /* Inline Footnote Citations [1] [2] [3] */
+    .cite-sup {
+      display: inline-flex;
+      align-items: center;
+      padding: 0 4px;
+      margin: 0 1px;
+      background: var(--sig-ice-tint);
+      border: 1px solid rgba(77, 115, 150, 0.55);
+      color: var(--sig-ice-hi);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 700;
+      cursor: pointer;
+      line-height: 1.3;
+    }
+    .cite-sup:hover { background: rgba(77, 115, 150, 0.34); color: #E8F2FC; }
+    .cite-sup.amber { background: var(--sig-amber-tint); border-color: var(--sig-amber); color: var(--sig-amber-hi); }
+
+    /* Inline Wikipedia-style Status Tag (e.g. [争议 1v1] [待审 v1→v2]) */
+    .inline-flag {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 0 5px;
+      margin-left: 3px;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      cursor: pointer;
+      vertical-align: middle;
+    }
+
+    /* Bottom Auto-Collected References List */
+    .ref-list { display: flex; flex-direction: column; gap: 6px; }
+    .ref-row {
+      padding: 7px 10px; background: var(--bg-inset); border: 1px solid var(--border-subtle);
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; cursor: pointer;
+    }
+    .ref-row:hover { border-color: var(--sig-ice); background: var(--bg-surface); }
+    .ref-row.redacted-ref {
+      cursor: not-allowed; border-style: dashed; opacity: 0.72;
+      background: repeating-linear-gradient(-45deg, rgba(100,116,139,0.08), rgba(100,116,139,0.08) 4px, rgba(18,26,38,0.9) 4px, rgba(18,26,38,0.9) 8px);
+    }
+
+    /* Right Rail: Infobox + Live Provenance Inspector */
+    .right-rail {
+      border-left: 1px solid var(--border-strong);
+      background: var(--bg-surface);
+      padding: 12px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .box { background: var(--bg-inset); border: 1px solid var(--border-strong); display: flex; flex-direction: column; }
+    .box-head {
+      padding: 7px 10px; background: var(--bg-elevated); border-bottom: 1px solid var(--border-subtle);
+      display: flex; align-items: center; justify-content: space-between;
+      font-family: var(--font-mono); font-size: 11px; font-weight: 700;
+    }
+    .ib-row { display: grid; grid-template-columns: 96px 1fr; border-bottom: 1px solid var(--border-subtle); font-size: 11.5px; }
+    .ib-row:last-child { border-bottom: none; }
+    .ib-k {
+      padding: 6px 8px; background: var(--bg-surface); color: var(--text-muted);
+      font-family: var(--font-mono); font-size: 10.5px; font-weight: 600; border-right: 1px solid var(--border-subtle);
+    }
+    .ib-v { padding: 6px 8px; font-family: var(--font-mono); font-size: 11px; word-break: break-word; }
+    .prov-body { padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+    .prov-card {
+      padding: 8px 9px; background: var(--bg-surface); border: 1px solid var(--border-subtle);
+      display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; cursor: pointer;
+    }
+    .prov-card:hover { border-color: var(--sig-ice); }
+    .prov-card.sup { border-left: 3px solid var(--sig-sage); }
+    .prov-card.ref { border-left: 3px solid var(--sig-crimson); }
+
+    /* ==================== PANE 2: FULL-CONTEXT REVIEW + MARKDOWN EDITOR ==================== */
+    .edit-control-bar {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 6px 14px; background: var(--bg-surface); border-bottom: 1px solid var(--border-subtle);
+      flex-shrink: 0; flex-wrap: wrap;
+    }
+    .edit-toolbar {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 5px 14px; background: var(--bg-inset); border-bottom: 1px solid var(--border-strong);
+      flex-shrink: 0; flex-wrap: wrap;
+    }
+    .edit-tb-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .tb-sep { width: 1px; height: 18px; background: var(--border-strong); margin: 0 2px; }
+    .submode-pills { display: inline-flex; border: 1px solid var(--border-strong); background: var(--bg-void); }
+    .submode-btn {
+      height: 25px; padding: 0 10px; background: transparent; border: none;
+      color: var(--text-secondary); font-size: 11.5px; font-weight: 600; cursor: pointer;
+    }
+    .submode-btn.active { background: var(--sig-ice-tint); color: #DCE5F0; border-bottom: 2px solid var(--sig-ice-hi); }
+
+    .unresolved-pill {
+      display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px;
+      background: var(--sig-amber-tint); border: 1px solid var(--sig-amber); color: var(--sig-amber-hi);
+      font-size: 11.5px; font-weight: 700; white-space: nowrap;
+    }
+
+    /* 3-Column Full-Context Layout matching Wiki Change Request - Full-Context Review */
+    .fc-split { flex: 1; min-height: 0; display: grid; grid-template-columns: 150px 1fr 274px; }
+    .fc-toc {
+      background: var(--bg-inset); border-right: 1px solid var(--border-strong);
+      padding: 12px 8px; display: flex; flex-direction: column; gap: 5px; overflow-y: auto;
+    }
+    .fc-toc-title {
+      font-family: var(--font-mono); font-size: 10px; font-weight: 700; color: var(--text-muted);
+      padding: 0 4px 5px 4px; border-bottom: 1px solid var(--border-subtle); display: flex; justify-content: space-between;
+    }
+    .fc-toc-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 4px;
+      padding: 5px 6px; font-size: 11.5px; font-weight: 600; color: var(--text-secondary);
+      border-left: 2px solid transparent; cursor: pointer;
+    }
+    .fc-toc-item:hover, .fc-toc-item.active { background: var(--bg-surface); color: var(--text-primary); border-left-color: var(--sig-ice-hi); }
+    .toc-dot { font-family: var(--font-mono); font-size: 10.5px; font-weight: 700; padding: 0 3px; }
+    .toc-dot.mod { color: var(--sig-amber-hi); }
+    .toc-dot.add { color: var(--sig-sage-hi); }
+    .toc-dot.del { color: var(--sig-crimson-hi); }
+
+    .fc-article {
+      overflow-y: auto; padding: 14px 20px 26px 20px; display: flex; flex-direction: column; gap: 16px;
+      border-right: 1px solid var(--border-strong);
+    }
+    .fc-sec { display: flex; flex-direction: column; gap: 7px; }
+    .fc-sec-h2 {
+      margin: 0; font-family: var(--font-display); font-size: 15px; font-weight: 700; color: #DCE5F0;
+      padding-bottom: 4px; border-bottom: 1px solid var(--border-subtle);
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .para-row {
+      display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: start;
+      padding: 6px 10px; border-left: 3px solid transparent;
+    }
+    .para-row.redline-mod { background: rgba(154, 120, 56, 0.06); border-left-color: var(--sig-amber); }
+    .para-row.redline-add { background: rgba(66, 117, 98, 0.10); border-left-color: var(--sig-sage); }
+    .para-row.redline-del { background: rgba(158, 62, 66, 0.08); border-left-color: var(--sig-crimson); }
+    .para-text { font-size: 13.5px; line-height: 1.8; color: var(--text-primary); outline: none; }
+    .para-text:focus { background: rgba(18, 26, 38, 0.55); }
+    .para-text del { background: rgba(158, 62, 66, 0.20); color: #DF8285; text-decoration: line-through; padding: 1px 4px; margin: 0 2px; }
+    .para-text ins { background: rgba(66, 117, 98, 0.22); color: #9AD6BC; text-decoration: none; border-bottom: 2px solid #78B89E; padding: 1px 4px; margin: 0 2px; }
+    .para-text.del-muted { color: var(--text-muted); text-decoration: line-through; }
+    .margin-plus-btn {
+      padding: 2px 7px; background: var(--bg-surface); border: 1px solid var(--border-subtle);
+      color: var(--text-muted); font-family: var(--font-mono); font-size: 10.5px; font-weight: 600;
+      cursor: pointer; white-space: nowrap; margin-top: 2px;
+    }
+    .margin-plus-btn:hover { border-color: var(--sig-ice); color: var(--sig-ice-hi); }
+
+    .attach-chip {
+      display: inline-flex; align-items: center; gap: 3px; padding: 1px 6px; margin: 0 2px;
+      background: var(--bg-elevated); border: 1px solid var(--border-strong); color: var(--sig-amber-hi);
+      font-family: var(--font-mono); font-size: 10.5px; font-weight: 600; cursor: pointer;
+    }
+    .attach-chip:hover { border-color: var(--sig-amber-hi); background: var(--sig-amber-tint); }
+    .impact-warn {
+      margin-left: 4px; padding: 6px 10px; background: rgba(154, 120, 56, 0.10);
+      border: 1px solid var(--sig-amber); border-left: 3px solid var(--sig-crimson);
+      font-size: 12px; color: #E8C988;
+    }
+
+    /* High-Visibility Elevated GitHub-PR Comment Threads */
+    .pr-thread {
+      margin: 4px 0 4px 6px; background: var(--bg-elevated); border: 1px solid var(--border-strong);
+      border-left: 4px solid var(--sig-amber); box-shadow: 0 8px 22px rgba(6, 11, 18, 0.55);
+      display: flex; flex-direction: column;
+    }
+    .pr-thread.resolved { border-left-color: var(--sig-sage); background: var(--bg-inset); box-shadow: none; }
+    .pr-resolved-bar {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 7px 11px; font-size: 12px; color: var(--sig-sage-hi); font-weight: 600;
+    }
+    .pr-thread-head {
+      padding: 7px 11px; background: rgba(18, 26, 38, 0.92); border-bottom: 1px solid var(--border-strong);
+      display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 700; color: var(--sig-amber-hi);
+    }
+    .pr-quote-anchor {
+      padding: 5px 11px; background: var(--bg-inset); border-bottom: 1px solid var(--border-subtle);
+      font-size: 11px; font-weight: 600; color: var(--text-secondary);
+    }
+    .pr-msg-list { padding: 8px 11px; display: flex; flex-direction: column; gap: 7px; }
+    .pr-msg { padding: 7px 9px; background: var(--bg-surface); border: 1px solid var(--border-subtle); font-size: 12px; line-height: 1.55; }
+    .pr-reply-row {
+      padding: 8px 11px; background: var(--bg-inset); border-top: 1px solid var(--border-strong);
+      display: flex; align-items: center; gap: 6px;
+    }
+    .pr-reply-input {
+      flex: 1; height: 26px; padding: 0 8px; background: var(--bg-void); border: 1px solid var(--border-strong);
+      color: var(--text-primary); font-size: 12px; outline: none;
+    }
+    .pr-reply-input:focus { border-color: var(--sig-amber); }
+
+    /* Final Preview & Focused Changes Modes */
+    .fc-article.final-preview .para-text del,
+    .fc-article.final-preview .redline-del,
+    .fc-article.final-preview .impact-warn,
+    .fc-article.final-preview .pr-thread,
+    .fc-article.final-preview .margin-plus-btn,
+    .fc-article.final-preview .add-only-tag { display: none !important; }
+    .fc-article.final-preview .para-row.redline-mod,
+    .fc-article.final-preview .para-row.redline-add { background: transparent; border-left-color: transparent; }
+    .fc-article.final-preview .para-text ins { background: transparent; border-bottom: none; color: var(--text-primary); padding: 0; }
+    .fc-article.focused-only .untouched-sec,
+    .fc-article.focused-only .untouched-para { display: none !important; }
+
+    /* Raw Markdown Source Editor Area */
+    .md-source-area {
+      width: 100%; min-height: 520px; padding: 14px 16px; background: var(--bg-inset);
+      border: 1px solid var(--border-strong); color: #D4DFEC; font-family: var(--font-mono);
+      font-size: 12.5px; line-height: 1.75; resize: none; outline: none;
+    }
+    .md-source-area:focus { border-color: var(--sig-ice); }
+
+    /* Unified 3-Step Insert Object Popover (Hidden until triggered!) */
+    .insert-obj-drawer {
+      background: var(--bg-elevated); border: 1px solid var(--sig-ice); padding: 11px 13px;
+      display: flex; flex-direction: column; gap: 9px; box-shadow: 0 12px 30px rgba(0,0,0,0.5);
+    }
+    .step-badge {
+      display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px;
+      background: var(--sig-ice); color: #0F1722; font-family: var(--font-mono); font-size: 11px; font-weight: 700; flex-shrink: 0;
+    }
+    .step-section { padding: 8px 10px; background: var(--bg-inset); border: 1px solid var(--border-subtle); display: flex; flex-direction: column; gap: 6px; }
+    .step-title { display: flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 700; color: #DCE5F0; }
+    .picker-list { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .picker-opt {
+      padding: 6px 8px; background: var(--bg-surface); border: 1px solid var(--border-subtle);
+      display: flex; flex-direction: column; gap: 2px; cursor: pointer; text-align: left;
+    }
+    .picker-opt:hover { border-color: var(--sig-ice); }
+    .picker-opt.selected { border-color: var(--sig-sage-hi); background: rgba(66, 117, 98, 0.16); }
+    .mode-choice-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .mode-choice-card {
+      padding: 8px 10px; background: var(--bg-surface); border: 1px solid var(--border-strong);
+      cursor: pointer; display: flex; flex-direction: column; gap: 3px;
+    }
+    .mode-choice-card.active-mention { border-color: var(--sig-ice-hi); background: var(--sig-ice-tint); }
+    .mode-choice-card.active-rel { border-color: var(--sig-sage-hi); background: var(--sig-sage-tint); }
+    .obs-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border-subtle); padding-bottom: 6px; }
+    .obs-tab-btn {
+      padding: 3px 9px; background: var(--bg-surface); border: 1px solid var(--border-strong);
+      color: var(--text-secondary); font-size: 11px; font-weight: 600; cursor: pointer;
+    }
+    .obs-tab-btn.active { background: var(--sig-ice-tint); border-color: var(--sig-ice); color: var(--sig-ice-hi); }
+
+    /* ==================== PANE 3: PENDING REVIEW (1:1 IDENTICAL COMPONENT TO NEW-02) ==================== */
+    .queue-split { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 428px; }
+    .queue-list-col { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border-strong); }
+    .queue-filter-bar {
+      padding: 8px 14px; background: var(--bg-surface); border-bottom: 1px solid var(--border-subtle);
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-shrink: 0;
+    }
+    .kind-pills { display: flex; gap: 5px; }
+    .kind-pill {
+      height: 24px; padding: 0 9px; background: var(--bg-inset); border: 1px solid var(--border-subtle);
+      color: var(--text-secondary); font-size: 11.5px; font-weight: 600; cursor: pointer;
+    }
+    .kind-pill.active { background: var(--sig-ice-tint); border-color: var(--sig-ice); color: #DCE5F0; }
+    .queue-scroll { flex: 1; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 9px; }
+    .inbox-card {
+      position: relative; padding: 11px 13px; background: var(--bg-surface);
+      border: 1px solid var(--border-strong); border-left: 3px solid var(--border-strong);
+      display: flex; flex-direction: column; gap: 6px; cursor: pointer;
+    }
+    .inbox-card.kind-link { border-left-color: var(--sig-amber); }
+    .inbox-card.kind-cr { border-left-color: var(--sig-ice); }
+    .inbox-card:hover { background: var(--bg-elevated); }
+    .inbox-card.selected { background: var(--bg-elevated); border-color: var(--sig-ice-hi); }
+    .inbox-card.done-approved { border-left-color: var(--sig-sage); opacity: 0.68; }
+    .inbox-card.done-rejected { border-left-color: var(--sig-crimson); opacity: 0.65; }
+    .card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .card-title { font-size: 13.5px; font-weight: 700; color: #DCE5F0; line-height: 1.45; }
+    .card-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 11.5px; color: var(--text-secondary); }
+    .inspector-col { background: var(--bg-surface); display: flex; flex-direction: column; min-height: 0; }
+    .insp-head {
+      padding: 10px 14px; background: var(--bg-elevated); border-bottom: 1px solid var(--border-strong);
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-shrink: 0;
+    }
+    .insp-scroll { flex: 1; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 11px; }
+    .insp-footer {
+      padding: 10px 14px; background: var(--bg-inset); border-top: 1px solid var(--border-strong);
+      display: flex; flex-direction: column; gap: 8px; flex-shrink: 0;
+    }
+    .obs-card {
+      padding: 8px 10px; background: var(--bg-surface); border: 1px solid var(--border-subtle);
+      border-left: 3px solid var(--sig-ice); display: flex; flex-direction: column; gap: 4px; font-size: 12px;
+    }
+    .diff-mini { padding: 7px 9px; background: var(--bg-void); border: 1px solid var(--border-subtle); font-size: 12px; line-height: 1.65; }
+    .diff-mini del { background: rgba(158, 62, 66, 0.22); color: #E38B8E; text-decoration: line-through; padding: 0 3px; }
+    .diff-mini ins { background: rgba(66, 117, 98, 0.22); color: #9ED8BF; text-decoration: none; border-bottom: 1.5px solid #7EC4A7; padding: 0 3px; }
+
+    /* ==================== PANE 4: HISTORY & DIFF ==================== */
+    .history-layout { flex: 1; min-height: 0; display: grid; grid-template-columns: 310px 1fr; }
+    .rev-list-col {
+      background: var(--bg-surface); border-right: 1px solid var(--border-strong); padding: 12px;
+      overflow-y: auto; display: flex; flex-direction: column; gap: 8px;
+    }
+    .rev-item {
+      padding: 9px 10px; background: var(--bg-inset); border: 1px solid var(--border-subtle);
+      display: flex; flex-direction: column; gap: 4px; cursor: pointer;
+    }
+    .rev-item.active { border-color: var(--sig-ice); background: var(--bg-elevated); }
+    .diff-col { padding: 16px 20px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+    .diff-split-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .diff-pane { background: var(--bg-surface); border: 1px solid var(--border-strong); display: flex; flex-direction: column; }
+    .diff-line { padding: 7px 10px; border-bottom: 1px solid var(--border-subtle); font-size: 12.5px; line-height: 1.6; }
+    .diff-line.removed { background: rgba(158, 62, 66, 0.14); border-left: 3px solid var(--sig-crimson); }
+    .diff-line.added { background: rgba(66, 117, 98, 0.14); border-left: 3px solid var(--sig-sage); }
+
+    /* ==================== BOTTOM COLLAPSIBLE TELEMETRY DRAWER ==================== */
+    .bottom-console { background: var(--bg-surface); border-top: 1px solid var(--border-strong); display: flex; flex-direction: column; min-height: 0; }
+    .console-bar {
+      height: 34px; padding: 0 12px; background: var(--bg-inset); display: flex; align-items: center;
+      justify-content: space-between; font-family: var(--font-mono); font-size: 11px; flex-shrink: 0;
+    }
+    .console-stream {
+      flex: 1; overflow-y: auto; padding: 6px 12px; display: none; flex-direction: column; gap: 4px;
+      font-family: var(--font-mono); font-size: 11px; border-top: 1px solid var(--border-subtle);
+    }
+    .right-stack.console-open .console-stream { display: flex; }
+    .log-row {
+      display: grid; grid-template-columns: 82px 150px 1fr 110px; gap: 10px;
+      padding: 3px 8px; background: var(--bg-inset); border-left: 2px solid var(--sig-ice);
+    }
+    .log-row.amber { border-left-color: var(--sig-amber); }
+    .log-row.sage { border-left-color: var(--sig-sage); }
+
+    /* ==================== MODALS & SLIDE-OVER EVIDENCE DRAWER ==================== */
+    .modal-backdrop {
+      position: absolute; inset: 0; background: rgba(9, 14, 21, 0.72);
+      display: flex; align-items: flex-start; justify-content: center; padding-top: 72px; z-index: 60;
+    }
+    .modal-card {
+      width: 680px; background: var(--bg-elevated); border: 1px solid var(--sig-ice);
+      display: flex; flex-direction: column; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+    }
+    .modal-head {
+      padding: 10px 14px; background: var(--bg-surface); border-bottom: 1px solid var(--border-strong);
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .modal-body { padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; max-height: 540px; overflow-y: auto; }
+
+    /* Unified Right Inspector Mode Tabs */
+    .insp-mode-bar {
+      display: flex; align-items: center; gap: 2px; padding: 4px 6px;
+      background: var(--bg-void); border-bottom: 1px solid var(--border-subtle);
+    }
+    .insp-mode-btn {
+      flex: 1; height: 22px; background: transparent; border: 1px solid transparent;
+      color: var(--text-muted); font-family: var(--font-mono); font-size: 10px; font-weight: 700; cursor: pointer;
+    }
+    .insp-mode-btn.active {
+      background: var(--bg-elevated); border-color: var(--border-strong); color: #DCE5F0;
+    }
+    .insp-flash {
+      animation: insp-pulse 260ms ease-out;
+    }
+    @keyframes insp-pulse {
+      0% { box-shadow: inset 0 0 0 1.5px var(--sig-ice-hi); }
+      100% { box-shadow: inset 0 0 0 0 transparent; }
+    }
+
+    .toast {
+      position: absolute; right: 18px; bottom: 46px; z-index: 80; padding: 8px 14px;
+      background: var(--bg-elevated); border: 1px solid var(--sig-sage-hi); border-left: 4px solid var(--sig-sage-hi);
+      color: #DCE5F0; font-size: 12px; font-weight: 600; box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+    }
+  </style>
+</head>
+<body>
+  <div class="shell-root">
+    <!-- ==================== 1. GLOBAL TOP HUD BAR (3 CORE MODULES) ==================== -->
+    <header class="top-hud">
+      <div class="hud-left">
+        <div class="brand-mark">
+          <span class="tri tri-pulse">▲</span>
+          <span>ERYA // 尔雅</span>
+        </div>
+        <button class="cmdk-trigger" type="button" onclick="openCmdK()">
+          <span>检索词条 / 关系 / 原始依据...</span>
+          <span class="keycap">⌘K</span>
+        </button>
+      </div>
+
+      <nav class="hud-nav" aria-label="核心工作区">
+        <button class="hud-tab active" type="button"><span class="tri">▲</span> 词条百科</button>
+        <button class="hud-tab" type="button" onclick="toast('跳转工作区 2：new-02 审查与待办收件箱')">审查与待办 <span class="tab-pill tabular" id="top-inbox-count">5</span></button>
+        <button class="hud-tab" type="button" onclick="toast('跳转工作区 3：new-03 关联图谱工作区')">关联图谱</button>
+        <button class="hud-tab" type="button" onclick="toast('跳转工作区 4：new-04 目录与实体管理器')">目录管理</button>
+      </nav>
+
+      <div class="hud-right">
+        <button class="role-switch-btn" id="role-btn" type="button" onclick="toggleReaderPerspective()" title="点击切换读者权限视角：对比「无权看私有包 (自动脱敏 REDACTED)」与「全权 Owner」看到的同一篇正文">
+          <span class="sq-member" id="role-sq"></span>
+          <span id="role-label">视角：bob [无私有包权 · 点此切全权]</span>
+        </button>
+        <button class="ws-pill tabular" type="button" onclick="toggleConsole()" title="点击展开/收起实时认知事件流">
+          <span class="ws-dot"></span>
+          <span>LIVE · #004912</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- ==================== 2. BODY ==================== -->
+    <div class="body-grid">
+      <!-- LEFT SPACE PACKAGE TREE -->
+      <aside class="sidebar" aria-label="目录包导航">
+        <div class="sidebar-head">
+          <span class="sidebar-title">目录包 // PACKAGES</span>
+          <button class="btn btn-sm" type="button" onclick="toast('当前目录：/china/shanghai/pudong · 包可见性 INTERNAL · 默认对象可见性 INTERNAL')">⚙ 设置</button>
+        </div>
+
+        <div class="tree-scroll">
+          <div class="tree-item" onclick="toast('目录 / · 包可见性：公开 · 模式：只读')">
+            <span class="tree-name">□ /</span>
+            <span class="badge b-sage">公开</span>
+          </div>
+          <div class="tree-item i1">
+            <span class="tree-name">□ /china</span>
+            <span class="badge b-ice">内部</span>
+          </div>
+          <div class="tree-item i2">
+            <span class="tree-name">□ /china/shanghai</span>
+            <span class="badge b-ice">内部</span>
+          </div>
+          <div class="tree-item i3 active reticle">
+            <span class="rc tl"></span><span class="rc tr"></span><span class="rc bl"></span><span class="rc br"></span>
+            <span class="tree-name"><span class="tri">▲</span><strong style="color:#DCE5F0;">pudong</strong></span>
+            <span class="badge b-amber">需审核</span>
+          </div>
+          <div class="tree-item sub-meta" onclick="toast('显式导入包 (imports)：/finance/pe-funds, /overseas/singapore')">
+            <span class="tree-name">⏢ imports · 2 包</span>
+            <span style="font-size:10px;">词典+规则</span>
+          </div>
+          <div class="tree-item sub-case" onclick="toast('专案描图纸 @case-42：临时叠加分析视图')">
+            <span class="tree-name">┌┄┐ @case-42</span>
+            <span style="font-size:10px;">描图纸</span>
+          </div>
+          <div class="tree-item i1">
+            <span class="tree-name">□ /finance/pe-funds</span>
+            <span class="badge b-sage">公开</span>
+          </div>
+          <div class="tree-item i1">
+            <span class="tree-name">□ /overseas/singapore</span>
+            <span class="badge b-sage">公开</span>
+          </div>
+          <div class="tree-item private-vault" onclick="toast('封闭私有包 /internal/hr：硬封闭壳 + 权限隔离，无权读者看到其对象/依据时自动脱敏为 [REDACTED]')">
+            <span class="tree-name">▓ /internal/hr</span>
+            <span class="badge b-crimson">🔒 私有</span>
+          </div>
+        </div>
+
+        <div class="sidebar-entities">
+          <div class="sidebar-section-label">
+            <span>本目录词条 (/pudong)</span>
+            <span class="tabular">3</span>
+          </div>
+          <div class="ent-nav-row active">
+            <span>⬡ 浦东星河实业有限公司</span>
+            <span class="badge b-amber tabular" id="side-ent-pending">3 待审</span>
+          </div>
+          <div class="ent-nav-row" onclick="openEntityDrawer('kefund')">
+            <span>⬡ 浦东科创引导基金</span>
+            <span class="badge b-sage">稳定</span>
+          </div>
+          <div class="ent-nav-row" onclick="toast('切换词条：⬡ 张江量子算力中心')">
+            <span>⬡ 张江量子算力中心</span>
+            <span class="badge b-slate">草稿</span>
+          </div>
+        </div>
+
+        <div class="sidebar-foot">
+          <div class="foot-legend"><span>⬡ 实体 · ◇ 关系 · ◉ 依据</span><span>≤6 边</span></div>
+          <div class="foot-legend"><span style="color:var(--sig-crimson-hi);">▓ 私有包自动脱敏 [REDACTED]</span><span>3-HOP</span></div>
+        </div>
+      </aside>
+
+      <!-- RIGHT MAIN WORKSPACE + COLLAPSIBLE BOTTOM CONSOLE -->
+      <div class="right-stack" id="right-stack">
+        <main class="wiki-main">
+          <!-- ==================== WIKI HEADER & WIKIPEDIA 4 TABS ==================== -->
+          <section class="wiki-header" aria-label="词条标题与视图切换">
+            <div class="wiki-top-row">
+              <div class="wiki-id-group">
+                <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true">
+                  <polygon points="11,1.5 19.2,6.2 19.2,15.8 11,20.5 2.8,15.8 2.8,6.2" fill="rgba(77,115,150,0.18)" stroke="#8DB4D6" stroke-width="1.6" />
+                </svg>
+                <h1 class="wiki-h1">浦东星河实业有限公司</h1>
+                <span class="mono-chip tabular">ent:pudong-xinghe</span>
+                <span class="badge b-ice">向下内部</span>
+                <span class="mention-pill">⟨星河实业⟩</span>
+                <button class="badge b-slate" id="auto-accept-badge" type="button" style="cursor:pointer;" onclick="toggleAutoAccept()" title="开启后，其他目录发起或修改指向本实体的跨目录关系将免审批直接生效">⚡ 自动接收连入：关</button>
+              </div>
+              <div class="wiki-header-actions">
+                <button class="btn btn-sm" type="button" onclick="toast('跳转至「目录管理 (new-04)」查看所属目录 /china/shanghai/pudong 或执行移动')">□ 在目录管理中定位</button>
+                <button class="btn btn-sm btn-ice" type="button" onclick="toast('在「关联图谱 (new-03)」中以「浦东星河实业」为中心展开全图')">⬡ 查看图谱</button>
+              </div>
+            </div>
+
+            <div class="wiki-tabs-row">
+              <div class="wiki-tabs" role="tablist">
+                <button class="wiki-tab active" id="wtab-read" role="tab" type="button" onclick="switchWikiTab('read')">阅读</button>
+                <button class="wiki-tab" id="wtab-edit" role="tab" type="button" onclick="switchWikiTab('edit')">✎ 编辑</button>
+                <button class="wiki-tab" id="wtab-review" role="tab" type="button" onclick="switchWikiTab('review')">
+                  待审核 <span class="tab-pill tabular" id="wiki-pending-pill">3</span>
+                </button>
+                <button class="wiki-tab" id="wtab-history" role="tab" type="button" onclick="switchWikiTab('history')">历史 (12)</button>
+              </div>
+
+              <div class="wiki-meta-right">
+                <span>目录：<strong style="color:var(--text-primary);">/china/shanghai/pudong</strong></span>
+                <span>·</span>
+                <span class="tabular" id="header-rev-tag">当前版本 #1042</span>
+              </div>
+            </div>
+          </section>
+
+          <!-- FlaggedRevs Contextual Banner (Visible in Read Mode) -->
+          <div class="flagged-banner" id="flagged-banner">
+            <div class="flagged-left">
+              <span class="badge b-amber">⏳ 待处理</span>
+              <span>本词条有 <strong>2 条外部连入申请（附对方原始依据）</strong> 与 <strong>1 条内容更改请求</strong> 等待审批</span>
+              <button class="btn btn-sm btn-amber" type="button" onclick="switchWikiTab('review')">前往「待审核」处理 →</button>
+            </div>
+            <button class="draft-inline-chip" type="button" onclick="switchWikiTab('edit')">✎ 你有 1 份个人草稿（2 分钟前）· 继续编辑</button>
+          </div>
+
+          <!-- ==================== PANE 1: WIKIPEDIA FLOWING PROSE READ MODE ==================== -->
+          <section class="tab-pane" id="pane-read">
+            <div class="read-control-strip">
+              <div class="asof-group tabular">
+                <span style="color:var(--text-muted); font-weight:700;">本目录历史回看:</span>
+                <button class="asof-tick" type="button" onclick="setAsOf(this, '#1015 · 2026-07-12')">#1015</button>
+                <button class="asof-tick" type="button" onclick="setAsOf(this, '#1028 · 2026-08-03')">#1028</button>
+                <button class="asof-tick" type="button" onclick="setAsOf(this, '#1038 · 2026-11-19')">#1038</button>
+                <button class="asof-tick active" type="button" onclick="setAsOf(this, '#1042 最新')">#1042 最新</button>
+                <span id="asof-readout" style="color:var(--sig-sage-hi); font-weight:700; margin-left:4px;">#1042 最新</span>
+              </div>
+              <div class="union-group tabular">
+                <span>关联推演范围:</span>
+                <select class="hop-select" id="eval-mode-select" onchange="toast('已切换推演范围模式：' + this.value)">
+                  <option value="以本词条为中心 (ROOTS)" selected>以本词条为中心</option>
+                  <option value="本目录全量 (DIRECTORY)">本目录范围</option>
+                </select>
+                <select class="hop-select" id="eval-hop-select" onchange="toast('已切换关联深度：' + this.value)">
+                  <option value="0 跳">0 跳 (仅本目录)</option>
+                  <option value="1 跳">1 跳</option>
+                  <option value="3 跳 (默认)" selected>3 跳 (默认)</option>
+                  <option value="6 跳 (上限)">6 跳 (上限)</option>
+                </select>
+                <span class="mono-chip" id="eval-budget-chip">412 / 2000 事实 · 28 / 256 实体 · 完备</span>
+              </div>
+            </div>
+            <div id="eval-incomplete-banner" hidden style="padding:6px 14px; background:var(--sig-amber-tint); border-bottom:1px solid var(--sig-amber); font-size:12px; color:#F2D59B; display:flex; align-items:center; justify-content:space-between;">
+              <span>⚠ 当前关联范围超出单次快速推演上限（2000 事实 / 256 实体 / 5 秒），结果可能不完整（未查全所有反证），请勿视为“无冲突”。</span>
+              <button class="btn btn-sm btn-amber" type="button" onclick="toast('已提交后台深度推演并将在完成后自动校验刷新')">提交后台深度推演</button>
+            </div>
+
+            <div class="read-grid">
+              <!-- Left Article TOC (Parsed directly from H2 headings + auto References) -->
+              <nav class="article-toc" aria-label="词条目录">
+                <div class="toc-heading"><span>词条目录</span><span>H2 解析</span></div>
+                <div class="toc-link active" onclick="scrollReadSec('sec-lead', this)"><span class="tabular" style="color:var(--text-muted);">00</span> 导语概述</div>
+                <div class="toc-link" onclick="scrollReadSec('sec-equity', this)"><span class="tabular" style="color:var(--text-muted);">01</span> 股权与融资合作</div>
+                <div class="toc-link" onclick="scrollReadSec('sec-gov', this)"><span class="tabular" style="color:var(--text-muted);">02</span> 治理与合规备案</div>
+                <div class="toc-link" onclick="scrollReadSec('sec-risk', this)"><span class="tabular" style="color:var(--text-muted);">03</span> 传闻与风险核查</div>
+                <div class="toc-link" onclick="scrollReadSec('sec-refs', this)"><span class="tabular" style="color:var(--text-muted);">04</span> 原始依据 [4]</div>
+                <div class="toc-footnote">目录由正文「小节标题 (H2)」自动解析生成；末尾「原始依据」由正文角标自动汇总。</div>
+              </nav>
+
+              <!-- Center: TRUE WIKIPEDIA CONTINUOUS ENCYCLOPEDIA PROSE (Zero boxes around paragraphs!) -->
+              <article class="article-scroll" id="article-scroll">
+                <div class="wiki-sec" id="sec-lead">
+                  <p class="prose-p">
+                    <strong>浦东星河实业有限公司</strong>（简称 <span class="mention-pill">⟨星河实业⟩</span>）注册于中国上海浦东新区，归属目录包 <code>/china/shanghai/pudong</code>，主营高端算力基础设施与跨境供应链协同。该公司在张江算力园区前期产业政策简报中曾被
+                    <span class="ent-mention" onclick="openEntityDrawer('kefund')" title="仅文中提及（点击预览/跳转词条，底层无关联关系）">⬡ 浦东科创引导基金</span>
+                    提及，目前正推进张江二期节点扩建与新一轮机构融资<span class="cite-sup" onclick="openObsDrawer('obs1')">[1]</span>。
+                  </p>
+                </div>
+
+                <!-- H2 Section 1 -->
+                <div class="wiki-sec" id="sec-equity">
+                  <h2 class="wiki-h2">
+                    <span>1. 股权与融资合作</span>
+                    <button class="wiki-h2-edit" type="button" onclick="switchWikiTab('edit')">[编辑本节]</button>
+                  </h2>
+
+                  <p class="prose-p focused-p" id="p-c1">
+                    2026 年 8 月，
+                    <span class="ent-link" onclick="openEntityDrawer('alpha')" title="点击查看/跳转至「新加坡阿尔法控股」词条">⬡ 新加坡阿尔法控股</span>
+                    以
+                    <span class="rel-pill supported active-rel" id="rel-c1" onclick="selectClaim('c1', 'p-c1', this)" title="点击在右侧锁定此关系的证据溯源">◇ 控股股东 (51%) ◆</span>
+                    的身份完成对本公司的首笔跨境增资实缴<span class="cite-sup" onclick="openObsDrawer('obs1')">[1]</span><span class="cite-sup" onclick="openObsDrawer('obs2')">[2]</span>。
+                    <span class="inline-flag b-amber b-dashed" onclick="switchWikiTab('review')" title="对方目录发起关系修改申请，点此前往待审核">⏳ 有修改申请 v1→v2 待审</span>
+                  </p>
+
+                  <p class="prose-p" id="p-c2">
+                    2026 年 9 月的跨境授信安排中，工商年报与银行台账记载
+                    <span class="ent-link" onclick="openEntityDrawer('alpha')">⬡ 新加坡阿尔法控股</span>
+                    向本公司提供
+                    <span class="rel-pill contested" id="rel-c2" onclick="selectClaim('c2', 'p-c2', this)" title="点击查看支持与反证双向依据">◇ 关联担保 1.2 亿 ⬖</span><span class="cite-sup amber" onclick="openObsDrawer('obs2')">[2]</span>；
+                    但法务尽调会议纪要提出该担保条款已于第四季度解除<span class="cite-sup amber" onclick="openObsDrawer('obs3')">[3]</span>，因此该条授信担保目前标记为
+                    <span class="inline-flag b-amber" onclick="selectClaim('c2', 'p-c2', document.getElementById('rel-c2'))">⬖ 争议 1 VS 1</span>。
+                  </p>
+                </div>
+
+                <!-- H2 Section 2: REALISTIC AUTHOR PROSE -> DYNAMIC PER-READER REDACTION! -->
+                <div class="wiki-sec" id="sec-gov">
+                  <h2 class="wiki-h2">
+                    <span>2. 治理与合规备案</span>
+                    <button class="wiki-h2-edit" type="button" onclick="switchWikiTab('edit')">[编辑本节]</button>
+                  </h2>
+
+                  <!-- Notice: The author wrote completely normal business prose! Only the entity chip & OBS citation dynamically morph when viewer lacks /internal/hr permission! -->
+                  <p class="prose-p" id="p-c3">
+                    2026 年 11 月，公司核心管理层股权激励与跨境薪酬合规方案已报送
+                    <span id="dynamic-priv-entity">
+                      <span class="redacted-entity" onclick="selectClaim('c3', 'p-c3', null)" title="你无权读取该实体所属的封闭私有目录，系统已自动将其脱敏为零信息哑对象 (opaque:lnk-09)，不暴露实体名称与路径">⬡⊘ [REDACTED]</span>
+                    </span>
+                    完成
+                    <span class="rel-pill supported" id="rel-c3" onclick="selectClaim('c3', 'p-c3', this)">◇ 内部合规备案 ◆</span>
+                    并归档留存<span id="dynamic-priv-cite"><span class="redacted-cite" onclick="selectClaim('c3', 'p-c3', null)" title="你无权查看此原始依据材料，系统已自动脱敏">[⊘ 受限依据]</span></span>。
+                    <span style="font-size:11.5px; color:var(--text-muted); margin-left:4px;">（提示：点击右上角「视角切换」可对比作者全权视图 vs 无权读者自动脱敏视图）</span>
+                  </p>
+                </div>
+
+                <!-- H2 Section 3: Rumor & Risk Refutation -->
+                <div class="wiki-sec" id="sec-risk">
+                  <h2 class="wiki-h2">
+                    <span>3. 传闻与风险核查</span>
+                    <button class="wiki-h2-edit" type="button" onclick="switchWikiTab('edit')">[编辑本节]</button>
+                  </h2>
+
+                  <p class="prose-p" id="p-c4">
+                    2026 年 10 月外部市场流传“浦东星河实业暂停张江算力二期建设”的匿名传闻<span class="cite-sup amber" onclick="openObsDrawer('obs_rumor')">[传闻]</span>，经张江管委会正式复函与工程验收例会核实，项目按期施工，该传闻已标记为
+                    <span class="rel-pill refuted" id="rel-c4" onclick="selectClaim('c4', 'p-c4', this)">❖ 已证伪 (REFUTED)</span><span class="cite-sup" onclick="openObsDrawer('obs3')">[3]</span>。
+                  </p>
+                </div>
+
+                <!-- H2 Section 4: Auto-Collected References -->
+                <div class="wiki-sec" id="sec-refs">
+                  <h2 class="wiki-h2">
+                    <span>4. 原始依据与传闻溯源 (系统自动汇总)</span>
+                    <span style="font-family:var(--font-mono); font-size:10.5px; color:var(--text-muted);">点击任意依据打开核验与反向引用抽屉</span>
+                  </h2>
+                  <div class="ref-list">
+                    <div class="ref-row" onclick="openObsDrawer('obs1')">
+                      <div>
+                        <strong style="color:var(--sig-ice-hi); font-family:var(--font-mono);">[1] ◉ 启明创投及新加坡阿尔法增资协议_签字版.pdf (P.4)</strong>
+                        <div style="color:var(--text-secondary); font-size:11.5px;">独立根文档 · 上传人：■ alice · 被全库 2 个词条引用 → 点击预览与查反链</div>
+                      </div>
+                      <span class="badge b-sage">PDF · 1.8MB</span>
+                    </div>
+                    <div class="ref-row" onclick="openObsDrawer('obs2')">
+                      <div>
+                        <strong style="color:var(--sig-amber-hi); font-family:var(--font-mono);">[2] ◉ 2026Q3 跨境授信与股权穿透台账.xlsx (Sheet2)</strong>
+                        <div style="color:var(--text-secondary); font-size:11.5px;">来源：▲ sync-bot · 3 份衍生报表已自动按同根折叠为 1 个独立源</div>
+                      </div>
+                      <span class="badge b-amber">同根折叠 ×3</span>
+                    </div>
+                    <div class="ref-row" onclick="openObsDrawer('obs3')">
+                      <div>
+                        <strong style="color:var(--sig-sage-hi); font-family:var(--font-mono);">[3] ◉ 张江管委会合规核查复函及例会录音.mp3 (08:25)</strong>
+                        <div style="color:var(--text-secondary); font-size:11.5px;">上传人：■ wang_legal · 含 08:25 原声核验锚点</div>
+                      </div>
+                      <span class="badge b-ice">录音 + 公函</span>
+                    </div>
+                    <div class="ref-row redacted-ref" id="ref-row-4" onclick="handleRef4Click()">
+                      <div>
+                        <strong id="ref4-title" style="color:var(--text-muted); font-family:var(--font-mono);">[⊘] ◉ [REDACTED · 无权查看此原始依据]</strong>
+                        <div id="ref4-desc" style="color:var(--text-muted); font-size:11.5px;">该材料归属受限或封闭私有目录，系统已自动屏蔽标题、摘要与正文内容</div>
+                      </div>
+                      <span class="badge b-slate" id="ref4-badge">已脱敏</span>
+                    </div>
+                  </div>
+                </div>
+              </article>
+
+              <!-- Right Rail: Infobox + On-Demand Provenance Inspector -->
+              <aside class="right-rail">
+                <div class="box">
+                  <div class="box-head">
+                    <span>⬡ 词条档案 // INFOBOX</span>
+                    <span class="badge b-ice">INTERNAL</span>
+                  </div>
+                  <div class="ib-row"><div class="ib-k">归属目录</div><div class="ib-v">/china/shanghai/pudong</div></div>
+                  <div class="ib-row"><div class="ib-k">目录 Owner</div><div class="ib-v">■ alice (PermGovern)</div></div>
+                  <div class="ib-row"><div class="ib-k">待审连入</div><div class="ib-v" style="color:var(--sig-amber-hi); font-weight:700; cursor:pointer;" onclick="switchWikiTab('review')" id="ib-incoming-text">2 条跨目录申请 (附 OBS) →</div></div>
+                  <div class="ib-row"><div class="ib-k">结构化关系</div><div class="ib-v tabular">2 条有效 · 1 条受限脱敏 · 1 纯提及</div></div>
+                  <div class="ib-row"><div class="ib-k">显式 imports</div><div class="ib-v">/finance/pe-funds, /overseas/singapore</div></div>
+                </div>
+
+                <!-- Unified Right Context Inspector (Entity Preview / Relation Provenance / OBS & Rumor Backlinks) -->
+                <div class="box reticle" id="unified-inspector">
+                  <span class="rc tl"></span><span class="rc tr"></span><span class="rc bl"></span><span class="rc br"></span>
+                  <div class="box-head">
+                    <span id="prov-title">◇ 关系溯源 · 控股股东 (51%)</span>
+                    <span class="badge b-sage" id="prov-status">SUPPORTED</span>
+                  </div>
+                  <div class="insp-mode-bar" role="tablist" aria-label="右侧检视模式">
+                    <button class="insp-mode-btn active" id="imode-rel" type="button" onclick="selectClaim('c1', 'p-c1', document.getElementById('rel-c1'))">◇ 关系溯源</button>
+                    <button class="insp-mode-btn" id="imode-ent" type="button" onclick="openEntityDrawer('alpha')">⬡ 实体预览</button>
+                    <button class="insp-mode-btn" id="imode-obs" type="button" onclick="openObsDrawer('obs1')">◉ 依据/传闻</button>
+                  </div>
+                  <div class="prov-body" id="unified-inspector-body">
+                    <div style="font-size:11.5px; color:var(--text-secondary);" id="prov-subtitle">
+                      <code>⬡ 新加坡阿尔法控股 ──▶ ⬡ 浦东星河实业</code> · 跨目录 PeerLink ACTIVE v1
+                    </div>
+
+                    <!-- Directional SVG Evidence Flow -->
+                    <svg width="100%" height="68" viewBox="0 0 300 68" style="background:var(--bg-void); border:1px solid var(--border-subtle);">
+                      <defs>
+                        <marker id="arr-ice" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+                          <path d="M0,0 L8,4 L0,8 z" fill="#8DB4D6" />
+                        </marker>
+                      </defs>
+                      <circle cx="38" cy="21" r="9" fill="rgba(77,115,150,0.22)" stroke="#8DB4D6" stroke-width="1.5" />
+                      <text x="38" y="24" text-anchor="middle" fill="#DCE5F0" font-size="9" font-family="JetBrains Mono" font-weight="700">1</text>
+                      <circle cx="38" cy="48" r="9" fill="rgba(154,120,56,0.22)" stroke="#DFB564" stroke-width="1.5" />
+                      <text x="38" y="51" text-anchor="middle" fill="#DFB564" font-size="9" font-family="JetBrains Mono" font-weight="700">2</text>
+                      <line x1="48" y1="21" x2="128" y2="32" stroke="#8DB4D6" stroke-width="1.5" marker-end="url(#arr-ice)" />
+                      <line x1="48" y1="48" x2="128" y2="38" stroke="#8DB4D6" stroke-width="1.5" marker-end="url(#arr-ice)" />
+                      <polygon points="150,15 174,34 150,53 126,34" fill="rgba(66,117,98,0.22)" stroke="#7EC4A7" stroke-width="1.6" />
+                      <text x="150" y="37" text-anchor="middle" fill="#7EC4A7" font-size="9" font-family="JetBrains Mono" font-weight="700">关系</text>
+                      <line x1="175" y1="34" x2="232" y2="34" stroke="#7EC4A7" stroke-width="1.5" stroke-dasharray="4 3" style="animation:dash-flow 1.6s linear infinite;" marker-end="url(#arr-ice)" />
+                      <polygon points="262,18 278,27 278,43 262,52 246,43 246,27" fill="rgba(77,115,150,0.2)" stroke="#8DB4D6" stroke-width="1.5" />
+                      <text x="262" y="38" text-anchor="middle" fill="#DCE5F0" font-size="8.5" font-family="Noto Sans SC" font-weight="700">星河</text>
+                    </svg>
+
+                    <div class="prov-card sup" id="prov-detail-1" onclick="openObsDrawer('obs1')">
+                      <div style="display:flex; justify-content:space-between; font-family:var(--font-mono); font-size:10.5px; font-weight:700;">
+                        <span style="color:var(--sig-sage-hi);">◉ 支持依据 [1] · 独立根</span>
+                        <span>PDF · P.4 →</span>
+                      </div>
+                      <div style="color:var(--text-secondary);">《增资协议_签字版.pdf》第 4 页载明新加坡阿尔法控股认缴 51% 股权。</div>
+                    </div>
+
+                    <div class="prov-card sup" id="prov-detail-2" onclick="openObsDrawer('obs2')">
+                      <div style="display:flex; justify-content:space-between; font-family:var(--font-mono); font-size:10.5px; font-weight:700;">
+                        <span style="color:var(--sig-amber-hi);">◉ 支持依据 [2] · 同根折叠 ×3</span>
+                        <span>XLSX →</span>
+                      </div>
+                      <div style="color:var(--text-secondary);">3 份同源衍生台账已自动折叠为 1 个独立根来源。</div>
+                    </div>
+
+                    <div style="display:flex; gap:6px;">
+                      <button class="btn btn-sm btn-crimson" id="blast-btn" type="button" style="flex:1; justify-content:center;" onclick="toggleBlastSim()">⚡ 撤回波及预演</button>
+                      <button class="btn btn-sm btn-ice" type="button" onclick="toast('将在「关联图谱 (new-03)」中高亮定位此跨目录连线')">⬡ 图谱定位</button>
+                    </div>
+                  </div>
+                </div>
+              </aside>
+            </div>
+          </section>
+
+          <!-- ==================== PANE 2: FULL-CONTEXT REVIEW + DIRECT MARKDOWN EDITOR ==================== -->
+          <section class="tab-pane" id="pane-edit" hidden>
+            <!-- Row 1: View Mode Switcher + Undo/Redo + Draft + Unresolved Comment Jumper + Submit -->
+            <div class="edit-control-bar">
+              <div class="edit-tb-group">
+                <div class="submode-pills" role="tablist" aria-label="修订视图模式">
+                  <button class="submode-btn active" id="sub-full" type="button" onclick="setEditSubmode('full')">全文语境修订</button>
+                  <button class="submode-btn" id="sub-diff" type="button" onclick="setEditSubmode('diff')">集中审查变更 (3)</button>
+                  <button class="submode-btn" id="sub-final" type="button" onclick="setEditSubmode('final')">最终成稿预览</button>
+                </div>
+                <span class="tb-sep"></span>
+                <button class="btn btn-sm" type="button" onclick="doUndo()" title="撤销 Ctrl+Z">↶ 撤销 <span class="keycap">Ctrl+Z</span></button>
+                <button class="btn btn-sm" type="button" onclick="doRedo()" title="重做 Ctrl+Y">↷ 重做 <span class="keycap">Ctrl+Y</span></button>
+                <button class="btn btn-sm btn-amber" type="button" onclick="saveDraftNow()">✎ 保存为草稿</button>
+              </div>
+
+              <div class="edit-tb-group">
+                <span class="unresolved-pill tabular" id="unresolved-counter">💬 未解决批注 2 / 3</span>
+                <button class="btn btn-sm" type="button" onclick="jumpUnresolved(-1)" title="上一条未解决批注">↑</button>
+                <button class="btn btn-sm" type="button" onclick="jumpUnresolved(1)" title="下一条未解决批注">↓</button>
+                <button class="btn btn-sm btn-sage-solid" id="publish-btn" type="button" onclick="submitEditAction()">▱ 提交更改请求待审 (强制 PR 202)</button>
+              </div>
+            </div>
+
+            <!-- Row 2: Direct Markdown Editing Toolbar (NO Insert New Paragraph button, NO standalone Relation button!) -->
+            <div class="edit-toolbar">
+              <div class="edit-tb-group">
+                <span class="badge b-ice">MD · 直接支持 Markdown</span>
+                <span style="font-size:11.5px; color:var(--text-muted);">直接输入 <code>## 标题</code> / <code>**加粗**</code> / <code>- 列表</code> / 回车分段</span>
+                <span class="tb-sep"></span>
+                <button class="btn btn-sm btn-sage" type="button" onclick="toggleInsertDrawer(true)">+ ⬡ 插入对象</button>
+                <button class="btn btn-sm" type="button" onclick="toast('已打开多格式依据上传/复用：支持 PDF / 录音 / 视频 / Office / 链接')">+ 📎 附依据</button>
+                <button class="btn btn-sm" type="button" onclick="toggleMdSource()" id="md-source-btn">切换 Markdown 源码</button>
+              </div>
+              <span class="mono-chip tabular" id="draft-saved-label">草稿已自动保存 · 仅自己可见</span>
+            </div>
+
+            <!-- 3-Column Full-Context Layout (TOC + Continuous Full Article + Review & Evidence Rail) -->
+            <div class="fc-split">
+              <!-- 1. Left Compact TOC with Diff Markers (~ / + / -) -->
+              <nav class="fc-toc" aria-label="修订目录大纲">
+                <div class="fc-toc-title"><span>目录大纲 (H2)</span><span>变更</span></div>
+                <div class="fc-toc-item active" onclick="scrollEditSec('fc-sec-1', this)">
+                  <span>01 词条概述</span>
+                </div>
+                <div class="fc-toc-item" onclick="scrollEditSec('fc-sec-2', this)">
+                  <span>02 股权与资金往来</span>
+                  <span class="toc-dot mod">~</span>
+                </div>
+                <div class="fc-toc-item" onclick="scrollEditSec('fc-sec-3', this)">
+                  <span>03 融资与合作动态</span>
+                  <span class="toc-dot add">+</span>
+                </div>
+                <div class="fc-toc-item" onclick="scrollEditSec('fc-sec-4', this)">
+                  <span>04 历史风险与澄清</span>
+                  <span class="toc-dot del">−</span>
+                </div>
+                <div class="fc-toc-item" onclick="scrollEditSec('fc-sec-5', this)">
+                  <span>05 原始依据清单</span>
+                  <span class="toc-dot add">+</span>
+                </div>
+              </nav>
+
+              <!-- 2. Center Continuous Full Wiki Article (Full-Context Review) -->
+              <div class="fc-article" id="editor-canvas">
+                <!-- Write-Gate Context Strip -->
+                <div id="write-gate-hint" style="padding:6px 10px; background:var(--bg-inset); border:1px solid var(--border-subtle); font-size:11.5px; color:var(--sig-amber-hi); font-weight:600;">
+                  ■ 当前身份：bob [非 Owner 成员] — 修改将提交为更改请求 (202 Accepted) 待目录 Owner 审核；正文中照常书写 Markdown，无权读者看到的私有引用自动脱敏。
+                </div>
+
+                <!-- Hidden-by-default In-Place 3-Step Insert Object Popover (opens when clicking + ⬡ 插入对象 or any ✎ chip) -->
+                <div class="insert-obj-drawer reticle" id="insert-obj-drawer" hidden>
+                  <span class="rc tl"></span><span class="rc tr"></span><span class="rc bl"></span><span class="rc br"></span>
+                  <div style="display:flex; align-items:center; justify-content:space-between; border-bottom:1px solid var(--border-strong); padding-bottom:6px;">
+                    <div style="display:flex; align-items:center; gap:8px;">
+                      <strong style="font-family:var(--font-display); font-size:13px; color:#DCE5F0;">+ ⬡ 插入对象到正文（一步定对象 · 关系 · 依据）</strong>
+                      <span class="badge b-ice">无权对象静默隐藏</span>
+                    </div>
+                    <button class="btn btn-sm" type="button" onclick="toggleInsertDrawer(false)">收起 ✕</button>
+                  </div>
+
+                  <div class="step-section">
+                    <div class="step-title">
+                      <span class="step-badge">1</span>
+                      <span>选择实体对象</span>
+                      <input type="text" placeholder="搜索本目录、上级或公开目录实体..." style="margin-left:auto; width:210px; height:24px; padding:0 8px; background:var(--bg-surface); border:1px solid var(--border-strong); color:var(--text-primary); font-size:11.5px;" />
+                    </div>
+                    <div class="picker-list">
+                      <button class="picker-opt selected" id="pick-qiming" type="button" onclick="pickEntity('qiming', '启明创投大基金', '/finance/pe-funds', false)">
+                        <div style="display:flex; justify-content:space-between;">
+                          <strong style="color:#DCE5F0;">⬡ 启明创投大基金</strong>
+                          <span class="badge b-sage">公开 · 跨目录</span>
+                        </div>
+                        <span style="font-family:var(--font-mono); font-size:10px; color:var(--text-muted);">/finance/pe-funds · 建关系需对方握手</span>
+                      </button>
+                      <button class="picker-opt" id="pick-kefund" type="button" onclick="pickEntity('kefund', '浦东科创引导基金', '/china/shanghai/pudong', true)">
+                        <div style="display:flex; justify-content:space-between;">
+                          <strong style="color:#DCE5F0;">⬡ 浦东科创引导基金</strong>
+                          <span class="badge b-ice">本目录</span>
+                        </div>
+                        <span style="font-family:var(--font-mono); font-size:10px; color:var(--text-muted);">/china/shanghai/pudong · 本目录对象</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="step-section">
+                    <div class="step-title">
+                      <span class="step-badge">2</span>
+                      <span>设置与「浦东星河实业有限公司」的关系（二选一）</span>
+                    </div>
+                    <div class="mode-choice-grid">
+                      <div class="mode-choice-card" id="choice-mention" onclick="setInsertMode('mention')">
+                        <div style="display:flex; justify-content:space-between;">
+                          <strong style="color:#DCE5F0; font-size:12px;">仅在文中提及（无关系）</strong>
+                          <span class="badge b-slate">无 ✎ · 零存储</span>
+                        </div>
+                        <div style="font-size:11px; color:var(--text-secondary);">正文展示为实体胶囊（无 ✎ 图标），存储中零关联关系。</div>
+                      </div>
+                      <div class="mode-choice-card active-rel" id="choice-rel" onclick="setInsertMode('relation')">
+                        <div style="display:flex; justify-content:space-between;">
+                          <strong style="color:var(--sig-sage-hi); font-size:12px;">建立关联关系（带 ✎）</strong>
+                          <span class="badge b-sage">写入图谱</span>
+                        </div>
+                        <div style="font-size:11px; color:var(--text-secondary);">写入正式关系；外部目录自动携 OBS 发起跨目录握手。</div>
+                      </div>
+                    </div>
+                    <div id="relation-config-box" style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; font-size:12px; padding-top:4px; border-top:1px solid var(--border-subtle);">
+                      <span class="mono-chip" id="rel-subj">⬡ 浦东星河实业</span>
+                      <select id="rel-predicate" style="height:24px; padding:0 7px; background:var(--bg-surface); border:1px solid var(--sig-sage); color:var(--sig-sage-hi); font-size:11.5px; font-weight:700;" onchange="updateInsertPreview()">
+                        <option value="宣布达成投资协定">◇ 宣布达成投资协定 · imports /finance/pe-funds</option>
+                        <option value="接受领投">◇ 接受领投 · imports /finance/pe-funds</option>
+                        <option value="战略合作">◇ 战略合作 · 本目录 /pudong</option>
+                      </select>
+                      <span style="color:var(--sig-sage-hi); font-weight:700;">──▶</span>
+                      <span class="mono-chip" id="rel-obj">⬡ 启明创投大基金</span>
+                      <button class="btn btn-sm" type="button" onclick="swapRelDirection()">⇄ 互换方向</button>
+                    </div>
+                  </div>
+
+                  <div class="step-section" id="obs-step-box">
+                    <div class="step-title">
+                      <span class="step-badge">3</span>
+                      <span>附加原始依据 OBS（对方 Owner 审核连入时可直接核验）</span>
+                    </div>
+                    <div class="obs-tabs">
+                      <button class="obs-tab-btn active" id="otab-reuse" type="button" onclick="switchObsTab('reuse')">① 复用本页依据</button>
+                      <button class="obs-tab-btn" id="otab-upload" type="button" onclick="switchObsTab('upload')">② 上传 PDF/视频/录音/Office</button>
+                      <button class="obs-tab-btn" id="otab-url" type="button" onclick="switchObsTab('url')">③ 粘贴链接</button>
+                    </div>
+                    <div id="obs-pane-reuse" style="display:flex; align-items:center; justify-content:space-between; font-size:11.5px;">
+                      <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
+                        <input type="radio" name="reuse-obs" checked />
+                        <span>[1] ◉ 投资协定签字版.pdf (P.4 · 已上传)</span>
+                      </label>
+                      <span class="badge b-sage">零重复上传</span>
+                    </div>
+                    <div id="obs-pane-upload" hidden style="display:flex; align-items:center; justify-content:space-between; font-size:11.5px;">
+                      <span style="color:var(--text-secondary);">支持 PDF / MP4 / M4A / DOCX / XLSX，自动上传 Blob Storage</span>
+                      <button class="btn btn-sm btn-ice" type="button" onclick="toast('已上传：投资协定正式公告.pdf (P.1)')">选择文件...</button>
+                    </div>
+                    <div id="obs-pane-url" hidden style="display:flex; gap:6px;">
+                      <input type="text" placeholder="粘贴公告 URL 及页码/摘录..." style="flex:1; height:24px; padding:0 8px; background:var(--bg-surface); border:1px solid var(--border-strong); color:var(--text-primary); font-size:11.5px;" />
+                    </div>
+                  </div>
+
+                  <div style="display:flex; align-items:center; justify-content:space-between;">
+                    <span id="insert-preview-summary" style="font-size:11px; color:var(--sig-amber-hi); font-weight:600;">
+                      预览：插入「⬡ 启明创投大基金 · ◇ 宣布达成投资协定 ✎」+ 附 [1] → 触发跨目录握手
+                    </span>
+                    <button class="btn btn-sm btn-sage-solid" type="button" onclick="confirmInsertObject()">✓ 确认插入</button>
+                  </div>
+                </div>
+
+                <!-- Quick @keyword + Tab live hint strip in Edit Mode -->
+                <div style="display:flex; align-items:center; justify-content:space-between; padding:6px 10px; margin-bottom:10px; background:var(--bg-inset); border:1px dashed var(--sig-ice); font-size:11.5px; color:var(--text-secondary);">
+                  <span>💡 写作快捷提示：正文中输入 <code style="color:var(--sig-ice-hi);">@关键词</code> 时光标旁会出现「<strong>按 Tab 开始搜索</strong>」提示，按 <span class="keycap">Tab</span> 自动带关键词弹出「插入对象」框。</span>
+                  <button class="btn btn-sm btn-ice" type="button" onclick="toggleInsertDrawer(true); toast('模拟输入「@启明」后按 Tab：已带入关键词「启明」搜索对象')">试一下 @启明 + Tab</button>
+                </div>
+
+                <!-- Raw Markdown Source View (hidden by default; toggleable via toolbar) -->
+                <div id="md-source-wrap" hidden>
+                  <textarea class="md-source-area" spellcheck="false">## 01 词条概述
+浦东星河实业有限公司（简称「星河实业」）成立于 2019 年 4 月，注册地位于上海市浦东新区张江科学城，主营智能传感模组研发与跨境供应链服务 [^1]。公司实际控制人为 [[⬡ 陈明远]]，在新加坡设有业务协同节点 [^3]。
+
+## 02 股权与资金往来
+2026 年 8 月，本公司向 [[⬡ 新加坡阿尔法控股|◇ 划转专项款项]] 划转项目专项款项 ~~420 万元~~ **480 万元**，依据为 [^bank_pdf] [^fin_xlsx]。
+
+## 03 融资与合作动态
+2025 年 11 月，公司曾被 [[⬡ 浦东科创引导基金|mention]] 在早期政策简报中提及 [^3]。
+
+2026 年 12 月 21 日，本公司正式宣布与 [[⬡ 启明创投大基金|◇ 宣布达成投资协定]] 达成合作，资金用于张江二期产线扩建 [^deal_pdf] [^deal_audio]。
+
+## 04 历史风险与澄清
+2026 年上半年公司曾因名称相近被外部舆情误归入某商贸集团名下。
+~~2026 年 7 月，传闻本公司与「星河贸易壳公司」共用财务总监。~~</textarea>
+                </div>
+
+                <!-- Rendered Full-Context Markdown Review Body -->
+                <div id="fc-rendered-body" style="display:flex; flex-direction:column; gap:16px;">
+                  <!-- 01 词条概述 (Untouched Context) -->
+                  <div class="fc-sec untouched-sec" id="fc-sec-1">
+                    <h2 class="fc-sec-h2">
+                      <span>01 词条概述</span>
+                      <span style="font-size:11px; color:var(--text-muted); font-weight:500;">原文上下文 · 无改动</span>
+                    </h2>
+                    <div class="para-row untouched-para">
+                      <div class="para-text" contenteditable="true">
+                        浦东星河实业有限公司（简称「星河实业」）成立于 2019 年 4 月，注册地位于上海市浦东新区张江科学城，主营智能传感模组研发与跨境供应链服务 <span class="cite-sup" contenteditable="false">[1]</span>。公司实际控制人为 <span class="ent-mention" contenteditable="false">⬡ 陈明远</span>，目前在新加坡设有业务协同节点 <span class="cite-sup" contenteditable="false">[3]</span>。
+                      </div>
+                      <button class="margin-plus-btn" type="button" onclick="toast('已为「01 词条概述」打开行内批注框')">+ 批注</button>
+                    </div>
+                  </div>
+
+                  <!-- 02 股权与资金往来 (~ 1处替换 + 已解决折叠批注) -->
+                  <div class="fc-sec" id="fc-sec-2">
+                    <h2 class="fc-sec-h2">
+                      <span>02 股权与资金往来</span>
+                      <span class="badge b-amber">~ 含 1 处替换</span>
+                    </h2>
+                    <div class="para-row redline-mod" id="ep-mod-1">
+                      <div class="para-text" contenteditable="true">
+                        2026 年 8 月，本公司向 <span class="ent-link" contenteditable="false" onclick="toggleInsertDrawer(true)">⬡ 新加坡阿尔法控股</span> 划转项目专项款项
+                        <del>420 万元</del><ins>480 万元</ins>，依据由 <del>[媒体转述]</del>
+                        <ins class="attach-chip" contenteditable="false" onclick="previewEditEvidence('pdf')">[📎 2026-08 银行回单.pdf]</ins>
+                        <ins class="attach-chip" contenteditable="false" onclick="previewEditEvidence('xlsx')">[📊 财务对账明细.xlsx · Sheet2]</ins> 予以确认；合规备案流转至 <span class="redacted-entity" contenteditable="false">⬡⊘ [REDACTED]</span>。
+                      </div>
+                      <button class="margin-plus-btn" type="button" onclick="toast('已为「02 股权与资金往来」添加批注')">+ 批注</button>
+                    </div>
+
+                    <!-- Collapsed RESOLVED Comment Bar -->
+                    <div class="pr-thread resolved" id="fc-thread-a">
+                      <div class="pr-resolved-bar">
+                        <span>✓ 已解决 · 💬 王法务等 2 条讨论（金额已按回单原件更正为 480 万）</span>
+                        <button class="btn btn-sm" id="btn-exp-a" type="button" onclick="toggleResolvedDetails('fc-thread-a', 'btn-exp-a')">展开查看</button>
+                      </div>
+                      <div class="pr-resolved-details" hidden>
+                        <div class="pr-msg-list">
+                          <div class="pr-msg"><strong style="color:var(--sig-ice-hi);">■ 王法务 [审核人]</strong>：金额是否含税？请按回单核对后再提交。</div>
+                          <div class="pr-msg"><strong style="color:var(--sig-sage-hi);">■ alice [修改者]</strong>：已按浦东支行 2026-08 回单含税总额更正为 480 万元。</div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- 03 融资与合作动态 (+ 1处新增 + 未解决批注 #1) -->
+                  <div class="fc-sec" id="fc-sec-3">
+                    <h2 class="fc-sec-h2">
+                      <span>03 融资与合作动态</span>
+                      <span class="badge b-sage">+ 含 1 处新增</span>
+                    </h2>
+                    <div class="para-row untouched-para">
+                      <div class="para-text" contenteditable="true">
+                        2025 年 11 月，公司曾在早期政策简报中被 <span class="ent-mention" contenteditable="false" title="仅文中提及：无 ✎ 编辑符号，存储中零关联关系">⬡ 浦东科创引导基金</span> 提及 <span class="cite-sup" contenteditable="false">[3]</span>。
+                      </div>
+                      <button class="margin-plus-btn" type="button" onclick="toast('已为该段打开行内批注')">+ 批注</button>
+                    </div>
+                    <div class="para-row redline-add" id="ep-1">
+                      <div class="para-text" contenteditable="true" id="ep-1-text">
+                        <span class="badge b-sage add-only-tag" contenteditable="false" style="margin-right:4px;">+ 新增</span>
+                        2026 年 12 月 21 日，本公司正式宣布与
+                        <span class="ent-link" contenteditable="false" onclick="toggleInsertDrawer(true)">⬡ 启明创投大基金 ✎</span>
+                        达成
+                        <span class="rel-pill supported" contenteditable="false" onclick="toggleInsertDrawer(true)">◇ 宣布达成投资协定 ✎</span>
+                        <span class="badge b-amber add-only-tag" contenteditable="false">⏳ 待对方目录握手</span>，资金将用于张江二期产线扩建
+                        <ins class="attach-chip" contenteditable="false" onclick="previewEditEvidence('deal_pdf')">[+ 📎 投资协定签字版.pdf · P.4]</ins>
+                        <ins class="attach-chip" contenteditable="false" onclick="previewEditEvidence('audio')">[+ 🎙 核实录音.m4a · 04:32]</ins>。
+                      </div>
+                      <button class="margin-plus-btn" type="button" onclick="toast('已为「03 融资与合作动态」添加批注')">+ 批注</button>
+                    </div>
+
+                    <!-- Expanded UNRESOLVED PR Comment Card #1 -->
+                    <div class="pr-thread" id="fc-thread-b" data-unresolved="true">
+                      <div class="pr-thread-head">
+                        <span>💬 批注讨论 #1 · 待解决（2 条发言）</span>
+                        <button class="btn btn-sm btn-sage-solid" id="btn-res-b" type="button" onclick="toggleResolveThread('fc-thread-b', 'btn-res-b')">✓ 标记已解决</button>
+                      </div>
+                      <div class="pr-quote-anchor">↳ 针对正文：「本公司正式宣布与 启明创投大基金 达成 宣布达成投资协定」</div>
+                      <div class="pr-msg-list">
+                        <div class="pr-msg"><strong style="color:var(--sig-ice-hi);">■ alice [修改者]</strong> <span class="badge b-slate">说明</span>：已附上签字版 PDF P.4 与核实录音 04:32，供 <code>/finance/pe-funds</code> Owner 握手核验。</div>
+                        <div class="pr-msg"><strong style="color:var(--sig-amber-hi);">■ 张总 [审核人]</strong> <span class="badge b-amber">提问</span>：公告里写没写具体投资金额和占股比例？如果写了顺便补一句。</div>
+                      </div>
+                      <div class="pr-reply-row">
+                        <button class="btn btn-sm" type="button" onclick="toggleInsertDrawer(true)">+ @对象</button>
+                        <input class="pr-reply-input" type="text" placeholder="输入回复或键入 @ 提及跨分支对象..." />
+                        <button class="btn btn-sm btn-ice" type="button" onclick="toast('回复已发送到批注 #1')">发送</button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- 04 历史风险与澄清 (- 1处删除 + 波及预警 + 未解决批注 #2) -->
+                  <div class="fc-sec" id="fc-sec-4">
+                    <h2 class="fc-sec-h2">
+                      <span>04 历史风险与澄清</span>
+                      <span class="badge b-crimson">− 含 1 处删除</span>
+                    </h2>
+                    <div class="para-row untouched-para">
+                      <div class="para-text" contenteditable="true">2026 年上半年公司曾因名称相近被外部舆情误归入某商贸集团名下。</div>
+                      <button class="margin-plus-btn" type="button" onclick="toast('已为该段打开批注')">+ 批注</button>
+                    </div>
+                    <div class="para-row redline-del" id="ep-3">
+                      <div class="para-text del-muted" contenteditable="true">
+                        <span class="badge b-crimson" contenteditable="false" style="margin-right:4px;">− 已删除</span>
+                        2026 年 7 月，传闻本公司与「星河贸易壳公司」共用财务总监。
+                      </div>
+                      <button class="margin-plus-btn" type="button" onclick="toggleParaDel('ep-3')">↺ 撤销删除</button>
+                    </div>
+                    <div class="impact-warn">⚠ 删掉后，下游 1 条推导结论「存在未披露关联方」将自动转为“待核实”。</div>
+
+                    <!-- Expanded UNRESOLVED PR Comment Card #2 -->
+                    <div class="pr-thread" id="fc-thread-c" data-unresolved="true">
+                      <div class="pr-thread-head">
+                        <span>💬 批注讨论 #2 · 待解决（1 条发言）</span>
+                        <button class="btn btn-sm btn-sage-solid" id="btn-res-c" type="button" onclick="toggleResolveThread('fc-thread-c', 'btn-res-c')">✓ 标记已解决</button>
+                      </div>
+                      <div class="pr-quote-anchor">↳ 针对删除：「传闻本公司与「星河贸易壳公司」共用财务总监」</div>
+                      <div class="pr-msg-list">
+                        <div class="pr-msg"><strong style="color:var(--sig-amber-hi);">■ 王法务 [审核人]</strong>：确认这是 7 月份的同名乌龙，支持撤回该条旧传闻。</div>
+                      </div>
+                      <div class="pr-reply-row">
+                        <input class="pr-reply-input" type="text" placeholder="输入回复..." />
+                        <button class="btn btn-sm btn-ice" type="button" onclick="toast('回复已发送到批注 #2')">发送</button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- 05 原始依据清单 -->
+                  <div class="fc-sec untouched-sec" id="fc-sec-5">
+                    <h2 class="fc-sec-h2">
+                      <span>05 原始依据清单（自动汇总）</span>
+                      <span class="badge b-sage">+ 新增 4 份附件</span>
+                    </h2>
+                    <div style="display:flex; flex-wrap:wrap; gap:6px; padding:4px 2px;">
+                      <span class="attach-chip" onclick="previewEditEvidence('pdf')">📎 2026-08 银行回单.pdf</span>
+                      <span class="attach-chip" onclick="previewEditEvidence('xlsx')">📊 财务对账明细.xlsx · Sheet2</span>
+                      <span class="attach-chip" onclick="previewEditEvidence('deal_pdf')">📎 投资协定签字版.pdf · P.4</span>
+                      <span class="attach-chip" onclick="previewEditEvidence('audio')">🎙 核实录音.m4a · 04:32</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 3. Right Review Navigation & Inline Evidence Preview Rail (274px) -->
+              <aside class="right-rail" style="padding:10px; gap:10px;">
+                <div class="box">
+                  <div class="box-head">
+                    <span>变更与批注定位</span>
+                    <span class="badge b-amber tabular" id="unresolved-count-badge">2 未解决</span>
+                  </div>
+                  <div style="padding:8px; display:flex; flex-direction:column; gap:6px; font-size:11.5px;">
+                    <div style="padding:5px 7px; background:var(--bg-surface); border-left:3px solid var(--sig-amber); cursor:pointer;" onclick="scrollEditSec('fc-sec-2')">
+                      <strong>~ 02 资金往来：420万 → 480万</strong>
+                      <div style="color:var(--sig-sage-hi); font-size:10.5px;">✓ 批注已解决</div>
+                    </div>
+                    <div style="padding:5px 7px; background:var(--bg-surface); border-left:3px solid var(--sig-sage); cursor:pointer;" onclick="scrollEditSec('fc-sec-3')">
+                      <strong>+ 03 融资动态：启明创投大基金</strong>
+                      <div style="color:var(--sig-amber-hi); font-size:10.5px;">💬 1 条未解决（张总提问）</div>
+                    </div>
+                    <div style="padding:5px 7px; background:var(--bg-surface); border-left:3px solid var(--sig-crimson); cursor:pointer;" onclick="scrollEditSec('fc-sec-4')">
+                      <strong>− 04 删除旧传闻（波及 1 推导）</strong>
+                      <div style="color:var(--sig-amber-hi); font-size:10.5px;">💬 1 条未解决（法务确认）</div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Right-Rail Evidence Previewer (click any attachment chip in prose to inspect!) -->
+                <div class="box reticle">
+                  <span class="rc tl"></span><span class="rc tr"></span><span class="rc bl"></span><span class="rc br"></span>
+                  <div class="box-head">
+                    <span id="edit-ev-title">📎 依据预览 · 投资协定 P.4</span>
+                    <span class="badge b-ice" id="edit-ev-kind">PDF</span>
+                  </div>
+                  <div style="padding:8px; font-size:11.5px; color:var(--text-secondary); line-height:1.6;" id="edit-ev-body">
+                    <div style="padding:6px 8px; background:var(--bg-void); border-left:3px solid var(--sig-sage); color:var(--text-primary);">
+                      第 4 页签署条款：双方于 2026-12-21 正式达成投资协定，资金定向投入张江二期产线扩建。
+                    </div>
+                    <div style="margin-top:6px; font-size:10.5px; color:var(--text-muted);">点击正文中的任意 📎 / 🎙 / 📊 凭证徽章可在此原位核验。</div>
+                  </div>
+                </div>
+
+                <div class="box">
+                  <div class="box-head"><span>本次更改说明</span></div>
+                  <div style="padding:8px;">
+                    <textarea style="width:100%; height:56px; padding:6px; background:var(--bg-surface); border:1px solid var(--border-strong); color:var(--text-primary); font-size:11.5px; resize:none;">更正 8 月划款金额至 480 万，补充启明创投大基金投资协定（附 PDF+录音），撤回 7 月乌龙传闻。</textarea>
+                  </div>
+                </div>
+              </aside>
+            </div>
+          </section>
+
+          <!-- ==================== PANE 3: PENDING REVIEW (IDENTICAL TO NEW-02, SCOPED TO THIS ENTITY) ==================== -->
+          <section class="tab-pane" id="pane-review" hidden>
+            <div class="queue-split">
+              <!-- Left Scoped Queue List -->
+              <div class="queue-list-col">
+                <div class="queue-filter-bar">
+                  <div class="kind-pills">
+                    <button class="kind-pill active" id="ekp-all" type="button" onclick="setEntReviewFilter('all')">本词条全部 (3)</button>
+                    <button class="kind-pill" id="ekp-link" type="button" onclick="setEntReviewFilter('link')">跨目录连入 (2)</button>
+                    <button class="kind-pill" id="ekp-cr" type="button" onclick="setEntReviewFilter('cr')">内容 PR (1)</button>
+                  </div>
+                  <button class="btn btn-sm btn-ice" type="button" onclick="toast('在「审查与待办 (new-02)」中查看你在全部目录的 5 条待审')">查看全部目录待办 →</button>
+                </div>
+                <div class="queue-scroll" id="ent-review-list"></div>
+              </div>
+
+              <!-- Fixed Right Inspector (1:1 Same Layout & SVO Clarity as new-02) -->
+              <aside class="inspector-col" id="ent-review-inspector"></aside>
+            </div>
+          </section>
+
+          <!-- ==================== PANE 4: HISTORY & DIFF ==================== -->
+          <section class="tab-pane" id="pane-history" hidden>
+            <div class="history-layout">
+              <div class="rev-list-col">
+                <div style="display:flex; justify-content:space-between; align-items:center;">
+                  <strong style="font-family:var(--font-mono); font-size:11px; color:var(--text-secondary);">修订时间线 (12)</strong>
+                  <span class="badge b-ice">点击对比 Diff</span>
+                </div>
+                <div class="rev-item active" onclick="selectRevDiff(this, '#1042', '#1038')">
+                  <div style="display:flex; justify-content:space-between; font-family:var(--font-mono); font-size:11px; font-weight:700;">
+                    <span style="color:#DCE5F0;">#1042 (当前)</span>
+                    <span style="color:var(--sig-sage-hi);">Owner 直写</span>
+                  </div>
+                  <div style="font-size:12px;">核验张江管委会复函，证伪停工传闻</div>
+                  <div style="font-size:11px; color:var(--text-muted); font-family:var(--font-mono);">■ alice · 2026-12-21 10:42</div>
+                </div>
+                <div class="rev-item" onclick="selectRevDiff(this, '#1038', '#1028')">
+                  <div style="display:flex; justify-content:space-between; font-family:var(--font-mono); font-size:11px; font-weight:700;">
+                    <span style="color:#DCE5F0;">#1038</span>
+                    <span class="badge b-crimson" style="padding:0 4px;">▲ [BOT] 批次</span>
+                  </div>
+                  <div style="font-size:12px;">自动同步 Q3 跨境授信台账 (同根折叠 ×3)</div>
+                  <div style="font-size:11px; color:var(--text-muted); font-family:var(--font-mono);">▲ sync-bot · Batch #B-904 · 2026-11-19</div>
+                </div>
+                <div class="rev-item" onclick="selectRevDiff(this, '#1028', '#1015')">
+                  <div style="display:flex; justify-content:space-between; font-family:var(--font-mono); font-size:11px; font-weight:700;">
+                    <span style="color:#DCE5F0;">#1028</span>
+                    <span style="color:var(--sig-ice-hi);">PR #CR-11 合并</span>
+                  </div>
+                  <div style="font-size:12px;">确认新加坡阿尔法控股首笔增资实缴</div>
+                  <div style="font-size:11px; color:var(--text-muted); font-family:var(--font-mono);">■ bob → alice 批 · 2026-08-03</div>
+                </div>
+              </div>
+
+              <div class="diff-col">
+                <div style="display:flex; align-items:center; justify-content:space-between;">
+                  <strong style="font-family:var(--font-display); font-size:15px;" id="diff-heading">双栏修订对比：#1038 → #1042</strong>
+                  <button class="btn btn-sm btn-crimson" type="button" onclick="toast('可前往「审查与待办 → 故障 Bot 批量回退」按批次一键撤销')">▲ 关联 Bot 批次异常？</button>
+                </div>
+                <div class="diff-split-grid">
+                  <div class="diff-pane">
+                    <div class="box-head"><span>旧版本 (#1038)</span><span class="badge b-slate">AS-OF</span></div>
+                    <div class="diff-line">2026 年 8 月，新加坡阿尔法控股以控股股东 (51%) 身份完成增资实缴。</div>
+                    <div class="diff-line removed">外部流传“暂停张江算力二期建设” — 状态：<span class="badge b-amber">CONTESTED</span></div>
+                  </div>
+                  <div class="diff-pane">
+                    <div class="box-head"><span>新版本 (#1042 当前)</span><span class="badge b-sage">已生效</span></div>
+                    <div class="diff-line">2026 年 8 月，新加坡阿尔法控股以控股股东 (51%) 身份完成增资实缴。</div>
+                    <div class="diff-line added">新增依据 [3] 管委会复函及例会录音 → 标记为 <span class="badge b-crimson">❖ 已证伪 (REFUTED)</span></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+        </main>
+
+        <!-- ==================== BOTTOM COLLAPSIBLE TELEMETRY DRAWER ==================== -->
+        <footer class="bottom-console" aria-label="实时认知事件流">
+          <div class="console-bar">
+            <div style="display:flex; align-items:center; gap:10px; min-width:0;">
+              <span style="color:var(--sig-sage-hi); font-weight:700;">● /api/v1/ws LIVE</span>
+              <span style="color:var(--text-muted);">CURSOR #004912</span>
+              <span style="color:var(--text-secondary); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+                最新：[PeerLinkPending] ⬡ 启明创投二期基金 申请连入 ⬡ 浦东星河实业 (附 2 份 OBS)
+              </span>
+            </div>
+            <button class="btn btn-sm" id="console-toggle-btn" type="button" onclick="toggleConsole()">展开事件流 ▲</button>
+          </div>
+          <div class="console-stream">
+            <div class="log-row amber">
+              <span style="color:var(--text-muted);">10:41:52</span>
+              <span style="color:var(--sig-amber-hi); font-weight:700;">PeerLinkPending</span>
+              <span>/finance/pe-funds → /china/shanghai/pudong (lnk-204 · 领投 B+ 轮 · 附 OBS-301/302)</span>
+              <span style="color:var(--text-muted); text-align:right;">#004912</span>
+            </div>
+            <div class="log-row sage">
+              <span style="color:var(--text-muted);">10:39:10</span>
+              <span style="color:var(--sig-sage-hi); font-weight:700;">RevisionCommitted</span>
+              <span>/china/shanghai/pudong · 浦东星河实业 #1042 (Owner 直写生效 · 200 OK)</span>
+              <span style="color:var(--text-muted); text-align:right;">#004911</span>
+            </div>
+            <div class="log-row">
+              <span style="color:var(--text-muted);">10:32:04</span>
+              <span style="color:var(--sig-ice-hi); font-weight:700;">UnionEvalCached</span>
+              <span>UNION_EVAL 3-hop · 412 事实 / 28 节点 · 遇 opaque:lnk-09 安全截断 (3.4ms)</span>
+              <span style="color:var(--text-muted); text-align:right;">#004910</span>
+            </div>
+          </div>
+        </footer>
+      </div>
+    </div>
+
+    <!-- ==================== CMD+K GLOBAL SEARCH MODAL ==================== -->
+    <div class="modal-backdrop" id="cmdk-modal" hidden onclick="if(event.target===this) closeCmdK()">
+      <div class="modal-card reticle">
+        <span class="rc tl"></span><span class="rc tr"></span><span class="rc bl"></span><span class="rc br"></span>
+        <div class="modal-head">
+          <div style="display:flex; align-items:center; gap:8px; flex:1;">
+            <span class="tri">▲</span>
+            <input id="cmdk-input" type="text" placeholder="全局检索词条、关系声明、原始依据或传闻..." style="flex:1; background:transparent; border:none; color:#DCE5F0; font-size:13.5px; font-weight:600; outline:none;" oninput="filterCmdK(this.value)" />
+          </div>
+          <span class="badge b-ice">权限静默裁剪</span>
+          <button class="btn btn-sm" style="margin-left:8px;" type="button" onclick="closeCmdK()">ESC</button>
+        </div>
+        <div class="modal-body" id="cmdk-results">
+          <div style="font-size:11px; color:var(--text-muted); font-family:var(--font-mono);">无权与封闭私有目录已静默排除，不暴露存在性</div>
+          <div class="picker-opt" onclick="closeCmdK(); openEntityDrawer('alpha')">
+            <div style="display:flex; justify-content:space-between;"><strong>⬡ 新加坡阿尔法控股</strong><span class="badge b-sage">/overseas/singapore · 公开</span></div>
+            <span style="font-size:11.5px; color:var(--text-secondary);">控股股东 (51%) · 正在申请调整为战略持股 (38%)</span>
+          </div>
+          <div class="picker-opt" onclick="closeCmdK(); openObsDrawer('obs1')">
+            <div style="display:flex; justify-content:space-between;"><strong>◉ 启明创投及新加坡阿尔法增资协议_签字版.pdf (P.4)</strong><span class="badge b-ice">OBS 依据</span></div>
+            <span style="font-size:11.5px; color:var(--text-secondary);">被 2 个词条引用 · 点击查看原文摘录与反向引用</span>
+          </div>
+          <div class="picker-opt" onclick="closeCmdK(); openObsDrawer('obs_rumor')">
+            <div style="display:flex; justify-content:space-between;"><strong>◉ 匿名市场传闻：张江算力二期停工</strong><span class="badge b-crimson">已证伪传闻</span></div>
+            <span style="font-size:11.5px; color:var(--text-secondary);">已被管委会复函 [3] 证伪 · 点击查看传闻传播链</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="toast" id="toast" hidden></div>
+  </div>
+
+  <script>
+    // Default to Bob (no /internal/hr access) so user immediately sees natural prose with dynamic inline [REDACTED] entity + [⊘ 受限依据], and can toggle to Alice (full access) to watch the EXACT same prose reveal the real entity & PDF!
+    let hasPrivateAccess = false;
+    let autoAccept = false;
+    let pendingIncoming = 2;
+    let unresolvedComments = 1;
+    let insertMode = 'relation';
+    let selectedEntity = { id: 'qiming', name: '启明创投二期基金', space: '/finance/pe-funds', local: false };
+    let relReversed = false;
+    const undoStack = [];
+    const redoStack = [];
+
+    function toast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.hidden = false;
+      clearTimeout(window._t);
+      window._t = setTimeout(() => { el.hidden = true; }, 3400);
+    }
+
+    function toggleReaderPerspective() {
+      hasPrivateAccess = !hasPrivateAccess;
+      document.getElementById('role-sq').className = hasPrivateAccess ? 'sq-user' : 'sq-member';
+      document.getElementById('role-label').textContent = hasPrivateAccess
+        ? '视角：alice [Owner·有私有权 · 点此切脱敏]'
+        : '视角：bob [无私有包权 · 点此切全权]';
+      document.getElementById('publish-btn').textContent = hasPrivateAccess
+        ? '✓ 发布生效 (Owner 直写 200)'
+        : '▱ 提交更改请求待审 (强制 PR 202)';
+      document.getElementById('write-gate-hint').textContent = hasPrivateAccess
+        ? '■ 当前身份：alice [目录 Owner · 含 /internal/hr 权限] — 本目录文本直写生效 (200 OK)，你可见私有目录引用；无权读者看到时系统自动脱敏。'
+        : '■ 当前身份：bob [非 Owner 成员 · 无 /internal/hr 权限] — 修改提交为更改请求 (202)；正文中无权访问的私有实体与依据自动显示为 [REDACTED]。';
+
+      // Dynamically morph the EXACT same prose sentence in Section 2 & Reference #4!
+      const entSlot = document.getElementById('dynamic-priv-entity');
+      const citeSlot = document.getElementById('dynamic-priv-cite');
+      const refRow4 = document.getElementById('ref-row-4');
+      if (hasPrivateAccess) {
+        entSlot.innerHTML = `<span class="ent-link" onclick="openEntityDrawer('hr_committee')" title="归属 /internal/hr（你当前有权限查看）">⬡ 集团人力资源合规委员会</span>`;
+        citeSlot.innerHTML = `<span class="cite-sup" onclick="openObsDrawer('obs4')">[4]</span>`;
+        refRow4.classList.remove('redacted-ref');
+        document.getElementById('ref4-title').style.color = 'var(--sig-crimson-hi)';
+        document.getElementById('ref4-title').textContent = '[4] ◉ 2026 高管期权激励合规批复函.pdf (保密 · /internal/hr)';
+        document.getElementById('ref4-desc').textContent = '封闭私有目录原始依据 · 仅授权人可见 · 无权读者将自动看到 [REDACTED]';
+        document.getElementById('ref4-badge').className = 'badge b-crimson';
+        document.getElementById('ref4-badge').textContent = '🔒 私有 PDF';
+        toast('已切换为 alice [全权视角]：第 2 节正文与依据 [4] 还原显示真实实体与合规批复文件');
+      } else {
+        entSlot.innerHTML = `<span class="redacted-entity" onclick="selectClaim('c3', 'p-c3', null)" title="无权读取目标所属的封闭私有目录，系统已自动脱敏为零信息哑对象 (opaque:lnk-09)">⬡⊘ [REDACTED]</span>`;
+        citeSlot.innerHTML = `<span class="redacted-cite" onclick="selectClaim('c3', 'p-c3', null)" title="无权查看该原始依据材料，系统已自动脱敏">[⊘ 受限依据]</span>`;
+        refRow4.classList.add('redacted-ref');
+        document.getElementById('ref4-title').style.color = 'var(--text-muted)';
+        document.getElementById('ref4-title').textContent = '[⊘] ◉ [REDACTED · 无权查看此原始依据]';
+        document.getElementById('ref4-desc').textContent = '该材料归属受限或封闭私有目录，系统已自动屏蔽标题、摘要与正文内容';
+        document.getElementById('ref4-badge').className = 'badge b-slate';
+        document.getElementById('ref4-badge').textContent = '已脱敏';
+        toast('已切换为 bob [无私有包权视角]：同一句正文中的私有实体与依据已自动变为 [REDACTED]');
+      }
+    }
+
+    function handleRef4Click() {
+      if (hasPrivateAccess) openObsDrawer('obs4');
+      else toast('无权读取该封闭私有目录的原始依据，无法展开详情');
+    }
+
+    function switchWikiTab(tab) {
+      ['read', 'edit', 'review', 'history'].forEach(t => {
+        document.getElementById('pane-' + t).hidden = (t !== tab);
+        document.getElementById('wtab-' + t).classList.toggle('active', t === tab);
+      });
+      document.getElementById('flagged-banner').hidden = (tab !== 'read') || (pendingIncoming === 0);
+    }
+
+    function toggleAutoAccept() {
+      autoAccept = !autoAccept;
+      const b = document.getElementById('auto-accept-badge');
+      b.className = autoAccept ? 'badge b-sage' : 'badge b-slate';
+      b.textContent = autoAccept ? '⚡ 自动接收连入：开' : '⚡ 自动接收连入：关';
+      toast(autoAccept ? '已开启 auto_accept_links：外部连入免审批直通 ACTIVE' : '已关闭 auto_accept_links：外部连入需 Owner 批准');
+    }
+
+    function toggleConsole() {
+      const rs = document.getElementById('right-stack');
+      const open = rs.classList.toggle('console-open');
+      document.getElementById('console-toggle-btn').textContent = open ? '收起事件流 ▼' : '展开事件流 ▲';
+    }
+
+    function setAsOf(btn, label) {
+      document.querySelectorAll('.asof-tick').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      document.getElementById('asof-readout').textContent = label;
+      const revTag = document.getElementById('header-rev-tag');
+      if (revTag) revTag.textContent = '视角 ' + label;
+      const isHist = !label.includes('最新');
+      const modeSel = document.getElementById('eval-mode-select');
+      const hopSel = document.getElementById('eval-hop-select');
+      if (modeSel) modeSel.disabled = isHist;
+      if (hopSel) hopSel.disabled = isHist;
+      toast(isHist ? `历史回看仅覆盖本目录 (${label})，跨目录关联推演已暂停；切回「最新」即可恢复` : '已切回最新状态，跨目录关联推演已恢复');
+    }
+
+    function scrollReadSec(id, el) {
+      document.querySelectorAll('.toc-link').forEach(l => l.classList.remove('active'));
+      el.classList.add('active');
+      document.getElementById(id).scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    const claimData = {
+      c1: {
+        title: '◇ 关系溯源 · 控股股东 (51%)',
+        sub: '⬡ 新加坡阿尔法控股 ──▶ ⬡ 浦东星河实业 · PeerLink ACTIVE v1',
+        badge: 'SUPPORTED', bClass: 'badge b-sage',
+        d1: ['◉ 支持依据 [1] · 独立根', 'PDF P.4 →', '《增资协议_签字版.pdf》第 4 页载明新加坡阿尔法控股认缴 51% 股权。', 'sup', 'obs1'],
+        d2: ['◉ 支持依据 [2] · 同根折叠 ×3', 'XLSX →', '3 份同源衍生台账已自动折叠为 1 个独立根来源。', 'sup', 'obs2']
+      },
+      c2: {
+        title: '◇ 关系溯源 · 关联担保 1.2 亿',
+        sub: '⬡ 新加坡阿尔法控股 ──▶ ⬡ 浦东星河实业 · Mangle 2 跳推导',
+        badge: 'CONTESTED 1v1', bClass: 'badge b-amber',
+        d1: ['◉ 支持依据 [2] · 工商台账', 'XLSX →', '2026Q3 授信台账仍列示 1.2 亿元关联担保余额。', 'sup', 'obs2'],
+        d2: ['◉ 反证依据 [3] · 法务纪要', 'MP3 08:25 →', '法务尽调纪要指出该担保条款已于 Q4 解除，正反 1 VS 1。', 'ref', 'obs3']
+      },
+      c3: {
+        title: '◇ 关系溯源 · 内部合规备案',
+        sub: '指向受限/私有目标时，无权读者渲染为 opaque:lnk-09 且 BFS 截断',
+        badge: 'REDACTED / 截断', bClass: 'badge b-slate',
+        d1: ['⬡⊘ 零信息哑对象保护', 'opaque:lnk-09', '无权读者不暴露目标实体名、属性与目录路径；作者与授权人仍可正常阅读。', 'sup', ''],
+        d2: ['Mangle 并集推理护栏', '零加载外部事实', 'UNION_EVAL 遇到无权目标即刻截断，绝不泄漏私有推理结论。', 'ref', '']
+      },
+      c4: {
+        title: '◇ 传闻核查 · 暂停二期建设',
+        sub: '匿名市场传闻已被管委会复函证伪，保留审计记录',
+        badge: 'REFUTED', bClass: 'badge b-crimson',
+        d1: ['◉ 传闻来源 [传闻]', '传播链 →', '匿名市场流言在 2 个外部渠道转载，已标记为已证伪。', 'ref', 'obs_rumor'],
+        d2: ['◉ 反证依据 [3] · 管委会复函', 'MP3 + 公函 →', '管委会复函与验收录音证实张江二期按期施工。', 'sup', 'obs3']
+      }
+    };
+
+    function setInspModeTab(mode) {
+      ['rel', 'ent', 'obs'].forEach(m => {
+        const el = document.getElementById('imode-' + m);
+        if (el) el.classList.toggle('active', m === mode);
+      });
+      const box = document.getElementById('unified-inspector');
+      if (box) {
+        box.classList.remove('insp-flash');
+        void box.offsetWidth;
+        box.classList.add('insp-flash');
+      }
+    }
+
+    function selectClaim(key, pId, pillEl) {
+      document.querySelectorAll('.prose-p').forEach(p => p.classList.remove('focused-p'));
+      document.querySelectorAll('.rel-pill').forEach(r => r.classList.remove('active-rel'));
+      if (pId) document.getElementById(pId).classList.add('focused-p');
+      if (pillEl) pillEl.classList.add('active-rel');
+      const d = claimData[key];
+      setInspModeTab('rel');
+      document.getElementById('prov-title').textContent = d.title;
+      const st = document.getElementById('prov-status');
+      st.textContent = d.badge;
+      st.className = d.bClass;
+      document.getElementById('unified-inspector-body').innerHTML = `
+        <div style="font-size:11.5px; color:var(--text-secondary);">${d.sub}</div>
+        <svg width="100%" height="68" viewBox="0 0 300 68" style="background:var(--bg-void); border:1px solid var(--border-subtle);">
+          <defs>
+            <marker id="arr-ice-dyn" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+              <path d="M0,0 L8,4 L0,8 z" fill="#8DB4D6" />
+            </marker>
+          </defs>
+          <circle cx="38" cy="21" r="9" fill="rgba(77,115,150,0.22)" stroke="#8DB4D6" stroke-width="1.5" />
+          <text x="38" y="24" text-anchor="middle" fill="#DCE5F0" font-size="9" font-family="JetBrains Mono" font-weight="700">1</text>
+          <circle cx="38" cy="48" r="9" fill="rgba(154,120,56,0.22)" stroke="#DFB564" stroke-width="1.5" />
+          <text x="38" y="51" text-anchor="middle" fill="#DFB564" font-size="9" font-family="JetBrains Mono" font-weight="700">2</text>
+          <line x1="48" y1="21" x2="128" y2="32" stroke="#8DB4D6" stroke-width="1.5" marker-end="url(#arr-ice-dyn)" />
+          <line x1="48" y1="48" x2="128" y2="38" stroke="#8DB4D6" stroke-width="1.5" marker-end="url(#arr-ice-dyn)" />
+          <polygon points="150,15 174,34 150,53 126,34" fill="rgba(66,117,98,0.22)" stroke="#7EC4A7" stroke-width="1.6" />
+          <text x="150" y="37" text-anchor="middle" fill="#7EC4A7" font-size="9" font-family="JetBrains Mono" font-weight="700">关系</text>
+          <line x1="175" y1="34" x2="232" y2="34" stroke="#7EC4A7" stroke-width="1.5" stroke-dasharray="4 3" style="animation:dash-flow 1.6s linear infinite;" marker-end="url(#arr-ice-dyn)" />
+          <polygon points="262,18 278,27 278,43 262,52 246,43 246,27" fill="rgba(77,115,150,0.2)" stroke="#8DB4D6" stroke-width="1.5" />
+          <text x="262" y="38" text-anchor="middle" fill="#DCE5F0" font-size="8.5" font-family="Noto Sans SC" font-weight="700">星河</text>
+        </svg>
+        <div class="prov-card ${d.d1[3]}" ${d.d1[4] ? `onclick="openObsDrawer('${d.d1[4]}')"` : ''}>
+          <div style="display:flex;justify-content:space-between;font-family:var(--font-mono);font-size:10.5px;font-weight:700;"><span>${d.d1[0]}</span><span>${d.d1[1]}</span></div>
+          <div style="color:var(--text-secondary);">${d.d1[2]}</div>
+        </div>
+        <div class="prov-card ${d.d2[3]}" ${d.d2[4] ? `onclick="openObsDrawer('${d.d2[4]}')"` : ''}>
+          <div style="display:flex;justify-content:space-between;font-family:var(--font-mono);font-size:10.5px;font-weight:700;"><span>${d.d2[0]}</span><span>${d.d2[1]}</span></div>
+          <div style="color:var(--text-secondary);">${d.d2[2]}</div>
+        </div>
+        <div style="display:flex; gap:6px;">
+          <button class="btn btn-sm btn-crimson" id="blast-btn" type="button" style="flex:1; justify-content:center;" onclick="toggleBlastSim()">${blastOn ? '✕ 退出波及预演' : '⚡ 撤回波及预演'}</button>
+          <button class="btn btn-sm btn-ice" type="button" onclick="toast('将在「关联图谱 (new-03)」中高亮定位此连线')">⬡ 图谱定位</button>
+        </div>
+      `;
+    }
+
+    let blastOn = false;
+    function toggleBlastSim() {
+      blastOn = !blastOn;
+      document.getElementById('p-c1').classList.toggle('blast-hit', blastOn);
+      document.getElementById('p-c2').classList.toggle('blast-hit', blastOn);
+      document.getElementById('blast-btn').textContent = blastOn ? '✕ 退出波及预演' : '⚡ 撤回波及预演';
+      toast(blastOn ? '撤回波及预演：正文中受影响的 2 段声明已用红虚线标出' : '已退出波及预演');
+    }
+
+    /* ==================== ENTITY & OBS/RUMOR SLIDE-OVER DRAWER ==================== */
+    const entityPreviews = {
+      alpha: {
+        name: '⬡ 新加坡阿尔法控股',
+        path: '/overseas/singapore · 公开 (PUBLIC)',
+        summary: '东南亚跨境科技基础设施投资主体，持有浦东星河实业 51% 股权（正在申请调整为 38% 战略持股）。',
+        links: ['──▶ 控股股东 (51%) → 浦东星河实业 [ACTIVE]', '┄┄▶ 战略持股 (38%) → 浦东星河实业 [待审核 v2]']
+      },
+      kefund: {
+        name: '⬡ 浦东科创引导基金',
+        path: '/china/shanghai/pudong · 向下内部 (INTERNAL)',
+        summary: '浦东新区政府引导母基金。在本词条中仅为“纯提及（无 ✎）”，底层未与浦东星河实业建立存储关联关系。',
+        links: ['（与「浦东星河实业」零存储关系，仅正文中提及）']
+      },
+      qiming: {
+        name: '⬡ 启明创投二期基金',
+        path: '/finance/pe-funds · 公开 (PUBLIC)',
+        summary: '专注算力与硬科技的成长型人民币基金，正发起向浦东星河实业的 B+ 轮领投跨目录连入申请。',
+        links: ['┄┄▶ 领投 B+ 轮 3.2 亿元 → 浦东星河实业 [PENDING_TARGET]']
+      },
+      hr_committee: {
+        name: '⬡ 集团人力资源合规委员会',
+        path: '/internal/hr · 🔒 封闭私有 (PRIVATE)',
+        summary: '仅对 /internal/hr 授权人员可见；无权读者在任何跨目录引用处均仅看到 ⬡⊘ [REDACTED]。',
+        links: ['◀── 内部合规备案 ← 浦东星河实业 [ACTIVE]']
+      }
+    };
+
+    function openEntityDrawer(key) {
+      const e = entityPreviews[key];
+      const html = `
+        <div class="mono-chip">${e.path}</div>
+        <div style="font-size:12.5px; line-height:1.65; color:var(--text-primary);">${e.summary}</div>
+        <div style="display:flex; flex-direction:column; gap:5px;">
+          <div style="font-family:var(--font-mono); font-size:10.5px; font-weight:700; color:var(--text-muted);">与当前词条的相关联系</div>
+          ${e.links.map(l => `<div style="padding:6px 8px; background:var(--bg-surface); border:1px solid var(--border-subtle); font-size:11.5px;">${l}</div>`).join('')}
+        </div>
+        <div style="display:flex; gap:6px; margin-top:2px;">
+          <button class="btn btn-sm btn-sage-solid" style="flex:1; justify-content:center;" onclick="toast('已跳转至实体词条百科页：${e.name}')">打开完整词条页 →</button>
+          <button class="btn btn-sm" onclick="selectClaim('c1', 'p-c1', document.getElementById('rel-c1'))">返回关系</button>
+        </div>
+      `;
+      if (!document.getElementById('pane-review').hidden) {
+        document.getElementById('rev-insp-title').textContent = e.name;
+        document.getElementById('rev-insp-badge').className = 'badge b-ice';
+        document.getElementById('rev-insp-badge').textContent = '⬡ 实体预览';
+        document.getElementById('rev-insp-body').innerHTML = html;
+      } else {
+        switchWikiTab('read');
+        setInspModeTab('ent');
+        document.getElementById('prov-title').textContent = e.name;
+        const st = document.getElementById('prov-status');
+        st.className = 'badge b-ice';
+        st.textContent = '⬡ 实体预览';
+        document.getElementById('unified-inspector-body').innerHTML = html;
+      }
+    }
+
+    const obsDetails = {
+      obs1: {
+        badge: '◉ 原始依据 OBS · PDF', bClass: 'badge b-sage',
+        title: '[1] 增资协议_签字版.pdf (P.4)',
+        meta: '独立根文档 · sha256:9f2c...81e · 上传人：■ alice · 1.8MB',
+        excerpt: '第 4 页第 2.1 条：“新加坡阿尔法控股认缴浦东星河实业 51% 股权，首期增资款于 2026 年 8 月完成跨境实缴……”',
+        backlinks: ['⬡ 浦东星河实业有限公司（控股股东 51%）', '⬡ 新加坡阿尔法控股（对外投资台账）']
+      },
+      obs2: {
+        badge: '◉ 原始依据 OBS · 同根折叠 ×3', bClass: 'badge b-amber',
+        title: '[2] 2026Q3 跨境授信台账.xlsx',
+        meta: '来源：▲ sync-bot · 已自动折叠 3 份衍生报表为 1 个独立根',
+        excerpt: 'Sheet2 第 14 行：关联担保授信余额 1.20 亿元（注：以下 2 份季度简报均为同源转述，不重复计票）。',
+        backlinks: ['⬡ 浦东星河实业有限公司（控股股东 / 关联担保 1.2 亿）']
+      },
+      obs3: {
+        badge: '◉ 原始依据 OBS · 录音+公函', bClass: 'badge b-ice',
+        title: '[3] 管委会复函及例会录音.mp3 (08:25)',
+        meta: '上传人：■ wang_legal · 音频关键锚点 08:25–09:10',
+        excerpt: '【08:25 原声转写】“张江算力二期机电安装已于本周通过阶段验收，不存在停工情形；另 Q4 关联担保已办理解除登记。”',
+        backlinks: ['⬡ 浦东星河实业有限公司（反证担保争议 & 证伪停工传闻）', '⬡ 张江量子算力中心（施工进度核验）']
+      },
+      obs4: {
+        badge: '🔒 私有依据 OBS · /internal/hr', bClass: 'badge b-crimson',
+        title: '[4] 高管期权激励合规批复函.pdf',
+        meta: '归属封闭私有目录 /internal/hr · 仅授权人可见',
+        excerpt: '集团人力资源合规委员会已于 2026-11-08 批准浦东星河实业核心团队期权池方案。',
+        backlinks: ['⬡ 浦东星河实业有限公司（内部合规备案）']
+      },
+      obs_rumor: {
+        badge: '◉ 市场传闻溯源 · 已证伪', bClass: 'badge b-crimson',
+        title: '[传闻] 匿名流言：张江算力二期停工',
+        meta: '首次捕获：2026-10-14 · 同源转载 2 次（已折叠）· 状态：❖ REFUTED',
+        excerpt: '原传闻称“星河实业因跨境资金冻结暂停张江二期施工”。已被管委会复函 [3] 正式证伪，保留于账本以防重复误判。',
+        backlinks: ['⬡ 浦东星河实业有限公司（传闻与风险核查 · 已证伪）', '⬡ 张江量子算力中心（澄清公告）']
+      }
+    };
+
+    function openObsDrawer(key) {
+      const o = obsDetails[key];
+      const isAudio = key === 'obs3';
+      const mediaOrLinkHtml = isAudio
+        ? `<div style="padding:9px 10px; background:var(--bg-void); border:1px solid var(--border-strong); border-left:3px solid var(--sig-ice); display:flex; flex-direction:column; gap:7px;">
+             <div style="display:flex; justify-content:space-between; font-family:var(--font-mono); font-size:10.5px;">
+               <span style="color:var(--sig-ice-hi); font-weight:700;">🎙 内嵌音频播放器</span>
+               <span style="color:var(--sig-amber-hi);">锚点 08:25 / 14:10</span>
+             </div>
+             <div style="display:flex; align-items:center; gap:8px;">
+               <button class="btn btn-sm btn-ice" type="button" onclick="this.textContent=this.textContent==='▶'?'❚❚':'▶'; toast('已在右侧原位切换音频播放状态')">▶</button>
+               <div style="flex:1; height:7px; background:var(--bg-elevated); border:1px solid var(--border-strong); position:relative;"><div style="width:58%; height:100%; background:var(--sig-ice-hi);"></div></div>
+               <span class="tabular" style="font-family:var(--font-mono); font-size:10.5px; color:var(--text-secondary);">08:25</span>
+             </div>
+           </div>`
+        : `<button class="btn btn-sm btn-sage-solid" style="justify-content:center;" type="button" onclick="toast('已在新标签页打开原始文件或外部链接：${o.title}')">↗ 跳转到原文件 / 外部链接</button>`;
+      const html = `
+        <div class="mono-chip">${o.meta}</div>
+        ${mediaOrLinkHtml}
+        <div style="padding:8px 10px; background:var(--bg-surface); border:1px solid var(--border-strong); border-left:3px solid var(--sig-ice); font-size:12px; line-height:1.65;">
+          <strong style="color:var(--sig-ice-hi); display:block; margin-bottom:3px;">原文关键摘录 / 核验片段</strong>
+          ${o.excerpt}
+        </div>
+        <div style="display:flex; flex-direction:column; gap:5px;">
+          <div style="font-family:var(--font-mono); font-size:10.5px; font-weight:700; color:var(--text-muted);">反向引用 · 引用此材料的词条 (${o.backlinks.length})</div>
+          ${o.backlinks.map(b => `<div style="padding:6px 8px; background:var(--bg-surface); border:1px solid var(--border-subtle); font-size:11.5px; cursor:pointer;" onclick="toast('跳转至引用词条：${b}')">${b} →</div>`).join('')}
+        </div>
+      `;
+      switchWikiTab('read');
+      setInspModeTab('obs');
+      document.getElementById('prov-title').textContent = o.title;
+      const st = document.getElementById('prov-status');
+      st.className = o.bClass;
+      st.textContent = o.badge;
+      document.getElementById('unified-inspector-body').innerHTML = html;
+    }
+
+    function closeDrawer() {}
+
+    /* ==================== EDITOR & UNIFIED INSERT OBJECT ==================== */
+    function toggleInsertDrawer(show) { document.getElementById('insert-obj-drawer').hidden = !show; }
+    function pickEntity(id, name, space, local) {
+      selectedEntity = { id, name, space, local };
+      document.querySelectorAll('.picker-opt').forEach(p => p.classList.remove('selected'));
+      const el = document.getElementById('pick-' + id);
+      if (el) el.classList.add('selected');
+      updateInsertPreview();
+    }
+    function setInsertMode(mode) {
+      insertMode = mode;
+      document.getElementById('choice-mention').className = 'mode-choice-card' + (mode === 'mention' ? ' active-mention' : '');
+      document.getElementById('choice-rel').className = 'mode-choice-card' + (mode === 'relation' ? ' active-rel' : '');
+      document.getElementById('relation-config-box').hidden = (mode !== 'relation');
+      document.getElementById('obs-step-box').hidden = (mode !== 'relation');
+      updateInsertPreview();
+    }
+    function swapRelDirection() { relReversed = !relReversed; updateInsertPreview(); }
+    function updateInsertPreview() {
+      document.getElementById('rel-subj').textContent = relReversed ? ('⬡ ' + selectedEntity.name) : '⬡ 浦东星河实业';
+      document.getElementById('rel-obj').textContent = relReversed ? '⬡ 浦东星河实业' : ('⬡ ' + selectedEntity.name);
+      const pred = document.getElementById('rel-predicate').value;
+      const sum = document.getElementById('insert-preview-summary');
+      if (insertMode === 'mention') {
+        sum.style.color = 'var(--sig-ice-hi)';
+        sum.textContent = `预览：插入纯提及胶囊「⬡ ${selectedEntity.name}」（无 ✎ 图标 · 存储中零关联关系）`;
+      } else {
+        sum.style.color = selectedEntity.local ? 'var(--sig-sage-hi)' : 'var(--sig-amber-hi)';
+        sum.textContent = selectedEntity.local
+          ? `预览：插入带 ✎ 关系胶囊「⬡ ${selectedEntity.name} · ◇ ${pred}」+ 附依据`
+          : `预览：插入带 ✎ 关系胶囊「⬡ ${selectedEntity.name} · ◇ ${pred}」+ 附 [1] → 触发跨目录握手`;
+      }
+    }
+    function switchObsTab(tab) {
+      ['reuse', 'upload', 'url'].forEach(t => {
+        document.getElementById('otab-' + t).classList.toggle('active', t === tab);
+        document.getElementById('obs-pane-' + t).hidden = (t !== tab);
+      });
+    }
+    function confirmInsertObject() {
+      const p1 = document.getElementById('ep-1-text');
+      undoStack.push(p1.innerHTML); redoStack.length = 0;
+      const pred = document.getElementById('rel-predicate').value;
+      if (insertMode === 'mention') {
+        p1.insertAdjacentHTML('beforeend', ` <ins><span class="ent-mention" contenteditable="false" title="仅文中提及 · 无 ✎ · 零存储关系">⬡ ${selectedEntity.name}</span></ins>`);
+        toast(`已插入纯提及对象「⬡ ${selectedEntity.name}」（无 ✎，零存储关系）`);
+      } else {
+        p1.insertAdjacentHTML('beforeend', ` <ins><span class="ent-link" contenteditable="false" onclick="toggleInsertDrawer(true)">⬡ ${selectedEntity.name}</span> <span class="rel-pill supported" contenteditable="false" onclick="toggleInsertDrawer(true)">◇ ${pred} ✎</span><span class="cite-sup" contenteditable="false">[1]</span></ins>`);
+        toast(`已插入关联关系「◇ ${pred}」并附原始依据 [1]`);
+      }
+      toggleInsertDrawer(false);
+    }
+    let mdSourceOn = false;
+    let unresolvedIdx = 0;
+
+    function toggleMdSource() {
+      mdSourceOn = !mdSourceOn;
+      document.getElementById('md-source-wrap').hidden = !mdSourceOn;
+      document.getElementById('fc-rendered-body').style.display = mdSourceOn ? 'none' : 'flex';
+      document.getElementById('md-source-btn').textContent = mdSourceOn ? '返回实时渲染修订' : '切换 Markdown 源码';
+      toast(mdSourceOn ? '已切换至 Markdown 源码视图（支持直接写 ## 标题、**加粗**、列表与回车分段）' : '已返回全文语境修订渲染视图');
+    }
+
+    function scrollEditSec(id, tocEl) {
+      if (tocEl) {
+        document.querySelectorAll('.fc-toc-item').forEach(i => i.classList.remove('active'));
+        tocEl.classList.add('active');
+      }
+      const el = document.getElementById(id);
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    function toggleResolvedDetails(threadId, btnId) {
+      const box = document.querySelector('#' + threadId + ' .pr-resolved-details');
+      const show = box.hidden;
+      box.hidden = !show;
+      document.getElementById(btnId).textContent = show ? '收起' : '展开查看';
+    }
+
+    function toggleResolveThread(threadId, btnId) {
+      const card = document.getElementById(threadId);
+      const isNowResolved = card.classList.toggle('resolved');
+      card.dataset.unresolved = isNowResolved ? 'false' : 'true';
+      document.getElementById(btnId).textContent = isNowResolved ? '↺ 重新打开' : '✓ 标记已解决';
+      const remaining = document.querySelectorAll('.pr-thread[data-unresolved="true"]').length;
+      document.getElementById('unresolved-counter').textContent = `💬 未解决批注 ${remaining} / 3`;
+      document.getElementById('unresolved-count-badge').textContent = `${remaining} 未解决`;
+      toast(isNowResolved ? '该批注已标记为已解决' : '已重新打开该批注');
+    }
+
+    function jumpUnresolved(delta) {
+      const list = Array.from(document.querySelectorAll('.pr-thread[data-unresolved="true"]'));
+      if (!list.length) { toast('全部批注均已解决！'); return; }
+      unresolvedIdx = (unresolvedIdx + delta + list.length) % list.length;
+      list[unresolvedIdx].scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+
+    const editEvMap = {
+      pdf: ['📎 2026-08 银行回单.pdf', 'PDF', '浦东支行汇款凭证原件：收款方新加坡阿尔法控股，实付含税总额 480.00 万元（流水号 #SH20260814）。'],
+      xlsx: ['📊 财务对账明细.xlsx · Sheet2', 'XLSX', 'Sheet2 第 18 行：项目专项款 480.00 万元已核销，替换旧媒体转述口径（420 万元）。'],
+      deal_pdf: ['📎 投资协定签字版.pdf · P.4', 'PDF', '第 4 页签署条款：双方于 2026-12-21 正式达成投资协定，资金定向投入张江二期产线扩建。'],
+      audio: ['🎙 核实录音.m4a · 04:32', 'AUDIO', '【04:32 音频锚点】法务与基金对接人电话复核确认协议用印日期与交割条件。']
+    };
+    function previewEditEvidence(key) {
+      const e = editEvMap[key];
+      document.getElementById('edit-ev-title').textContent = e[0];
+      document.getElementById('edit-ev-kind').textContent = e[1];
+      document.getElementById('edit-ev-body').innerHTML = `<div style="padding:6px 8px; background:var(--bg-void); border-left:3px solid var(--sig-sage); color:var(--text-primary);">${e[2]}</div><div style="margin-top:6px; font-size:10.5px; color:var(--text-muted);">已在右侧原位展开，不遮挡全文修订。</div>`;
+    }
+
+    function doUndo() {
+      if (!undoStack.length) { toast('没有可撤销的操作'); return; }
+      const p1 = document.getElementById('ep-1-text');
+      redoStack.push(p1.innerHTML); p1.innerHTML = undoStack.pop(); toast('已撤销 (Ctrl+Z)');
+    }
+    function doRedo() {
+      if (!redoStack.length) { toast('没有可重做的操作'); return; }
+      const p1 = document.getElementById('ep-1-text');
+      undoStack.push(p1.innerHTML); p1.innerHTML = redoStack.pop(); toast('已重做 (Ctrl+Y)');
+    }
+    function toggleParaDel(id) {
+      const el = document.getElementById(id);
+      const isDel = el.classList.toggle('redline-del');
+      toast(isDel ? '已标记删除（底层打包为撤回记录）' : '已撤销删除，恢复原文段落');
+    }
+    function setEditSubmode(mode) {
+      ['full', 'diff', 'final'].forEach(m => document.getElementById('sub-' + m).classList.toggle('active', m === mode));
+      const canvas = document.getElementById('editor-canvas');
+      canvas.classList.toggle('final-preview', mode === 'final');
+      canvas.classList.toggle('focused-only', mode === 'diff');
+      if (mode === 'final') toggleInsertDrawer(false);
+    }
+    function saveDraftNow() {
+      document.getElementById('draft-saved-label').textContent = '个人草稿已保存 · 刚刚';
+      toast('已保存个人草稿（仅自己可见）');
+    }
+    function submitEditAction() {
+      toast(hasPrivateAccess ? '✓ Owner 直写生效 (200 OK)！' : '▱ 已提交更改请求 (202 Accepted) 等待 Owner 审批');
+    }
+    /* ==================== UNIFIED ENTITY REVIEW QUEUE (1:1 IDENTICAL TO NEW-02) ==================== */
+    let entReviewFilter = 'all';
+    let entReviewSelectedId = 'lnk-204';
+    const entReviewItems = [
+      {
+        id: 'lnk-204', kind: 'link', status: 'pending',
+        space: '/china/shanghai/pudong', entity: '浦东星河实业有限公司',
+        badgeText: '⏳ 待审批连入 · 新建 v1', badgeCls: 'badge b-amber',
+        title: '申请建立关系：「启明创投二期基金」 领投 B+ 轮 3.2 亿元 「浦东星河实业有限公司」',
+        subject: '⬡ 启明创投二期基金 (/finance/pe-funds)',
+        predicate: '◇ 领投 B+ 轮 3.2 亿元',
+        object: '⬡ 浦东星河实业有限公司 (/china/shanghai/pudong)',
+        author: '■ chen_pe (/finance/pe-funds)', time: '18 分钟前',
+        summary: '跨目录公开实体的新建连入申请，已附带协议签字扫描件与签约录音供核验。',
+        obs: [
+          { tag: 'PDF · P.4', name: '[OBS-301] 投资协议签署页扫描件.pdf (1.8MB)', excerpt: '第 4 页第 2.1 条：“启明创投二期基金作为本轮领投方认缴 3.2 亿元人民币，交割后派驻 1 名董事席位。”' },
+          { tag: 'AUDIO · 04:12', name: '[OBS-302] 签约沟通录音摘录.mp3 (04:12–04:55)', excerpt: '【原声转写】双方项目负责人确认签字日期与张江二期算力资金专项用途。' }
+        ],
+        defaultComment: '已核对协议 P.4 盖章页与录音摘录，批准建立跨目录连线'
+      },
+      {
+        id: 'lnk-118', kind: 'link', status: 'pending',
+        space: '/china/shanghai/pudong', entity: '浦东星河实业有限公司',
+        badgeText: '⏳ 连入修改重审 · v1→v2', badgeCls: 'badge b-amber b-dashed',
+        title: '申请修改关系：「新加坡阿尔法控股」 持有股权（控股股东 51% → 战略持股 38%） 「浦东星河实业有限公司」',
+        subject: '⬡ 新加坡阿尔法控股 (/overseas/singapore)',
+        predicate: '◇ 控股股东 51% → 战略持股 38%',
+        object: '⬡ 浦东星河实业有限公司 (/china/shanghai/pudong)',
+        author: '■ lin_sg (/overseas/singapore)', time: '1 小时前',
+        summary: '修改已激活跨目录关系会升级版本号 v1→v2 并重置为 PENDING_TARGET，须目标目录 Owner 重审生效。',
+        obs: [
+          { tag: 'DOCX · 第 2 条', name: '[OBS-289] 2026Q4 股权变更董事会决议.docx', excerpt: '决议第 2 条：本轮增资稀释后，新加坡阿尔法控股持股比例由 51% 调整为 38%，转为战略持股方。' }
+        ],
+        defaultComment: ''
+      },
+      {
+        id: 'CR-19', kind: 'cr', status: 'pending',
+        space: '/china/shanghai/pudong', entity: '浦东星河实业有限公司',
+        badgeText: '▱ #CR-19 · 内容更改 PR', badgeCls: 'badge b-ice',
+        title: '更新 Q4 融资进展、更正 8 月划款至 480 万并撤回 7 月乌龙传闻',
+        author: '■ bob [非 Owner 成员]', time: '26 分钟前', unresolved: 2,
+        diffHtml: '<div>~ 02 资金往来：划转款项 <del>420 万元</del> <ins>480 万元</ins>（附银行回单 PDF + 财务 XLSX）</div><div>+ 03 融资动态：<ins>新增与 ⬡ 启明创投大基金 达成投资协定</ins></div><div>− 04 风险澄清：<del>删去 7 月同名壳公司乌龙传闻（下游 1 条结论转待核实）</del></div>',
+        obs: [
+          { tag: 'PDF + XLSX', name: '2026-08 银行回单.pdf · 财务对账明细.xlsx', excerpt: '实付含税总额 480.00 万元，替换旧媒体转述口径。' }
+        ],
+        defaultComment: ''
+      }
+    ];
+
+    function setEntReviewFilter(kind) {
+      entReviewFilter = kind;
+      ['all', 'link', 'cr'].forEach(k => document.getElementById('ekp-' + k).classList.toggle('active', k === kind));
+      renderEntReviewQueue();
+    }
+
+    function renderEntReviewQueue() {
+      const list = entReviewItems.filter(it => entReviewFilter === 'all' || it.kind === entReviewFilter);
+      const pendingAll = entReviewItems.filter(i => i.status === 'pending').length;
+      const pendingLinks = entReviewItems.filter(i => i.status === 'pending' && i.kind === 'link').length;
+      pendingIncoming = pendingLinks;
+      document.getElementById('wiki-pending-pill').textContent = pendingAll;
+      document.getElementById('side-ent-pending').textContent = pendingAll + ' 待审';
+      document.getElementById('top-inbox-count').textContent = 2 + pendingAll;
+      document.getElementById('ib-incoming-text').textContent = pendingLinks + ' 条跨目录申请 (附 OBS) →';
+      if (!list.some(i => i.id === entReviewSelectedId)) entReviewSelectedId = list[0].id;
+
+      document.getElementById('ent-review-list').innerHTML = list.map(it => {
+        const sel = it.id === entReviewSelectedId;
+        const doneCls = it.status === 'approved' ? ' done-approved' : it.status === 'rejected' ? ' done-rejected' : '';
+        const statusOverride = it.status === 'approved'
+          ? '<span class="badge b-sage">✓ 已批准生效</span>'
+          : it.status === 'rejected'
+          ? '<span class="badge b-crimson">✕ 已驳回</span>'
+          : `<span class="${it.badgeCls}">${it.badgeText}</span>`;
+        return `
+          <div class="inbox-card kind-${it.kind}${sel ? ' selected reticle' : ''}${doneCls}" onclick="entReviewSelectedId='${it.id}'; renderEntReviewQueue();">
+            ${sel ? '<span class="rc tl"></span><span class="rc tr"></span><span class="rc bl"></span><span class="rc br"></span>' : ''}
+            <div class="card-top">
+              <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                ${statusOverride}
+                <span class="mono-chip">${it.id}</span>
+              </div>
+              <span style="font-family:var(--font-mono); font-size:10.5px; color:var(--text-muted);">${it.time}</span>
+            </div>
+            <div class="card-title">${it.title}</div>
+            <div class="card-meta">
+              <span>发起：${it.author}</span>
+              <span>·</span>
+              <span style="color:var(--sig-ice-hi);">◉ 附 ${it.obs.length} 份 OBS</span>
+              ${it.unresolved ? `<span class="badge b-amber">💬 ${it.unresolved} 未解决批注</span>` : ''}
+            </div>
+          </div>`;
+      }).join('');
+      renderEntReviewInspector();
+    }
+
+    function renderEntReviewInspector() {
+      const it = entReviewItems.find(i => i.id === entReviewSelectedId) || entReviewItems[0];
+      const isLink = it.kind === 'link';
+      const actionArea = it.status !== 'pending'
+        ? `<div style="display:flex; align-items:center; justify-content:space-between;">
+             <span class="badge ${it.status === 'approved' ? 'b-sage' : 'b-crimson'}">${it.status === 'approved' ? '✓ 已批准并生效' : '✕ 已驳回并留痕'}</span>
+             <span style="font-size:11.5px; color:var(--text-secondary);">批注：${it.decisionNote || ''}</span>
+           </div>`
+        : `<textarea id="ent-insp-comment" style="width:100%; height:54px; padding:6px 8px; background:var(--bg-void); border:1px solid var(--border-strong); color:var(--text-primary); font-size:12px; resize:none;" placeholder="填写人类审批批注（批准或驳回均必填，写入审计账本）...">${it.defaultComment || ''}</textarea>
+           <div style="display:flex; gap:8px;">
+             <button class="btn btn-sage-solid" style="flex:1; justify-content:center;" type="button" onclick="decideEntReview('${it.id}', 'approved')">${isLink ? '✓ 批准连入 (ACTIVE)' : '✓ 批准合并生效'}</button>
+             <button class="btn btn-crimson" style="flex:1; justify-content:center;" type="button" onclick="decideEntReview('${it.id}', 'rejected')">${isLink ? '✕ 驳回申请' : '退回修改'}</button>
+           </div>`;
+
+      document.getElementById('ent-review-inspector').innerHTML = `
+        <div class="insp-head">
+          <div style="display:flex; align-items:center; gap:6px; min-width:0;">
+            <span class="${it.badgeCls}">${it.id}</span>
+            <strong style="font-family:var(--font-display); font-size:13.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${isLink ? '跨目录连入与证据核验' : '内容更改摘要与审批'}</strong>
+          </div>
+          ${isLink
+            ? `<button class="btn btn-sm btn-ice" type="button" onclick="openEntityDrawer('${it.id === 'lnk-204' ? 'qiming' : 'alpha'}')">查看对方词条 →</button>`
+            : `<button class="btn btn-sm btn-ice" type="button" onclick="switchWikiTab('edit')">全文语境审阅 →</button>`
+          }
+        </div>
+        <div class="insp-scroll">
+          <div style="font-size:13.5px; font-weight:700; color:#DCE5F0; line-height:1.5;">${it.title}</div>
+          <div style="display:flex; flex-wrap:wrap; gap:6px; font-size:11.5px; color:var(--text-secondary);">
+            <span class="mono-chip">目标目录：${it.space}</span>
+            <span class="mono-chip">发起人：${it.author}</span>
+          </div>
+          ${isLink
+            ? `<div class="box">
+                 <div class="box-head"><span>关系方向确认（主体 → 关系 → 客体）</span><span class="badge b-amber">有向关系</span></div>
+                 <div style="padding:8px 10px; display:flex; flex-direction:column; gap:6px; font-size:12px;">
+                   <div style="display:grid; grid-template-columns:68px 1fr; gap:6px; align-items:center;"><span style="color:var(--text-muted); font-family:var(--font-mono); font-size:11px;">主体 (谁)</span><strong style="color:#DCE5F0;">${it.subject}</strong></div>
+                   <div style="display:grid; grid-template-columns:68px 1fr; gap:6px; align-items:center;"><span style="color:var(--text-muted); font-family:var(--font-mono); font-size:11px;">关系动作</span><span><span class="badge b-amber">${it.predicate}</span></span></div>
+                   <div style="display:grid; grid-template-columns:68px 1fr; gap:6px; align-items:center;"><span style="color:var(--text-muted); font-family:var(--font-mono); font-size:11px;">客体 (对谁)</span><strong style="color:var(--sig-ice-hi);">${it.object}</strong></div>
+                 </div>
+               </div>
+               <div style="padding:8px 10px; background:var(--sig-amber-tint); border:1px solid var(--sig-amber); font-size:12px; color:#E8C988;">${it.summary}</div>`
+            : `<div class="box"><div class="box-head"><span>核心变更预览</span><button class="btn btn-sm" type="button" onclick="switchWikiTab('edit')">进入全文审阅 →</button></div><div class="diff-mini">${it.diffHtml}</div></div>`
+          }
+          <div class="box">
+            <div class="box-head"><span>◉ 附带原始依据 OBS (${it.obs.length} 份)</span><span class="badge b-ice">右侧原位核验</span></div>
+            <div style="padding:8px; display:flex; flex-direction:column; gap:7px;">
+              ${it.obs.map(o => `
+                <div class="obs-card">
+                  <div style="display:flex; justify-content:space-between; align-items:center;">
+                    <strong style="color:#DCE5F0; font-size:12px;">${o.name}</strong>
+                    <span class="badge b-sage">${o.tag}</span>
+                  </div>
+                  <div style="color:var(--text-secondary); line-height:1.55;">${o.excerpt}</div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        </div>
+        <div class="insp-footer">${actionArea}</div>
+      `;
+    }
+
+    function decideEntReview(id, decision) {
+      const note = (document.getElementById('ent-insp-comment').value || '').trim();
+      if (!note) { toast('请先填写审批批注（必填）'); document.getElementById('ent-insp-comment').focus(); return; }
+      const it = entReviewItems.find(i => i.id === id);
+      it.status = decision;
+      it.decisionNote = note;
+      renderEntReviewQueue();
+      toast(decision === 'approved'
+        ? (it.kind === 'link' ? `已批准 ${id}：跨目录关系现已 ACTIVE` : `已批准合并 ${id}`)
+        : `已驳回 ${id} 并留痕`);
+    }
+    renderEntReviewQueue();
+    function selectRevDiff(el, toRev, fromRev) {
+      document.querySelectorAll('.rev-item').forEach(r => r.classList.remove('active'));
+      el.classList.add('active');
+      document.getElementById('diff-heading').textContent = `双栏修订对比：${fromRev} → ${toRev}`;
+    }
+    function openCmdK() { document.getElementById('cmdk-modal').hidden = false; setTimeout(() => document.getElementById('cmdk-input').focus(), 20); }
+    function closeCmdK() { document.getElementById('cmdk-modal').hidden = true; }
+    function filterCmdK(q) {
+      document.querySelectorAll('#cmdk-results .picker-opt').forEach(it => { it.hidden = q && !it.textContent.toLowerCase().includes(q.toLowerCase()); });
+    }
+    function openMoveModal() { toast('实体移动已统一收口至「目录管理 (new-04)」，支持拖拽与 Ctrl+X/V 批量移动'); }
+
+    document.addEventListener('keydown', e => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openCmdK(); }
+      if (e.key === 'Escape') { closeCmdK(); closeDrawer(); }
+    });
+  </script>
+</body>
+</html>

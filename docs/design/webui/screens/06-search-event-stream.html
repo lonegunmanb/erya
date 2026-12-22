@@ -1,0 +1,1268 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>erya (尔雅) — Option 1: 检索结果详情与溯源预览</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=IBM+Plex+Sans:wght@500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Noto+Sans+SC:wght@500;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --erya-bg-void: #0F1722;
+      --erya-bg-surface: #151E2C;
+      --erya-bg-elevated: #1B2638;
+      --erya-bg-inset: #121A26;
+      --erya-border-subtle: #222F42;
+      --erya-border-strong: #2F3F57;
+      --erya-reticle-corner: #5A6F8C;
+
+      --erya-text-primary: #C2CCD9;
+      --erya-text-secondary: #8C9BAE;
+      --erya-text-muted: #8394A9;
+
+      --erya-sig-crimson: #9E3E42;
+      --erya-sig-crimson-tint: rgba(158, 62, 66, 0.10);
+      --erya-sig-amber: #9A7838;
+      --erya-sig-amber-tint: rgba(154, 120, 56, 0.10);
+      --erya-sig-steel-sage: #427562;
+      --erya-sig-steel-sage-tint: rgba(66, 117, 98, 0.10);
+      --erya-sig-tactical-ice: #4D7396;
+      --erya-sig-tactical-ice-tint: rgba(77, 115, 150, 0.10);
+      --erya-sig-slate-neutral: #64748B;
+      --erya-sig-ash-withdrawn: #5C697A;
+
+      --font-display: 'Chakra Petch', 'Noto Sans SC', sans-serif;
+      --font-body: 'IBM Plex Sans', 'Noto Sans SC', sans-serif;
+      --font-mono: 'JetBrains Mono', 'Noto Sans SC', monospace;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; border-radius: 0; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: var(--erya-bg-void);
+      color: var(--erya-text-primary);
+      font-family: var(--font-body);
+      font-size: 13px;
+      font-weight: 500;
+      line-height: 1.45;
+      overflow: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .tabular { font-variant-numeric: tabular-nums; }
+    .samaritan-tri { color: #EA8F91; font-size: 10px; line-height: 1; display: inline-block; animation: samaritan-pulse 2.2s ease-in-out infinite; }
+    .user-sq { width: 8px; height: 8px; background: #85A6C4; display: inline-block; flex-shrink: 0; }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 6px;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      line-height: 1.1;
+      border: 1px solid var(--erya-border-strong);
+      background: var(--erya-bg-inset);
+      color: var(--erya-text-secondary);
+      white-space: nowrap;
+    }
+    .badge-rev { color: #C7A35E; border-color: var(--erya-sig-amber); background: var(--erya-sig-amber-tint); }
+    .badge-rev-dashed { color: #C7A35E; border-color: var(--erya-sig-amber); border-style: dashed; background: rgba(154, 120, 56, 0.06); }
+    .badge-auto { color: #76AB95; border-color: var(--erya-sig-steel-sage); background: var(--erya-sig-steel-sage-tint); }
+    .badge-ro { color: #94A3B8; border-color: var(--erya-sig-slate-neutral); background: rgba(100, 116, 139, 0.10); }
+    .badge-rw { color: #85A6C4; border-color: var(--erya-sig-tactical-ice); background: var(--erya-sig-tactical-ice-tint); }
+    .badge-vault { color: #D67476; border-color: var(--erya-sig-crimson); background: var(--erya-sig-crimson-tint); }
+
+    .reticle-box { position: relative; }
+    .reticle-c { position: absolute; width: 7px; height: 7px; pointer-events: none; }
+    .reticle-c.tl { top: -1px; left: -1px; border-top: 1.5px solid var(--erya-reticle-corner); border-left: 1.5px solid var(--erya-reticle-corner); }
+    .reticle-c.tr { top: -1px; right: -1px; border-top: 1.5px solid var(--erya-reticle-corner); border-right: 1.5px solid var(--erya-reticle-corner); }
+    .reticle-c.bl { bottom: -1px; left: -1px; border-bottom: 1.5px solid var(--erya-reticle-corner); border-left: 1.5px solid var(--erya-reticle-corner); }
+    .reticle-c.br { bottom: -1px; right: -1px; border-bottom: 1.5px solid var(--erya-reticle-corner); border-right: 1.5px solid var(--erya-reticle-corner); }
+
+    .shell-root {
+      width: 100%;
+      height: 100%;
+      min-height: 100vh;
+      display: grid;
+      grid-template-rows: 44px 1fr;
+      background: var(--erya-bg-void);
+    }
+
+    /* ==================== 1. TOP TACTICAL HUD BAR (44px) ==================== */
+    .top-hud {
+      height: 44px;
+      background: var(--erya-bg-surface);
+      border-bottom: 1px solid var(--erya-border-strong);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 10px;
+      gap: 8px;
+      z-index: 30;
+      min-width: 0;
+    }
+    .hud-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .brand-mark {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding-right: 10px;
+      border-right: 1px solid var(--erya-border-strong);
+      font-family: var(--font-display);
+      font-weight: 700;
+      font-size: 13px;
+      letter-spacing: 0.08em;
+      color: var(--erya-text-primary);
+      white-space: nowrap;
+    }
+    .breadcrumb-group { display: flex; align-items: center; gap: 7px; min-width: 0; }
+    .breadcrumb-path {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--erya-text-secondary);
+      white-space: nowrap;
+    }
+    .breadcrumb-path strong { color: var(--erya-text-primary); font-weight: 700; }
+    .cmdk-slot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      width: 156px;
+      height: 28px;
+      padding: 0 7px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-strong);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--erya-text-muted);
+      cursor: pointer;
+      white-space: nowrap;
+      overflow: hidden;
+    }
+    .cmdk-keycap {
+      padding: 1px 5px;
+      border: 1px solid var(--erya-border-strong);
+      background: var(--erya-bg-surface);
+      color: var(--erya-text-secondary);
+      font-size: 10px;
+      font-weight: 700;
+    }
+    .hud-nav { display: flex; align-items: center; gap: 2px; height: 100%; flex-shrink: 0; }
+    .hud-tab {
+      height: 30px;
+      padding: 0 9px;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-family: var(--font-display);
+      font-size: 11.5px;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      color: var(--erya-text-secondary);
+      border: 1px solid transparent;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .hud-tab.active {
+      color: var(--erya-text-primary);
+      background: var(--erya-bg-elevated);
+      border-color: var(--erya-border-strong);
+      border-bottom: 2px solid var(--erya-sig-tactical-ice);
+    }
+    .hud-tab-count {
+      padding: 1px 5px;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      background: var(--erya-sig-amber-tint);
+      border: 1px solid var(--erya-sig-amber);
+      color: #C7A35E;
+    }
+    .hud-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+    .principal-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 28px;
+      padding: 0 9px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-strong);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--erya-text-primary);
+      white-space: nowrap;
+    }
+    .ws-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 28px;
+      padding: 0 9px;
+      background: var(--erya-sig-steel-sage-tint);
+      border: 1px solid var(--erya-sig-steel-sage);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 700;
+      color: #76AB95;
+      white-space: nowrap;
+    }
+    .ws-dot { width: 6px; height: 6px; background: #76AB95; }
+    .drawer-toggle-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 28px;
+      padding: 0 9px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-strong);
+      color: var(--erya-text-secondary);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    /* ==================== BODY GRID ==================== */
+    .body-grid-b {
+      display: grid;
+      grid-template-columns: 256px 1fr;
+      min-height: 0;
+      height: 100%;
+    }
+
+    /* ==================== 2. LEFT SPACE TREE SIDEBAR (256px) ==================== */
+    .space-sidebar {
+      width: 256px;
+      background: var(--erya-bg-surface);
+      border-right: 1px solid var(--erya-border-strong);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    .sidebar-header {
+      height: 36px;
+      padding: 0 12px;
+      border-bottom: 1px solid var(--erya-border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .sidebar-title {
+      font-family: var(--font-display);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: var(--erya-text-secondary);
+    }
+    .btn-mini {
+      padding: 2px 7px;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      border: 1px solid var(--erya-border-strong);
+      background: var(--erya-bg-elevated);
+      color: var(--erya-text-primary);
+      cursor: pointer;
+    }
+    .tree-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 8px 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .tree-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 5px 8px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--erya-text-secondary);
+      border: 1px solid transparent;
+      cursor: pointer;
+    }
+    .tree-row:hover { background: var(--erya-bg-elevated); color: var(--erya-text-primary); }
+    .tree-row.indent-1 { padding-left: 16px; }
+    .tree-row.indent-2 { padding-left: 26px; }
+    .tree-row.indent-3 { padding-left: 36px; }
+    .tree-row.active-space {
+      background: var(--erya-bg-elevated);
+      border-color: var(--erya-sig-tactical-ice);
+      color: var(--erya-text-primary);
+    }
+    .tree-row.case-overlay {
+      padding-left: 44px;
+      border: 1px dashed var(--erya-sig-tactical-ice);
+      background: rgba(77, 115, 150, 0.06);
+      color: #85A6C4;
+    }
+    .tree-row.imports-row {
+      padding-left: 44px;
+      color: #85A6C4;
+      background: rgba(77, 115, 150, 0.04);
+    }
+    .tree-row.vault-fence {
+      padding-left: 26px;
+      border-left: 3px double var(--erya-sig-crimson);
+      background: var(--erya-sig-crimson-tint);
+      color: #D67476;
+    }
+    .tree-label {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .sidebar-footer {
+      padding: 8px 12px;
+      border-top: 1px solid var(--erya-border-subtle);
+      background: var(--erya-bg-inset);
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--erya-text-muted);
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .legend-row { display: flex; align-items: center; justify-content: space-between; }
+
+    /* ==================== RIGHT STACK ==================== */
+    .right-stack {
+      display: grid;
+      grid-template-rows: 1fr 185px;
+      min-width: 0;
+      min-height: 0;
+      height: 100%;
+    }
+    .center-workspace {
+      display: grid;
+      grid-template-rows: 36px 1fr;
+      min-width: 0;
+      min-height: 0;
+      background: var(--erya-bg-void);
+    }
+    .canvas-subbar {
+      height: 36px;
+      padding: 0 12px;
+      background: var(--erya-bg-inset);
+      border-bottom: 1px solid var(--erya-border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .subbar-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--font-display);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      color: var(--erya-text-primary);
+    }
+    .toolbar-actions { display: flex; align-items: center; gap: 6px; }
+    .hud-chip {
+      height: 24px;
+      padding: 0 8px;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      background: var(--erya-bg-surface);
+      border: 1px solid var(--erya-border-strong);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      color: var(--erya-text-secondary);
+      white-space: nowrap;
+    }
+    .hud-chip.ice { border-color: var(--erya-sig-tactical-ice); color: #85A6C4; }
+    .hud-chip.sage { border-color: var(--erya-sig-steel-sage); color: #76AB95; }
+
+    /* ==================== SEARCH & EVENT STREAM GRID ==================== */
+    .se-grid {
+      display: grid;
+      grid-template-columns: 420px 1fr;
+      min-width: 0;
+      min-height: 0;
+      height: 100%;
+    }
+
+    /* Left: Hybrid Search Column (420px) */
+    .search-col {
+      background: var(--erya-bg-surface);
+      border-right: 1px solid var(--erya-border-strong);
+      display: grid;
+      grid-template-rows: auto 1fr;
+      min-height: 0;
+    }
+    .search-head {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--erya-border-strong);
+      background: var(--erya-bg-inset);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .search-input-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .search-input {
+      flex: 1;
+      height: 30px;
+      padding: 0 9px;
+      background: var(--erya-bg-void);
+      border: 1px solid var(--erya-border-strong);
+      color: var(--erya-text-primary);
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 600;
+      outline: none;
+    }
+    .search-input:focus { border-color: var(--erya-sig-tactical-ice); }
+    .search-input::placeholder { color: var(--erya-text-muted); }
+    .filter-row { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+    .filter-pill {
+      padding: 2px 7px;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      border: 1px solid var(--erya-border-strong);
+      background: var(--erya-bg-surface);
+      color: var(--erya-text-secondary);
+      cursor: pointer;
+    }
+    .filter-pill.active {
+      border-color: var(--erya-sig-tactical-ice);
+      background: var(--erya-sig-tactical-ice-tint);
+      color: #85A6C4;
+    }
+
+    .search-results {
+      overflow-y: auto;
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .result-card {
+      padding: 9px 10px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-strong);
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      cursor: pointer;
+    }
+    .result-card:hover { background: var(--erya-bg-elevated); }
+    .result-card.selected {
+      background: var(--erya-bg-elevated);
+      border-color: var(--erya-sig-tactical-ice);
+    }
+    .result-card.vault-locked {
+      border-left: 3px double var(--erya-sig-crimson);
+      background: rgba(158, 62, 66, 0.06);
+      border-color: rgba(158, 62, 66, 0.40);
+    }
+    .result-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+    }
+    .result-title {
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--erya-text-primary);
+    }
+    .result-snippet {
+      font-size: 11.5px;
+      color: var(--erya-text-secondary);
+      line-height: 1.4;
+    }
+    .result-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--erya-text-muted);
+    }
+
+    /* Right: Search Hit Detail & Lineage Preview */
+    .detail-col {
+      display: grid;
+      grid-template-rows: auto 1fr auto;
+      min-width: 0;
+      min-height: 0;
+      background: var(--erya-bg-void);
+    }
+    .detail-header {
+      padding: 12px 16px;
+      background: var(--erya-bg-surface);
+      border-bottom: 1px solid var(--erya-border-strong);
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .detail-id-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      margin-bottom: 4px;
+    }
+    .detail-title {
+      font-family: var(--font-display);
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--erya-text-primary);
+      letter-spacing: 0.02em;
+    }
+    .detail-sub {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--erya-text-muted);
+      margin-top: 3px;
+    }
+    .detail-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .detail-body {
+      overflow-y: auto;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .detail-section {
+      background: var(--erya-bg-surface);
+      border: 1px solid var(--erya-border-strong);
+      padding: 10px 12px;
+    }
+    .detail-sec-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 8px;
+      padding-bottom: 6px;
+      border-bottom: 1px solid var(--erya-border-subtle);
+      font-family: var(--font-display);
+      font-size: 11.5px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      color: var(--erya-text-secondary);
+    }
+    .claim-row {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 8px;
+      padding: 7px 8px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-subtle);
+      margin-bottom: 6px;
+      align-items: center;
+    }
+    .claim-row:last-child { margin-bottom: 0; }
+    .claim-expr {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--erya-text-primary);
+    }
+    .claim-meta {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--erya-text-muted);
+      margin-top: 2px;
+    }
+    .lineage-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .lineage-card {
+      padding: 8px 10px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-subtle);
+      font-family: var(--font-mono);
+      font-size: 11px;
+    }
+    .detail-footer {
+      padding: 8px 16px;
+      background: var(--erya-bg-surface);
+      border-top: 1px solid var(--erya-border-strong);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--erya-text-muted);
+    }
+    .btn-action {
+      height: 28px;
+      padding: 0 10px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 700;
+      border: 1px solid var(--erya-sig-tactical-ice);
+      background: var(--erya-sig-tactical-ice-tint);
+      color: #85A6C4;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .btn-action.secondary {
+      border-color: var(--erya-border-strong);
+      background: var(--erya-bg-elevated);
+      color: var(--erya-text-primary);
+    }
+
+    /* ==================== 185px COMPACT BOTTOM TELEMETRY CONSOLE ==================== */
+    .bottom-console {
+      height: 185px;
+      background: var(--erya-bg-surface);
+      border-top: 1px solid var(--erya-border-strong);
+      display: grid;
+      grid-template-rows: 32px 1fr;
+      min-width: 0;
+    }
+    .console-bar {
+      height: 32px;
+      padding: 0 12px;
+      background: var(--erya-bg-inset);
+      border-bottom: 1px solid var(--erya-border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .console-bar-left { display: flex; align-items: center; gap: 10px; }
+    .console-title {
+      font-family: var(--font-display);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      color: var(--erya-text-primary);
+    }
+    .console-pills { display: flex; align-items: center; gap: 5px; }
+    .console-pill {
+      padding: 1px 7px;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 700;
+      background: var(--erya-bg-elevated);
+      border: 1px solid var(--erya-border-subtle);
+      color: var(--erya-text-secondary);
+    }
+    .console-pill.active {
+      border-color: var(--erya-sig-tactical-ice);
+      background: var(--erya-sig-tactical-ice-tint);
+      color: var(--erya-text-primary);
+    }
+    .console-bar-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+    }
+    .console-table-wrap {
+      overflow-y: auto;
+      overflow-x: auto;
+      padding: 0 12px;
+      background: var(--erya-bg-void);
+    }
+    .telemetry-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-family: var(--font-mono);
+      font-size: 11px;
+    }
+    .telemetry-table th {
+      text-align: left;
+      padding: 5px 8px;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      color: var(--erya-text-muted);
+      border-bottom: 1px solid var(--erya-border-strong);
+      background: var(--erya-bg-void);
+    }
+    .telemetry-table td {
+      padding: 6px 8px;
+      border-bottom: 1px solid var(--erya-border-subtle);
+      color: var(--erya-text-primary);
+      white-space: nowrap;
+    }
+    .telemetry-table tr.row-selected {
+      background: rgba(77, 115, 150, 0.10);
+      outline: 1px solid var(--erya-sig-tactical-ice);
+    }
+    .telemetry-table td.col-space { color: var(--erya-text-secondary); }
+    .telemetry-table td.col-msg { font-family: var(--font-body); font-size: 12px; font-weight: 500; }
+
+    @keyframes samaritan-pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.94; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell-root">
+    <!-- ==================== 1. TOP TACTICAL HUD BAR (44px) ==================== -->
+    <header class="top-hud">
+      <div class="hud-left">
+        <div class="brand-mark">
+          <span class="samaritan-tri">▲</span>
+          <span>ERYA // 尔雅</span>
+        </div>
+        <div class="breadcrumb-group">
+          <span class="breadcrumb-path">/china / shanghai / <strong>pudong</strong></span>
+          <span class="badge badge-rev">▱ REVIEW_REQUIRED</span>
+        </div>
+        <div class="cmdk-slot" role="button" aria-label="Global Command Search">
+          <span>检索实体 / 词条 / 原始依据…</span>
+          <span class="cmdk-keycap">⌘K</span>
+        </div>
+      </div>
+
+      <nav class="hud-nav" aria-label="Primary Modules">
+        <div class="hud-tab">词条与溯源</div>
+        <div class="hud-tab">更改请求与治理 <span class="hud-tab-count tabular">4</span></div>
+        <div class="hud-tab">知识图谱与搬家</div>
+        <div class="hud-tab active">检索与事件流</div>
+      </nav>
+
+      <div class="hud-right">
+        <div class="principal-pill" title="当前目录 Owner：本目录更改可直接生效，或发起更改请求进行协作审查">
+          <span class="user-sq"></span>
+          <span>alice [Owner]</span>
+        </div>
+        <div class="ws-pill tabular">
+          <span class="ws-dot"></span>
+          <span>LIVE · CURSOR #004914</span>
+        </div>
+        <button class="drawer-toggle-btn" type="button">
+          <span>◧</span>
+          <span>浮层详情 OFF</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- ==================== BODY ==================== -->
+    <div class="body-grid-b">
+      <!-- ==================== 2. LEFT SPACE PACKAGE TREE (256px) ==================== -->
+      <aside class="space-sidebar" aria-label="Space Package Directory Tree">
+        <div class="sidebar-header">
+          <span class="sidebar-title">SPACE PACKAGES // 目录包</span>
+          <button class="btn-mini" type="button">+ 新建</button>
+        </div>
+
+        <div class="tree-list">
+          <div class="tree-row">
+            <span class="tree-label">□ /</span>
+            <span style="display:flex; gap:4px;">
+              <span class="badge badge-auto">公开</span>
+              <span class="badge badge-ro">■ 只读</span>
+            </span>
+          </div>
+          <div class="tree-row indent-1">
+            <span class="tree-label">□ /general</span>
+            <span style="display:flex; gap:4px;">
+              <span class="badge badge-rw">向下内部</span>
+              <span class="badge badge-auto">▲ 自动</span>
+            </span>
+          </div>
+          <div class="tree-row indent-1">
+            <span class="tree-label">□ /china</span>
+            <span style="display:flex; gap:4px;">
+              <span class="badge badge-rw">向下内部</span>
+              <span class="badge badge-rev">▱ 需审核</span>
+            </span>
+          </div>
+          <div class="tree-row indent-2">
+            <span class="tree-label">□ /china/shanghai</span>
+            <span class="badge badge-rw">向下内部</span>
+          </div>
+          <div class="tree-row indent-3 active-space reticle-box">
+            <span class="reticle-c tl"></span>
+            <span class="reticle-c tr"></span>
+            <span class="reticle-c bl"></span>
+            <span class="reticle-c br"></span>
+            <span class="tree-label">
+              <span class="samaritan-tri">▲</span>
+              <span style="color: #C2CCD9; font-weight: 700;">pudong</span>
+            </span>
+            <span class="badge badge-rev tabular">▱ 需审核 · 4</span>
+          </div>
+          <div class="tree-row case-overlay">
+            <span class="tree-label">┌┄┐ @case-42</span>
+            <span style="font-size: 10px; font-weight: 700;">描图纸</span>
+          </div>
+          <div class="tree-row imports-row">
+            <span class="tree-label">⏢ imports: 2</span>
+            <span class="badge badge-rw tabular">向下内部</span>
+          </div>
+          <div class="tree-row indent-1">
+            <span class="tree-label">□ /finance/pe-funds</span>
+            <span style="display:flex; gap:4px;">
+              <span class="badge badge-auto">公开</span>
+              <span class="badge badge-rev">▱ 需审核</span>
+            </span>
+          </div>
+          <div class="tree-row indent-1">
+            <span class="tree-label">□ /overseas/singapore</span>
+            <span style="display:flex; gap:4px;">
+              <span class="badge badge-auto">公开</span>
+              <span class="badge badge-auto">▲ 自动</span>
+            </span>
+          </div>
+          <div class="tree-row vault-fence">
+            <span class="tree-label">▓ /internal/hr</span>
+            <span style="display:flex; gap:4px;">
+              <span class="badge badge-vault">▓ 封闭私有</span>
+              <span class="badge badge-vault">🔒 权限隔离</span>
+            </span>
+          </div>
+        </div>
+
+        <div class="sidebar-footer">
+          <div class="legend-row">
+            <span>⬡ 实体 · ◇ 声明 · ◉ 原始依据</span>
+            <span>≤6 EDGES</span>
+          </div>
+          <div class="legend-row">
+            <span style="color: #D67476;">▓ 封闭私有: 权限隔离</span>
+            <span>⬡⊘ 哑对象占位</span>
+          </div>
+        </div>
+      </aside>
+
+      <!-- ==================== 3 & 4. RIGHT STACK: SEARCH + EVENT STREAM + 185px CONSOLE ==================== -->
+      <div class="right-stack">
+        <main class="center-workspace">
+          <div class="canvas-subbar">
+            <div class="subbar-title">
+              <span class="samaritan-tri">▲</span>
+              <span>SEARCH &amp; EVENT STREAM // 全域检索与审计事件流</span>
+            </div>
+            <div class="toolbar-actions tabular">
+              <span class="hud-chip ice">AS-OF SEQ #1042</span>
+              <span class="hud-chip sage">MANGLE &lt;5ms</span>
+              <span class="hud-chip">CURSOR #004914</span>
+              <span class="hud-chip">◷ 7D RETENTION</span>
+            </div>
+          </div>
+
+          <div class="se-grid">
+            <!-- LEFT: HYBRID SEARCH (420px) -->
+            <section class="search-col" aria-label="Hybrid Semantic and Lexical Search">
+              <div class="search-head">
+                <div class="search-input-row">
+                  <input id="search-box" class="search-input" type="text" placeholder="检索实体、声明、原始依据 (OBS-xxx)…" oninput="filterSearchResults()" />
+                  <button class="btn-mini" type="button" onclick="clearSearch()">清空</button>
+                </div>
+                <div class="filter-row tabular">
+                  <button type="button" class="filter-pill active" onclick="setSearchKind(this, 'ALL')">ALL (5)</button>
+                  <button type="button" class="filter-pill" onclick="setSearchKind(this, 'ENTITY')">⬡ 实体</button>
+                  <button type="button" class="filter-pill" onclick="setSearchKind(this, 'CLAIM')">◇ 声明</button>
+                  <button type="button" class="filter-pill" onclick="setSearchKind(this, 'OBS')">◉ 原始依据</button>
+                  <button type="button" class="filter-pill" onclick="setSearchKind(this, 'PEERING')">🤝 握手</button>
+                </div>
+              </div>
+
+              <div id="search-results-list" class="search-results">
+                <article class="result-card selected reticle-box" data-kind="ENTITY" onclick="selectSearchResult(this, 'ent')">
+                  <span class="reticle-c tl"></span><span class="reticle-c tr"></span>
+                  <span class="reticle-c bl"></span><span class="reticle-c br"></span>
+                  <div class="result-top">
+                    <span style="color:#85A6C4; font-weight:700;">⬡ ENT-0412</span>
+                    <span class="badge badge-rw">PUBLIC · /pudong</span>
+                  </div>
+                  <div class="result-title">浦东星河实业有限公司</div>
+                  <div class="result-snippet">含 2 条声明 (received_money 冲突 1v1, reg_cap 已证实)、1 条 ACTIVE 跨目录边及 1 条 ⬡⊘ 哑对象连线。</div>
+                  <div class="result-meta tabular">
+                    <span>MATCH: 98%</span>
+                    <span>2026-12-20 23:36:12</span>
+                  </div>
+                </article>
+
+                <article class="result-card" data-kind="ENTITY" onclick="selectSearchResult(this, 'super')">
+                  <div class="result-top">
+                    <span style="color:#8C9BAE; font-weight:700;">⬡ SUPERNODE-001</span>
+                    <span class="badge badge-ro">↑1 · /china/shanghai</span>
+                  </div>
+                  <div class="result-title">上海市 (上级目录聚合节点)</div>
+                  <div class="result-snippet">归属 /china/shanghai [向下内部 INTERNAL]，在 Mangle 3 跳推理域中自动聚合 128+ 子节点。</div>
+                  <div class="result-meta tabular">
+                    <span>MATCH: 91%</span>
+                    <span>2026-12-20 21:15:00</span>
+                  </div>
+                </article>
+
+                <article class="result-card" data-kind="OBS" onclick="selectSearchResult(this, 'obs')">
+                  <div class="result-top">
+                    <span style="color:#76AB95; font-weight:700;">◉ OBS-904</span>
+                    <span class="badge badge-auto">原始依据 · 视频</span>
+                  </div>
+                  <div class="result-title">签约现场监控片段_CAM04.mp4</div>
+                  <div class="result-snippet">支撑声明 reg_cap("CNY 50M")，经 Mangle 独立根折叠后形成双根支持。</div>
+                  <div class="result-meta tabular">
+                    <span>02:14 · H.264</span>
+                    <span>2026-12-20 18:42:10</span>
+                  </div>
+                </article>
+
+                <article class="result-card" data-kind="CLAIM" onclick="selectSearchResult(this, 'claim')">
+                  <div class="result-top">
+                    <span style="color:#C7A35E; font-weight:700;">⬖ CR-19 · CLAIM</span>
+                    <span class="badge badge-rev">CONTESTED 1v1</span>
+                  </div>
+                  <div class="result-title">received_money(ENT-0412, "CNY 12M")</div>
+                  <div class="result-snippet">待审冲突声明，关联 3 份多模态原始依据（PDF 审计报告、访谈录音、现场视频）。</div>
+                  <div class="result-meta tabular">
+                    <span>extractor-01</span>
+                    <span>2026-12-20 23:34:09</span>
+                  </div>
+                </article>
+
+                <article class="result-card" data-kind="PEERING" onclick="selectSearchResult(this, 'peering')">
+                  <div class="result-top">
+                    <span style="color:#C7A35E; font-weight:700;">🤝 PEERING · #CR-19</span>
+                    <span class="badge badge-rev">⏳ PENDING_PEERING</span>
+                  </div>
+                  <div class="result-title">跨目录握手申请：浦东星河实业 → 启明创投大基金</div>
+                  <div class="result-snippet">目标目录 /finance/pe-funds [公开] 需双方 Owner 握手，等待对方审批生效。</div>
+                  <div class="result-meta tabular">
+                    <span>/finance/pe-funds</span>
+                    <span>2026-12-20 23:25:11</span>
+                  </div>
+                </article>
+
+                <div style="padding:7px 10px; border:1px dashed var(--erya-border-strong); background:var(--erya-bg-inset); font-family:var(--font-mono); font-size:10.5px; color:var(--erya-text-muted); line-height:1.45;">
+                  🔒 Zero-Leak 策略：无权访问或封闭私有目录（如 /internal/hr）的命中结果已静默过滤，检索列表不返回任何提示或计数。
+                </div>
+              </div>
+            </section>
+
+            <!-- RIGHT: SEARCH HIT DETAIL & LINEAGE PREVIEW -->
+            <section class="detail-col" aria-label="Search Hit Detail and Lineage Preview">
+              <div class="detail-header">
+                <div>
+                  <div class="detail-id-row tabular">
+                    <span id="det-id" style="color:#85A6C4; font-weight:700;">⬡ ENT-0412</span>
+                    <span id="det-badge" class="badge badge-rw">PUBLIC · /china/shanghai/pudong</span>
+                    <span id="det-seq" class="badge badge-ro">SEQ #1042</span>
+                  </div>
+                  <div id="det-title" class="detail-title">浦东星河实业有限公司</div>
+                  <div id="det-sub" class="detail-sub tabular">UPDATED: 2026-12-20 23:36:12 · OWNER: /china/shanghai/pudong · 自由搬家与跨目录边已就绪</div>
+                </div>
+                <div class="detail-actions">
+                  <button type="button" class="btn-action">⌖ 在知识图谱中定位</button>
+                  <button type="button" class="btn-action secondary">⇄ 自由搬家与可见性</button>
+                </div>
+              </div>
+
+              <div id="det-body" class="detail-body">
+                <div class="detail-section">
+                  <div class="detail-sec-head">
+                    <span>CLAIMS &amp; EVIDENCE // 关联声明与原始依据 (2)</span>
+                    <span class="badge badge-rev">1 CONTESTED</span>
+                  </div>
+                  <div class="claim-row">
+                    <div>
+                      <div class="claim-expr">received_money(ENT-0412, "CNY 12M")</div>
+                      <div class="claim-meta tabular">CR-19 · 来源: extractor-01 · 2026-12-20 23:34:09 · 关联 OBS-881 / OBS-892 / OBS-904</div>
+                    </div>
+                    <span class="badge badge-rev">CONTESTED 1v1</span>
+                  </div>
+                  <div class="claim-row">
+                    <div>
+                      <div class="claim-expr">reg_cap(ENT-0412, "CNY 50M")</div>
+                      <div class="claim-meta tabular">Mangle 双根支持 · 独立根折叠 (×3) · 2026-12-20 23:31:40</div>
+                    </div>
+                    <span class="badge badge-auto">SUPPORTED · 2 ROOTS</span>
+                  </div>
+                </div>
+
+                <div class="detail-section">
+                  <div class="detail-sec-head">
+                    <span>CROSS-DIR PEERING &amp; OPAQUE STUBS // 跨目录边与哑对象占位</span>
+                    <span class="tabular" style="font-size:10.5px; color:var(--erya-text-muted);">AS-OF 2026-12-20 23:36:12</span>
+                  </div>
+                  <div class="lineage-grid">
+                    <div class="lineage-card">
+                      <div style="color:#76AB95; font-weight:700; margin-bottom:4px;">──&gt;&gt; /overseas/singapore</div>
+                      <div style="color:var(--erya-text-secondary);">状态: <span class="badge badge-auto">ACTIVE · ⚡ 自动接收</span></div>
+                      <div style="color:var(--erya-text-muted); margin-top:4px;">新加坡阿尔法控股 (ENT-0891) · 支持单方撤回</div>
+                    </div>
+                    <div class="lineage-card">
+                      <div style="color:#C7A35E; font-weight:700; margin-bottom:4px;">┄┄▶ /finance/pe-funds</div>
+                      <div style="color:var(--erya-text-secondary);">状态: <span class="badge badge-rev">⏳ PENDING_PEERING</span></div>
+                      <div style="color:var(--erya-text-muted); margin-top:4px;">启明创投大基金 · 待对方目录 Owner 握手</div>
+                    </div>
+                    <div class="lineage-card" style="grid-column: 1 / -1;">
+                      <div style="color:#94A3B8; font-weight:700; margin-bottom:4px;">──▶ ⬡⊘ 哑对象 · 无权查看 (OPAQUE_STUB)</div>
+                      <div style="color:var(--erya-text-secondary);">关系: <span class="badge badge-ro">supply_chain</span> · 零信息占位符，无名称/无属性/无路径泄露，仅保留本地拓扑连线</div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="detail-footer tabular">
+                <span id="det-footer-hint">提示：点击左侧检索卡片或下方事件行，右侧将同步展示对应详情与溯源信息。</span>
+                <span>MANGLE &lt;5ms</span>
+              </div>
+            </section>
+          </div>
+        </main>
+
+        <!-- ==================== 185px COMPACT BOTTOM CONSOLE ==================== -->
+        <section class="bottom-console" aria-label="Compact Bottom Telemetry Console">
+          <div class="console-bar">
+            <div class="console-bar-left">
+              <span class="console-title">TELEMETRY CONSOLE // /api/v1/ws</span>
+              <div class="console-pills">
+                <span class="console-pill active">ALL</span>
+                <span class="console-pill">/china/shanghai/*</span>
+                <span class="console-pill">▲ BOT</span>
+                <span class="console-pill">■ OWNER</span>
+              </div>
+              <span class="badge badge-vault" style="padding: 1px 6px;">▲ GAP · RESYNC</span>
+            </div>
+
+            <div class="console-bar-right tabular">
+              <span style="display:flex; align-items:center; gap:6px; color:#76AB95;">
+                <span class="ws-dot"></span>
+                <span>LIVE · CURSOR #004914</span>
+              </span>
+              <button class="btn-mini" type="button">▾ COLLAPSE (185PX)</button>
+            </div>
+          </div>
+
+          <div class="console-table-wrap">
+            <table class="telemetry-table tabular">
+              <thead>
+                <tr>
+                  <th>CURSOR</th>
+                  <th>TIMESTAMP</th>
+                  <th>PRINCIPAL</th>
+                  <th>SPACE PACKAGE</th>
+                  <th>EVENT / PAYLOAD</th>
+                </tr>
+              </thead>
+              <tbody id="telemetry-tbody">
+                <tr class="row-selected" style="cursor:pointer;" onclick="selectTelemetryEvent(this, 'ev4914')">
+                  <td style="color:#D67476; font-weight:700;">▶ #004914</td>
+                  <td style="color: var(--erya-text-muted);">2026-12-20 23:36:12</td>
+                  <td><span class="user-sq" style="margin-right:4px;"></span> alice [Owner]</td>
+                  <td class="col-space">/china/shanghai/pudong ✕ /overseas/singapore</td>
+                  <td class="col-msg"><span class="badge badge-vault" style="margin-right:6px;">单方撤回</span> 已单方撤回跨目录边 · 新加坡阿尔法控股断链 (REVOKED)</td>
+                </tr>
+                <tr style="cursor:pointer;" onclick="selectTelemetryEvent(this, 'ev4913')">
+                  <td>#004913</td>
+                  <td style="color: var(--erya-text-muted);">2026-12-20 23:35:18</td>
+                  <td><span class="user-sq" style="margin-right:4px;"></span> alice [Owner]</td>
+                  <td class="col-space">/china/shanghai/pudong → /china</td>
+                  <td class="col-msg"><span class="badge badge-rw" style="margin-right:6px;">自由搬家</span> 实体「浦东星河实业」自由迁移并调整可见性 (PUBLIC)</td>
+                </tr>
+                <tr style="cursor:pointer;" onclick="selectTelemetryEvent(this, 'ev4912')">
+                  <td>#004912</td>
+                  <td style="color: var(--erya-text-muted);">2026-12-20 23:34:09</td>
+                  <td><span class="samaritan-tri">▲</span> [BOT] extractor-01</td>
+                  <td class="col-space">/china/shanghai/pudong</td>
+                  <td class="col-msg"><span class="badge badge-rev" style="margin-right:6px;">⏳ PENDING_PEERING</span> #CR-19 · 新增跨目录连线至 /finance/pe-funds (待对方握手)</td>
+                </tr>
+                <tr style="cursor:pointer;" onclick="selectTelemetryEvent(this, 'ev4910')">
+                  <td>#004910</td>
+                  <td style="color: var(--erya-text-muted);">2026-12-20 23:33:14</td>
+                  <td>▲ [BOT] linker-02</td>
+                  <td class="col-space">/china/shanghai/pudong ──&gt;&gt; /overseas/singapore</td>
+                  <td class="col-msg"><span class="badge badge-auto" style="margin-right:6px;">ACTIVE</span> 跨目录关系握手批准 · ⚡ 自动接收跨目录连线生效</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+  <script>
+    var currentSearchKind = 'ALL';
+    var defaultEntityBodyHTML = document.getElementById('det-body').innerHTML;
+
+    var detailData = {
+      ent: {
+        id: '⬡ ENT-0412',
+        badge: 'PUBLIC · /china/shanghai/pudong',
+        badgeClass: 'badge badge-rw',
+        seq: 'SEQ #1042',
+        title: '浦东星河实业有限公司',
+        sub: 'UPDATED: 2026-12-20 23:36:12 · OWNER: /china/shanghai/pudong · 自由搬家与跨目录边已就绪',
+        bodyHTML: null
+      },
+      super: {
+        id: '⬡ SUPERNODE-001',
+        badge: '↑1 · /china/shanghai [向下内部]',
+        badgeClass: 'badge badge-ro',
+        seq: '128+ NODES',
+        title: '上海市 (上级目录聚合节点)',
+        sub: 'UPDATED: 2026-12-20 21:15:00 · PACKAGE: /china/shanghai · Mangle 3 跳并集推理聚合',
+        bodyHTML: '<div class="detail-section"><div class="detail-sec-head"><span>PACKAGE VISIBILITY // 目录包可见性与聚合范围</span><span class="badge badge-rw">向下内部 INTERNAL</span></div><div class="claim-row"><div><div class="claim-expr">region_hub(SUPERNODE-001, "/china/shanghai")</div><div class="claim-meta tabular">归属目录 /china/shanghai (向下内部可见) · 在本目录 3 跳外部事实并集中自动聚合</div></div><span class="badge badge-ro">INTERNAL</span></div></div>'
+      },
+      obs: {
+        id: '◉ OBS-904',
+        badge: '原始依据 · 视频 (H.264)',
+        badgeClass: 'badge badge-auto',
+        seq: '02:14',
+        title: '签约现场监控片段_CAM04.mp4',
+        sub: 'CAPTURED: 2026-12-20 18:42:10 · 支撑 reg_cap("CNY 50M") · 独立根折叠有效',
+        bodyHTML: '<div class="detail-section"><div class="detail-sec-head"><span>MULTIMODAL EVIDENCE // 原始依据元信息</span><span class="badge badge-auto">H.264 · 02:14</span></div><div class="claim-row"><div><div class="claim-expr">supports(OBS-904, reg_cap(ENT-0412, "CNY 50M"))</div><div class="claim-meta tabular">SHA-256 校验通过 · 2026-12-20 18:42:10 · 独立根折叠后计入双根支持</div></div><span class="badge badge-auto">VERIFIED</span></div></div>'
+      },
+      claim: {
+        id: '⬖ CR-19 · CLAIM',
+        badge: 'CONTESTED 1v1 · 待审核',
+        badgeClass: 'badge badge-rev',
+        seq: 'CURSOR #004912',
+        title: 'received_money(ENT-0412, "CNY 12M")',
+        sub: 'SUBMITTED: 2026-12-20 23:34:09 · PRINCIPAL: [BOT] extractor-01 · 附带 3 份原始依据',
+        bodyHTML: '<div class="detail-section"><div class="detail-sec-head"><span>PENDING CHANGE REQUEST // 待审冲突明细</span><span class="badge badge-rev">REVIEW_REQUIRED</span></div><div class="claim-row"><div><div class="claim-expr">Proposed: "CNY 12M" vs Baseline: "CNY 10M"</div><div class="claim-meta tabular">提交者: [BOT] extractor-01 · 2026-12-20 23:34:09 · 需更改请求与治理台裁决</div></div><span class="badge badge-rev">CONTESTED 1v1</span></div></div>'
+      },
+      peering: {
+        id: '🤝 PEERING · #CR-19',
+        badge: '⏳ PENDING_PEERING',
+        badgeClass: 'badge badge-rev',
+        seq: 'VPC PEERING',
+        title: '跨目录握手申请：浦东星河实业 → 启明创投大基金',
+        sub: 'TARGET: /finance/pe-funds [公开 PUBLIC] · 需双方目录 Owner 握手批准',
+        bodyHTML: '<div class="detail-section"><div class="detail-sec-head"><span>VPC PEERING HANDSHAKE // 跨目录握手明细</span><span class="badge badge-rev">⏳ 待对方握手</span></div><div class="claim-row"><div><div class="claim-expr">peer_edge(src="/china/shanghai/pudong:ENT-0412", dst="/finance/pe-funds:ENT-0905")</div><div class="claim-meta tabular">目标目录 /finance/pe-funds 未开启自动接收 · 双方任意一方可随时单方撤回断链</div></div><span class="badge badge-rev">PENDING_PEERING</span></div></div>'
+      }
+    };
+
+    var eventData = {
+      ev4914: {
+        id: '▶ EVENT #004914',
+        badge: '单方撤回 · REVOKED',
+        badgeClass: 'badge badge-vault',
+        seq: '2026-12-20 23:36:12',
+        title: '单方撤回跨目录边 · 新加坡阿尔法控股断链',
+        sub: 'PRINCIPAL: alice [Owner] · EDGE: /china/shanghai/pudong ✕ /overseas/singapore',
+        bodyHTML: '<div class="detail-section"><div class="detail-sec-head"><span>EVENT PAYLOAD // 游标事件载荷 (#004914)</span><span class="badge badge-vault">单方撤回</span></div><div class="claim-row"><div><div class="claim-expr">revoke_peering_edge(edge_id="EDGE-882", initiator="alice [Owner]")</div><div class="claim-meta tabular">单方审查即刻断链：跨目录边已置为 REVOKED，双方本地词条与历史溯源完整保留。</div></div><span class="badge badge-vault">REVOKED</span></div></div><div class="detail-section"><div class="detail-sec-head"><span>OPAQUE STUB FALLBACK // 哑对象降级说明</span><span class="tabular" style="font-size:10.5px; color:var(--erya-text-muted);">CURSOR #004914</span></div><div class="lineage-grid"><div class="lineage-card"><div style="color:#D67476; font-weight:700; margin-bottom:4px;">断链生效</div><div style="color:var(--erya-text-secondary);">无需对方同意，单方随时可切断跨目录连线</div></div><div class="lineage-card"><div style="color:#85A6C4; font-weight:700; margin-bottom:4px;">本地无损</div><div style="color:var(--erya-text-secondary);">/pudong 与 /singapore 各自内部数据零影响</div></div></div></div>'
+      },
+      ev4913: {
+        id: '▶ EVENT #004913',
+        badge: '自由搬家 · PUBLIC',
+        badgeClass: 'badge badge-rw',
+        seq: '2026-12-20 23:35:18',
+        title: '实体「浦东星河实业」自由迁移并调整可见性',
+        sub: 'PRINCIPAL: alice [Owner] · MOVE: /china/shanghai/pudong → /china',
+        bodyHTML: '<div class="detail-section"><div class="detail-sec-head"><span>EVENT PAYLOAD // 游标事件载荷 (#004913)</span><span class="badge badge-rw">自由搬家</span></div><div class="claim-row"><div><div class="claim-expr">move_entity(entity="ENT-0412", to="/china", visibility="PUBLIC")</div><div class="claim-meta tabular">支持任意向上/平级/向下自由搬家；既有跨目录边 100% 保留不受影响。</div></div><span class="badge badge-auto">MOVED</span></div></div>'
+      },
+      ev4912: {
+        id: '▶ EVENT #004912',
+        badge: '⏳ PENDING_PEERING',
+        badgeClass: 'badge badge-rev',
+        seq: '2026-12-20 23:34:09',
+        title: 'PendingChangeRequest #CR-19 · 新增跨目录连线至 /finance/pe-funds',
+        sub: 'PRINCIPAL: [BOT] extractor-01 · PACKAGE: /china/shanghai/pudong',
+        bodyHTML: '<div class="detail-section"><div class="detail-sec-head"><span>EVENT PAYLOAD // 游标事件载荷 (#004912)</span><span class="badge badge-rev">▱ CR-19</span></div><div class="claim-row"><div><div class="claim-expr">propose_peering(cr="CR-19", target="/finance/pe-funds:ENT-0905")</div><div class="claim-meta tabular">本目录修改与跨目录握手申请已提交，等待 /finance/pe-funds 目录 Owner 握手审批。</div></div><span class="badge badge-rev">PENDING_PEERING</span></div></div>'
+      },
+      ev4910: {
+        id: '▶ EVENT #004910',
+        badge: 'ACTIVE · ⚡ 自动接收',
+        badgeClass: 'badge badge-auto',
+        seq: '2026-12-20 23:33:14',
+        title: '跨目录关系握手批准 · ⚡ 自动接收跨目录连线生效',
+        sub: 'PRINCIPAL: [BOT] linker-02 · EDGE: /china/shanghai/pudong ──>> /overseas/singapore',
+        bodyHTML: '<div class="detail-section"><div class="detail-sec-head"><span>EVENT PAYLOAD // 游标事件载荷 (#004910)</span><span class="badge badge-auto">ACTIVE</span></div><div class="claim-row"><div><div class="claim-expr">activate_peering_edge(dst="/overseas/singapore:ENT-0891", auto_accept=true)</div><div class="claim-meta tabular">目标目录开启 ⚡ 自动接收跨目录连线，免对方人工审批即刻生效 (ACTIVE)。</div></div><span class="badge badge-auto">ACTIVE</span></div></div>'
+      }
+    };
+
+    function setSearchKind(btn, kind) {
+      currentSearchKind = kind;
+      var pills = btn.parentElement.querySelectorAll('.filter-pill');
+      pills.forEach(function (p) { p.classList.remove('active'); });
+      btn.classList.add('active');
+      filterSearchResults();
+    }
+
+    function filterSearchResults() {
+      var q = (document.getElementById('search-box').value || '').trim().toLowerCase();
+      var cards = document.querySelectorAll('#search-results-list .result-card');
+      cards.forEach(function (card) {
+        var kind = card.getAttribute('data-kind');
+        var text = card.textContent.toLowerCase();
+        var matchKind = (currentSearchKind === 'ALL') || (kind === currentSearchKind);
+        var matchText = !q || text.indexOf(q) !== -1;
+        card.style.display = (matchKind && matchText) ? 'flex' : 'none';
+      });
+    }
+
+    function clearSearch() {
+      document.getElementById('search-box').value = '';
+      filterSearchResults();
+    }
+
+    function renderDetail(d, sourceHint) {
+      document.getElementById('det-id').textContent = d.id;
+      var badgeEl = document.getElementById('det-badge');
+      badgeEl.textContent = d.badge;
+      badgeEl.className = d.badgeClass;
+      document.getElementById('det-seq').textContent = d.seq;
+      document.getElementById('det-title').textContent = d.title;
+      document.getElementById('det-sub').textContent = d.sub;
+      document.getElementById('det-body').innerHTML = d.bodyHTML || defaultEntityBodyHTML;
+      document.getElementById('det-footer-hint').textContent = sourceHint;
+    }
+
+    function selectSearchResult(card, key) {
+      var cards = document.querySelectorAll('#search-results-list .result-card');
+      cards.forEach(function (c) { c.classList.remove('selected'); });
+      card.classList.add('selected');
+
+      var d = detailData[key];
+      if (d) renderDetail(d, '当前视图：左侧检索命中详情 · 也可点击下方事件行查看游标 Payload。');
+    }
+
+    function selectTelemetryEvent(row, key) {
+      var rows = document.querySelectorAll('#telemetry-tbody tr');
+      rows.forEach(function (r) { r.classList.remove('row-selected'); });
+      row.classList.add('row-selected');
+
+      var d = eventData[key];
+      if (d) renderDetail(d, '当前视图：底部游标事件详情 · 也可点击左侧检索卡片切换实体溯源。');
+    }
+  </script>
+</body>
+</html>

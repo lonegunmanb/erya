@@ -1,0 +1,1980 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=1440, initial-scale=1.0" />
+  <title>erya (尔雅) — 维基词条与证据溯源</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=IBM+Plex+Sans:wght@500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Noto+Sans+SC:wght@500;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --erya-bg-void: #0F1722;
+      --erya-bg-surface: #151E2C;
+      --erya-bg-elevated: #1B2638;
+      --erya-bg-inset: #121A26;
+      --erya-border-subtle: #222F42;
+      --erya-border-strong: #2F3F57;
+      --erya-reticle-corner: #5A6F8C;
+      --erya-text-primary: #C2CCD9;
+      --erya-text-secondary: #8C9BAE;
+      --erya-text-muted: #8394A9;
+
+      --erya-sig-crimson: #9E3E42;
+      --erya-sig-crimson-tint: rgba(158, 62, 66, 0.08);
+      --erya-sig-amber: #9A7838;
+      --erya-sig-amber-tint: rgba(154, 120, 56, 0.08);
+      --erya-sig-steel-sage: #427562;
+      --erya-sig-steel-sage-tint: rgba(66, 117, 98, 0.08);
+      --erya-sig-tactical-ice: #4D7396;
+      --erya-sig-tactical-ice-tint: rgba(77, 115, 150, 0.08);
+      --erya-sig-slate-neutral: #64748B;
+      --erya-sig-slate-neutral-tint: rgba(100, 116, 139, 0.08);
+
+      --font-display: 'Chakra Petch', 'Noto Sans SC', sans-serif;
+      --font-body: 'IBM Plex Sans', 'Noto Sans SC', sans-serif;
+      --font-mono: 'JetBrains Mono', 'Noto Sans SC', monospace;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; border-radius: 0; }
+    [hidden] { display: none !important; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 1440px;
+      height: 960px;
+      overflow: hidden;
+      background: var(--erya-bg-void);
+      color: var(--erya-text-primary);
+      font-family: var(--font-body);
+      font-weight: 500;
+      font-size: 13px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .tabular { font-variant-numeric: tabular-nums; }
+
+    .shell-root {
+      width: 1440px;
+      height: 960px;
+      display: grid;
+      grid-template-rows: 44px 1fr;
+      background: var(--erya-bg-void);
+      border: 1px solid var(--erya-border-subtle);
+    }
+
+    /* ==================== TOP TACTICAL HUD BAR (44px) ==================== */
+    .top-hud {
+      height: 44px;
+      background: var(--erya-bg-surface);
+      border-bottom: 1px solid var(--erya-border-strong);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 10px;
+      gap: 6px;
+    }
+    .hud-left { display: flex; align-items: center; gap: 6px; min-width: 0; }
+    .brand-mark {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      font-family: var(--font-display);
+      font-weight: 700;
+      font-size: 13.5px;
+      letter-spacing: 0.05em;
+      color: var(--erya-text-primary);
+      padding-right: 8px;
+      border-right: 1px solid var(--erya-border-subtle);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .samaritan-tri {
+      display: inline-block;
+      color: #EA8F91;
+    }
+    .breadcrumb-group {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      min-width: 0;
+    }
+    .breadcrumb-path {
+      color: var(--erya-text-secondary);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 245px;
+    }
+    .breadcrumb-path strong { color: var(--erya-text-primary); font-weight: 700; }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 5px;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      line-height: 1.2;
+      border: 1px solid transparent;
+      white-space: nowrap;
+    }
+    .badge-rev { color: #C7A35E; background: var(--erya-sig-amber-tint); border-color: var(--erya-sig-amber); }
+    .badge-rev-dashed { color: #C7A35E; background: rgba(154, 120, 56, 0.06); border-color: var(--erya-sig-amber); border-style: dashed; }
+    .badge-ro { color: #8C9BAE; background: var(--erya-sig-slate-neutral-tint); border-color: var(--erya-sig-slate-neutral); }
+    .badge-auto { color: #76AB95; background: var(--erya-sig-steel-sage-tint); border-color: var(--erya-sig-steel-sage); }
+    .badge-vault { color: #D67476; background: var(--erya-sig-crimson-tint); border-color: var(--erya-sig-crimson); }
+    .badge-rw { color: #85A6C4; background: var(--erya-sig-tactical-ice-tint); border-color: var(--erya-sig-tactical-ice); }
+
+    .cmdk-slot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+      width: 158px;
+      height: 28px;
+      padding: 0 6px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-strong);
+      color: var(--erya-text-muted);
+      font-family: var(--font-body);
+      font-size: 11px;
+      font-weight: 500;
+      white-space: nowrap;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .cmdk-slot > span:first-child {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    * { scrollbar-width: thin; scrollbar-color: #2F3F57 #0F1722; }
+    *::-webkit-scrollbar { width: 6px; height: 6px; }
+    *::-webkit-scrollbar-track { background: #0F1722; }
+    *::-webkit-scrollbar-thumb { background: #2F3F57; }
+    .cmdk-keycap {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--erya-text-secondary);
+      background: var(--erya-bg-elevated);
+      border: 1px solid var(--erya-border-strong);
+      padding: 1px 4px;
+    }
+
+    .hud-nav { display: flex; align-items: center; height: 44px; gap: 2px; flex-shrink: 0; }
+    .hud-tab {
+      position: relative;
+      height: 44px;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 0 8px;
+      font-family: var(--font-body);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--erya-text-secondary);
+      border-bottom: 2px solid transparent;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    .hud-tab.active {
+      color: var(--erya-text-primary);
+      background: var(--erya-bg-elevated);
+      border-bottom-color: var(--erya-sig-crimson);
+    }
+    .hud-tab-count {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      padding: 1px 4px;
+      background: var(--erya-sig-amber-tint);
+      color: #C7A35E;
+      border: 1px solid var(--erya-sig-amber);
+    }
+
+    .hud-right { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
+    .principal-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      height: 28px;
+      padding: 0 6px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-strong);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      color: var(--erya-text-primary);
+    }
+    .user-sq { display: inline-block; width: 7px; height: 7px; background: var(--erya-sig-tactical-ice); }
+    .ws-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      height: 28px;
+      padding: 0 6px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-subtle);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      color: #76AB95;
+    }
+    .ws-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 9999px;
+      background: var(--erya-sig-steel-sage);
+      animation: samaritan-pulse 2.4s ease-in-out infinite;
+    }
+    .drawer-toggle-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      height: 28px;
+      padding: 0 7px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-strong);
+      color: var(--erya-text-secondary);
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      cursor: pointer;
+    }
+
+    @keyframes samaritan-pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.45; }
+    }
+
+    /* ==================== BODY GRID ==================== */
+    .body-grid-b {
+      display: grid;
+      grid-template-columns: 256px 1fr;
+      height: 914px;
+      min-height: 0;
+    }
+
+    /* ==================== LEFT SPACE TREE (256px) ==================== */
+    .space-sidebar {
+      width: 256px;
+      background: var(--erya-bg-surface);
+      border-right: 1px solid var(--erya-border-strong);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    .sidebar-header {
+      height: 36px;
+      padding: 0 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--erya-border-subtle);
+      background: var(--erya-bg-inset);
+    }
+    .sidebar-title {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      color: var(--erya-text-secondary);
+    }
+    .btn-mini {
+      padding: 2px 7px;
+      background: var(--erya-bg-elevated);
+      border: 1px solid var(--erya-border-strong);
+      color: var(--erya-text-primary);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .tree-list {
+      padding: 8px 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      overflow-y: auto;
+      flex: 1;
+    }
+    .tree-row {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+      min-height: 32px;
+      padding: 4px 6px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--erya-text-secondary);
+      border: 1px solid transparent;
+    }
+    .tree-row.indent-1 { padding-left: 14px; }
+    .tree-row.indent-2 { padding-left: 20px; }
+    .tree-row.indent-3 { padding-left: 28px; }
+    .tree-row.indent-1::before,
+    .tree-row.indent-2::before,
+    .tree-row.indent-3::before {
+      content: '';
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      border-left: 1px solid var(--erya-border-subtle);
+    }
+    .tree-row.indent-1::before { left: 8px; }
+    .tree-row.indent-2::before { left: 14px; }
+    .tree-row.indent-3::before { left: 22px; }
+    .tree-label {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      min-width: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .tree-row.active-space {
+      background: var(--erya-bg-elevated);
+      border-color: var(--erya-border-strong);
+      color: var(--erya-text-primary);
+    }
+    .reticle-box { position: relative; }
+    .reticle-c { position: absolute; width: 7px; height: 7px; pointer-events: none; }
+    .reticle-c.tl { top: -1px; left: -1px; border-top: 2px solid var(--erya-reticle-corner); border-left: 2px solid var(--erya-reticle-corner); }
+    .reticle-c.tr { top: -1px; right: -1px; border-top: 2px solid var(--erya-reticle-corner); border-right: 2px solid var(--erya-reticle-corner); }
+    .reticle-c.bl { bottom: -1px; left: -1px; border-bottom: 2px solid var(--erya-reticle-corner); border-left: 2px solid var(--erya-reticle-corner); }
+    .reticle-c.br { bottom: -1px; right: -1px; border-bottom: 2px solid var(--erya-reticle-corner); border-right: 2px solid var(--erya-reticle-corner); }
+
+    .tree-row.case-overlay {
+      margin-left: 22px;
+      padding-left: 8px;
+      background: rgba(77, 115, 150, 0.06);
+      border: 1px dashed var(--erya-sig-tactical-ice);
+      color: #85A6C4;
+      min-height: 30px;
+    }
+    .tree-row.imports-row {
+      margin-left: 22px;
+      padding-left: 8px;
+      color: #85A6C4;
+      min-height: 28px;
+      border-left: 2px solid var(--erya-sig-tactical-ice);
+      background: rgba(77, 115, 150, 0.05);
+      font-size: 11px;
+    }
+    .tree-row.vault-fence {
+      margin-left: 16px;
+      padding-left: 10px;
+      background: rgba(158, 62, 66, 0.06);
+      border: 1px solid rgba(158, 62, 66, 0.35);
+      border-left: 4px double var(--erya-sig-crimson);
+      color: #D67476;
+    }
+    .sidebar-footer {
+      padding: 10px;
+      border-top: 1px solid var(--erya-border-subtle);
+      background: var(--erya-bg-inset);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .legend-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--erya-text-muted);
+    }
+
+    /* ==================== RIGHT STACK: WIKI WORKSPACE + COLLAPSIBLE 36px CONSOLE ==================== */
+    .right-stack {
+      display: grid;
+      grid-template-rows: 1fr 36px;
+      min-width: 0;
+      min-height: 0;
+      transition: grid-template-rows 0.15s ease;
+    }
+    .right-stack.console-expanded {
+      grid-template-rows: 1fr 185px;
+    }
+
+    .wiki-workspace {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      min-height: 0;
+      background: var(--erya-bg-void);
+    }
+
+    /* ==================== WIKI ARTICLE HEADER & AS-OF BAR ==================== */
+    .wiki-header {
+      background: var(--erya-bg-surface);
+      border-bottom: 1px solid var(--erya-border-strong);
+      padding: 10px 16px 0 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .wiki-title-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .wiki-title-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .wiki-h1 {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      color: var(--erya-text-primary);
+      white-space: nowrap;
+    }
+    .entity-id-chip {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      color: #85A6C4;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-strong);
+      padding: 2px 6px;
+    }
+    .mention-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 7px;
+      border-radius: 9999px;
+      background: var(--erya-sig-tactical-ice-tint);
+      border: 1px solid rgba(77, 115, 150, 0.55);
+      color: #85A6C4;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .wiki-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .btn-tac {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 28px;
+      padding: 0 10px;
+      background: var(--erya-bg-elevated);
+      border: 1px solid var(--erya-border-strong);
+      color: var(--erya-text-primary);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .btn-tac.primary {
+      background: var(--erya-sig-tactical-ice-tint);
+      border-color: var(--erya-sig-tactical-ice);
+      color: #85A6C4;
+    }
+    .btn-tac.amber {
+      background: var(--erya-sig-amber-tint);
+      border-color: var(--erya-sig-amber);
+      color: #C7A35E;
+    }
+    .btn-tac.crimson {
+      background: var(--erya-sig-crimson-tint);
+      border-color: var(--erya-sig-crimson);
+      color: #D67476;
+    }
+
+    .wiki-subnav-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      border-top: 1px solid var(--erya-border-subtle);
+      padding-top: 4px;
+    }
+    .wiki-subtabs {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+    }
+    .wiki-subtab {
+      padding: 6px 12px;
+      font-family: var(--font-body);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--erya-text-secondary);
+      border-bottom: 2px solid transparent;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .wiki-subtab.active {
+      color: var(--erya-text-primary);
+      background: var(--erya-bg-elevated);
+      border-bottom-color: var(--erya-sig-tactical-ice);
+    }
+
+    .asof-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 4px 8px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-subtle);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+    }
+    .asof-label {
+      color: var(--erya-text-muted);
+      font-weight: 700;
+      letter-spacing: 0.04em;
+    }
+    .asof-ticks {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .asof-tick {
+      padding: 2px 7px;
+      background: var(--erya-bg-surface);
+      border: 1px solid var(--erya-border-subtle);
+      color: var(--erya-text-secondary);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .asof-tick.active {
+      background: var(--erya-sig-steel-sage-tint);
+      border-color: var(--erya-sig-steel-sage);
+      color: #76AB95;
+      font-weight: 700;
+    }
+
+    /* ==================== OBJECT JUMP TRAIL BAR ==================== */
+    .jump-trail-bar {
+      min-height: 32px;
+      padding: 4px 16px;
+      background: var(--erya-bg-inset);
+      border-bottom: 1px solid var(--erya-border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+    .jump-trail-left {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      overflow-x: auto;
+    }
+    .jump-back-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      height: 22px;
+      padding: 0 8px;
+      background: var(--erya-bg-elevated);
+      border: 1px solid var(--erya-border-strong);
+      color: var(--erya-text-primary);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .jump-back-btn:disabled {
+      opacity: 0.45;
+      cursor: default;
+    }
+    .jump-label {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--erya-text-muted);
+      letter-spacing: 0.04em;
+      white-space: nowrap;
+    }
+    .jump-crumbs {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-wrap: nowrap;
+    }
+    .jump-sep {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--erya-text-muted);
+    }
+    .jump-crumb {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      height: 22px;
+      padding: 0 7px;
+      background: var(--erya-bg-surface);
+      border: 1px solid var(--erya-border-subtle);
+      color: var(--erya-text-secondary);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .jump-crumb.current {
+      background: var(--erya-sig-tactical-ice-tint);
+      border-color: var(--erya-sig-tactical-ice);
+      color: #85A6C4;
+      font-weight: 700;
+    }
+    .obj-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 0 5px;
+      background: rgba(77, 115, 150, 0.12);
+      border-bottom: 1px dashed #85A6C4;
+      color: #85A6C4;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .prov-quote {
+      margin-top: 2px;
+      padding: 6px 8px;
+      background: var(--erya-bg-void);
+      border: 1px solid var(--erya-border-subtle);
+      border-left: 2px solid var(--erya-border-strong);
+      font-size: 11.5px;
+      line-height: 1.45;
+      color: var(--erya-text-primary);
+    }
+    .prov-card-actions {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 6px;
+      margin-top: 2px;
+    }
+    .prov-mini-btn {
+      padding: 2px 7px;
+      background: var(--erya-bg-elevated);
+      border: 1px solid var(--erya-border-strong);
+      color: #85A6C4;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    /* Personal Draft Continuation Banner */
+    .draft-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 8px 18px;
+      background: rgba(154, 120, 56, 0.12);
+      border-bottom: 1px solid var(--erya-sig-amber);
+      border-left: 4px solid var(--erya-sig-amber);
+      flex-shrink: 0;
+    }
+    .draft-banner-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      font-size: 12px;
+      color: var(--erya-text-primary);
+    }
+    .draft-banner-tag {
+      padding: 1px 6px;
+      background: var(--erya-bg-elevated);
+      border: 1px solid var(--erya-sig-amber);
+      color: #E8B554;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 700;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .draft-banner-text {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .draft-banner-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .redacted-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 1px 8px;
+      border-radius: 9999px;
+      background: repeating-linear-gradient(
+        -45deg,
+        rgba(34, 47, 66, 0.85),
+        rgba(34, 47, 66, 0.85) 4px,
+        rgba(18, 26, 38, 0.95) 4px,
+        rgba(18, 26, 38, 0.95) 8px
+      );
+      border: 1px dashed var(--erya-border-strong);
+      color: var(--erya-text-muted);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      cursor: help;
+    }
+
+    /* ==================== 3-PART WIKI READING BODY ==================== */
+    .wiki-body {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 152px 1fr 360px;
+      background: var(--erya-bg-void);
+    }
+
+    /* 1. Left TOC Outline */
+    .wiki-toc {
+      border-right: 1px solid var(--erya-border-subtle);
+      background: var(--erya-bg-inset);
+      padding: 14px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      overflow-y: auto;
+    }
+    .toc-title {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      color: var(--erya-text-muted);
+      padding-bottom: 6px;
+      border-bottom: 1px solid var(--erya-border-subtle);
+    }
+    .toc-list {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .toc-item {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 6px;
+      font-family: var(--font-body);
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--erya-text-secondary);
+      border-left: 2px solid transparent;
+      cursor: pointer;
+    }
+    .toc-item.active {
+      color: var(--erya-text-primary);
+      background: var(--erya-bg-elevated);
+      border-left-color: var(--erya-sig-tactical-ice);
+    }
+    .toc-num {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--erya-text-muted);
+    }
+
+    /* 2. Center Encyclopedia Article */
+    .wiki-article {
+      padding: 16px 22px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+      min-width: 0;
+    }
+    .article-lead {
+      padding: 12px 14px;
+      background: var(--erya-bg-surface);
+      border: 1px solid var(--erya-border-subtle);
+      border-left: 3px solid var(--erya-sig-tactical-ice);
+      font-size: 13.5px;
+      line-height: 1.65;
+      color: var(--erya-text-primary);
+    }
+    .wiki-section {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .wiki-h2 {
+      margin: 0;
+      padding-bottom: 6px;
+      border-bottom: 1px solid var(--erya-border-strong);
+      font-family: var(--font-display);
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--erya-text-primary);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .wiki-h2-meta {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      color: var(--erya-text-muted);
+    }
+    .wiki-p {
+      margin: 0;
+      font-size: 13px;
+      line-height: 1.65;
+      color: var(--erya-text-primary);
+    }
+
+    /* Clickable Inline Citations */
+    .cite-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding: 0 4px;
+      margin: 0 2px;
+      background: var(--erya-sig-tactical-ice-tint);
+      border: 1px solid rgba(77, 115, 150, 0.45);
+      color: #85A6C4;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      vertical-align: baseline;
+      cursor: pointer;
+    }
+    .cite-link.amber {
+      background: var(--erya-sig-amber-tint);
+      border-color: rgba(154, 120, 56, 0.55);
+      color: #C7A35E;
+    }
+
+    /* Epistemic 5-State Badges */
+    .ep-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 6px;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .ep-supported {
+      color: #6EC29E;
+      border: 1px solid #4E9F7E;
+      background: rgba(78, 159, 126, 0.14);
+    }
+    .ep-refuted {
+      color: #F06466;
+      border: 1px solid #D9383A;
+      background: rgba(217, 56, 58, 0.14);
+    }
+    .ep-contested {
+      color: #E8B554;
+      border: 1px solid #D49B38;
+      background: rgba(212, 155, 56, 0.14);
+    }
+    .ep-withdrawn {
+      color: #9BA6B4;
+      border: 1px solid #525A66;
+      background: rgba(102, 110, 122, 0.10);
+      text-decoration: line-through;
+    }
+
+    /* Statement Cards */
+    .claim-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .claim-card {
+      position: relative;
+      padding: 10px 12px;
+      background: var(--erya-bg-surface);
+      border: 1px solid var(--erya-border-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      cursor: pointer;
+    }
+    .claim-card.active-claim {
+      background: var(--erya-bg-elevated);
+      border-color: var(--erya-border-strong);
+    }
+    .claim-card.withdrawn-claim {
+      background: var(--erya-bg-inset);
+    }
+    .claim-card.withdrawn-claim .claim-text {
+      text-decoration: line-through;
+      color: var(--erya-text-secondary);
+    }
+    .claim-card.retract-blast {
+      border: 1px dashed #D9383A !important;
+      background: rgba(158, 62, 66, 0.10) !important;
+    }
+    .claim-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .claim-pred {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      color: #B3C0D1;
+    }
+    .claim-text {
+      font-size: 13px;
+      line-height: 1.55;
+      color: var(--erya-text-primary);
+    }
+    .blast-tag {
+      display: none;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      color: #F06466;
+      background: rgba(217, 56, 58, 0.14);
+      border: 1px solid #D9383A;
+      padding: 1px 6px;
+      align-self: flex-start;
+    }
+    .claim-card.retract-blast .blast-tag {
+      display: inline-flex;
+    }
+
+    /* References / Observations List */
+    .ref-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .ref-item {
+      padding: 8px 10px;
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 12px;
+    }
+    .ref-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .collapse-chip {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      color: #C7A35E;
+      background: var(--erya-sig-amber-tint);
+      border: 1px solid var(--erya-sig-amber);
+      padding: 1px 6px;
+    }
+
+    /* 3. Right Wiki Infobox + Provenance Inspector (360px) */
+    .wiki-inspector {
+      border-left: 1px solid var(--erya-border-strong);
+      background: var(--erya-bg-surface);
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      overflow-y: auto;
+    }
+    .panel-box {
+      background: var(--erya-bg-inset);
+      border: 1px solid var(--erya-border-strong);
+      display: flex;
+      flex-direction: column;
+    }
+    .panel-head {
+      padding: 7px 10px;
+      background: var(--erya-bg-elevated);
+      border-bottom: 1px solid var(--erya-border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--erya-text-primary);
+    }
+    .infobox-table {
+      display: flex;
+      flex-direction: column;
+    }
+    .infobox-row {
+      display: grid;
+      grid-template-columns: 94px 1fr;
+      border-bottom: 1px solid var(--erya-border-subtle);
+      font-size: 11.5px;
+    }
+    .infobox-row:last-child { border-bottom: none; }
+    .ib-k {
+      padding: 6px 8px;
+      background: var(--erya-bg-surface);
+      color: var(--erya-text-muted);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      border-right: 1px solid var(--erya-border-subtle);
+    }
+    .ib-v {
+      padding: 6px 8px;
+      color: var(--erya-text-primary);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      word-break: break-all;
+    }
+
+    .prov-body {
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .prov-flow-svg {
+      width: 100%;
+      height: 82px;
+      background: var(--erya-bg-void);
+      border: 1px solid var(--erya-border-subtle);
+      display: block;
+    }
+    .prov-side-card {
+      padding: 8px 9px;
+      background: var(--erya-bg-surface);
+      border: 1px solid var(--erya-border-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .prov-side-card.support { border-left: 3px solid #4E9F7E; }
+    .prov-side-card.refute { border-left: 3px solid #D9383A; }
+    .prov-side-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 700;
+    }
+    .mangle-rule-box {
+      padding: 7px 9px;
+      background: var(--erya-bg-void);
+      border: 1px solid var(--erya-border-strong);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: #85A6C4;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .prov-actions {
+      display: flex;
+      gap: 6px;
+    }
+    .prov-actions .btn-tac {
+      flex: 1;
+      justify-content: center;
+    }
+
+    /* ==================== COLLAPSIBLE BOTTOM TELEMETRY BAR ==================== */
+    .bottom-console {
+      background: var(--erya-bg-surface);
+      border-top: 1px solid var(--erya-border-strong);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    .console-header {
+      height: 36px;
+      padding: 0 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: var(--erya-bg-inset);
+      border-bottom: 1px solid var(--erya-border-subtle);
+      flex-shrink: 0;
+    }
+    .console-title {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--erya-text-secondary);
+    }
+    .console-stream {
+      flex: 1;
+      padding: 6px 12px;
+      overflow-y: auto;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      display: none;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .right-stack.console-expanded .console-stream {
+      display: flex;
+    }
+    .log-row {
+      display: grid;
+      grid-template-columns: 145px 96px 1fr 120px;
+      gap: 8px;
+      padding: 3px 6px;
+      background: var(--erya-bg-inset);
+      border-left: 2px solid var(--erya-sig-tactical-ice);
+    }
+  </style>
+</head>
+<body>
+  <div class="shell-root">
+    <!-- ==================== 1. TOP TACTICAL HUD BAR (44px) ==================== -->
+    <header class="top-hud">
+      <div class="hud-left">
+        <div class="brand-mark">
+          <span class="samaritan-tri">▲</span>
+          <span>ERYA // 尔雅</span>
+        </div>
+        <div class="breadcrumb-group">
+          <span class="breadcrumb-path">/china/shanghai/pudong/<strong>浦东星河实业有限公司</strong></span>
+          <span class="badge badge-rev">▱ REVIEW_REQUIRED</span>
+        </div>
+        <div class="cmdk-slot" role="button" aria-label="Global Command Search">
+          <span>检索实体 / 词条 / 原始依据...</span>
+          <span class="cmdk-keycap">⌘K</span>
+        </div>
+      </div>
+
+      <nav class="hud-nav" aria-label="Primary Modules">
+        <div class="hud-tab active"><span class="samaritan-tri">▲</span> 词条与溯源</div>
+        <div class="hud-tab">更改请求与治理 <span class="hud-tab-count tabular">4</span></div>
+        <div class="hud-tab">知识图谱与搬家</div>
+        <div class="hud-tab">检索与事件流</div>
+      </nav>
+
+      <div class="hud-right">
+        <div class="principal-pill" title="当前目录 Owner：本目录更改可直接生效，或发起更改请求进行协作审查">
+          <span class="user-sq"></span>
+          <span>alice [Owner]</span>
+        </div>
+        <div class="ws-pill tabular">
+          <span class="ws-dot"></span>
+          <span>LIVE · CURSOR #004912</span>
+        </div>
+        <button class="drawer-toggle-btn" type="button">
+          <span>◧</span>
+          <span>浮层详情 OFF</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- ==================== BODY ==================== -->
+    <div class="body-grid-b">
+      <!-- ==================== 2. LEFT SPACE TREE SIDEBAR (256px) ==================== -->
+      <aside class="space-sidebar" aria-label="Space Directory Tree">
+        <div class="sidebar-header">
+          <span class="sidebar-title">SPACE PACKAGES // 目录包</span>
+          <button class="btn-mini" type="button">+ 新建</button>
+        </div>
+
+        <div class="tree-list">
+          <div class="tree-row">
+            <span class="tree-label">□ /</span>
+            <span style="display:flex; gap:3px;">
+              <span class="badge badge-auto">公开</span>
+              <span class="badge badge-ro">■ 只读</span>
+            </span>
+          </div>
+          <div class="tree-row indent-1">
+            <span class="tree-label">□ /general</span>
+            <span style="display:flex; gap:3px;">
+              <span class="badge badge-ro">向下内部</span>
+              <span class="badge badge-auto">▲ 自动</span>
+            </span>
+          </div>
+          <div class="tree-row indent-1">
+            <span class="tree-label">□ /china</span>
+            <span style="display:flex; gap:3px;">
+              <span class="badge badge-ro">向下内部</span>
+              <span class="badge badge-rev">▱ 需审核</span>
+            </span>
+          </div>
+          <div class="tree-row indent-2">
+            <span class="tree-label">□ /china/shanghai</span>
+            <span class="badge badge-ro">向下内部</span>
+          </div>
+          <div class="tree-row indent-3 active-space reticle-box">
+            <span class="reticle-c tl"></span>
+            <span class="reticle-c tr"></span>
+            <span class="reticle-c bl"></span>
+            <span class="reticle-c br"></span>
+            <span class="tree-label">
+              <span class="samaritan-tri">▲</span>
+              <span style="color: #C2CCD9; font-weight: 700;">pudong</span>
+            </span>
+            <span class="badge badge-rev tabular">▱ 需审核 · 4</span>
+          </div>
+          <div class="tree-row imports-row">
+            <span class="tree-label">⏢ imports: 2</span>
+            <span class="badge badge-ro">向下内部</span>
+          </div>
+          <div class="tree-row case-overlay">
+            <span class="tree-label">┌┄┐ @case-42</span>
+            <span style="font-size: 10px; font-weight: 700;">描图纸</span>
+          </div>
+          <div class="tree-row indent-1">
+            <span class="tree-label">□ /finance/pe-funds</span>
+            <span style="display:flex; gap:3px;">
+              <span class="badge badge-auto">公开</span>
+              <span class="badge badge-rev">▱ 需审核</span>
+            </span>
+          </div>
+          <div class="tree-row indent-1">
+            <span class="tree-label">□ /overseas/singapore</span>
+            <span style="display:flex; gap:3px;">
+              <span class="badge badge-auto">公开</span>
+              <span class="badge badge-auto">▲ 自动</span>
+            </span>
+          </div>
+          <div class="tree-row vault-fence">
+            <span class="tree-label">▓ /internal/hr</span>
+            <span class="badge badge-vault">🔒 权限隔离</span>
+          </div>
+        </div>
+
+        <div class="sidebar-footer">
+          <div class="legend-row">
+            <span>⬡ 实体 · ◇ 声明 · ◉ 依据</span>
+            <span>3-HOP</span>
+          </div>
+          <div class="legend-row">
+            <span style="color: #D67476;">▓ 封闭私有: 权限隔离</span>
+            <span>PUBLIC/INTERNAL</span>
+          </div>
+        </div>
+      </aside>
+
+      <!-- ==================== 3. RIGHT STACK: WIKI WORKSPACE + 36px TELEMETRY BAR ==================== -->
+      <div id="right-stack" class="right-stack">
+        <main class="wiki-workspace">
+          <!-- Wiki Article Header & as-of Timeline -->
+          <section class="wiki-header" aria-label="Wiki Entity Header">
+            <div class="wiki-title-row">
+              <div class="wiki-title-left">
+                <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
+                  <polygon points="10,1.5 17.5,5.8 17.5,14.2 10,18.5 2.5,14.2 2.5,5.8" fill="rgba(77,115,150,0.16)" stroke="#85A6C4" stroke-width="1.6" />
+                </svg>
+                <h1 class="wiki-h1">浦东星河实业有限公司</h1>
+                <span class="entity-id-chip tabular">ent:pudong-xinghe</span>
+                <span class="mention-pill">⟨星河实业⟩</span>
+                <span class="mention-pill">⟨Pudong Xinghe Corp⟩</span>
+              </div>
+              <div class="wiki-actions">
+                <button class="btn-tac primary" type="button">✎ 编辑词条 (提交审核)</button>
+                <button class="btn-tac" type="button" onclick="alert('自由移动 (搬家)：可自由迁往有写权限的目录，系统将自动重算跨目录边权限并通知受影响方，无单向迁移锁定。')">🚚 自由移动 (搬家)</button>
+                <button class="btn-tac" type="button">⬡ 查看关联图谱</button>
+              </div>
+            </div>
+
+            <div class="wiki-subnav-row">
+              <div class="wiki-subtabs">
+                <div class="wiki-subtab active">词条阅读</div>
+                <div class="wiki-subtab">修订历史与 Diff (12)</div>
+                <div class="wiki-subtab">更改请求 (3)</div>
+              </div>
+              <div class="asof-bar tabular">
+                <span class="asof-label">AS-OF 时间轴 //</span>
+                <div class="asof-ticks">
+                  <button class="asof-tick" type="button" onclick="selectAsOf(this, '#1015 · 2026-07-12 09:15:00')">#1015</button>
+                  <button class="asof-tick" type="button" onclick="selectAsOf(this, '#1028 · 2026-08-03 14:22:10')">#1028</button>
+                  <button class="asof-tick" type="button" onclick="selectAsOf(this, '#1038 · 2026-11-19 16:40:05')">#1038</button>
+                  <button class="asof-tick active" type="button" onclick="selectAsOf(this, '#1042 当前 · 2026-12-21 10:42:18')">#1042 当前</button>
+                </div>
+                <span id="asof-status" style="color: #76AB95; font-weight: 700;">#1042 当前 · 2026-12-21 10:42:18</span>
+              </div>
+            </div>
+          </section>
+
+          <!-- Personal Draft Continuation Banner -->
+          <div class="draft-banner" id="personal-draft-banner" role="region" aria-label="未提交个人草稿提示">
+            <div class="draft-banner-left">
+              <span class="draft-banner-tag">✎ 个人草稿 · 仅自己可见</span>
+              <span class="draft-banner-text">
+                你在此词条有 <strong style="color:#E8B554;">1 份未提交的个人草稿</strong>：「同步启明创投大基金投资协定、更正划款金额...」（上次保存：2 分钟前）
+              </span>
+            </div>
+            <div class="draft-banner-actions">
+              <button class="btn-tac primary" type="button" onclick="this.textContent='正在打开草稿 #DRAFT-04...'">继续编辑草稿 →</button>
+              <button class="btn-tac" type="button" onclick="this.textContent='正在切换至我的全部草稿 (3)...'">查看我的全部草稿 (3)</button>
+            </div>
+          </div>
+
+          <!-- Object Jump Trail / History Stack -->
+          <div class="jump-trail-bar" id="jump-trail-bar" aria-label="对象跳转轨迹">
+            <div class="jump-trail-left">
+              <button id="jump-back-btn" class="jump-back-btn" type="button" onclick="jumpBack()">← 返回上一步</button>
+              <span class="jump-label">JUMP TRAIL //</span>
+              <div class="jump-crumbs" id="jump-crumbs">
+                <button class="jump-crumb" type="button" onclick="jumpToTrail(0)">⬡ 浦东星河实业有限公司</button>
+                <span class="jump-sep">›</span>
+                <button class="jump-crumb current" type="button" onclick="jumpToTrail(1)">◇ received_money(420万)</button>
+              </div>
+            </div>
+            <span class="jump-label tabular" id="jump-depth-tag">轨迹深度: 2 · 点击任意节点可回跳</span>
+          </div>
+
+          <!-- 3-Part Wiki Reading Layout -->
+          <div class="wiki-body">
+            <!-- Left TOC Outline (152px) -->
+            <nav class="wiki-toc" aria-label="词条目录">
+              <div class="toc-title">CONTENTS // 词条目录</div>
+              <div class="toc-list">
+                <div class="toc-item active" onclick="focusToc(this, 'sec-overview')"><span class="toc-num tabular">01</span> 词条概述</div>
+                <div class="toc-item" onclick="focusToc(this, 'sec-relations')"><span class="toc-num tabular">02</span> 关联实体与股权</div>
+                <div class="toc-item" onclick="focusToc(this, 'sec-claims')"><span class="toc-num tabular">03</span> 关键声明与争议</div>
+                <div class="toc-item" onclick="focusToc(this, 'sec-obs')"><span class="toc-num tabular">04</span> 原始依据清单</div>
+                <div class="toc-item" onclick="focusToc(this, 'sec-mangle')"><span class="toc-num tabular">05</span> Mangle 推导规则</div>
+              </div>
+            </nav>
+
+            <!-- Center Encyclopedia Article -->
+            <article class="wiki-article" id="wiki-article-scroll">
+              <div class="article-lead">
+                <strong>浦东星河实业有限公司</strong>（<code>ent:pudong-xinghe</code>，别名 ⟨星河实业⟩）是一家位于上海浦东新区张江科学城的供应链与跨境贸易实体，当前归属目录 <code>/china/shanghai/pudong</code>（可见性：<code>向下内部 INTERNAL</code>，受 <code>@case-42</code> 专案描图纸追踪，并与 <code>/overseas/singapore</code> 建有 <strong>ACTIVE 跨目录关系边</strong>）。该词条目前存在 <strong>1 项活跃资金流向争议</strong>，处于 <code>REVIEW_REQUIRED</code> 人工复核状态。
+              </div>
+
+              <!-- 01 & 02 -->
+              <section class="wiki-section" id="sec-overview">
+                <h2 class="wiki-h2">
+                  <span>01 词条概述与工商主体</span>
+                  <span class="wiki-h2-meta tabular">VERIFIED BY 2 ROOTS</span>
+                </h2>
+                <p class="wiki-p">
+                  根据企业注册登记原始依据 <span class="cite-link" onclick="jumpToObs('OBS-840', '◉ OBS-840 工商登记')">[1 · OBS-840]</span> 与税务主体核验记录 <span class="cite-link" onclick="jumpToObs('OBS-852', '◉ OBS-852 税务核验')">[3 · OBS-852]</span>，该公司注册地址位于浦东新区张江科学城科苑路 88 号，法定代表人及实际控制人为自然人 <span class="obj-link" onclick="jumpToObject('entity', 'ent:chen-mingyuan', '⬡ 陈明远')">⬡ 陈明远</span>（<code>ent:chen-mingyuan</code>）。
+                </p>
+              </section>
+
+              <section class="wiki-section" id="sec-relations">
+                <h2 class="wiki-h2">
+                  <span>02 关联实体与跨目录连接</span>
+                  <span class="wiki-h2-meta tabular">VPC PEERING · ACTIVE</span>
+                </h2>
+                <p class="wiki-p">
+                  公司在新加坡设有离岸关联主体 <span class="obj-link" onclick="jumpToObject('entity', 'ent:sg-alpha', '⬡ SG Alpha Pte. Ltd.')">⬡ SG Alpha Pte. Ltd.</span>（<code>ent:sg-alpha</code>），后者归属公开目录 <code>/overseas/singapore</code>（已开启 <code>⚡ 自动接收跨目录连线</code>），双方已建立 <strong>ACTIVE 跨目录边</strong>，任何一方目录经审查均可单方撤回断链。2026 年 8 月的一笔 420 万元跨境资金划转目前在原始新闻报道与银行回单之间存在冲突 <span class="cite-link amber" onclick="jumpToObs('OBS-881', '◉ OBS-881 媒体报道')">[1 · OBS-881 ×3]</span> <span class="cite-link amber" onclick="jumpToObs('OBS-904', '◉ OBS-904 银行回单')">[2 · OBS-904]</span>，另涉及一名 <span class="redacted-pill" title="该对象位于受限目录，您当前无查看权限（零信息哑对象）">⬡⊘ 哑对象 · 无权查看</span> 的内部经办人核验记录。
+                </p>
+              </section>
+
+              <!-- 03 关键声明与争议 -->
+              <section class="wiki-section" id="sec-claims">
+                <h2 class="wiki-h2">
+                  <span>03 关键声明与认知状态 (Epistemic Claims)</span>
+                  <span class="wiki-h2-meta tabular">4 STATEMENTS · 5-STATE MODEL</span>
+                </h2>
+                <div class="claim-list">
+                  <!-- SUPPORTED -->
+                  <div class="claim-card" onclick="selectClaim(this, 'claim-reg')">
+                    <div class="claim-top">
+                      <span class="ep-badge ep-supported">◆ SUPPORTED · 2 ROOTS</span>
+                      <span class="claim-pred tabular">registered_in / controlled_by · #REV-39</span>
+                    </div>
+                    <div class="claim-text">
+                      注册地位于浦东新区张江科学城，实际控制人为陈明远 <span class="cite-link" onclick="event.stopPropagation(); jumpToObs('OBS-840', '◉ OBS-840 工商登记')">[1 · OBS-840]</span> <span class="cite-link" onclick="event.stopPropagation(); jumpToObs('OBS-852', '◉ OBS-852 税务核验')">[3 · OBS-852]</span>。
+                    </div>
+                  </div>
+
+                  <!-- CONTESTED (Active Selected with Samaritan ▲ + Reticle Corners) -->
+                  <div class="claim-card active-claim reticle-box" id="contested-claim-card" onclick="selectClaim(this, 'claim-fund')">
+                    <span class="reticle-c tl"></span>
+                    <span class="reticle-c tr"></span>
+                    <span class="reticle-c bl"></span>
+                    <span class="reticle-c br"></span>
+                    <div class="claim-top">
+                      <span class="ep-badge ep-contested"><span class="samaritan-tri">▲</span> ⬖ CONTESTED · 1 VS 1</span>
+                      <span class="claim-pred tabular">received_money(ent:sg-alpha, 420万) · #REV-42</span>
+                    </div>
+                    <div class="claim-text">
+                      2026年8月向新加坡离岸主体 <span class="obj-link" onclick="event.stopPropagation(); jumpToObject('entity', 'ent:sg-alpha', '⬡ SG Alpha Pte. Ltd.')">⬡ ent:sg-alpha</span> 转出资金 420 万元 <span class="cite-link amber" onclick="event.stopPropagation(); jumpToObs('OBS-881', '◉ OBS-881 媒体报道')">[1 · OBS-881 ×3]</span> vs <span class="cite-link amber" onclick="event.stopPropagation(); jumpToObs('OBS-904', '◉ OBS-904 银行回单')">[2 · OBS-904]</span>。
+                    </div>
+                    <span class="blast-tag">✕ 撤回波及预测：若撤回 OBS-881，此声明将降级为 ◇ UNKNOWN 断链</span>
+                  </div>
+
+                  <!-- REFUTED -->
+                  <div class="claim-card" onclick="selectClaim(this, 'claim-lic')">
+                    <div class="claim-top">
+                      <span class="ep-badge ep-refuted">❖ REFUTED</span>
+                      <span class="claim-pred tabular">holds_license(cross_border_pay) · #REV-40</span>
+                    </div>
+                    <div class="claim-text">
+                      曾持有某跨境支付牌照（已被央行官方持牌名录证伪 <span class="cite-link" onclick="event.stopPropagation(); jumpToObs('OBS-899', '◉ OBS-899 央行名录')">[4 · OBS-899]</span>）。
+                    </div>
+                  </div>
+
+                  <!-- WITHDRAWN -->
+                  <div class="claim-card withdrawn-claim" onclick="selectClaim(this, 'claim-withdrawn')">
+                    <div class="claim-top">
+                      <span class="ep-badge ep-withdrawn">⊘ WITHDRAWN</span>
+                      <span class="claim-pred tabular">alias_of(ent:star-shell-hk) · 已撤回保留审计</span>
+                    </div>
+                    <div class="claim-text">
+                      2026年7月误关联的同名壳公司声明（已执行撤回并触发断链波及清理）。
+                    </div>
+                  </div>
+                </div>
+              </section>
+
+              <!-- 04 原始依据清单 -->
+              <section class="wiki-section" id="sec-obs">
+                <h2 class="wiki-h2">
+                  <span>04 原始依据清单 (References / Observations)</span>
+                  <span class="wiki-h2-meta tabular">4 独立根 · 7 条原始依据</span>
+                </h2>
+                <div class="ref-list">
+                  <div class="ref-item" id="obs-OBS-881">
+                    <div class="ref-head">
+                      <span style="color: #76AB95;">[1] ◉ OBS-881 · 商业媒体供应链报道（支持方）</span>
+                      <span class="collapse-chip">×3 同源转发已折叠为 1 个独立源</span>
+                    </div>
+                    <div style="color: var(--erya-text-secondary);">摘录：“星河实业于 2026-08-14 向 SG Alpha 划转首期设备预付款 420 万元。”（已自动折叠 3 家同源转载媒体，避免虚假多源叠加）。</div>
+                  </div>
+                  <div class="ref-item" id="obs-OBS-904">
+                    <div class="ref-head">
+                      <span style="color: #F06466;">[2] ◉ OBS-904 · 银行电子回单原件（反驳方）</span>
+                      <span class="tabular" style="color: var(--erya-text-muted);">■ alice 补录 · 2026-12-21 10:38:04</span>
+                    </div>
+                    <div style="color: var(--erya-text-secondary);">摘录：浦东支行对公账户 2026-08 流水显示该笔 420 万元交易因外管局核验退汇，未实际入账。</div>
+                  </div>
+                  <div class="ref-item" id="obs-OBS-840">
+                    <div class="ref-head">
+                      <span style="color: #85A6C4;">[3] ◉ OBS-840 / OBS-852 · 工商登记与税务年报（2 独立根）</span>
+                      <span class="tabular" style="color: var(--erya-text-muted);">■ bob 核验 · 2026-11-19 16:40:05</span>
+                    </div>
+                    <div style="color: var(--erya-text-secondary);">确认主体法定代表人、张江科学城注册地址及实际控制人陈明远股权结构（100% 穿透）。</div>
+                  </div>
+                </div>
+              </section>
+
+              <!-- 05 Mangle 推导规则 -->
+              <section class="wiki-section" id="sec-mangle">
+                <h2 class="wiki-h2">
+                  <span>05 Mangle 推导规则与波及追踪</span>
+                  <span class="wiki-h2-meta tabular">本体: 本目录 + imports (2包) · 事实: 0–6 跳 (默认 3 跳 · 预算 2000/500)</span>
+                </h2>
+                <p class="wiki-p" style="color: var(--erya-text-secondary);">
+                  当前词条的 <code>received_money</code> 声明由规则 <code>⏢ rule:fund_trace_v2</code> 自动触发并结合独立根去重折叠计算。推理仅加载<strong>本目录与显式 imports (2包)</strong> 的关系本体，事实图谱支持 <strong>0–6 跳</strong>按需扩展（默认 <strong>3 跳</strong>，预算上限 2000 外部事实 / 500 实体；遇 <code>[REDACTED]</code> 哑对象立即截断）；词条支持由迁出与迁入双方目录 Owner（<code>PermGovern</code>）自由迁移至任意目标目录（搬家），系统将自动重锚定关联跨目录边归属并重算可见性。
+                </p>
+              </section>
+            </article>
+
+            <!-- Right Wiki Infobox + Provenance Inspector (360px) -->
+            <aside class="wiki-inspector" aria-label="Wiki Infobox and Provenance">
+              <!-- Top Card: Wiki Infobox -->
+              <div class="panel-box">
+                <div class="panel-head">
+                  <span>⬡ 实体信息卡 (WIKI INFOBOX)</span>
+                  <span class="badge badge-rev">REV #42</span>
+                </div>
+                <div class="infobox-table">
+                  <div class="infobox-row">
+                    <div class="ib-k">规范 ID</div>
+                    <div class="ib-v tabular">ent:pudong-xinghe</div>
+                  </div>
+                  <div class="infobox-row">
+                    <div class="ib-k">所属目录</div>
+                    <div class="ib-v">/china/shanghai/pudong</div>
+                  </div>
+                  <div class="infobox-row">
+                    <div class="ib-k">对象可见性</div>
+                    <div class="ib-v" style="display:flex; gap:4px; flex-wrap:wrap;">
+                      <button id="vis-pub" class="badge badge-ro" style="cursor:pointer; color:#A8B7C9; border-color:var(--erya-border-subtle);" type="button" onclick="setObjVisibility('pub')">公开 PUBLIC</button>
+                      <button id="vis-int" class="badge badge-auto" style="cursor:pointer;" type="button" onclick="setObjVisibility('int')">✓ 向下内部 INTERNAL</button>
+                      <button id="vis-prv" class="badge badge-vault" style="cursor:pointer; color:#E48F91; border-color:rgba(158,62,66,0.4);" type="button" onclick="setObjVisibility('prv')">封闭私有 PRIVATE</button>
+                    </div>
+                  </div>
+                  <div class="infobox-row">
+                    <div class="ib-k">跨目录连线</div>
+                    <div class="ib-v" style="display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap;">
+                      <span style="color:#76AB95;">1 已激活 · 1 待握手</span>
+                      <button id="auto-accept-btn" class="badge badge-ro" style="cursor:pointer;" type="button" onclick="toggleAutoAcceptLinks(this)">⚡ 自动接收跨目录连线: OFF</button>
+                    </div>
+                  </div>
+                  <div class="infobox-row">
+                    <div class="ib-k">推理作用域</div>
+                    <div class="ib-v tabular" style="color: #85A6C4;">本体: 本目录 + imports (2包) · 事实: 0–6 跳 (默认 3 跳 · 2000/500)</div>
+                  </div>
+                  <div class="infobox-row">
+                    <div class="ib-k">独立证据源</div>
+                    <div class="ib-v tabular">4 独立根 / 7 条原始依据</div>
+                  </div>
+                  <div class="infobox-row">
+                    <div class="ib-k">最近修订</div>
+                    <div class="ib-v tabular">■ alice [Owner] · 2026-12-21 10:42:18</div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Bottom Card: Provenance Inspector -->
+              <div class="panel-box" id="prov-inspector">
+                <div class="panel-head">
+                  <span id="prov-panel-title">◈ 选中声明的证据溯源</span>
+                  <span id="prov-status-badge" class="ep-badge ep-contested">⬖ CONTESTED</span>
+                </div>
+                <div class="prov-body">
+                  <!-- Directional SVG Citation Flow -->
+                  <svg class="prov-flow-svg" viewBox="0 0 316 82" aria-label="Evidence Citation Flow">
+                    <defs>
+                      <marker id="prov-arr-ok" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                        <polygon points="0,1 9,5 0,9" fill="#4E9F7E" />
+                      </marker>
+                      <marker id="prov-arr-no" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                        <polygon points="0,1 9,5 0,9" fill="#D9383A" />
+                      </marker>
+                    </defs>
+                    <!-- Support Obs -->
+                    <circle cx="28" cy="22" r="9" fill="#151E2C" stroke="#4E9F7E" stroke-width="1.6" />
+                    <circle cx="28" cy="22" r="3" fill="#6EC29E" />
+                    <text id="svg-sup-label" x="44" y="25" fill="#6EC29E" font-family="JetBrains Mono, monospace" font-size="10" font-weight="700">OBS-881 (×3折叠)</text>
+                    <line x1="158" y1="22" x2="210" y2="38" stroke="#4E9F7E" stroke-width="1.5" marker-end="url(#prov-arr-ok)" />
+
+                    <!-- Refute Obs -->
+                    <circle cx="28" cy="60" r="9" fill="#151E2C" stroke="#D9383A" stroke-width="1.6" />
+                    <circle cx="28" cy="60" r="3" fill="#F06466" />
+                    <text id="svg-ref-label" x="44" y="63" fill="#F06466" font-family="JetBrains Mono, monospace" font-size="10" font-weight="700">OBS-904 (银行回单)</text>
+                    <line x1="158" y1="60" x2="210" y2="44" stroke="#D9383A" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#prov-arr-no)" />
+
+                    <!-- Contested Claim Diamond -->
+                    <polygon points="262,21 283,41 262,61 241,41" fill="rgba(212,155,56,0.14)" stroke="#D49B38" stroke-width="1.8" />
+                    <text id="svg-center-ratio" x="262" y="45" text-anchor="middle" fill="#E8B554" font-family="JetBrains Mono, monospace" font-size="10" font-weight="700">1:1</text>
+                  </svg>
+
+                  <div id="prov-cards-container" style="display:flex; flex-direction:column; gap:8px;">
+                    <div class="prov-side-card support">
+                      <div class="prov-side-head">
+                        <span style="color: #6EC29E;">支持方 · ◉ OBS-881</span>
+                        <span class="collapse-chip">×3 同源折叠</span>
+                      </div>
+                      <div class="prov-quote">“星河实业于 2026-08-14 向 SG Alpha 划转首期设备预付款 420 万元。”</div>
+                      <div class="prov-card-actions">
+                        <button class="prov-mini-btn" type="button" onclick="jumpToObs('OBS-881', '◉ OBS-881 媒体报道')">定位原文 ↓</button>
+                        <button class="prov-mini-btn" type="button" onclick="jumpToObject('obs', 'OBS-881', '◉ OBS-881 媒体报道')">跳转对象 →</button>
+                      </div>
+                    </div>
+
+                    <div class="prov-side-card refute">
+                      <div class="prov-side-head">
+                        <span style="color: #F06466;">反驳方 · ◉ OBS-904</span>
+                        <span style="color: var(--erya-text-muted);">原件核验</span>
+                      </div>
+                      <div class="prov-quote">“浦东支行对公账户 2026-08 流水显示该笔 420 万元交易因外管局核验退汇，未实际入账。”</div>
+                      <div class="prov-card-actions">
+                        <button class="prov-mini-btn" type="button" onclick="jumpToObs('OBS-904', '◉ OBS-904 银行回单')">定位原文 ↓</button>
+                        <button class="prov-mini-btn" type="button" onclick="jumpToObject('obs', 'OBS-904', '◉ OBS-904 银行回单')">跳转对象 →</button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="mangle-rule-box">
+                    <span id="prov-mangle-rule">⏢ rule:fund_trace_v2</span>
+                    <span class="tabular" style="color: #76AB95;">重算 2.1ms</span>
+                  </div>
+
+                  <div class="prov-actions">
+                    <button id="btn-blast" class="btn-tac crimson" type="button" onclick="toggleBlastPreview()">✕ 模拟撤回波及</button>
+                    <button class="btn-tac primary" type="button">⇄ 查看完整 Diff</button>
+                  </div>
+                </div>
+              </div>
+            </aside>
+          </div>
+        </main>
+
+        <!-- ==================== 4. COLLAPSED BOTTOM TELEMETRY CONSOLE (36px) ==================== -->
+        <section class="bottom-console" aria-label="Telemetry Console">
+          <div class="console-header">
+            <div class="console-title">
+              <span class="ws-dot"></span>
+              <span>TELEMETRY CONSOLE // /api/v1/ws</span>
+              <span style="color: #76AB95;">LIVE · CURSOR #004912</span>
+              <span style="color: var(--erya-text-muted);">| 最新: 2026-12-21 10:42:18 ■ alice 批准 OBS-904 入账 (Mangle 2.1ms)</span>
+            </div>
+            <button id="console-toggle-btn" class="btn-mini" type="button" onclick="toggleConsole()">▸ EXPAND</button>
+          </div>
+          <div class="console-stream tabular">
+            <div class="log-row">
+              <span style="color: var(--erya-text-muted);">2026-12-21 10:42:18</span>
+              <span style="color: #C7A35E;">REV_APPLIED</span>
+              <span>■ alice 批准补录 OBS-904，received_money 转为 CONTESTED (1 vs 1)</span>
+              <span style="color: #76AB95;">CURSOR #004912</span>
+            </div>
+            <div class="log-row">
+              <span style="color: var(--erya-text-muted);">2026-12-21 10:38:04</span>
+              <span style="color: #85A6C4;">MANGLE_EVAL</span>
+              <span>⏢ rule:fund_trace_v2 重算完成，独立根折叠 3→1，耗时 2.1ms</span>
+              <span style="color: #8C9BAE;">CURSOR #004911</span>
+            </div>
+            <div class="log-row">
+              <span style="color: var(--erya-text-muted);">2026-12-21 10:15:40</span>
+              <span style="color: #D67476;">RETRACT_CASCADE</span>
+              <span>▲ [BOT] linker-02 误关联已撤回并执行断链波及清理 (#REV-40)</span>
+              <span style="color: #8C9BAE;">CURSOR #004908</span>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const CLAIM_DATA = {
+      'claim-fund': {
+        label: '◇ received_money(420万)',
+        badgeClass: 'ep-badge ep-contested',
+        badgeText: '⬖ CONTESTED',
+        supSvg: 'OBS-881 (×3折叠)',
+        refSvg: 'OBS-904 (银行回单)',
+        ratio: '1:1',
+        rule: '⏢ rule:fund_trace_v2',
+        cards: [
+          {
+            cls: 'support',
+            headColor: '#6EC29E',
+            title: '支持方 · ◉ OBS-881',
+            tag: '<span class="collapse-chip">×3 同源折叠</span>',
+            quote: '“星河实业于 2026-08-14 向 SG Alpha 划转首期设备预付款 420 万元。”',
+            obsId: 'OBS-881',
+            obsLabel: '◉ OBS-881 媒体报道'
+          },
+          {
+            cls: 'refute',
+            headColor: '#F06466',
+            title: '反驳方 · ◉ OBS-904',
+            tag: '<span style="color: var(--erya-text-muted);">原件核验</span>',
+            quote: '“浦东支行对公账户 2026-08 流水显示该笔 420 万元交易因外管局核验退汇，未实际入账。”',
+            obsId: 'OBS-904',
+            obsLabel: '◉ OBS-904 银行回单'
+          }
+        ]
+      },
+      'claim-reg': {
+        label: '◇ registered_in / controlled_by',
+        badgeClass: 'ep-badge ep-supported',
+        badgeText: '◆ SUPPORTED',
+        supSvg: 'OBS-840 (工商登记)',
+        refSvg: 'OBS-852 (税务核验)',
+        ratio: '2:0',
+        rule: '⏢ rule:corp_ownership_v1',
+        cards: [
+          {
+            cls: 'support',
+            headColor: '#6EC29E',
+            title: '独立根 1 · ◉ OBS-840',
+            tag: '<span style="color: #76AB95;">工商原件</span>',
+            quote: '“注册地址：浦东新区张江科学城科苑路 88 号；法定代表人：陈明远。”',
+            obsId: 'OBS-840',
+            obsLabel: '◉ OBS-840 工商登记'
+          },
+          {
+            cls: 'support',
+            headColor: '#6EC29E',
+            title: '独立根 2 · ◉ OBS-852',
+            tag: '<span style="color: #76AB95;">税务年报</span>',
+            quote: '“实际控制人穿透核验：自然人陈明远（ent:chen-mingyuan）直接及间接持股 100%。”',
+            obsId: 'OBS-840',
+            obsLabel: '◉ OBS-852 税务核验'
+          }
+        ]
+      },
+      'claim-lic': {
+        label: '◇ holds_license(pay)',
+        badgeClass: 'ep-badge ep-refuted',
+        badgeText: '❖ REFUTED',
+        supSvg: '无有效支持源',
+        refSvg: 'OBS-899 (央行名录)',
+        ratio: '0:1',
+        rule: '⏢ rule:license_verify_v1',
+        cards: [
+          {
+            cls: 'refute',
+            headColor: '#F06466',
+            title: '证伪方 · ◉ OBS-899',
+            tag: '<span style="color: #F06466;">官方名录</span>',
+            quote: '“中国人民银行支付业务许可证公示名单中未检索到浦东星河实业有限公司。”',
+            obsId: 'OBS-840',
+            obsLabel: '◉ OBS-899 央行名录'
+          }
+        ]
+      },
+      'claim-withdrawn': {
+        label: '◇ alias_of(star-shell-hk)',
+        badgeClass: 'ep-badge ep-withdrawn',
+        badgeText: '⊘ WITHDRAWN',
+        supSvg: '已撤回 (linker-02)',
+        refSvg: '断链波及已清理',
+        ratio: '0:0',
+        rule: '⏢ rule:retract_cascade_v1',
+        cards: [
+          {
+            cls: 'refute',
+            headColor: '#9BA6B4',
+            title: '撤回审计 · #REV-40',
+            tag: '<span style="color: var(--erya-text-muted);">已撤回</span>',
+            quote: '“2026-12-21 10:15:40 撤销 bot linker-02 的同名壳公司误关联，保留审计留痕。”',
+            obsId: 'OBS-881',
+            obsLabel: '◉ #REV-40 审计记录'
+          }
+        ]
+      }
+    };
+
+    const OBJECT_DATA = {
+      'ent:chen-mingyuan': {
+        badgeClass: 'ep-badge ep-supported',
+        badgeText: '⬡ ENTITY',
+        supSvg: '关联主体: 浦东星河',
+        refSvg: '控制权 100%',
+        ratio: 'E2',
+        rule: '⏢ space:/china/shanghai/pudong',
+        cards: [
+          {
+            cls: 'support',
+            headColor: '#85A6C4',
+            title: '⬡ 陈明远 (ent:chen-mingyuan)',
+            tag: '<span class="badge badge-rev">自然人实体</span>',
+            quote: '“法定代表人及实际控制人，关联 2 家企业实体与 3 条原始依据。点击上方返回轨迹可一键回到浦东星河词条。”',
+            obsId: 'OBS-840',
+            obsLabel: '◉ OBS-840 工商登记'
+          }
+        ]
+      },
+      'ent:sg-alpha': {
+        badgeClass: 'ep-badge ep-supported',
+        badgeText: '⬡ ACTIVE 跨目录边',
+        supSvg: '/overseas/singapore',
+        refSvg: '⚡ 自动接收已激活',
+        ratio: 'E4',
+        rule: '⏢ vpc_peering:active',
+        cards: [
+          {
+            cls: 'support',
+            headColor: '#85A6C4',
+            title: '⬡ SG Alpha Pte. Ltd. (ent:sg-alpha)',
+            tag: '<span class="badge badge-auto">ACTIVE · E4</span>',
+            quote: '“新加坡离岸关联主体，原生存储于公开目录 /overseas/singapore（已开启 ⚡ 自动接收跨目录连线）。单方审查即可断链。”',
+            obsId: 'OBS-904',
+            obsLabel: '◉ OBS-904 银行回单'
+          }
+        ]
+      }
+    };
+
+    function setObjVisibility(mode) {
+      const map = {
+        pub: { id: 'vis-pub', label: '公开 PUBLIC' },
+        int: { id: 'vis-int', label: '向下内部 INTERNAL' },
+        prv: { id: 'vis-prv', label: '封闭私有 PRIVATE' }
+      };
+      Object.keys(map).forEach((k) => {
+        const el = document.getElementById(map[k].id);
+        if (!el) return;
+        const active = k === mode;
+        el.style.fontWeight = active ? '700' : '500';
+        el.textContent = (active ? '✓ ' : '') + map[k].label;
+      });
+    }
+
+    function toggleAutoAcceptLinks(btn) {
+      const isOn = btn.dataset.on === 'true';
+      btn.dataset.on = (!isOn).toString();
+      if (!isOn) {
+        btn.className = 'badge badge-auto';
+        btn.textContent = '⚡ 自动接收跨目录连线: ON';
+      } else {
+        btn.className = 'badge badge-ro';
+        btn.textContent = '⚡ 自动接收跨目录连线: OFF';
+      }
+    }
+
+    let jumpTrail = [
+      { kind: 'entity', id: 'ent:pudong-xinghe', label: '⬡ 浦东星河实业有限公司' },
+      { kind: 'claim', id: 'claim-fund', label: '◇ received_money(420万)' }
+    ];
+
+    function renderTrail() {
+      const container = document.getElementById('jump-crumbs');
+      const backBtn = document.getElementById('jump-back-btn');
+      const depthTag = document.getElementById('jump-depth-tag');
+      container.innerHTML = jumpTrail.map((item, idx) => {
+        const isCurrent = idx === jumpTrail.length - 1;
+        const sep = idx > 0 ? '<span class="jump-sep">›</span>' : '';
+        return `${sep}<button class="jump-crumb${isCurrent ? ' current' : ''}" type="button" onclick="jumpToTrail(${idx})">${item.label}</button>`;
+      }).join('');
+      backBtn.disabled = jumpTrail.length <= 1;
+      depthTag.textContent = `轨迹深度: ${jumpTrail.length} · 点击任意节点可回跳`;
+    }
+
+    function pushTrail(kind, id, label) {
+      const last = jumpTrail[jumpTrail.length - 1];
+      if (!last || last.id !== id) {
+        jumpTrail.push({ kind, id, label });
+        if (jumpTrail.length > 6) jumpTrail.shift();
+        renderTrail();
+      }
+    }
+
+    function applyInspector(data, titleText) {
+      document.getElementById('prov-panel-title').textContent = titleText;
+      const badge = document.getElementById('prov-status-badge');
+      badge.className = data.badgeClass;
+      badge.textContent = data.badgeText;
+      document.getElementById('svg-sup-label').textContent = data.supSvg;
+      document.getElementById('svg-ref-label').textContent = data.refSvg;
+      document.getElementById('svg-center-ratio').textContent = data.ratio;
+      document.getElementById('prov-mangle-rule').textContent = data.rule;
+      document.getElementById('prov-cards-container').innerHTML = data.cards.map(c => `
+        <div class="prov-side-card ${c.cls}">
+          <div class="prov-side-head">
+            <span style="color: ${c.headColor};">${c.title}</span>
+            ${c.tag}
+          </div>
+          <div class="prov-quote">${c.quote}</div>
+          <div class="prov-card-actions">
+            <button class="prov-mini-btn" type="button" onclick="jumpToObs('${c.obsId}', '${c.obsLabel}')">定位原文 ↓</button>
+            <button class="prov-mini-btn" type="button" onclick="jumpToObject('obs', '${c.obsId}', '${c.obsLabel}')">跳转对象 →</button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function jumpToTrail(idx) {
+      jumpTrail = jumpTrail.slice(0, idx + 1);
+      renderTrail();
+      const target = jumpTrail[idx];
+      if (target.kind === 'claim' && CLAIM_DATA[target.id]) {
+        applyInspector(CLAIM_DATA[target.id], '◈ 选中声明的证据溯源');
+      } else if (target.kind === 'entity' && OBJECT_DATA[target.id]) {
+        applyInspector(OBJECT_DATA[target.id], '⬡ 跳转实体对象预览');
+      } else if (target.kind === 'entity') {
+        applyInspector(CLAIM_DATA['claim-fund'], '◈ 选中声明的证据溯源');
+        document.getElementById('sec-overview').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } else if (target.kind === 'obs') {
+        highlightObs(target.id);
+      }
+    }
+
+    function jumpBack() {
+      if (jumpTrail.length > 1) jumpToTrail(jumpTrail.length - 2);
+    }
+
+    function jumpToObject(kind, id, label) {
+      pushTrail(kind, id, label);
+      if (kind === 'entity' && OBJECT_DATA[id]) {
+        applyInspector(OBJECT_DATA[id], '⬡ 跳转实体对象预览');
+      } else if (kind === 'obs') {
+        highlightObs(id);
+      }
+    }
+
+    function jumpToObs(obsId, label) {
+      pushTrail('obs', obsId, label);
+      highlightObs(obsId);
+    }
+
+    function toggleConsole() {
+      const stack = document.getElementById('right-stack');
+      const btn = document.getElementById('console-toggle-btn');
+      const expanded = stack.classList.toggle('console-expanded');
+      btn.textContent = expanded ? '▾ COLLAPSE' : '▸ EXPAND';
+    }
+
+    function selectAsOf(btn, label) {
+      document.querySelectorAll('.asof-tick').forEach(el => el.classList.remove('active'));
+      btn.classList.add('active');
+      document.getElementById('asof-status').textContent = label;
+    }
+
+    function focusToc(item, secId) {
+      document.querySelectorAll('.toc-item').forEach(el => el.classList.remove('active'));
+      item.classList.add('active');
+      const target = document.getElementById(secId);
+      if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    function selectClaim(card, claimId) {
+      document.querySelectorAll('.claim-card').forEach(c => c.classList.remove('active-claim'));
+      card.classList.add('active-claim');
+      const data = CLAIM_DATA[claimId];
+      if (data) {
+        pushTrail('claim', claimId, data.label);
+        applyInspector(data, '◈ 选中声明的证据溯源');
+      }
+    }
+
+    function toggleBlastPreview() {
+      const card = document.getElementById('contested-claim-card');
+      const btn = document.getElementById('btn-blast');
+      const active = card.classList.toggle('retract-blast');
+      btn.textContent = active ? '✕ 退出撤回波及预览' : '✕ 模拟撤回波及';
+    }
+
+    function highlightObs(obsId) {
+      const el = document.getElementById('obs-' + obsId);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        el.style.borderColor = '#4D7396';
+        setTimeout(() => { el.style.borderColor = ''; }, 1400);
+      }
+    }
+  </script>
+</body>
+</html>
+le.borderColor = ''; }, 1400);
+      }
+    }
+  </script>
+</body>
+</html>
