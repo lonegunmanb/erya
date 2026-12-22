@@ -131,17 +131,17 @@ flowchart TB
 2. **`SpaceActor(space_path)`**：管理单空间观测/提及/声明/撤回/批次批量回退串行入账、`REVIEW_REQUIRED` 待审修订队列、专案描图纸（含 `Inquiry` 防过期租约栅栏与 `JudgmentReceipt`）、双向实体邻接索引、`RW` 软链接宿主写穿与投影/事件 `Outbox`。
 3. **`EventJournalActor("global")`**：汇总各 Actor `Outbox` 投递的认知与修订变迁事件（携带 `space_path`），维护环形持久化去重队列、单调 `cursor` 与 `JournalEpoch` `gap` 围栏，统一供给 `erya events watch`、原生订阅 API（直通 `nerv` `signal`）、`SearchProjection` 索引器与 MCP SEP-3415。
 
-### 4.3 L3 控制面严格交付顺序
-1. **REST + WebSocket API（`internal/server`）**
-2. **`erya` CLI 先行（`cmd/erya` + `internal/cli`）** —— 紧随 REST+WS 交付，使人类与 Agent 全程可通过真实 CLI 操作与订阅 `erya`
-3. **MCP Server + SEP-3415 Events（`internal/mcpserver` + `erya mcp stdio`）**
-4. **WebUI（`web/`，🔒 Google Stitch 硬前置门禁）** —— 用户使用 Google Stitch 完成 UI 设计并确认前，严禁初始化或编写任何前端代码。
+### 4.3 L3 控制面交付顺序与四端一致性准则
+1. **REST + WebSocket API（`internal/server`）**（✅ Stage 4 完工，Stage 6 演进至 v2）
+2. **`erya` CLI 先行（`cmd/erya` + `internal/cli`）**（✅ Stage 5 完工，Stage 6 同步演进至 v2 + Wave B 协作/Blob/归档命令）
+3. **WebUI（`web/` 内嵌进 `cmd/erya` —— Google Stitch UI 设计门禁已通过！）**：用户已通过 Google Stitch 完成并定稿 [docs/design/webui/DESIGN.md](./design/webui/DESIGN.md)（v2.0）与 `new-01`..`new-04` 四大工作区规格，现排入 **Stage 6 Wave B–C（`040`–`050`）** 与 v2 后端同步闭环交付。
+4. **MCP Server + SEP-3415 Events（`internal/mcpserver` + `erya mcp stdio`）**：Stage 6 完工后立即立项，直接 1:1 暴露经 Stage 6 全量验证的 v2 + Wave B REST 契约，保证 **REST API / CLI / WebUI / MCP 四端 100% 语义一致、零分叉**。
 
 ---
 
 ## 5. 下一代架构演进冻结契约（v2 Target：五维正交的长期记忆与低功耗推理底座）
 
-> **生效时机说明**：本节固化经第二轮 `/grill-me` 与 Stage 6 开工前架构评审逐项修订确认的 **v2 目标模型**。Stage 5（`cmd/erya` CLI）已完工合入 `main`，当前 **Stage 6（[docs/stage6/README.md](./stage6/README.md)，切片 `032`–`039`）** 正式执行 8 片绞杀者渐进重构（完成后正式取代 `§2` 的单亲继承、软链接与单向上提机制）。
+> **生效时机说明**：本节固化经第二轮 `/grill-me`、Stage 6 开工前架构评审与 Google Stitch WebUI 四大工作区规格交叉核验后的 **v2 目标模型**。Stage 5（`cmd/erya` CLI）已完工合入 `main`，当前 **Stage 6（[docs/stage6/README.md](./stage6/README.md)，切片 `032`–`050`）** 分三波次交付：Wave A（`032`–`039` v2 五维核心重构）、Wave B（`040`–`044` 协作/Blob/浏览器只读会话/归档 API + CLI）与 Wave C（`045`–`050` 内嵌 WebUI `new-01`..`new-04`）。
 
 ### 5.1 五维正交原则与核心不变量（支撑数十年持续自主学习）
 `erya` 的知识总量可以无限增长，但**每一次思考所加载的知识量与计算成本必须受明确控制**。为此，系统将五个核心维度彻底解耦，确保任意一维的变化绝不意外改变其他维度的语义：
@@ -203,6 +203,7 @@ flowchart TB
    - 不维护全局/每目录 `FactRevision`/`InferenceRevision` 双进度；每次求值固化 `SnapshotManifest`（范围、目录与相关空间版本向量 `CatalogEpoch`+`SpaceEpochs`、规则版本、预算、覆盖状态与输入摘要 `InputDigest`），多 Actor 读出现版本冲突时有界重读或返回可重试冲突（单空间 `AsOfSeq` 不冒充跨空间统一时刻）。
    - 预留 **`nib` 移交与晚到重验契约**：异步结果绑定原 `SnapshotManifest`，用于当前决策前必须重验权限与范围（含新出现边或撤回；首版允许保守重算）。
 
-### 5.7 底座复用与 Stage 6 八片实施总览
-- **零改动直接复用**：Stage 1 L0 全部工具链（`specgen`、`hookspurity`、`daprhost`、`tlcrunner`）、`EventJournalActor` 与原生事件流、`internal/search` SQLite FTS5 与 `JournalIndexer`、核心 Mangle 溯源与 2P-Set 账本逻辑。
-- **Stage 6 实施次序（`032`–`039`，见 [docs/stage6/README.md](./stage6/README.md)）**：① `032` 包可见性、`ImportMode` 与谓词冲突检测 -> ② `033` `PENDING_SOURCE`/版本绑定 Peering、`FactLocator` 自由搬家与 Owner 直写/强制 PR -> ③ `034` 关系计距范围收集器（`ROOTS`/`DIRECTORY`、`BoundedGraphReader`、`EvalBudget`、`SnapshotManifest`） -> ④ `035` 双极性 `UnionFact` 跨目录五态求值器、三态结果与 `nib` 移交重验契约 -> ⑤ `036` L2 Actor v2 协议、TLA+ 审批/撤回/重放证明与写入有界差分 -> ⑥ `037` L3-1 有界查询协调器与 REST v2 控制面（服务端强制门禁 + 5s 预算 + 8 大反例线缆验证） -> ⑦ `038` L3-2 `erya` CLI v2 命令切换 -> ⑧ `039` v1 彻底退役、极简 TLA+ 终证与 8 大反例 + 成本基准全量验收。
+### 5.7 底座复用与 Stage 6 三波次实施总览
+- **零改动直接复用**：Stage 1 L0 全部工具链（除 `039` 授权的 `tools/specgen/compose.go` 3 通道清单更新外）、`EventJournalActor` 与原生事件流、`internal/search` SQLite FTS5 与 `JournalIndexer`、核心 Mangle 溯源与 2P-Set 账本逻辑。
+- **四端一致性（API / CLI / WebUI / 未来 MCP）**：Stage 6 内全部新增能力（含 `PUT /api/v1/entities/{id}/settings`、`409 PREDICATE_CONFLICT` 结构化详情、版本化 Markdown/草稿/批注/待办收件箱、鉴权 Blob `Range` 网关、软归档与防孤儿回收站）均以 REST API 为唯一控制面契约，同步配齐 `erya` CLI 与内嵌 WebUI，后续 MCP Server 直接 1:1 透传。
+- **Stage 6 实施次序（`032`–`050`，见 [docs/stage6/README.md](./stage6/README.md)）**：Wave A（`032`–`039` v2 五维核心重构与 8 大 CI 反例验收）-> Wave B（`040`–`044` 协作/Blob/只读会话 Cookie/归档 API + CLI）-> Wave C（`045`–`050` Vue 3 + TS 内嵌 WebUI 四大工作区与全栈 E2E 收官）。

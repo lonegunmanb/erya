@@ -2,7 +2,7 @@
 
 本路线图遵循 [constitution.md](../.specify/memory/constitution.md)（`v0.1.0`）、[architecture-contract.md](./architecture-contract.md) 与 `.agents/skills/slice-sizing`（**单片硬上限 `SWU <= 12`**）。
 
-> **弹性排期原则**：**Stage 1（`001`–`008`）、Stage 2（`009`–`016`）、Stage 3（`017`–`021`）、Stage 4（`022`–`026`）与 Stage 5（`027`–`031`）已完工**，当前**冻结并细化 `Stage 6`（`docs/stage6/` 下的 `032`–`039` 八个绞杀者渐进重构微切片）**。Stage 6 之后的能力演进仍保留逻辑先后方向，**不预先编号为固定的 `Stage 7/8/...`，也不提前创建 `docs/stage7/`+ 目录**，以便随时在阶段之间插入新的专项任务或实验切片。
+> **弹性排期原则**：**Stage 1（`001`–`008`）、Stage 2（`009`–`016`）、Stage 3（`017`–`021`）、Stage 4（`022`–`026`）与 Stage 5（`027`–`031`）已完工**，且用户已通过 Google Stitch 定稿 WebUI 视觉与四大工作区规格（[docs/design/webui/DESIGN.md](./design/webui/DESIGN.md) + `new-01`..`new-04`）。当前**冻结并细化 `Stage 6`（`docs/stage6/` 下的 `032`–`050` 三波次 19 个微切片）**，覆盖 v2 五维重构、全端一致协作底座与内嵌 WebUI。Stage 6 之后的能力演进仍保留逻辑先后方向，**不预先编号为固定的 `Stage 7/8/...`，也不提前创建 `docs/stage7/`+ 目录**。
 
 ---
 
@@ -16,20 +16,31 @@
 
 ---
 
-## 二、当前冻结阶段：Stage 6 — v2 五维正交长期记忆与低功耗认知底座重构
+## 二、当前冻结阶段：Stage 6 — v2 五维正交底座重构、全端协作网关与内嵌 WebUI（`032`–`050`）
 
-严格落实 [architecture-contract.md](./architecture-contract.md) §5（真实关系距离 / 目录治理 / 权限可见性 / 推理范围 / 计算预算五维解耦），采用 8 片绞杀者渐进替换策略（每片完成后全仓绿灯且 `SWU <= 10`），详细总纲与 8 大优先 CI 反例见 [docs/stage6/README.md](./stage6/README.md)：
+严格落实 [architecture-contract.md](./architecture-contract.md) §5 与 Google Stitch 定稿的 [docs/design/webui/DESIGN.md](./design/webui/DESIGN.md)（v2.0），分三波次 19 片推进（每片 `SWU <= 10`，且保障 API / CLI / WebUI / 未来 MCP 100% 一致），详细总纲与 8 大优先 CI 反例见 [docs/stage6/README.md](./stage6/README.md)：
 
-| 切片 | 微切片蓝图 | 核心交付物 | SWU 预算 |
-| :---: | :--- | :--- | :---: |
-| **`032`** | [032-v2-package-visibility-and-imports-domain.md](./stage6/032-v2-package-visibility-and-imports-domain.md) | L1 目录包可见性矩阵（`PUBLIC`/`INTERNAL`/`PRIVATE`）、`ImportMode`、谓词冲突检测与权限交集 | `SWU = 9` (M) |
-| **`033`** | [033-v2-peering-move-opaque-and-pr-domain.md](./stage6/033-v2-peering-move-opaque-and-pr-domain.md) | L1 VPC Peering（`PENDING_SOURCE`/版本绑定/证据绑定）、搬家事实定位 `EntityFactIndex` 与 `ApplySpaceMutationV2` 强制 PR | `SWU = 10` (M) |
-| **`034`** | [034-v2-relation-scope-and-bounded-reader-domain.md](./stage6/034-v2-relation-scope-and-bounded-reader-domain.md) | L1 关系计距范围收集器（`ROOTS`/`DIRECTORY`）、`BoundedGraphReader` SPI、`EvalBudget`/`SnapshotManifest` 与零泄漏 `OpaqueStub` 预览 | `SWU = 10` (M) |
-| **`035`** | [035-v2-signed-union-eval-and-nib-contract-domain.md](./stage6/035-v2-signed-union-eval-and-nib-contract-domain.md) | L1 双极性 `UnionFact` 跨目录五态求值器、三态结果（`COMPLETE`/`INCOMPLETE_BUDGET_EXCEEDED`/`DELEGATED_TO_NIB`）与 `nib` 晚到重验 | `SWU = 10` (M) |
-| **`036`** | [036-v2-actors-tla-and-bounded-write-diff.md](./stage6/036-v2-actors-tla-and-bounded-write-diff.md) | L2 Actor v2 协议、TLA+ 审批重放/撤回证明、`SpaceActor` 有界写入差分（`NeedsReeval`）与分页 `QueryEntitySlice` | `SWU = 10` (M) |
-| **`037`** | [037-v2-bounded-query-coordinator-and-rest-api.md](./stage6/037-v2-bounded-query-coordinator-and-rest-api.md) | L3-1 有界查询协调器（I/O 分页 + 5s 预算）、服务端主导 `EnableV2WriteGate`、v2 REST 端点与 `POST /api/v1/eval` | `SWU = 10` (M) |
-| **`038`** | [038-v2-cli-commands-and-legacy-drop.md](./stage6/038-v2-cli-commands-and-legacy-drop.md) | L3-2 `erya` CLI 切换至 `space visibility\|imports`、`link`（含版本绑定）、`entity move`、`erya eval` 并下线 `symlink`/`hoist` | `SWU = 10` (M) |
-| **`039`** | [039-v1-retirement-minimal-tla-and-ci-acceptance.md](./stage6/039-v1-retirement-minimal-tla-and-ci-acceptance.md) | 通过 8 大 CI 反例与成本基准后原子退役 v1 死代码、极简 3 通道 TLA+ 终证与 `deadcode -test` 清零 | `SWU = 9` (M) |
+| 波次 | 切片 | 微切片蓝图 | 核心交付物 | SWU 预算 |
+| :---: | :---: | :--- | :--- | :---: |
+| **A** | **`032`** | [032-v2-package-visibility-and-imports-domain.md](./stage6/032-v2-package-visibility-and-imports-domain.md) | L1 包可见性矩阵、`ImportMode`、`PredicateConflictError` 与 AST 谓词别名重写 | `SWU = 9` (M) |
+| **A** | **`033`** | [033-v2-peering-move-opaque-and-pr-domain.md](./stage6/033-v2-peering-move-opaque-and-pr-domain.md) | L1 Peering（双审/版绑/证绑/`LastModifiedBy` 禁自批）、搬家 `FactLocator`、`UpdateEntitySettings`、`TargetEntityIDs`/`DryRun` 与 `ApplySpaceMutationV2` | `SWU = 10` (M) |
+| **A** | **`034`** | [034-v2-relation-scope-and-bounded-reader-domain.md](./stage6/034-v2-relation-scope-and-bounded-reader-domain.md) | L1 关系计距范围收集器（`ROOTS`/`DIRECTORY`）、`BoundedGraphReader` SPI 与方案 B 全图元 `OpaqueStub` 预览 | `SWU = 10` (M) |
+| **A** | **`035`** | [035-v2-signed-union-eval-and-nib-contract-domain.md](./stage6/035-v2-signed-union-eval-and-nib-contract-domain.md) | L1 双极性 `UnionFact` 跨目录五态求值器、三态结果与 `nib` 晚到重验契约 | `SWU = 10` (M) |
+| **A** | **`036`** | [036-v2-actors-tla-and-bounded-write-diff.md](./stage6/036-v2-actors-tla-and-bounded-write-diff.md) | L2 Actor v2 协议、独立单链 `peer_link_spec.go` TLA+ 证明、`SpaceActor` 有界写差分与分页查询 | `SWU = 10` (M) |
+| **A** | **`037`** | [037-v2-bounded-query-coordinator-and-rest-api.md](./stage6/037-v2-bounded-query-coordinator-and-rest-api.md) | L3-1 有界查询协调器（5s 预算）、`CollectImportedOntologies`、搬家搜索隐私过滤与 10 个 v2 REST 路由 | `SWU = 10` (M) |
+| **A** | **`038`** | [038-v2-cli-commands-and-legacy-drop.md](./stage6/038-v2-cli-commands-and-legacy-drop.md) | L3-2 `erya` CLI 切换至 `eval`（含 `revalidate`）/ `link` / `entity move/settings` / `space imports --alias` 并下线 `symlink`/`hoist` | `SWU = 10` (M) |
+| **A** | **`039`** | [039-v1-retirement-minimal-tla-and-ci-acceptance.md](./stage6/039-v1-retirement-minimal-tla-and-ci-acceptance.md) | 8 大 CI 反例与成本基准验收 -> 原子退役 v1 死代码与极简 3 通道 TLA+ 终证 | `SWU = 9` (M) |
+| **B** | **`040`** | [040-webui-wiki-markdown-drafts-comments-inbox.md](./stage6/040-webui-wiki-markdown-drafts-comments-inbox.md) | 稳定 `entity_id` 主键 SQLite Wiki 正文、动态脱敏（`anon-N` + 后脱敏 TOC）、草稿与 Wiki PR 闭环（API + CLI） | `SWU = 10` (M) |
+| **B** | **`041`** | [041-webui-comments-and-unified-inbox.md](./stage6/041-webui-comments-and-unified-inbox.md) | PR 行内批注线程与有界 `GET /api/v1/inbox` 4 类待审聚合（API + CLI） | `SWU = 9` (M) |
+| **B** | **`042`** | [042-webui-blob-gateway-and-browser-session.md](./stage6/042-webui-blob-gateway-and-browser-session.md) | `os.OpenRoot` 流式 Blob `Range` 网关、`Observation` 媒体元数据 + 浏览器只读会话 Cookie & `/api/v1/ws` 防 CSWSH（API + CLI） | `SWU = 10` (M) |
+| **B** | **`043`** | [043-v2-archive-domain-actor-and-tla.md](./stage6/043-v2-archive-domain-actor-and-tla.md) | L1 软归档与防孤儿恢复领域核 + L2 `SpaceCatalogActor` 归档命令与 `peer_link_spec.go` 不可复活 TLA+ 证明 | `SWU = 9` (M) |
+| **B** | **`044`** | [044-v2-archive-rest-search-and-cli.md](./stage6/044-v2-archive-rest-search-and-cli.md) | L3-1 归档跨 Actor 幂等墓碑编排、搜索排除归档实体、有界 `kind=CLAIM` 与 L3-2 归档 CLI | `SWU = 10` (M) |
+| **C** | **`045`** | [045-webui-scaffold-hud-shell-and-embed.md](./stage6/045-webui-scaffold-hud-shell-and-embed.md) | `web/` Vue 3 + TS 骨架、`DESIGN.md` HUD、只读会话登录、`⌘K`、`/api/v1/ws` 抽屉与 `go:embed` 静态托管 | `SWU = 10` (M) |
+| **C** | **`046`** | [046-webui-new-01-read-and-history.md](./stage6/046-webui-new-01-read-and-history.md) | `new-01`（上）：无框阅读、后脱敏 TOC、单目录 as-of 锁推演、三态 eval、三合一检视、音视频 `Range` 播放与历史 Diff | `SWU = 10` (M) |
+| **C** | **`047`** | [047-webui-new-01-editor-and-comments.md](./stage6/047-webui-new-01-editor-and-comments.md) | `new-01`（下）：原生 Markdown 全文语境修订编辑器、`@+Tab` 三步插入、PR 行内批注与降权草稿拯救 | `SWU = 10` (M) |
+| **C** | **`048`** | [048-webui-new-02-review-inbox.md](./stage6/048-webui-new-02-review-inbox.md) | `new-02`：统一审查与待办（主谓宾版本绑定审批、草稿箱、`dry_run` Bot 回退与共享 `SpaceSettingsPanel`） | `SWU = 10` (M) |
+| **C** | **`049`** | [049-webui-new-03-knowledge-graph.md](./stage6/049-webui-new-03-knowledge-graph.md) | `new-03`：方案 B 渐进探索关联图谱（≤6 边、单实体 `◇`、拖拽角度重排、`+` 展开既有节点 0.00px 冻结） | `SWU = 10` (M) |
+| **C** | **`050`** | [050-webui-new-04-space-explorer-and-e2e.md](./stage6/050-webui-new-04-space-explorer-and-e2e.md) | `new-04`：类文件管理器目录控制台（多选/剪切粘贴/拖拽搬家、归档回收站）与全端 E2E 收官验收 | `SWU = 10` (M) |
 
 ---
 
@@ -37,11 +48,8 @@
 
 Stage 6 完成后，按以下架构依赖序灵活开启后续阶段（每阶段立项时再按 `SWU <= 12` 切分微切片）：
 
-1. **词条修订文档编辑与协作 API 配套（WebUI 底座）**
-   - 在 `PendingQueue`（PR）与 `Inquiry` 基础上，补齐与结构化 `Claim`/`Observation` 双向锚定的版本化词条叙事文档块（支撑全篇 Word 修订式自由文本编辑）、个人草稿持久化与跨目录查询 API、PR 式多轮行内批注与 `Resolve` 折叠接口，以及多格式原始依据（PDF / 视频 / 录音 / Office）的内容寻址 Blob Storage 网关（严格跟随目录权限与包可见性鉴权）。
+1. **MCP 控制面与 SEP-3415 事件驱动扩展（L3-3 `internal/mcpserver`）**
+   - `/mcp` Streamable HTTP、`erya mcp stdio` 本地桥接，1:1 透传 Stage 6 冻结的 v2 + Wave B 全部能力（读写/推演/图谱/检索/词条/草稿/Blob/归档）及 SEP-3415 `events/list` / `poll` / `stream` + Standard Webhooks `v1`，确保 **API / CLI / WebUI / MCP 四端 100% 一致**。
 
-2. **MCP 控制面与 SEP-3415 事件驱动扩展（L3-3 `internal/mcpserver`）**
-   - `/mcp` Streamable HTTP、`erya mcp stdio` 本地桥接，1:1 暴露读写/预览/搜索 Tools & Resources 及 SEP-3415 `events/list` / `poll` / `stream` + Standard Webhooks `v1`。
-
-3. **WebUI 可视化工作台（L3-4 `web/` —— 🔒 Google Stitch UI 设计硬前置门禁）**
-   - **必须先由用户使用 Google Stitch 完成并确认 UI 设计后方可启动**：实现维基式词条/修订历史 Diff/待批注队列视图、目录包与 VPC Peering 导航、交互式实体关联与 Mangle 证据溯源图谱、实时认知事件流工作台。
+2. **高阶自主学习与集群扩展（`Cortex` / `Consolidation` / `nib` 深度协同）**
+   - 接通 `nib` 异步深度推理执行器、统计特征/规则运算符库、大规模集群 PostgreSQL 混合检索（`tsvector` + `pg_trgm` + `pgvector`）与多节点 `nerv` 信号编排。

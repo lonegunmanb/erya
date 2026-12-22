@@ -22,8 +22,11 @@
    - 定义纯接口 `BoundedGraphReader`（在 I/O 层按稳定索引分页限流，避免领域层接收整目录 `SpaceState`）：`ReadSpaceEpochAndOntology`、`BatchReadEntityNeighbors`、`BatchReadEntityFacts`、`ReadSpaceFacts`；
    - 定义 `EvalBudget`（覆盖 `MaxHops`、`MaxVisitedEntities`、`MaxEdgesRead`、`MaxFactsRead`、`MaxRowsScanned`、`MaxPayloadBytes`、`MaxCreatedFacts`）与 `BudgetUsage`（实际统计 `RowsRead`、`PayloadBytes`、`EntitiesVisited`、`FactsLoaded`、`Truncated`、`TruncationReason`）；
    - 定义 `SnapshotManifest`（固化 `ScopeMode`、`Roots`、`ExpandHops`、`CatalogEpoch`、`SpaceEpochs`、`RuleVersions`、`Budget`、`CoverageStatus`、`InputDigest`——**无双进度游标**）。
-3. **零泄漏哑对象图预览（`internal/domain/graph_preview.go`）**：
-   - 在 `GraphNode` 新增 `Opaque bool` 与 `Label string`，实现 `PreviewEntityGraphV2`：对不可访问邻居在 **`GraphNode` 与 `GraphEdge` 中统一替换为确定性不透明句柄 `opaque:<link_id>`**，清零 `EntityKind`/`VisibleSpaces`/`TotalDegree`，绝不泄漏真实实体 ID、名称或目录路径，且绝不借道哑对象扩展下一跳。
+3. **零泄漏哑对象与方案 B 全图元预览（`internal/domain/graph_preview.go`，1:1 支撑 `new-03` 统一 `◇` 与 `◉` 文法）**：
+   - 在 `GraphNode` 新增 `Opaque bool`、`Label string` 与 `Visibility Visibility`（区分公开青绿 vs 内部冰蓝 `⬡`）；
+   - 在 `GraphEdge` 增量新增可选元数据字段（`LinkID string`、`LinkVersion uint64`、`LinkStatus PeerLinkStatus`、`PendingSide PeerReviewSide`、`EpistemicStatus EpistemicStatus`、`RootObsIDs []string`）；
+   - 在 `GraphPreviewResp` 增量新增 `StandaloneClaims []GraphClaimNode \`json:"standalone_claims,omitempty"\``（支撑 `new-03` 单实体声明 `⬡ ──▶ ◇`）与 `Observations []GraphObservationNode \`json:"observations,omitempty"\``（支撑 `◉` 依据节点、折叠计数与后续 `042` 媒体类别）；在 `GraphPreviewReq` 新增可选 `IncludeNonActiveLinks bool`；
+   - 实现 `PreviewEntityGraphV2`：对不可访问邻居在 **`GraphNode` 与 `GraphEdge` 中统一替换为确定性不透明句柄 `opaque:<link_id>`**，清零 `EntityKind`/`VisibleSpaces`/`TotalDegree`/`Visibility`，绝不泄漏真实实体 ID、名称或目录路径；当 `IncludeNonActiveLinks == true` 时在直连邻域展示待审/已断开边元数据供原位审批与状态筛选，但**严禁沿非 `ACTIVE` 边或哑对象继续向外扩展下一跳**！
 
 - **严禁触碰**：不修改现有 `EvaluateSpace` 签名（双极性联合求值留给 `035`），不改 `contracts/actors`、`internal/server`、`internal/cli`。
 
@@ -35,7 +38,7 @@
 | :--- | :--- |
 | `internal/domain/errors.go` | 新增 `ErrBudgetExceeded`、`ErrSnapshotConflict` 哨兵错误。 |
 | `internal/domain/scope_collector.go` | `ScopeMode`、`ScopeRequest`、`EvalBudget`、`BudgetUsage`、`SnapshotManifest`、`BoundedGraphReader` SPI、`CollectedScope`、`CollectEvalScope(reader, cat, caller, req)`（**严禁在此文件放置带指针接收器的 `MemGraphReader`，防触发 `hookspurity [HP005]`！**）。 |
-| `internal/domain/graph_preview.go` | 在 `GraphNode` 新增 `Opaque bool` 与 `Label string`，实现 **`PreviewEntityGraphV2(reader BoundedGraphReader, cat CatalogState, caller protocol.CallerPrincipal, viewerSpace string, req GraphPreviewReq) (GraphPreviewResp, error)`**（直接复用 `BoundedGraphReader` 避免整目录反序列化，统一使用 `opaque:<link_id>` 占位）。 |
+| `internal/domain/graph_preview.go` | 在 `GraphNode` 新增 `Opaque`/`Label`/`Visibility`，在 `GraphEdge` 新增 `LinkID`/`LinkVersion`/`LinkStatus`/`PendingSide`/`EpistemicStatus`/`RootObsIDs`，在 `GraphPreviewResp` 新增 `StandaloneClaims`/`Observations`，在 `GraphPreviewReq` 新增 `IncludeNonActiveLinks`，实现 **`PreviewEntityGraphV2(reader BoundedGraphReader, cat CatalogState, caller protocol.CallerPrincipal, viewerSpace string, req GraphPreviewReq) (GraphPreviewResp, error)`**（直接复用 `BoundedGraphReader` 避免整目录反序列化，统一使用 `opaque:<link_id>` 占位）。 |
 | `internal/domain/mem_graph_reader_test.go` | 测试专用 `MemGraphReader`（放在 `_test.go` 中天然豁免 `hookspurity [HP005]`，供 `034`/`035` 单测复用）。 |
 | `internal/domain/scope_collector_test.go` | 本片完整三层测试矩阵（落地 `CE-01` 目录重排、`CE-02` 边界与导入、`CE-03` 移动与隐私回收及预算截断校验）。 |
 

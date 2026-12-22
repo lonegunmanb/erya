@@ -11,20 +11,23 @@
 将 `cmd/erya` + `internal/cli` 全面升级至 v2 五维正交架构，下线过时的 `symlink` 与 `space hoist` 命令：
 1. **新增命令**：
    - `erya space visibility <space-path> --package PUBLIC|INTERNAL|PRIVATE --default-object PUBLIC|INTERNAL|PRIVATE`
-   - `erya space imports <space-path> [--import <space>[:ONTOLOGY_AND_RULES|ONTOLOGY_RULES_AND_FACTS]...] [--clear]`
+   - `erya space imports <space-path> [--import <space>[:ONTOLOGY_AND_RULES|ONTOLOGY_RULES_AND_FACTS]...] [--alias <space>:<old>=<new>...] [--file <imports.json|->] [--clear]`（支持完整配置 `predicate_aliases`，并更新 `internal/cli/client.go` `decodeAPIError` 将 `APIError.Details` 输出到 `stderr` 供 CLI 用户直接查看 `409 PREDICATE_CONFLICT` 冲突谓词清单！）
    - `erya link propose --id <id> --source-space <p> --source-entity <e> --target-space <p> --target-entity <e> --predicate <pred> --evidence-space <p> --evidence-claim <cid>`
    - `erya link modify <link-id> --predicate <pred> --evidence-space <p> --evidence-claim <cid>`
    - `erya link review <link-id> --side SOURCE|TARGET --expected-version <n> (--approve | --reject) --comment <text>`
    - `erya link revoke <link-id> --reason <text>`
    - `erya entity move <entity-id> --from <space> --to <space> [--visibility PUBLIC|INTERNAL|PRIVATE] [--auto-accept-links=true|false]`
-   - **`erya eval`**（v2 统一求值命令，对接 `POST /api/v1/eval`）：
+   - `erya entity settings <entity-id> --space <space> [--visibility PUBLIC|INTERNAL|PRIVATE] [--auto-accept-links=true|false]`（对接 `PUT /api/v1/entities/{entityID}/settings`，至少指定 `--visibility` 或 `--auto-accept-links` 之一）
+   - **`erya eval`**（v2 统一求值命令，对接 `POST /api/v1/eval`）与 **`erya eval revalidate --file <req.json|->`**（对接 `POST /api/v1/eval/revalidate`，补齐 `nib` 重验 CLI 一致性！）：
      - `--mode ROOTS|DIRECTORY`（默认 `ROOTS`）、`--space <viewer-space>`（必填）、`--root <entity-id>`（可重复，`ROOTS` 模式必填）、`--max-hops <int>`（未传默认 `3`，传 `0` 显式禁用扩展）、`--max-entities <int>`、`--max-facts <int>`、`--max-rows <int>`、`--case <id>`；
      - 清晰区分输出三态结果：**`COMPLETE`**（`ExitOK (0)`）、**`INCOMPLETE_BUDGET_EXCEEDED`**（打印诊断与 `retry_hint` 到 `stderr`，输出部分 JSON 到 `stdout` 且返回明确退出码或 `--allow-incomplete` 标志控制；默认对脚本安全返回 `ExitIncomplete (6)` 防止自动化流水线把不完整诊断误当完整结论！）、**`DELEGATED_TO_NIB`**（输出 `delegation_task_id`）。
 2. **升级既有命令**：
    - `erya server`：默认开启 `EnableV2WriteGate: true`（服务端强制治理，零客户端绕过口）；
    - `erya catalog get`：更新 `writeCatalogText` & `catalogSpaceRows` 渲染 `PackageVisibility`/`Imports` 与 `PeerLinks`，**彻底删除引用 `resp.Catalog.Symlinks` 的 `catalogSymlinkRows`**（保证 `039` 删除 `CatalogState.Symlinks` 时 CLI 零编译错误！）；
    - `erya space mutate`：移除 `--via-symlink` 与 `--expected-epoch` Flag；
-   - `erya entity preview`：文本渲染对 `Opaque: true` 节点显示 `[REDACTED]`（不打印真实 ID）。
+   - `erya space rollback-bot`：新增 `--dry-run` Flag（对接 `BotRollbackReq.DryRun`，先预演再回退，与 `new-02` 一致！）；
+   - `erya space query`：新增支持 `REVISIONS` 与 `ACTIVE_CLAIMS`（配 `--offset`/`--limit`）；
+   - `erya entity preview`：新增 `--include-non-active-links` Flag，文本渲染对 `Opaque: true` 节点显示 `[REDACTED]`（不打印真实 ID）。
 3. **移除遗留命令**：删除 `internal/cli/symlink_cmd.go`，从 `root.go` 移除 `symlink`，从 `space_cmd.go` 移除 `hoist`，同步更新既有 CLI 测试。
 
 - **严禁触碰**：不删除 `internal/server`、`contracts/actors`、`internal/domain` 的 v1 代码（全部留待 `039` 原子清理并重跑极简 TLA+）。
@@ -35,11 +38,11 @@
 
 | 文件路径 | 职责 |
 | :--- | :--- |
-| `internal/cli/exitcodes.go` | 新增 `ExitIncomplete = 6`（预算截断诊断退出码，防自动化误把 `INCOMPLETE_BUDGET_EXCEEDED` 当完整结论执行！）。 |
+| `internal/cli/client.go` & `exitcodes.go` | `decodeAPIError` 透传并格式化 `APIError.Details`（展示 `PREDICATE_CONFLICT` 冲突清单）；`exitcodes.go` 新增 `ExitIncomplete = 6`。 |
 | `internal/cli/link_cmd.go` | 新增 `erya link propose\|modify\|review\|revoke`（`linkID` 严格 `url.PathEscape`；`approve` 不可 `omitempty`；`expected-version` 必须 `> 0`）。 |
 | `internal/cli/eval_cmd.go` | 新增 `erya eval`（支持 `ROOTS`/`DIRECTORY`、全部预算 Flag、`CostMetrics` 展示与三态退出码控制）。 |
 | `internal/cli/catalog_cmd.go` | 新增 `space visibility` 与 `space imports`；更新 `writeCatalogText` 渲染 `PackageVisibility`/`Imports`/`PeerLinks` 并删除 `catalogSymlinkRows`。 |
-| `internal/cli/space_cmd.go` & `entity_cmd.go` & `server_cmd.go` & `root.go` | 移除 `hoist`/`--via-symlink`/`--expected-epoch`；新增 `entity move`；`server` 默认 `EnableV2WriteGate: true`；`root.go` 注册 `link` 与 `eval`、移除 `symlink`。 |
+| `internal/cli/space_cmd.go` & `entity_cmd.go` & `server_cmd.go` & `root.go` | 移除 `hoist`/`--via-symlink`/`--expected-epoch`；新增 `entity move` 与 `entity settings`；`server` 默认 `EnableV2WriteGate: true`；`root.go` 注册 `link` 与 `eval`、移除 `symlink`。 |
 | `internal/cli/symlink_cmd.go` | **删除**。 |
 | `internal/cli/v2_cli_test.go` & 既有 CLI 测试更新 | 本片完整三层测试矩阵（真实 `erya server --in-memory` / `httptest.NewServer(srv.Handler())` + `NewRootCmd()`）。 |
 

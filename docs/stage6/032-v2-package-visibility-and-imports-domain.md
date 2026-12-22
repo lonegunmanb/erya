@@ -16,7 +16,7 @@
    - `EffectiveObjectVisibility(pkgVis, objVis Visibility) Visibility`（`PRIVATE` 包硬封闭壳；`INTERNAL`/`PUBLIC` 包内 `PUBLIC` 保持 `PUBLIC`）；
    - `CanSpaceReferenceObject(cat CatalogState, viewerSpace, ownerSpace string, objVis Visibility) (bool, error)`（严格单向向下的 `INTERNAL`）；
    - `CanCallerReadObject(cat CatalogState, caller protocol.CallerPrincipal, viewerSpace, ownerSpace string, objVis Visibility) (bool, error)`（`目录读权限（含 VaultFence 与 AgentCeiling） ∩ 有效包可见性`）；
-5. 实现 `SetSpaceVisibility`、`SetSpaceImports` 与 **`MergeImportedOntologies`**（**不同包同名但 arity/角色签名冲突的谓词必须显式绑定或返回 `ErrPredicateConflict`，绝不静默覆盖**！）。
+5. 实现 `SetSpaceVisibility`、`SetSpaceImports` 与 **`MergeImportedOntologies`**（**不同包同名但 arity/角色签名冲突的谓词必须显式绑定或返回带结构化冲突清单的 `*PredicateConflictError`（包装 `ErrPredicateConflict`），绝不静默覆盖**！）。
 
 - **严禁触碰**：不删除任何 v1 文件（`symlink.go`/`hoist.go`/`leaf_split.go` 留待 `039`），不修改 `contracts/actors`、`internal/server`、`internal/cli`。
 
@@ -66,6 +66,18 @@ type EntityMeta struct {
     Visibility      Visibility `json:"visibility,omitempty"`
     AutoAcceptLinks bool       `json:"auto_accept_links,omitempty"`
 }
+
+type PredicateConflict struct {
+    Predicate string   `json:"predicate"`
+    Spaces    []string `json:"spaces"`
+}
+
+type PredicateConflictError struct {
+    Conflicts []PredicateConflict `json:"conflicts"`
+}
+
+func (e *PredicateConflictError) Error() string
+func (e *PredicateConflictError) Unwrap() error // 返回 ErrPredicateConflict（保证 errors.Is(err, ErrPredicateConflict) == true！）
 ```
 
 ### 3.2 包可见性 × 对象可见性组合铁律
@@ -81,7 +93,7 @@ type EntityMeta struct {
 - 给定本地 `OntologyLayer` 与按字典序排列的可见导入包 `(spacePath, PackageImport, OntologyLayer)`：
   - 仅导入满足 `CanCallerReadObject` 的 `TermDef` 与 `RuleDef`；
   - 若某导入包在 `PredicateAliases` 中显式指定了 `oldPred -> newPred`：**`MergeImportedOntologies` 必须同步对词条名与该包导入的 `RuleDef.MangleClause`（经 `mangle-go/parse` AST 重写谓词符号）应用别名映射**，且若重写后的别名与其他已注册词条冲突，仍 fail-closed 返回 `ErrPredicateConflict`；
-  - 若两个**不同导入包**对同一谓词名定义了不兼容的签名（`Kind` 不同、或 `len(Roles)` 不同、或任意角色 `EntityKind` 不同），**必须立即返回 `ErrPredicateConflict`**，绝不静默以字典序后覆盖前！
+  - 若两个**不同导入包**对同一谓词名定义了不兼容的签名（`Kind` 不同、或 `len(Roles)` 不同、或任意角色 `EntityKind` 不同），**必须收集全部冲突项并返回 `&PredicateConflictError{Conflicts: ...}`（`errors.Is(err, ErrPredicateConflict) == true`）**，供 `PUT /api/v1/spaces/imports` 原位回传冲突谓词清单引导 UI/CLI/MCP 填写 `predicate_aliases`，绝不静默以字典序后覆盖前！
   - 同目录本地 `OntologyLayer` 优先级明确且不与自身冲突。
 
 ---

@@ -1,0 +1,64 @@
+# 切片 047：`new-01` 词条百科（下）— 原生 Markdown 全文语境修订编辑器、`@+Tab` 插入对象与 PR 行内批注
+
+> **所属阶段**：Stage 6 · Wave C（Embedded WebUI，承接 `046` 完成 `new-01` 完整交互）  
+> **SWU 预算**：`C=3 + B=3 + L=1 + S=3 + G=0 = 10`（M，严格 `<= 12`）  
+> **前置依赖**：切片 `046`、`040`、`041`、`042`（Wiki/草稿/批注/Blob 上传 API）  
+> **唯一视觉与交互准绳**：[docs/design/webui/screens/new-01-wiki-workspace.md](../design/webui/screens/new-01-wiki-workspace.md) §3.2 & [DESIGN.md](../design/webui/DESIGN.md)
+
+---
+
+## 1. 目标与边界
+
+1:1 实现 `new-01` 的 **`✎ 编辑` 页签**（三栏原生 Markdown 全文语境修订编辑器 + `@关键词+Tab` 三步插入对象浮层 + GitHub PR 风格行内批注 + 权限降级草稿保护）：
+1. **三栏编辑骨架（`150px` 差异大纲 | `1fr` 连续全文编辑与行内批注 | `274px` 变更导航与依据核验）**：
+   - 视图切换：`全文语境修订`（默认原文语境红绿线） | `集中审查变更 (N)` | `最终成稿预览`；
+   - 原生 Markdown 编辑 + 源码切换 + `Ctrl+Z` / `Ctrl+Y` + `✎ 保存为草稿`（调 `PUT /api/v1/drafts`，按稳定 `entity_id` 持久化）+ 未解决批注计数器 `💬 X/Y ↑↓`；
+   - **严格禁止冗余按钮**：不设「+ 插入新段」与独立「+ ◇ 插入/修改关系」按钮（全部统一归口 `+ ⬡ 插入对象`）；
+2. **`@关键词 + Tab` 快捷触发 + `+ ⬡ 插入对象` 三步原地浮层**：
+   - 键入 `@` 时光标旁仅显示不挡字轻提示「输入关键词后按 Tab 开始搜索对象」（普通输入邮箱 `@` 绝不弹窗打断！）；
+   - 按 `Tab` 自动带入 `@` 后关键词弹出浮层（支持工具栏按钮打开、`Esc` 取消保留原文字）：
+     - **第 1 步 · 选对象**：按目录分组调用权限裁剪 `GET /api/v1/search`（无权/私有静默隐藏）；
+     - **第 2 步 · 强制二选一**：① **仅在文中提及（Mention-Only）**（插入 `[[entity:<id>|label]]`，正文无 `✎` 图标、**零存储关系边**）vs ② **建立关联关系（Relation）**（插入带 `✎` 关系胶囊，支持「⇄ 对调主体/客体」，可选关系词典严格限定 **本目录 + 显式 `imports` 包** 并标注定义目录防同名混淆！）；
+     - **第 3 步 · 附加原始依据（VisualEditor 三路径）**：① 复用本页已有依据；② 直传 PDF/视频/录音/Office 至 `POST /api/v1/blobs`；③ 粘贴外部网页链接；
+3. **GitHub PR 风格行内批注线程（对接 `041` 批注 API）**：
+   - 在任意段落/变更旁插入高对比琥珀左杠批注卡，支持回复、`✓ 标记已解决`（折叠为单行灰条可再展开）并实时更新顶部未解决批注计数；
+4. **双路径发布、权限降级保护与 `needs_reeval` 反馈**：
+   - 管理员（`PermGovern`）按钮为「✓ 直接发布生效」（`200`）；非管理员为「提交更改请求待审」（`202`）；
+   - **编辑中途权限降级保护**：若管理员编辑期间失去管理权导致提交返回 `202` 或 `403/404`，**前端必须立即先调 `PUT /api/v1/drafts`（或降级 localStorage）保留未提交正文，绝不丢弃用户输入**，并给出清晰中文提示；
+   - 处理 `409 STALE_WIKI_VERSION`（提示正文已被他人更新、引导保留草稿合并）与 `mutations` 返回 `needs_reeval: true`（温和提示并自动触发一次有界 `POST /api/v1/eval`）。
+
+---
+
+## 2. 精确文件清单
+
+| 文件路径 | 职责 |
+| :--- | :--- |
+| `web/src/components/wiki/WikiEditorPane.vue` | 三栏全文语境修订编辑器、视图切换、双路径提交、权限降级保草稿与 `needs_reeval` 反馈。 |
+| `web/src/components/wiki/InsertObjectPopover.vue` | `@关键词+Tab` 监听器与三步插入对象浮层（Mention-Only vs Relation、限定 `imports` 词典与三路径依据上传）。 |
+| `web/src/components/wiki/InlineCommentThread.vue` | PR 行内批注线程组件（创建、回复、`Resolve`/重开折叠）。 |
+| `web/src/views/WikiWorkspaceView.vue` & `web/src/components/wiki/WikiEditor.spec.ts` | 挂入 `✎ 编辑` 页签 + 完整 Vitest 三层测试矩阵。 |
+
+---
+
+## 3. 绵密测试矩阵（Vitest 红灯先行 TDD）
+
+### 3.1 主流程测试（Happy Path）
+1. `at-keyword plus Tab opens InsertObjectPopover without interrupting normal email typing`：输入 `alice@corp.com` 不弹窗；输入 `@启明` + `Tab` 自动带词检索，分别验证「仅提及（无 `✎`、零关系请求）」与「建立关系（带 `✎`、调用 `POST /api/v1/links` / `mutations`）」。
+2. `inline comments create, reply, resolve-collapse, and update unresolved counter`：验证批注全生命周期与计数器。
+3. `owner direct publish (200) vs non-owner PR submit (202) and needs_reeval refresh`：验证双路径与 `needs_reeval` 自动刷新。
+
+### 3.2 典型错误流程测试（Typical Error Paths）
+1. `mid-edit permission downgrade (202/403) rescues unsaved content into draft`：绝不丢失用户输入并清晰告知。
+2. `409 STALE_WIKI_VERSION preserves user edit and warns of concurrent update`：乐观锁冲突零丢稿。
+
+### 3.3 对抗性与安全边缘测试（`WikiEditor.adversarial.spec.ts`）
+- **无冗余按钮门禁**：DOM 中绝不存在「+ 插入新段」与独立「+ ◇ 插入/修改关系」按钮；
+- **关系词典严格隔离**：浮层关系下拉框只包含本目录 + 显式 `imports` 包的谓词，绝不混入未导入邻居包的谓词；
+- **批注与 Markdown 预览 XSS 零执行**。
+
+---
+
+## 4. 验收门禁
+
+1. `cd web && npm run typecheck && npm run test && npm run build` 全绿；
+2. `go run ./scripts/check-go-quality.go` 全量通过。
