@@ -53,6 +53,9 @@ const (
 	QueryRevisionDiff QueryKind = "REVISION_DIFF"
 	QueryReplayRule   QueryKind = "REPLAY_RULE"
 	QueryRawState     QueryKind = "RAW_STATE"
+	QueryEntitySlice  QueryKind = "ENTITY_SLICE"
+	QueryRevisions    QueryKind = "REVISIONS"
+	QueryActiveClaims QueryKind = "ACTIVE_CLAIMS"
 )
 
 type ApplyMutationReq struct {
@@ -71,15 +74,18 @@ type ApplyMutationReq struct {
 	HoistNewAnchorID   string                   `json:"hoist_new_anchor_id,omitempty"`
 	ViaSymlinkLinkID   string                   `json:"via_symlink_link_id,omitempty"`
 	ExpectedLinkEpoch  uint64                   `json:"expected_link_epoch,omitempty"`
+	UseV2WriteGate     bool                     `json:"use_v2_write_gate,omitempty"`
+	WriteDiffMaxFacts  int                      `json:"write_diff_max_facts,omitempty"`
 	Summary            string                   `json:"summary"`
 	Mutation           domain.WriteMutation     `json:"mutation"`
 }
 
 type ApplyMutationResp struct {
-	Accepted  bool                    `json:"accepted"`
-	ErrorCode string                  `json:"error_code,omitempty"`
-	Result    domain.ApplyResult      `json:"result"`
-	Events    []domain.CognitiveEvent `json:"events,omitempty"`
+	Accepted    bool                    `json:"accepted"`
+	ErrorCode   string                  `json:"error_code,omitempty"`
+	Result      domain.ApplyResult      `json:"result"`
+	NeedsReeval bool                    `json:"needs_reeval,omitempty"`
+	Events      []domain.CognitiveEvent `json:"events,omitempty"`
 }
 
 type ReviewPendingReq struct {
@@ -137,22 +143,37 @@ type ReceiveProjResp struct {
 }
 
 type QuerySpaceReq struct {
-	SpacePath          string                 `json:"space_path"`
-	Kind               QueryKind              `json:"kind"`
-	AncestorOntologies []domain.OntologyLayer `json:"ancestor_ontologies,omitempty"`
-	CaseID             string                 `json:"case_id,omitempty"`
-	EvalOpts           domain.EvalOptions     `json:"eval_opts,omitempty"`
-	FromRevID          uint64                 `json:"from_rev_id,omitempty"`
-	ToRevID            uint64                 `json:"to_rev_id,omitempty"`
-	CandidateRule      *domain.RuleDef        `json:"candidate_rule,omitempty"`
-	MaskAfterSeq       uint64                 `json:"mask_after_seq,omitempty"`
+	SpacePath               string                 `json:"space_path"`
+	Kind                    QueryKind              `json:"kind"`
+	AncestorOntologies      []domain.OntologyLayer `json:"ancestor_ontologies,omitempty"`
+	CaseID                  string                 `json:"case_id,omitempty"`
+	EvalOpts                domain.EvalOptions     `json:"eval_opts,omitempty"`
+	FromRevID               uint64                 `json:"from_rev_id,omitempty"`
+	ToRevID                 uint64                 `json:"to_rev_id,omitempty"`
+	CandidateRule           *domain.RuleDef        `json:"candidate_rule,omitempty"`
+	MaskAfterSeq            uint64                 `json:"mask_after_seq,omitempty"`
+	EntityIDs               []string               `json:"entity_ids,omitempty"`
+	AllowedClaimIDs         []string               `json:"allowed_claim_ids"`
+	IncludeSpaceFacts       bool                   `json:"include_space_facts,omitempty"`
+	IncludeTombstonedClaims bool                   `json:"include_tombstoned_claims,omitempty"`
+	MaxRows                 int                    `json:"max_rows,omitempty"`
+	Offset                  int                    `json:"offset,omitempty"`
+	Limit                   int                    `json:"limit,omitempty"`
 }
 
 type QuerySpaceResp struct {
-	State        *domain.SpaceState   `json:"state,omitempty"`
-	Snapshot     *domain.EvalSnapshot `json:"snapshot,omitempty"`
-	Diff         *domain.RevisionDiff `json:"diff,omitempty"`
-	ReplayReport *domain.ReplayReport `json:"replay_report,omitempty"`
+	State            *domain.SpaceState    `json:"state,omitempty"`
+	Snapshot         *domain.EvalSnapshot  `json:"snapshot,omitempty"`
+	Diff             *domain.RevisionDiff  `json:"diff,omitempty"`
+	ReplayReport     *domain.ReplayReport  `json:"replay_report,omitempty"`
+	Claims           []domain.Claim        `json:"claims,omitempty"`
+	TombstonedClaims []string              `json:"tombstoned_claims,omitempty"`
+	SpaceFacts       []domain.BaselineFact `json:"space_facts,omitempty"`
+	Revisions        []domain.Revision     `json:"revisions,omitempty"`
+	RowsRead         int                   `json:"rows_read,omitempty"`
+	HasMore          bool                  `json:"has_more,omitempty"`
+	Total            int                   `json:"total,omitempty"`
+	NextOffset       int                   `json:"next_offset,omitempty"`
 }
 
 type SpaceCtrl struct {

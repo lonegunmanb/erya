@@ -21,20 +21,26 @@ const (
 	EventEntityHoisted      EventType = "erya.space.entity_hoisted"
 	EventSymlinkChanged     EventType = "erya.space.symlink_changed"
 	EventSpaceConfigChanged EventType = "erya.space.config_changed"
+
+	EventFactCommittedReevalPending EventType = "erya.space.fact_committed_reeval_pending"
+	EventPeerLinkChanged            EventType = "erya.space.peer_link_changed"
+	EventEntityMoved                EventType = "erya.space.entity_moved"
+	EventEvalDelegationCompleted    EventType = "erya.eval.delegation_completed"
 )
 
 type CognitiveEvent struct {
-	Type         EventType                `json:"type"`
-	SpacePath    string                   `json:"space_path"`
-	RevID        uint64                   `json:"rev_id,omitempty"`
-	PendingID    string                   `json:"pending_id,omitempty"`
-	FactKey      string                   `json:"fact_key,omitempty"`
-	BeforeStatus EpistemicStatus          `json:"before_status,omitempty"`
-	AfterStatus  EpistemicStatus          `json:"after_status,omitempty"`
-	RootObsIDs   []string                 `json:"root_obs_ids,omitempty"`
-	TargetID     string                   `json:"target_id,omitempty"`
-	Actor        protocol.CallerPrincipal `json:"actor"`
-	Summary      string                   `json:"summary,omitempty"`
+	Type          EventType                `json:"type"`
+	SpacePath     string                   `json:"space_path"`
+	RevID         uint64                   `json:"rev_id,omitempty"`
+	PendingID     string                   `json:"pending_id,omitempty"`
+	FactKey       string                   `json:"fact_key,omitempty"`
+	BeforeStatus  EpistemicStatus          `json:"before_status,omitempty"`
+	AfterStatus   EpistemicStatus          `json:"after_status,omitempty"`
+	RootObsIDs    []string                 `json:"root_obs_ids,omitempty"`
+	TargetID      string                   `json:"target_id,omitempty"`
+	HasTombstones bool                     `json:"has_tombstones,omitempty"`
+	Actor         protocol.CallerPrincipal `json:"actor"`
+	Summary       string                   `json:"summary,omitempty"`
 }
 
 func DiffCognitiveEvents(

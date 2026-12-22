@@ -54,7 +54,7 @@ func (l *Logic) DecideCatalogCommand(ctrl catalog.CatalogCtrl, dom catalog.Catal
 	if err != nil {
 		return base, catalog.CmdRejected, &catalog.CatalogCommandResp{
 			Accepted:  false,
-			ErrorCode: mapDomainErrCode(err),
+			ErrorCode: commandErrorCode(req.Kind, err),
 			Epoch:     ctrl.Epoch,
 		}, nil
 	}
@@ -102,6 +102,22 @@ func applyCatalogCommand(base catalog.CatalogDomain, req catalog.CatalogCommandR
 		return applyRegisterSymlink(base, req)
 	case catalog.CmdUnlinkSymlink:
 		return unlinkSymlink(base, req)
+	case catalog.CmdSetVisibility:
+		return applySetVisibility(base, req)
+	case catalog.CmdSetImports:
+		return applySetImports(base, req)
+	case catalog.CmdProposePeerLink:
+		return applyProposePeerLink(base, req)
+	case catalog.CmdModifyPeerLink:
+		return applyModifyPeerLink(base, req)
+	case catalog.CmdReviewPeerLink:
+		return applyReviewPeerLink(base, req)
+	case catalog.CmdRevokePeerLink:
+		return applyRevokePeerLink(base, req)
+	case catalog.CmdMoveEntity:
+		return applyMoveEntity(base, req)
+	case catalog.CmdUpdateEntitySettings:
+		return applyUpdateEntitySettings(base, req)
 	default:
 		return base, "", domaincore.CognitiveEvent{}, fmt.Errorf("%w: unknown catalog command kind %q", domaincore.ErrInvalidSpacePath, req.Kind)
 	}
@@ -232,6 +248,121 @@ func authorizeUnlink(state domaincore.CatalogState, actor protocol.CallerPrincip
 		}
 	}
 	return fmt.Errorf("%w: %s lacks PermGovern on host or via of link %q", domaincore.ErrPermissionDenied, actor.IdentityID, link.LinkID)
+}
+
+func applySetVisibility(base catalog.CatalogDomain, req catalog.CatalogCommandReq) (catalog.CatalogDomain, catalog.CmdOutcome, domaincore.CognitiveEvent, error) {
+	if req.PackageVisibility == "" && req.DefaultObjectVisibility == "" {
+		return base, "", domaincore.CognitiveEvent{}, fmt.Errorf("%w: visibility payload is required", domaincore.ErrInvalidInput)
+	}
+	state, err := domaincore.SetSpaceVisibility(base.State, req.Actor, req.SpacePath, req.PackageVisibility, req.DefaultObjectVisibility)
+	if err != nil {
+		return base, "", domaincore.CognitiveEvent{}, err
+	}
+	path := eventPath(req.SpacePath, "")
+	return commandCommitted(base, state), catalog.CmdCommitted, configEvent(req, path, "set visibility on "+path), nil
+}
+
+func applySetImports(base catalog.CatalogDomain, req catalog.CatalogCommandReq) (catalog.CatalogDomain, catalog.CmdOutcome, domaincore.CognitiveEvent, error) {
+	if req.Imports == nil {
+		return base, "", domaincore.CognitiveEvent{}, fmt.Errorf("%w: imports payload is required", domaincore.ErrInvalidInput)
+	}
+	state, err := domaincore.SetSpaceImports(base.State, req.Actor, req.SpacePath, req.Imports)
+	if err != nil {
+		return base, "", domaincore.CognitiveEvent{}, err
+	}
+	path := eventPath(req.SpacePath, "")
+	return commandCommitted(base, state), catalog.CmdCommitted, configEvent(req, path, "set imports on "+path), nil
+}
+
+func applyProposePeerLink(base catalog.CatalogDomain, req catalog.CatalogCommandReq) (catalog.CatalogDomain, catalog.CmdOutcome, domaincore.CognitiveEvent, error) {
+	if req.ProposePeerLinkReq == nil {
+		return base, "", domaincore.CognitiveEvent{}, fmt.Errorf("%w: propose peer link request is required", domaincore.ErrInvalidInput)
+	}
+	state, link, err := domaincore.ProposePeerLink(base.State, req.Actor, *req.ProposePeerLinkReq)
+	if err != nil {
+		return base, "", domaincore.CognitiveEvent{}, err
+	}
+	return peerLinkCommitted(base, req, state, link, "propose peer link "+link.LinkID)
+}
+
+func applyModifyPeerLink(base catalog.CatalogDomain, req catalog.CatalogCommandReq) (catalog.CatalogDomain, catalog.CmdOutcome, domaincore.CognitiveEvent, error) {
+	if req.ModifyPeerLinkReq == nil {
+		return base, "", domaincore.CognitiveEvent{}, fmt.Errorf("%w: modify peer link request is required", domaincore.ErrInvalidInput)
+	}
+	state, link, err := domaincore.ModifyPeerLink(base.State, req.Actor, *req.ModifyPeerLinkReq)
+	if err != nil {
+		return base, "", domaincore.CognitiveEvent{}, err
+	}
+	return peerLinkCommitted(base, req, state, link, "modify peer link "+link.LinkID)
+}
+
+func applyReviewPeerLink(base catalog.CatalogDomain, req catalog.CatalogCommandReq) (catalog.CatalogDomain, catalog.CmdOutcome, domaincore.CognitiveEvent, error) {
+	if req.ReviewPeerLinkReq == nil {
+		return base, "", domaincore.CognitiveEvent{}, fmt.Errorf("%w: review peer link request is required", domaincore.ErrInvalidInput)
+	}
+	state, link, err := domaincore.ReviewPeerLink(base.State, req.Actor, *req.ReviewPeerLinkReq)
+	if err != nil {
+		return base, "", domaincore.CognitiveEvent{}, err
+	}
+	return peerLinkCommitted(base, req, state, link, "review peer link "+link.LinkID)
+}
+
+func applyRevokePeerLink(base catalog.CatalogDomain, req catalog.CatalogCommandReq) (catalog.CatalogDomain, catalog.CmdOutcome, domaincore.CognitiveEvent, error) {
+	if req.RevokePeerLinkReq == nil {
+		return base, "", domaincore.CognitiveEvent{}, fmt.Errorf("%w: revoke peer link request is required", domaincore.ErrInvalidInput)
+	}
+	state, link, err := domaincore.RevokePeerLink(base.State, req.Actor, *req.RevokePeerLinkReq)
+	if err != nil {
+		return base, "", domaincore.CognitiveEvent{}, err
+	}
+	return peerLinkCommitted(base, req, state, link, "revoke peer link "+link.LinkID)
+}
+
+func peerLinkCommitted(base catalog.CatalogDomain, req catalog.CatalogCommandReq, state domaincore.CatalogState, link domaincore.PeerLink, summary string) (catalog.CatalogDomain, catalog.CmdOutcome, domaincore.CognitiveEvent, error) {
+	ev := domaincore.CognitiveEvent{
+		Type:      domaincore.EventPeerLinkChanged,
+		SpacePath: eventPath(req.SpacePath, link.SourceSpacePath),
+		TargetID:  link.LinkID,
+		Actor:     req.Actor,
+		Summary:   summary,
+	}
+	return commandCommitted(base, state), catalog.CmdCommitted, ev, nil
+}
+
+func applyMoveEntity(base catalog.CatalogDomain, req catalog.CatalogCommandReq) (catalog.CatalogDomain, catalog.CmdOutcome, domaincore.CognitiveEvent, error) {
+	if req.MoveEntityReq == nil {
+		return base, "", domaincore.CognitiveEvent{}, fmt.Errorf("%w: move entity request is required", domaincore.ErrInvalidInput)
+	}
+	state, result, err := domaincore.MoveEntity(base.State, req.Actor, *req.MoveEntityReq)
+	if err != nil {
+		return base, "", domaincore.CognitiveEvent{}, err
+	}
+	ev := domaincore.CognitiveEvent{
+		Type:      domaincore.EventEntityMoved,
+		SpacePath: eventPath(req.SpacePath, result.ToSpacePath),
+		TargetID:  result.EntityID,
+		Actor:     req.Actor,
+		Summary:   fmt.Sprintf("move entity %s from %s to %s", result.EntityID, result.FromSpacePath, result.ToSpacePath),
+	}
+	return commandCommitted(base, state), catalog.CmdCommitted, ev, nil
+}
+
+func applyUpdateEntitySettings(base catalog.CatalogDomain, req catalog.CatalogCommandReq) (catalog.CatalogDomain, catalog.CmdOutcome, domaincore.CognitiveEvent, error) {
+	if req.EntitySettingsReq == nil {
+		return base, "", domaincore.CognitiveEvent{}, fmt.Errorf("%w: entity settings request is required", domaincore.ErrInvalidInput)
+	}
+	state, meta, err := domaincore.UpdateEntitySettings(base.State, req.Actor, *req.EntitySettingsReq)
+	if err != nil {
+		return base, "", domaincore.CognitiveEvent{}, err
+	}
+	ev := domaincore.CognitiveEvent{
+		Type:      domaincore.EventSpaceConfigChanged,
+		SpacePath: eventPath(req.SpacePath, meta.OwnerSpacePath),
+		TargetID:  meta.EntityID,
+		Actor:     req.Actor,
+		Summary:   "update entity settings " + meta.EntityID,
+	}
+	return commandCommitted(base, state), catalog.CmdCommitted, ev, nil
 }
 
 func commandCommitted(base catalog.CatalogDomain, state domaincore.CatalogState) catalog.CatalogDomain {
@@ -431,10 +562,50 @@ func BuildCatalogOutboxTransformer() func(catalog.CatalogCtrl, catalog.CatalogDo
 	}
 }
 
+func commandErrorCode(kind catalog.CatalogCmdKind, err error) string {
+	if isLegacyCatalogCommand(kind) {
+		return legacyCommandErrorCode(err)
+	}
+	return mapDomainErrCode(err)
+}
+
+// legacyCommandErrorCode keeps the legacy compatibility shim for pre-v2
+// catalog commands so existing callers continue to observe PERMISSION_DENIED.
+func legacyCommandErrorCode(err error) string {
+	code := mapDomainErrCode(err)
+	if code == "GOVERNANCE_HUMAN_ONLY" {
+		return "PERMISSION_DENIED"
+	}
+	return code
+}
+
+func isLegacyCatalogCommand(kind catalog.CatalogCmdKind) bool {
+	switch kind {
+	case catalog.CmdCreateSpace, catalog.CmdSetAgentMode, catalog.CmdSetVaultFence,
+		catalog.CmdGrantPermission, catalog.CmdSetAgentCeiling,
+		catalog.CmdRegisterSymlink, catalog.CmdUnlinkSymlink:
+		return true
+	default:
+		return false
+	}
+}
+
 func mapDomainErrCode(err error) string {
 	switch {
-	case errors.Is(err, domaincore.ErrGovernanceHumanOnly), errors.Is(err, domaincore.ErrPermissionDenied):
+	case errors.Is(err, domaincore.ErrGovernanceHumanOnly):
+		return "GOVERNANCE_HUMAN_ONLY"
+	case errors.Is(err, domaincore.ErrPermissionDenied):
 		return "PERMISSION_DENIED"
+	case errors.Is(err, domaincore.ErrEntityNotFound):
+		return "ENTITY_NOT_FOUND"
+	case errors.Is(err, domaincore.ErrStaleLinkVersion):
+		return "STALE_LINK_VERSION"
+	case errors.Is(err, domaincore.ErrPredicateConflict):
+		return "PREDICATE_CONFLICT"
+	case errors.Is(err, domaincore.ErrInvalidInput):
+		return "INVALID_INPUT"
+	case errors.Is(err, domaincore.ErrPeerLinkNotFound):
+		return "NOT_FOUND"
 	case errors.Is(err, domaincore.ErrSpaceNotFound):
 		return "NOT_FOUND"
 	case errors.Is(err, domaincore.ErrInvalidSpacePath):

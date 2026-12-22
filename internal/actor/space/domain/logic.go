@@ -3,12 +3,26 @@ package domain
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
 	"github.com/lonegunmanb/erya/internal/actor/space"
 	domaincore "github.com/lonegunmanb/erya/internal/domain"
 )
+
+const (
+	defaultWriteDiffMaxFacts = 5000
+	maxQueryScanRows         = 4096
+)
+
+type queryIndex struct {
+	sortedClaimIDs   []string
+	activeClaimIDs   []string
+	canon            domaincore.MentionResolution
+	entityClaims     map[string][]string
+	activeClaimCount int
+}
 
 // Logic is the pure domain adapter backing SpaceActor.
 type Logic struct{}
@@ -27,37 +41,35 @@ func (l *Logic) DecideApplyMutation(
 	if writeThroughFenceRejected(base, req) {
 		return dom, space.MutRejected, rejectedMutationResp(domaincore.ErrStaleSymlinkEpoch), nil
 	}
-	prevSnap, err := snapshotState(req.AncestorOntologies, base.State, req.Mutation.CaseID, domaincore.EvalOptions{})
+	diffMax := req.WriteDiffMaxFacts
+	if diffMax <= 0 {
+		diffMax = defaultWriteDiffMaxFacts
+	}
+	evalOpts := domaincore.EvalOptions{MaxCreatedFacts: diffMax}
+	prevSnap, prevErr := snapshotState(req.AncestorOntologies, base.State, req.Mutation.CaseID, evalOpts)
+	if prevErr != nil && !errors.Is(prevErr, domaincore.ErrEvalFactLimitExceeded) {
+		return dom, space.MutRejected, rejectedMutationResp(prevErr), nil
+	}
+	nextState, result, err := applyMutationWithGate(req, base.State, diffMax)
 	if err != nil {
 		return dom, space.MutRejected, rejectedMutationResp(err), nil
 	}
-	nextState, result, err := domaincore.ApplySpaceMutationWithOrigin(
-		req.Catalog, req.AncestorOntologies, base.State, req.Principal,
-		req.ViaSymlink, req.Summary, req.Mutation,
-		domaincore.PendingOrigin{
-			FromSpace:        req.FromSpace,
-			NotifyViaSpace:   req.NotifyViaSpace,
-			NotifyLinkID:     req.NotifyLinkID,
-			HoistOpID:        req.HoistOpID,
-			HoistOldHostPath: req.HoistOldHostPath,
-			HoistNewHostPath: req.HoistNewHostPath,
-			HoistOldEntityID: req.HoistOldEntityID,
-			HoistNewAnchorID: req.HoistNewAnchorID,
-		},
-	)
-	if err != nil {
-		return dom, space.MutRejected, rejectedMutationResp(err), nil
+	committed := result.Outcome == domaincore.OutcomeCommitted
+	needsReeval := false
+	nextSnap := domaincore.EvalSnapshot{}
+	if committed {
+		nextSnap, err = snapshotState(req.AncestorOntologies, nextState, req.Mutation.CaseID, evalOpts)
+		if err != nil && !errors.Is(err, domaincore.ErrEvalFactLimitExceeded) {
+			return dom, space.MutRejected, rejectedMutationResp(err), nil
+		}
+		needsReeval = result.NeedsReeval || prevErr != nil || err != nil
 	}
-	nextSnap, err := snapshotState(req.AncestorOntologies, nextState, req.Mutation.CaseID, domaincore.EvalOptions{})
-	if err != nil {
-		return dom, space.MutRejected, rejectedMutationResp(err), nil
-	}
-	events := domaincore.DiffCognitiveEvents(nextState.SpacePath, req.Principal, prevSnap, nextSnap, result)
+	events := mutationEvents(nextState.SpacePath, req, prevSnap, nextSnap, result, needsReeval)
 	nextDom := base.Clone()
 	nextDom.State = nextState
 	nextDom.LastEvents = events
 	outcome := applyOutcome(result.Outcome)
-	if result.Outcome == domaincore.OutcomeCommitted {
+	if committed {
 		if stageProjection(
 			req.Catalog, req.AncestorOntologies, req.NotifyViaSpace, req.NotifyLinkID,
 			ctrl, &nextDom, nextState,
@@ -65,11 +77,76 @@ func (l *Logic) DecideApplyMutation(
 			outcome = space.MutCommittedWithProj
 		}
 	}
+	if needsReeval {
+		result.NeedsReeval = true
+	}
 	return nextDom, outcome, &space.ApplyMutationResp{
-		Accepted: result.Outcome != domaincore.OutcomeRejected,
-		Result:   result,
-		Events:   events,
+		Accepted:    result.Outcome != domaincore.OutcomeRejected,
+		Result:      result,
+		NeedsReeval: needsReeval,
+		Events:      events,
 	}, nil
+}
+
+func applyMutationWithGate(req space.ApplyMutationReq, state domaincore.SpaceState, diffMax int) (domaincore.SpaceState, domaincore.ApplyResult, error) {
+	origin := domaincore.PendingOrigin{
+		FromSpace:        req.FromSpace,
+		NotifyViaSpace:   req.NotifyViaSpace,
+		NotifyLinkID:     req.NotifyLinkID,
+		HoistOpID:        req.HoistOpID,
+		HoistOldHostPath: req.HoistOldHostPath,
+		HoistNewHostPath: req.HoistNewHostPath,
+		HoistOldEntityID: req.HoistOldEntityID,
+		HoistNewAnchorID: req.HoistNewAnchorID,
+	}
+	if req.UseV2WriteGate {
+		return domaincore.ApplySpaceMutationV2WithOrigin(
+			req.Catalog, req.AncestorOntologies, state, req.Principal,
+			req.ViaSymlink, req.Summary, req.Mutation, diffMax, origin,
+		)
+	}
+	return domaincore.ApplySpaceMutationWithOrigin(
+		req.Catalog, req.AncestorOntologies, state, req.Principal,
+		req.ViaSymlink, req.Summary, req.Mutation, origin,
+	)
+}
+
+func mutationEvents(
+	spacePath string,
+	req space.ApplyMutationReq,
+	prevSnap, nextSnap domaincore.EvalSnapshot,
+	result domaincore.ApplyResult,
+	needsReeval bool,
+) []domaincore.CognitiveEvent {
+	if result.Outcome != domaincore.OutcomeCommitted || !needsReeval {
+		return domaincore.DiffCognitiveEvents(spacePath, req.Principal, prevSnap, nextSnap, result)
+	}
+	events := make([]domaincore.CognitiveEvent, 0, 2)
+	if result.Revision != nil {
+		events = append(events, domaincore.CognitiveEvent{
+			Type:      domaincore.EventRevisionCommitted,
+			SpacePath: result.Revision.SpacePath,
+			RevID:     result.Revision.RevID,
+			Actor:     req.Principal,
+			Summary:   result.Revision.Summary,
+		})
+	}
+	if result.Revision != nil && result.Revision.SpacePath != "" {
+		spacePath = result.Revision.SpacePath
+	}
+	var revID uint64
+	if result.Revision != nil {
+		revID = result.Revision.RevID
+	}
+	events = append(events, domaincore.CognitiveEvent{
+		Type:          domaincore.EventFactCommittedReevalPending,
+		SpacePath:     spacePath,
+		RevID:         revID,
+		Actor:         req.Principal,
+		HasTombstones: len(req.Mutation.Tombstones) > 0,
+		Summary:       "fact committed; reevaluation pending",
+	})
+	return events
 }
 
 func (l *Logic) DecideReviewPending(
@@ -262,9 +339,425 @@ func (l *Logic) QuerySpace(
 		return &space.QuerySpaceResp{Diff: &diff}, nil
 	case space.QueryReplayRule:
 		return queryReplayRule(req, state)
+	case space.QueryEntitySlice:
+		return queryEntitySlice(req, state)
+	case space.QueryRevisions:
+		return queryRevisions(req, state)
+	case space.QueryActiveClaims:
+		return queryActiveClaims(req, state)
 	default:
 		return nil, fmt.Errorf("space: unknown query kind %q", req.Kind)
 	}
+}
+
+func queryIndexForState(state domaincore.SpaceState) *queryIndex {
+	if idx := queryIndexFromAdjacency(state); idx != nil {
+		return idx
+	}
+	return rebuildQueryIndex(state)
+}
+
+func queryIndexFromAdjacency(state domaincore.SpaceState) *queryIndex {
+	adj := state.Adjacency
+	if len(state.Ledger.Claims) > 0 {
+		if adj.SortedClaimIDs == nil {
+			return nil
+		}
+		if adj.ActiveClaimCount > 0 && len(adj.ActiveClaimIDs) != adj.ActiveClaimCount {
+			return nil
+		}
+		if adj.ActiveClaimCount == 0 && len(adj.ActiveClaimIDs) > 0 {
+			return nil
+		}
+	}
+	return &queryIndex{
+		sortedClaimIDs:   adj.SortedClaimIDs,
+		activeClaimIDs:   adj.ActiveClaimIDs,
+		canon:            domaincore.MentionResolution{CanonicalByMention: adj.CanonicalByMention},
+		entityClaims:     adj.EntityClaims,
+		activeClaimCount: adj.ActiveClaimCount,
+	}
+}
+
+func rebuildQueryIndex(state domaincore.SpaceState) *queryIndex {
+	sortedIDs := slices.Sorted(maps.Keys(state.Ledger.Claims))
+	canon := domaincore.ResolveCanonicalMentions(state.Ledger, 0)
+	entityClaims := make(map[string][]string)
+	activeIDs := make([]string, 0, len(sortedIDs))
+	for _, claimID := range sortedIDs {
+		claim := state.Ledger.Claims[claimID]
+		if domaincore.IsClaimActive(state.Ledger, claimID, 0) {
+			activeIDs = append(activeIDs, claimID)
+		}
+		seen := make(map[string]bool)
+		for i, raw := range claim.ArgMentionIDs {
+			if slices.Contains(claim.ScalarArgIndexes, i) {
+				continue
+			}
+			entityID := canonicalMention(canon, raw)
+			if entityID == "" || seen[entityID] {
+				continue
+			}
+			seen[entityID] = true
+			entityClaims[entityID] = append(entityClaims[entityID], claimID)
+		}
+	}
+	return &queryIndex{
+		sortedClaimIDs:   sortedIDs,
+		activeClaimIDs:   activeIDs,
+		canon:            canon,
+		entityClaims:     entityClaims,
+		activeClaimCount: len(activeIDs),
+	}
+}
+
+func parseAllowedClaimIDs(ids []string) (map[string]bool, error) {
+	if ids == nil {
+		return nil, nil
+	}
+	allowed := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if id == "" || strings.TrimSpace(id) != id {
+			return nil, fmt.Errorf("%w: allowed claim id must be a non-blank untrimmed value", domaincore.ErrInvalidInput)
+		}
+		allowed[id] = true
+	}
+	return allowed, nil
+}
+
+func canonicalEntitySet(ids []string, canon domaincore.MentionResolution) (map[string]bool, error) {
+	entitySet := make(map[string]bool, len(ids))
+	for _, raw := range ids {
+		if strings.TrimSpace(raw) == "" {
+			return nil, fmt.Errorf("%w: entity id must not be blank", domaincore.ErrInvalidInput)
+		}
+		trimmed := strings.TrimSpace(raw)
+		entitySet[canonicalMention(canon, trimmed)] = true
+	}
+	return entitySet, nil
+}
+
+func entityQueryCandidates(idx *queryIndex, allowed map[string]bool, entitySet map[string]bool) []string {
+	if allowed != nil {
+		return slices.Sorted(maps.Keys(allowed))
+	}
+	if len(entitySet) == 1 {
+		for entityID := range entitySet {
+			return idx.entityClaims[entityID]
+		}
+	}
+	matched := make(map[string]bool)
+	for entityID := range entitySet {
+		for _, claimID := range idx.entityClaims[entityID] {
+			matched[claimID] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(matched))
+}
+
+type entitySliceScan struct {
+	req        space.QuerySpaceReq
+	state      domaincore.SpaceState
+	idx        *queryIndex
+	entitySet  map[string]bool
+	onto       domaincore.EffectiveOntology
+	resp       *space.QuerySpaceResp
+	candidates []string
+	claimCount int
+	rowsRead   int
+	matched    int
+	hasMore    bool
+	nextOffset int
+}
+
+func entitySlicePageLen(s *entitySliceScan) int {
+	return len(s.resp.Claims) + len(s.resp.TombstonedClaims) + len(s.resp.SpaceFacts)
+}
+
+func entitySliceScanClaims(s *entitySliceScan, start int) bool {
+	for i := start; i < len(s.candidates); i++ {
+		if s.rowsRead >= maxQueryScanRows {
+			s.hasMore = true
+			s.nextOffset = i
+			return false
+		}
+		s.rowsRead++
+		claimID := s.candidates[i]
+		claim, ok := s.state.Ledger.Claims[claimID]
+		if !ok || !claimTouchesEntities(claim, s.idx.canon, s.entitySet) {
+			continue
+		}
+		active := domaincore.IsClaimActive(s.state.Ledger, claimID, 0)
+		if !active && !s.req.IncludeTombstonedClaims {
+			continue
+		}
+		if entitySlicePageLen(s) >= s.req.MaxRows {
+			s.hasMore = true
+			s.nextOffset = i
+			return false
+		}
+		s.matched++
+		if active {
+			s.resp.Claims = append(s.resp.Claims, cloneClaim(claim))
+		} else {
+			s.resp.TombstonedClaims = append(s.resp.TombstonedClaims, claimID)
+		}
+	}
+	return true
+}
+
+func entitySliceVisitFactAt(s *entitySliceScan, fact domaincore.BaselineFact, pos int) bool {
+	if s.rowsRead >= maxQueryScanRows {
+		s.hasMore = true
+		s.nextOffset = pos
+		return false
+	}
+	s.rowsRead++
+	if !baselineFactTouchesEntities(fact, s.onto, s.idx.canon, s.entitySet) {
+		return true
+	}
+	if entitySlicePageLen(s) >= s.req.MaxRows {
+		s.hasMore = true
+		s.nextOffset = pos
+		return false
+	}
+	s.matched++
+	s.resp.SpaceFacts = append(s.resp.SpaceFacts, cloneBaselineFact(fact))
+	return true
+}
+
+func entitySliceScanFacts(s *entitySliceScan, skip int) bool {
+	if !s.req.IncludeSpaceFacts {
+		return true
+	}
+	ordinal := skip
+	if skip < len(s.state.InheritedBaseline) {
+		for _, fact := range s.state.InheritedBaseline[skip:] {
+			if !entitySliceVisitFactAt(s, fact, s.claimCount+ordinal) {
+				return false
+			}
+			ordinal++
+		}
+		skip = 0
+	} else {
+		skip -= len(s.state.InheritedBaseline)
+	}
+	for _, key := range slices.Sorted(maps.Keys(s.state.SymlinkProjections)) {
+		facts := s.state.SymlinkProjections[key]
+		if skip >= len(facts) {
+			skip -= len(facts)
+			ordinal += len(facts)
+			continue
+		}
+		for _, fact := range facts[skip:] {
+			if !entitySliceVisitFactAt(s, fact, s.claimCount+ordinal) {
+				return false
+			}
+			ordinal++
+		}
+		skip = 0
+	}
+	return true
+}
+
+func entitySliceFinish(s *entitySliceScan) *space.QuerySpaceResp {
+	total := s.matched
+	if s.hasMore {
+		minimum := s.req.Offset + entitySlicePageLen(s) + 1
+		if total < minimum {
+			total = minimum
+		}
+	}
+	s.resp.Total = total
+	s.resp.HasMore = s.hasMore
+	s.resp.RowsRead = s.rowsRead
+	if s.hasMore {
+		s.resp.NextOffset = s.nextOffset
+	}
+	return s.resp
+}
+
+func queryEntitySlice(req space.QuerySpaceReq, state domaincore.SpaceState) (*space.QuerySpaceResp, error) {
+	if req.Offset < 0 {
+		return nil, fmt.Errorf("%w: offset must be non-negative", domaincore.ErrInvalidInput)
+	}
+	if req.MaxRows <= 0 {
+		return nil, fmt.Errorf("%w: max_rows must be positive", domaincore.ErrInvalidInput)
+	}
+	if len(req.EntityIDs) == 0 {
+		return nil, fmt.Errorf("%w: entity_ids are required", domaincore.ErrInvalidInput)
+	}
+	idx := queryIndexForState(state)
+	entitySet, err := canonicalEntitySet(req.EntityIDs, idx.canon)
+	if err != nil {
+		return nil, err
+	}
+	allowed, err := parseAllowedClaimIDs(req.AllowedClaimIDs)
+	if err != nil {
+		return nil, err
+	}
+	candidates := entityQueryCandidates(idx, allowed, entitySet)
+	scan := &entitySliceScan{
+		req:        req,
+		state:      state,
+		idx:        idx,
+		entitySet:  entitySet,
+		onto:       queryBaselineOntology(req.AncestorOntologies, state, req.CaseID),
+		resp:       &space.QuerySpaceResp{},
+		candidates: candidates,
+		claimCount: len(candidates),
+	}
+	claimStart := min(req.Offset, scan.claimCount)
+	factStart := 0
+	if req.Offset > scan.claimCount {
+		factStart = req.Offset - scan.claimCount
+	}
+	if entitySliceScanClaims(scan, claimStart) {
+		entitySliceScanFacts(scan, factStart)
+	}
+	return entitySliceFinish(scan), nil
+}
+
+func canonicalMention(canon domaincore.MentionResolution, raw string) string {
+	if canon.CanonicalByMention != nil {
+		if id, ok := canon.CanonicalByMention[raw]; ok && id != "" {
+			return id
+		}
+	}
+	return raw
+}
+
+func claimTouchesEntities(claim domaincore.Claim, canon domaincore.MentionResolution, entitySet map[string]bool) bool {
+	for i, raw := range claim.ArgMentionIDs {
+		if slices.Contains(claim.ScalarArgIndexes, i) {
+			continue
+		}
+		if entitySet[canonicalMention(canon, raw)] {
+			return true
+		}
+	}
+	return false
+}
+
+func baselineFactTouchesEntities(
+	fact domaincore.BaselineFact,
+	onto domaincore.EffectiveOntology,
+	canon domaincore.MentionResolution,
+	entitySet map[string]bool,
+) bool {
+	for _, idx := range domaincore.BaselineFactEntityRoleIndexes(fact, onto) {
+		if idx < 0 || idx >= len(fact.Args) {
+			continue
+		}
+		if entitySet[canonicalMention(canon, fact.Args[idx])] {
+			return true
+		}
+	}
+	return false
+}
+
+func queryBaselineOntology(
+	ancestors []domaincore.OntologyLayer,
+	state domaincore.SpaceState,
+	caseID string,
+) domaincore.EffectiveOntology {
+	onto := effectiveOntology(ancestors, state, caseID)
+	for i := len(state.Revisions) - 1; i >= 0; i-- {
+		revOnto := state.Revisions[i].EffectiveOntology
+		if revOnto == nil {
+			continue
+		}
+		for name, term := range revOnto.Terms {
+			if _, ok := onto.Terms[name]; !ok {
+				onto.Terms[name] = term
+			}
+		}
+		break
+	}
+	return onto
+}
+
+func cloneClaim(claim domaincore.Claim) domaincore.Claim {
+	claim.ArgMentionIDs = slices.Clone(claim.ArgMentionIDs)
+	claim.ScalarArgIndexes = slices.Clone(claim.ScalarArgIndexes)
+	return claim
+}
+
+func cloneBaselineFact(fact domaincore.BaselineFact) domaincore.BaselineFact {
+	fact.Args = slices.Clone(fact.Args)
+	fact.RootObsIDs = slices.Clone(fact.RootObsIDs)
+	fact.EntityRoleIndexes = slices.Clone(fact.EntityRoleIndexes)
+	fact.EntityRoleKinds = slices.Clone(fact.EntityRoleKinds)
+	return fact
+}
+
+func queryRevisions(req space.QuerySpaceReq, state domaincore.SpaceState) (*space.QuerySpaceResp, error) {
+	if req.Offset < 0 || req.Limit <= 0 {
+		return nil, fmt.Errorf("%w: offset must be non-negative and limit must be positive", domaincore.ErrInvalidInput)
+	}
+	total := len(state.Revisions)
+	start := min(req.Offset, total)
+	count := min(req.Limit, total-start)
+	end := start + count
+	revs := make([]domaincore.Revision, 0, count)
+	for _, rev := range state.Revisions[start:end] {
+		revs = append(revs, cloneRevisionForQuery(rev))
+	}
+	resp := &space.QuerySpaceResp{
+		Revisions: revs,
+		Total:     total,
+		HasMore:   end < total,
+		RowsRead:  len(revs),
+	}
+	if resp.HasMore {
+		resp.NextOffset = end
+	}
+	return resp, nil
+}
+
+func cloneRevisionForQuery(rev domaincore.Revision) domaincore.Revision {
+	rev.AddedObsIDs = slices.Clone(rev.AddedObsIDs)
+	rev.AddedClaimIDs = slices.Clone(rev.AddedClaimIDs)
+	rev.AddedLinkIDs = slices.Clone(rev.AddedLinkIDs)
+	rev.AddedTombstoneIDs = slices.Clone(rev.AddedTombstoneIDs)
+	if rev.ApprovedBy != nil {
+		approved := *rev.ApprovedBy
+		rev.ApprovedBy = &approved
+	}
+	return rev
+}
+
+func queryActiveClaims(req space.QuerySpaceReq, state domaincore.SpaceState) (*space.QuerySpaceResp, error) {
+	if req.Offset < 0 || req.Limit <= 0 {
+		return nil, fmt.Errorf("%w: offset must be non-negative and limit must be positive", domaincore.ErrInvalidInput)
+	}
+	idx := queryIndexForState(state)
+	active := idx.activeClaimIDs
+	total := len(active)
+	start := min(req.Offset, total)
+	count := min(req.Limit, total-start)
+	if count > maxQueryScanRows {
+		count = maxQueryScanRows
+	}
+	end := start + count
+	claims := make([]domaincore.Claim, 0, count)
+	for _, claimID := range active[start:end] {
+		claims = append(claims, cloneClaim(state.Ledger.Claims[claimID]))
+	}
+	rowsRead := count
+	resp := &space.QuerySpaceResp{
+		Claims:   claims,
+		Total:    total,
+		HasMore:  end < total,
+		RowsRead: rowsRead,
+	}
+	if resp.HasMore {
+		resp.NextOffset = end
+		if rowsRead < maxQueryScanRows {
+			resp.RowsRead = rowsRead + 1
+		}
+	}
+	return resp, nil
 }
 
 func queryReplayRule(req space.QuerySpaceReq, state domaincore.SpaceState) (*space.QuerySpaceResp, error) {
@@ -484,8 +977,20 @@ func rejectedRollbackResp(err error) *space.RollbackBotResp {
 
 func mapDomainErrCode(err error) string {
 	switch {
-	case errors.Is(err, domaincore.ErrGovernanceHumanOnly), errors.Is(err, domaincore.ErrPermissionDenied):
+	case errors.Is(err, domaincore.ErrGovernanceHumanOnly):
+		return "GOVERNANCE_HUMAN_ONLY"
+	case errors.Is(err, domaincore.ErrPermissionDenied):
 		return "PERMISSION_DENIED"
+	case errors.Is(err, domaincore.ErrEntityNotFound):
+		return "ENTITY_NOT_FOUND"
+	case errors.Is(err, domaincore.ErrStaleLinkVersion):
+		return "STALE_LINK_VERSION"
+	case errors.Is(err, domaincore.ErrPredicateConflict):
+		return "PREDICATE_CONFLICT"
+	case errors.Is(err, domaincore.ErrInvalidInput):
+		return "INVALID_INPUT"
+	case errors.Is(err, domaincore.ErrPeerLinkNotFound):
+		return "NOT_FOUND"
 	case errors.Is(err, domaincore.ErrSpaceNotFound):
 		return "NOT_FOUND"
 	case errors.Is(err, domaincore.ErrPendingNotFound):

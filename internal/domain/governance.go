@@ -265,6 +265,22 @@ func ApplySpaceMutationV2(
 	mut WriteMutation,
 	writeDiffMaxFacts int,
 ) (SpaceState, ApplyResult, error) {
+	return ApplySpaceMutationV2WithOrigin(
+		cat, ancestorOntologies, state, principal, viaSymlink, summary, mut, writeDiffMaxFacts, PendingOrigin{},
+	)
+}
+
+func ApplySpaceMutationV2WithOrigin(
+	cat CatalogState,
+	ancestorOntologies []OntologyLayer,
+	state SpaceState,
+	principal protocol.CallerPrincipal,
+	viaSymlink string,
+	summary string,
+	mut WriteMutation,
+	writeDiffMaxFacts int,
+	origin PendingOrigin,
+) (SpaceState, ApplyResult, error) {
 	if mut.IsEmpty() {
 		return state, ApplyResult{}, fmt.Errorf("%w: space %q", ErrEmptyMutation, state.SpacePath)
 	}
@@ -276,7 +292,7 @@ func ApplySpaceMutationV2(
 	case WriteGateReject:
 		return state, ApplyResult{}, writeGateRejectionError(decision)
 	case WriteGatePending:
-		next, result := enqueuePendingRevision(ancestorOntologies, state, principal, viaSymlink, summary, mut, PendingOrigin{})
+		next, result := enqueuePendingRevision(ancestorOntologies, state, principal, viaSymlink, summary, mut, origin)
 		return next, result, nil
 	default:
 		return applyDirectV2Mutation(
