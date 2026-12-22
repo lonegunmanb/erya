@@ -69,6 +69,7 @@ type BudgetUsage struct {
 type SnapshotManifest struct {
 	ScopeMode      ScopeMode         `json:"scope_mode"`
 	ViewerSpace    string            `json:"viewer_space"`
+	CaseID         string            `json:"case_id,omitempty"`
 	RootEntityIDs  []string          `json:"root_entity_ids,omitempty"`
 	ExpandHops     int               `json:"expand_hops"`
 	CatalogEpoch   uint64            `json:"catalog_epoch"`
@@ -100,6 +101,7 @@ type SignedFactRecord struct {
 	OriginSpacePath  string   `json:"origin_space_path"`
 	ClaimID          string   `json:"claim_id"`
 	PeerLinkID       string   `json:"peer_link_id,omitempty"`
+	CaseID           string   `json:"case_id,omitempty"`
 }
 
 // ReadLimits binds remaining record, row, and payload-byte budgets before I/O.
@@ -135,12 +137,29 @@ type BoundedGraphReader interface {
 	ReadSpaceFacts(spacePath, caseID string, maxFacts int) (facts []SignedFactRecord, rowsScanned int, truncated bool, err error)
 }
 
+// WithdrawalHistoryReader is an optional adapter extension that exposes
+// retracted fact records for authorized WITHDRAWN attribution. Implementations
+// must retain origin space and claim identity so the collector can re-apply
+// current caller authorization and never leak hidden history.
+type WithdrawalHistoryReader interface {
+	ReadWithdrawnEntityFacts(entityIDs []string) ([]SignedFactRecord, error)
+	ReadWithdrawnSpaceFacts(spacePath string) ([]SignedFactRecord, error)
+}
+
+// BoundedWithdrawalHistoryReader is the request-bound extension for retracted
+// fact history. Implementations must honor ReadLimits before returning history.
+type BoundedWithdrawalHistoryReader interface {
+	ReadWithdrawnEntityFactsBounded(entityIDs []string, limits ReadLimits) (facts []SignedFactRecord, rowsScanned, payloadBytes int, truncated bool, err error)
+	ReadWithdrawnSpaceFactsBounded(spacePath string, limits ReadLimits) (facts []SignedFactRecord, rowsScanned, payloadBytes int, truncated bool, err error)
+}
+
 type CollectedScope struct {
 	Request             ScopeRequest       `json:"request"`
 	Manifest            SnapshotManifest   `json:"manifest"`
 	Usage               BudgetUsage        `json:"usage"`
 	SelectedEntities    []string           `json:"selected_entities,omitempty"`
 	Facts               []SignedFactRecord `json:"facts,omitempty"`
+	WithdrawnFacts      []SignedFactRecord `json:"withdrawn_facts,omitempty"`
 	ImportedFactSources []string           `json:"imported_fact_sources,omitempty"`
 	Ontology            EffectiveOntology  `json:"ontology"`
 }
@@ -160,6 +179,8 @@ type scopeCollector struct {
 	touchedLinks     map[string]bool
 	factKeys         map[string]bool
 	facts            []SignedFactRecord
+	withdrawn        []SignedFactRecord
+	withdrawnKeys    map[string]bool
 	factImportSpaces []PackageImport
 	importedSources  []string
 	ontology         EffectiveOntology
@@ -193,6 +214,7 @@ func CollectEvalScope(
 		selected:         make(map[string]bool),
 		touchedLinks:     make(map[string]bool),
 		factKeys:         make(map[string]bool),
+		withdrawnKeys:    make(map[string]bool),
 		ruleVersions:     make(map[string]string),
 	}
 	if err := loadScopeOntology(col); err != nil {
@@ -206,6 +228,9 @@ func CollectEvalScope(
 		return CollectedScope{}, err
 	}
 	if err := collectScopeFacts(col, dirFacts); err != nil {
+		return CollectedScope{}, err
+	}
+	if err := collectWithdrawalHistory(col); err != nil {
 		return CollectedScope{}, err
 	}
 	if err := recordScopeDependencies(col); err != nil {
@@ -244,6 +269,7 @@ func normalizeScopeRequest(
 		return ScopeRequest{}, EvalBudget{}, 0, err
 	}
 	req.ViewerSpacePath = viewer
+	req.CaseID = strings.TrimSpace(req.CaseID)
 	req.Budget = budget
 	if err := normalizeScopeRoots(cat, caller, viewer, &req); err != nil {
 		return ScopeRequest{}, EvalBudget{}, 0, err
@@ -878,6 +904,211 @@ func collectScopeFacts(col *scopeCollector, dirFacts []SignedFactRecord) error {
 	return nil
 }
 
+type withdrawalHistoryPage func(limits ReadLimits) (
+	[]SignedFactRecord, int, int, bool, error)
+
+func collectWithdrawalHistory(col *scopeCollector) error {
+	if col.usage.Truncated || !hasWithdrawalReader(col.reader) {
+		return nil
+	}
+	if col.req.Mode == ScopeModeDirectory {
+		if err := appendWithdrawalPage(col, withdrawalSpacePage(col, col.req.ViewerSpacePath), nil, false); err != nil {
+			return err
+		}
+	}
+	if err := collectWithdrawnEntityHistory(col); err != nil {
+		return err
+	}
+	for _, imp := range col.factImportSpaces {
+		if col.usage.Truncated {
+			break
+		}
+		page := withdrawalSpacePage(col, imp.SpacePath)
+		if err := appendWithdrawalPage(col, page, imp.PredicateAliases, true); err != nil {
+			return err
+		}
+	}
+	if len(col.withdrawn) > 0 {
+		slices.SortFunc(col.withdrawn, func(a, b SignedFactRecord) int {
+			return strings.Compare(canonicalFactKey(a), canonicalFactKey(b))
+		})
+	}
+	return nil
+}
+
+func hasWithdrawalReader(reader BoundedGraphReader) bool {
+	if _, ok := reader.(BoundedWithdrawalHistoryReader); ok {
+		return true
+	}
+	_, ok := reader.(WithdrawalHistoryReader)
+	return ok
+}
+
+func collectWithdrawnEntityHistory(col *scopeCollector) error {
+	if col.usage.Truncated {
+		return nil
+	}
+	entityIDs := slices.Sorted(maps.Keys(col.selected))
+	if col.req.Mode == ScopeModeDirectory {
+		entityIDs = directoryEntityFactTargets(col)
+	}
+	if len(entityIDs) == 0 {
+		return nil
+	}
+	return appendWithdrawalPage(col, withdrawalEntityPage(col, entityIDs), nil, false)
+}
+
+func withdrawalEntityPage(col *scopeCollector, entityIDs []string) withdrawalHistoryPage {
+	if br, ok := col.reader.(BoundedWithdrawalHistoryReader); ok {
+		return func(limits ReadLimits) ([]SignedFactRecord, int, int, bool, error) {
+			return br.ReadWithdrawnEntityFactsBounded(entityIDs, limits)
+		}
+	}
+	hr := col.reader.(WithdrawalHistoryReader)
+	return func(ReadLimits) ([]SignedFactRecord, int, int, bool, error) {
+		facts, err := hr.ReadWithdrawnEntityFacts(entityIDs)
+		if err != nil {
+			return nil, 0, 0, false, err
+		}
+		return facts, len(facts), estimateFactsBytes(facts), false, nil
+	}
+}
+
+func withdrawalSpacePage(col *scopeCollector, spacePath string) withdrawalHistoryPage {
+	if br, ok := col.reader.(BoundedWithdrawalHistoryReader); ok {
+		return func(limits ReadLimits) ([]SignedFactRecord, int, int, bool, error) {
+			return br.ReadWithdrawnSpaceFactsBounded(spacePath, limits)
+		}
+	}
+	hr := col.reader.(WithdrawalHistoryReader)
+	return func(ReadLimits) ([]SignedFactRecord, int, int, bool, error) {
+		facts, err := hr.ReadWithdrawnSpaceFacts(spacePath)
+		if err != nil {
+			return nil, 0, 0, false, err
+		}
+		return facts, len(facts), estimateFactsBytes(facts), false, nil
+	}
+}
+
+func appendWithdrawalPage(
+	col *scopeCollector,
+	read withdrawalHistoryPage,
+	aliases map[string]string,
+	imported bool,
+) error {
+	if col.usage.Truncated {
+		return nil
+	}
+	remaining := col.budget.MaxFactsRead - col.rawFacts
+	if remaining <= 0 {
+		truncateScope(col, "max_facts_read")
+		return nil
+	}
+	limits, reason := remainingLimits(col, remaining)
+	if reason != "" {
+		truncateScope(col, reason)
+		return nil
+	}
+	raw, rows, payload, truncated, err := read(limits)
+	if err != nil {
+		return err
+	}
+	rawLen := len(raw)
+	overRows := limits.MaxRows > 0 && rows > limits.MaxRows
+	remainingPayload := col.budget.MaxPayloadBytes - col.usage.PayloadBytes
+	overPayload := payload > remainingPayload
+	if overRows || overPayload {
+		raw = nil
+	}
+	if len(raw) > remaining {
+		raw = raw[:remaining]
+	}
+	kept := retainFactsInPayload(col, raw)
+	accountScopeRows(col, rows)
+	accountScopePayload(col, payload)
+	if overRows {
+		truncateScope(col, "max_rows_scanned")
+	}
+	if overPayload {
+		truncateScope(col, "max_payload_bytes")
+	}
+	if rawLen >= remaining {
+		truncateScope(col, "max_facts_read")
+	}
+	if truncated && !col.usage.Truncated {
+		inferScopeTruncation(col, limits, rawLen, remaining, "max_facts_read")
+	}
+	col.rawFacts += rawLen
+	for _, rawFact := range kept {
+		fact, ok := acceptWithdrawnFact(col, rawFact, aliases, imported)
+		if !ok {
+			continue
+		}
+		key := canonicalFactKey(fact)
+		if col.withdrawnKeys[key] {
+			continue
+		}
+		col.withdrawnKeys[key] = true
+		col.withdrawn = append(col.withdrawn, fact)
+		markFactSpaces(col, fact)
+	}
+	return nil
+}
+
+func acceptWithdrawnFact(
+	col *scopeCollector,
+	raw SignedFactRecord,
+	aliases map[string]string,
+	imported bool,
+) (SignedFactRecord, bool) {
+	fact := normalizeSignedFact(raw)
+	sourcePredicate := fact.Predicate
+	if replacement := aliases[fact.Predicate]; replacement != "" {
+		fact.Predicate = replacement
+	}
+	if !scopeWithdrawnFactAccepted(col, fact, sourcePredicate, imported) {
+		return SignedFactRecord{}, false
+	}
+	if imported {
+		if fact.CaseID != "" {
+			return SignedFactRecord{}, false
+		}
+	} else if !withdrawnFactCaseVisible(col.req.CaseID, fact) {
+		return SignedFactRecord{}, false
+	}
+	return fact, true
+}
+
+func scopeWithdrawnFactAccepted(
+	col *scopeCollector,
+	fact SignedFactRecord,
+	sourcePredicate string,
+	imported bool,
+) bool {
+	if !scopeFactSourceAuthorized(col, fact, sourcePredicate) {
+		return false
+	}
+	entityIDs := signedFactEntityIDs(fact)
+	if !imported {
+		for _, entityID := range entityIDs {
+			if !col.selected[entityID] && col.req.Mode != ScopeModeDirectory {
+				return false
+			}
+		}
+		if col.req.Mode == ScopeModeRoots && col.hops == 0 && len(entityIDs) > 1 {
+			return false
+		}
+	}
+	return true
+}
+
+func withdrawnFactCaseVisible(activeCaseID string, fact SignedFactRecord) bool {
+	if fact.CaseID == "" {
+		return true
+	}
+	return activeCaseID != "" && fact.CaseID == activeCaseID
+}
+
 func directoryEntityFactTargets(col *scopeCollector) []string {
 	ids := make([]string, 0)
 	for id := range col.selected {
@@ -1316,6 +1547,7 @@ func finishScope(col *scopeCollector) CollectedScope {
 	manifest := SnapshotManifest{
 		ScopeMode:      col.req.Mode,
 		ViewerSpace:    col.req.ViewerSpacePath,
+		CaseID:         col.req.CaseID,
 		RootEntityIDs:  slices.Clone(col.req.RootEntityIDs),
 		ExpandHops:     col.hops,
 		CatalogEpoch:   touchedCatalogEpoch(col),
@@ -1323,7 +1555,7 @@ func finishScope(col *scopeCollector) CollectedScope {
 		RuleVersions:   maps.Clone(col.ruleVersions),
 		Budget:         cloneEvalBudget(col.budget),
 		CoverageStatus: coverage,
-		InputDigest:    computeScopeInputDigest(col, manifestInput{selected: selected, facts: col.facts}),
+		InputDigest:    computeScopeInputDigest(col, manifestInput{selected: selected, facts: col.facts, withdrawn: col.withdrawn}),
 		Complete:       !usage.Truncated,
 		TruncatedBy:    usage.TruncationReason,
 	}
@@ -1336,14 +1568,16 @@ func finishScope(col *scopeCollector) CollectedScope {
 		Usage:               usage,
 		SelectedEntities:    selected,
 		Facts:               col.facts,
+		WithdrawnFacts:      col.withdrawn,
 		ImportedFactSources: col.importedSources,
 		Ontology:            col.ontology,
 	}
 }
 
 type manifestInput struct {
-	selected []string
-	facts    []SignedFactRecord
+	selected  []string
+	facts     []SignedFactRecord
+	withdrawn []SignedFactRecord
 }
 
 func cloneEvalBudget(budget EvalBudget) EvalBudget {
@@ -1358,6 +1592,7 @@ func cloneEvalBudget(budget EvalBudget) EvalBudget {
 func computeScopeInputDigest(col *scopeCollector, in manifestInput) string {
 	var b strings.Builder
 	writeDigestField(&b, "mode", string(col.req.Mode))
+	writeDigestField(&b, "case", col.req.CaseID)
 	writeDigestField(&b, "hops", strconv.Itoa(col.hops))
 	for _, root := range col.req.RootEntityIDs {
 		writeDigestField(&b, "root", root)
@@ -1371,8 +1606,23 @@ func computeScopeInputDigest(col *scopeCollector, in manifestInput) string {
 	for _, factID := range sortedFactDigestLines(in.facts) {
 		writeDigestField(&b, "fact", factID)
 	}
+	for _, withdrawnID := range sortedWithdrawnDigestLines(in.withdrawn) {
+		writeDigestField(&b, "withdrawn", withdrawnID)
+	}
 	sum := sha256.Sum256([]byte(b.String()))
 	return hex.EncodeToString(sum[:])
+}
+
+func sortedWithdrawnDigestLines(facts []SignedFactRecord) []string {
+	seen := make(map[string]bool, len(facts))
+	for _, fact := range facts {
+		encoded, err := json.Marshal(normalizeSignedFact(fact))
+		if err != nil {
+			continue
+		}
+		seen[string(encoded)] = true
+	}
+	return slices.Sorted(maps.Keys(seen))
 }
 
 func sortedRuleDigestLines(col *scopeCollector) []string {

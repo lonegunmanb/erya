@@ -111,11 +111,36 @@ func EvaluateSpace(onto EffectiveOntology, baseline []BaselineFact, ledger Space
 func evaluateCore(onto EffectiveOntology, baseline []BaselineFact, ledger SpaceLedger, opts EvalOptions) (evalCoreResult, error) {
 	mentions := ResolveCanonicalMentions(ledger, opts.AsOfSeq)
 	edb := collectActiveEDBAndNegatives(onto, baseline, ledger, mentions, opts.AsOfSeq)
-	clauseToRuleID, rec, hitCounts, err := runMangleWithProvenance(onto, edb.store, opts)
+	return evaluateFromEDB(onto, edb, opts, mentions)
+}
+
+func evaluateUnionCore(onto EffectiveOntology, facts []UnionFact, opts EvalOptions) (evalCoreResult, error) {
+	opts = normalizeEvalOptions(opts)
+	edb := collectUnionEDB(facts)
+	return evaluateFromEDB(onto, edb, opts, MentionResolution{})
+}
+
+func evaluateFromEDB(
+	onto EffectiveOntology,
+	edb evalEDB,
+	opts EvalOptions,
+	mentions MentionResolution,
+) (evalCoreResult, error) {
+	baseFactCount := edb.store.EstimateFactCount()
+	clauseToRuleID, rec, hitCounts, err := runMangleWithProvenance(onto, &edb.store, opts)
 	if err != nil {
 		return evalCoreResult{}, err
 	}
-	posRoots, metas, triggered, proofs, err := extractDerivedProofRoots(edb.store, rec, edb.edbPosRoots, clauseToRuleID, opts)
+	if opts.MaxCreatedFacts > 0 &&
+		edb.store.EstimateFactCount()-baseFactCount > opts.MaxCreatedFacts {
+		return evalCoreResult{}, fmt.Errorf(
+			"%w: created facts exceeded max_created_facts=%d",
+			ErrEvalFactLimitExceeded, opts.MaxCreatedFacts,
+		)
+	}
+	posRoots, metas, triggered, proofs, err := extractDerivedProofRoots(
+		&edb.store, rec, edb.edbPosRoots, clauseToRuleID, opts,
+	)
 	if err != nil {
 		return evalCoreResult{}, err
 	}
@@ -135,6 +160,28 @@ func evaluateCore(onto EffectiveOntology, baseline []BaselineFact, ledger SpaceL
 		ruleHitCounts:     hitCounts,
 		mentions:          mentions,
 	}, nil
+}
+
+func collectUnionEDB(facts []UnionFact) evalEDB {
+	edb := evalEDB{
+		store:             factstore.NewSimpleInMemoryStore(),
+		edbPosRoots:       make(map[string]map[string]bool),
+		negRootsByFactKey: make(map[string]map[string]bool),
+		factMeta:          make(map[string]factMeta),
+	}
+	for _, fact := range facts {
+		key := CanonicalFactKey(fact.Predicate, fact.Args)
+		edb.factMeta[key] = factMeta{predicate: fact.Predicate, args: slices.Clone(fact.Args)}
+		if len(fact.SupportingRootObsIDs) > 0 {
+			atom := buildFactAtom(fact.Predicate, fact.Args)
+			mergeRootsInto(edb.edbPosRoots, atom.String(), fact.SupportingRootObsIDs)
+			edb.store.Add(atom)
+		}
+		if len(fact.RefutingRootObsIDs) > 0 {
+			mergeRootsInto(edb.negRootsByFactKey, key, fact.RefutingRootObsIDs)
+		}
+	}
+	return edb
 }
 
 func collectActiveEDBAndNegatives(

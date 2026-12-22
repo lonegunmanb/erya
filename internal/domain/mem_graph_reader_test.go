@@ -204,6 +204,38 @@ func (r *MemGraphReader) activeFacts(facts []domain.SignedFactRecord) []domain.S
 	return kept
 }
 
+func (r *MemGraphReader) withdrawnFacts(facts []domain.SignedFactRecord) []domain.SignedFactRecord {
+	kept := make([]domain.SignedFactRecord, 0, len(facts))
+	for _, fact := range facts {
+		if !r.claimActive(fact.OriginSpacePath, fact.ClaimID) {
+			kept = append(kept, fact)
+		}
+	}
+	return kept
+}
+
+// ReadWithdrawnEntityFacts implements domain.WithdrawalHistoryReader.
+func (r *MemGraphReader) ReadWithdrawnEntityFacts(entityIDs []string) ([]domain.SignedFactRecord, error) {
+	r.ensureMaps()
+	if r.FailMethod == "ReadWithdrawnEntityFacts" {
+		return nil, r.FailErr
+	}
+	out := make([]domain.SignedFactRecord, 0)
+	for _, id := range entityIDs {
+		out = append(out, r.withdrawnFacts(r.EntityFacts[id])...)
+	}
+	return out, nil
+}
+
+// ReadWithdrawnSpaceFacts implements domain.WithdrawalHistoryReader.
+func (r *MemGraphReader) ReadWithdrawnSpaceFacts(spacePath string) ([]domain.SignedFactRecord, error) {
+	r.ensureMaps()
+	if r.FailMethod == "ReadWithdrawnSpaceFacts" {
+		return nil, r.FailErr
+	}
+	return r.withdrawnFacts(r.SpaceFacts[spacePath]), nil
+}
+
 func (r *MemGraphReader) ReadSpaceEpochAndOntology(
 	spacePath, caseID string,
 ) (uint64, domain.OntologyLayer, error) {
