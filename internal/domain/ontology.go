@@ -49,6 +49,7 @@ type TermDef struct {
 	OriginSpace    string            `json:"origin_space"`
 	BoundCaseID    string            `json:"bound_case_id,omitempty"`
 	Version        uint64            `json:"version"`
+	Visibility     Visibility        `json:"visibility,omitempty"`
 }
 
 type RuleTelemetry struct {
@@ -68,6 +69,7 @@ type RuleDef struct {
 	BoundCaseID    string            `json:"bound_case_id,omitempty"`
 	Version        uint64            `json:"version"`
 	Telemetry      RuleTelemetry     `json:"telemetry"`
+	Visibility     Visibility        `json:"visibility,omitempty"`
 }
 
 type OntologyLayer struct {

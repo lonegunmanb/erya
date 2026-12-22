@@ -21,4 +21,6 @@ var (
 	ErrInvalidSymlink        = errors.New("domain: invalid or chained symlink definition")
 	ErrSymlinkReadOnly       = errors.New("domain: symlink is READ_ONLY and forbids write-through")
 	ErrStaleSymlinkEpoch     = errors.New("domain: stale or unlinked symlink epoch")
+	ErrInvalidInput          = errors.New("domain: invalid input")
+	ErrPredicateConflict     = errors.New("domain: predicate signature conflict")
 )

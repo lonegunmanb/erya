@@ -38,18 +38,24 @@ const (
 func (p PermissionMask) Has(req PermissionMask) bool { return p&req == req }
 
 type SpaceNode struct {
-	Path              string                    `json:"path"`
-	VaultFence        bool                      `json:"vault_fence,omitempty"`
-	ExplicitAgentMode *AgentMode                `json:"explicit_agent_mode,omitempty"`
-	UserGrants        map[string]PermissionMask `json:"user_grants,omitempty"`
+	Path                    string                    `json:"path"`
+	VaultFence              bool                      `json:"vault_fence,omitempty"`
+	ExplicitAgentMode       *AgentMode                `json:"explicit_agent_mode,omitempty"`
+	UserGrants              map[string]PermissionMask `json:"user_grants,omitempty"`
+	PackageVisibility       Visibility                `json:"package_visibility,omitempty"`
+	DefaultObjectVisibility Visibility                `json:"default_object_visibility,omitempty"`
+	Imports                 []PackageImport           `json:"imports,omitempty"`
 }
 
 func (n SpaceNode) Clone() SpaceNode {
 	return SpaceNode{
-		Path:              n.Path,
-		VaultFence:        n.VaultFence,
-		ExplicitAgentMode: cloneAgentMode(n.ExplicitAgentMode),
-		UserGrants:        cloneUserGrants(n.UserGrants),
+		Path:                    n.Path,
+		VaultFence:              n.VaultFence,
+		ExplicitAgentMode:       cloneAgentMode(n.ExplicitAgentMode),
+		UserGrants:              cloneUserGrants(n.UserGrants),
+		PackageVisibility:       n.PackageVisibility,
+		DefaultObjectVisibility: n.DefaultObjectVisibility,
+		Imports:                 clonePackageImports(n.Imports),
 	}
 }
 
@@ -87,6 +93,7 @@ type CatalogState struct {
 	AgentCeilings    map[string]AgentCeiling     `json:"agent_ceilings,omitempty"`
 	Symlinks         map[string]SymlinkDef       `json:"symlinks,omitempty"`
 	EntityFootprints map[string][]FootprintEntry `json:"entity_footprints,omitempty"`
+	EntityRegistry   map[string]EntityMeta       `json:"entity_registry,omitempty"`
 }
 
 func (c CatalogState) Clone() CatalogState {
@@ -106,7 +113,17 @@ func (c CatalogState) Clone() CatalogState {
 	for entityID, entries := range c.EntityFootprints {
 		footprints[entityID] = slices.Clone(entries)
 	}
-	return CatalogState{Spaces: spaces, AgentCeilings: ceilings, Symlinks: symlinks, EntityFootprints: footprints}
+	entities := make(map[string]EntityMeta, len(c.EntityRegistry))
+	for entityID, meta := range c.EntityRegistry {
+		entities[entityID] = meta
+	}
+	return CatalogState{
+		Spaces:           spaces,
+		AgentCeilings:    ceilings,
+		Symlinks:         symlinks,
+		EntityFootprints: footprints,
+		EntityRegistry:   entities,
+	}
 }
 
 func NewBootstrapCatalogState(rootAdminUserID string) (CatalogState, error) {
@@ -127,9 +144,14 @@ func NewBootstrapCatalogState(rootAdminUserID string) (CatalogState, error) {
 				Path:              "/general",
 				ExplicitAgentMode: &reviewRequired,
 				UserGrants:        make(map[string]PermissionMask),
+				Imports: []PackageImport{{
+					SpacePath: "/",
+					Mode:      ImportOntologyAndRules,
+				}},
 			},
 		},
-		AgentCeilings: make(map[string]AgentCeiling),
-		Symlinks:      make(map[string]SymlinkDef),
+		AgentCeilings:  make(map[string]AgentCeiling),
+		Symlinks:       make(map[string]SymlinkDef),
+		EntityRegistry: make(map[string]EntityMeta),
 	}, nil
 }
