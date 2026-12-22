@@ -6,6 +6,8 @@ var (
 	ErrInvalidSpacePath      = errors.New("domain: invalid space path")
 	ErrSpaceAlreadyExists    = errors.New("domain: space already exists")
 	ErrSpaceNotFound         = errors.New("domain: space not found")
+	ErrPeerLinkNotFound      = errors.New("domain: peer link not found")
+	ErrStaleLinkVersion      = errors.New("domain: stale peer link version")
 	ErrPermissionDenied      = errors.New("domain: permission denied")
 	ErrGovernanceHumanOnly   = errors.New("domain: governance operation requires human USER principal")
 	ErrInvalidAgentMode      = errors.New("domain: invalid agent mode")

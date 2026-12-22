@@ -94,6 +94,8 @@ type CatalogState struct {
 	Symlinks         map[string]SymlinkDef       `json:"symlinks,omitempty"`
 	EntityFootprints map[string][]FootprintEntry `json:"entity_footprints,omitempty"`
 	EntityRegistry   map[string]EntityMeta       `json:"entity_registry,omitempty"`
+	PeerLinks        map[string]PeerLink         `json:"peer_links,omitempty"`
+	EntityFactIndex  map[string][]FactLocator    `json:"entity_fact_index,omitempty"`
 }
 
 func (c CatalogState) Clone() CatalogState {
@@ -123,6 +125,8 @@ func (c CatalogState) Clone() CatalogState {
 		Symlinks:         symlinks,
 		EntityFootprints: footprints,
 		EntityRegistry:   entities,
+		PeerLinks:        clonePeerLinks(c.PeerLinks),
+		EntityFactIndex:  cloneEntityFactIndex(c.EntityFactIndex),
 	}
 }
 
@@ -150,8 +154,10 @@ func NewBootstrapCatalogState(rootAdminUserID string) (CatalogState, error) {
 				}},
 			},
 		},
-		AgentCeilings:  make(map[string]AgentCeiling),
-		Symlinks:       make(map[string]SymlinkDef),
-		EntityRegistry: make(map[string]EntityMeta),
+		AgentCeilings:   make(map[string]AgentCeiling),
+		Symlinks:        make(map[string]SymlinkDef),
+		EntityRegistry:  make(map[string]EntityMeta),
+		PeerLinks:       make(map[string]PeerLink),
+		EntityFactIndex: make(map[string][]FactLocator),
 	}, nil
 }
