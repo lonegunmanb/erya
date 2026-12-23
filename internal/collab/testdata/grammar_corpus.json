@@ -1,0 +1,1529 @@
+{
+  "version": 1,
+  "parsing": [
+    {
+      "name": "all_four_primitives_and_lossless_backfill",
+      "markdown": "## 关联与证据\nMention: [[entity:org:../Research_A-1.2/branch|甲\\|乙\\]丙\\\\丁]]\n[[rel:partners->org:b|works \\| with]]\n[[rel:partners<-person:a#clm:c-old#lnk:l-old@obs:o-old]]\n[[!rel:partners->person:c@obs:o-existing]]\n[[claim:bribed(self, person:a, \"notes (a, b) and [[text]]: \\\"yes\\\" \\\\ end\")@obs:o-src|调查\\]记录]]\n[[!claim:partners(org:b)|denies partnership]]\n[[claim:labels(self, \"person:a\", \"self\")]]\n[[obs:o-src|记录\\|副本\\]\\\\]]\n",
+      "primitives": [
+        {
+          "raw": "[[entity:org:../Research_A-1.2/branch|甲\\|乙\\]丙\\\\丁]]",
+          "kind": "entity",
+          "start": 28,
+          "end": 86,
+          "line": 2,
+          "col": 10,
+          "entity_id": "org:../Research_A-1.2/branch",
+          "text": "甲|乙]丙\\丁"
+        },
+        {
+          "raw": "[[rel:partners->org:b|works \\| with]]",
+          "kind": "rel",
+          "start": 87,
+          "end": 124,
+          "line": 3,
+          "col": 1,
+          "predicate": "partners",
+          "direction": "->",
+          "entity_id": "org:b",
+          "text": "works | with"
+        },
+        {
+          "raw": "[[rel:partners<-person:a#clm:c-old#lnk:l-old@obs:o-old]]",
+          "kind": "rel",
+          "start": 125,
+          "end": 181,
+          "line": 4,
+          "col": 1,
+          "predicate": "partners",
+          "direction": "<-",
+          "entity_id": "person:a",
+          "claim_id": "c-old",
+          "link_id": "l-old",
+          "observation_id": "o-old"
+        },
+        {
+          "raw": "[[!rel:partners->person:c@obs:o-existing]]",
+          "kind": "rel",
+          "start": 182,
+          "end": 224,
+          "line": 5,
+          "col": 1,
+          "predicate": "partners",
+          "direction": "->",
+          "entity_id": "person:c",
+          "negative": true,
+          "observation_id": "o-existing"
+        },
+        {
+          "raw": "[[claim:bribed(self, person:a, \"notes (a, b) and [[text]]: \\\"yes\\\" \\\\ end\")@obs:o-src|调查\\]记录]]",
+          "kind": "claim",
+          "start": 225,
+          "end": 327,
+          "line": 6,
+          "col": 1,
+          "predicate": "bribed",
+          "args": [
+            {
+              "kind": "SELF",
+              "value": "self"
+            },
+            {
+              "kind": "ENTITY",
+              "value": "person:a"
+            },
+            {
+              "kind": "SCALAR",
+              "value": "notes (a, b) and [[text]]: \"yes\" \\ end"
+            }
+          ],
+          "observation_id": "o-src",
+          "text": "调查]记录"
+        },
+        {
+          "raw": "[[!claim:partners(org:b)|denies partnership]]",
+          "kind": "claim",
+          "start": 328,
+          "end": 373,
+          "line": 7,
+          "col": 1,
+          "predicate": "partners",
+          "args": [
+            {
+              "kind": "SELF",
+              "value": "self"
+            },
+            {
+              "kind": "ENTITY",
+              "value": "org:b"
+            }
+          ],
+          "negative": true,
+          "text": "denies partnership"
+        },
+        {
+          "raw": "[[claim:labels(self, \"person:a\", \"self\")]]",
+          "kind": "claim",
+          "start": 374,
+          "end": 416,
+          "line": 8,
+          "col": 1,
+          "predicate": "labels",
+          "args": [
+            {
+              "kind": "SELF",
+              "value": "self"
+            },
+            {
+              "kind": "SCALAR",
+              "value": "person:a"
+            },
+            {
+              "kind": "SCALAR",
+              "value": "self"
+            }
+          ]
+        },
+        {
+          "raw": "[[obs:o-src|记录\\|副本\\]\\\\]]",
+          "kind": "obs",
+          "start": 417,
+          "end": 449,
+          "line": 9,
+          "col": 1,
+          "observation_id": "o-src",
+          "text": "记录|副本]\\"
+        }
+      ],
+      "predicate_arities": {
+        "partners": 2,
+        "bribed": 3,
+        "labels": 3
+      },
+      "backfill": {
+        "bindings": [
+          {
+            "primitive": 1,
+            "claim_id": "c-new",
+            "link_id": "l-new",
+            "observation_id": "o-new"
+          },
+          {
+            "primitive": 3,
+            "claim_id": "c-neg"
+          },
+          {
+            "primitive": 4,
+            "claim_id": "c-claim"
+          },
+          {
+            "primitive": 5,
+            "claim_id": "c-implicit",
+            "observation_id": "o-new"
+          }
+        ],
+        "markdown": "## 关联与证据\nMention: [[entity:org:../Research_A-1.2/branch|甲\\|乙\\]丙\\\\丁]]\n[[rel:partners->org:b#clm:c-new#lnk:l-new@obs:o-new|works \\| with]]\n[[rel:partners<-person:a#clm:c-old#lnk:l-old@obs:o-old]]\n[[!rel:partners->person:c#clm:c-neg@obs:o-existing]]\n[[claim:bribed(self, person:a, \"notes (a, b) and [[text]]: \\\"yes\\\" \\\\ end\")#clm:c-claim@obs:o-src|调查\\]记录]]\n[[!claim:partners(org:b)#clm:c-implicit@obs:o-new|denies partnership]]\n[[claim:labels(self, \"person:a\", \"self\")]]\n[[obs:o-src|记录\\|副本\\]\\\\]]\n"
+      }
+    },
+    {
+      "name": "zero_explicit_arguments_for_unary_claim",
+      "markdown": "[[claim:verified]]",
+      "primitives": [
+        {
+          "raw": "[[claim:verified]]",
+          "kind": "claim",
+          "start": 0,
+          "end": 18,
+          "line": 1,
+          "col": 1,
+          "predicate": "verified",
+          "args": [
+            {
+              "kind": "SELF",
+              "value": "self"
+            }
+          ]
+        }
+      ],
+      "predicate_arities": {
+        "verified": 1
+      }
+    },
+    {
+      "name": "backfill_targets_live_span_when_code_has_identical_markup",
+      "markdown": "Example: `[[rel:partners->org:b|works with]]`\n\nLive: [[rel:partners->org:b|works with]]\n",
+      "primitives": [
+        {
+          "raw": "[[rel:partners->org:b|works with]]",
+          "kind": "rel",
+          "start": 53,
+          "end": 87,
+          "line": 3,
+          "col": 7,
+          "predicate": "partners",
+          "direction": "->",
+          "entity_id": "org:b",
+          "text": "works with"
+        }
+      ],
+      "predicate_arities": {
+        "partners": 2
+      },
+      "backfill": {
+        "bindings": [
+          {
+            "primitive": 0,
+            "claim_id": "c-live",
+            "link_id": "l-live"
+          }
+        ],
+        "markdown": "Example: `[[rel:partners->org:b|works with]]`\n\nLive: [[rel:partners->org:b#clm:c-live#lnk:l-live|works with]]\n"
+      }
+    },
+    {
+      "name": "claim_phrase_literal_quotes_and_quoted_scalar_brackets",
+      "markdown": "[[claim:partners(self, org:b)|24\" monitor]]\n[[claim:partners(self, \"a]], b\")|24\" monitor]]",
+      "predicate_arities": {
+        "partners": 2
+      },
+      "primitives": [
+        {
+          "raw": "[[claim:partners(self, org:b)|24\" monitor]]",
+          "kind": "claim",
+          "start": 0,
+          "end": 43,
+          "line": 1,
+          "col": 1,
+          "predicate": "partners",
+          "args": [
+            {
+              "kind": "SELF",
+              "value": "self"
+            },
+            {
+              "kind": "ENTITY",
+              "value": "org:b"
+            }
+          ],
+          "text": "24\" monitor"
+        },
+        {
+          "raw": "[[claim:partners(self, \"a]], b\")|24\" monitor]]",
+          "kind": "claim",
+          "start": 44,
+          "end": 90,
+          "line": 2,
+          "col": 1,
+          "predicate": "partners",
+          "args": [
+            {
+              "kind": "SELF",
+              "value": "self"
+            },
+            {
+              "kind": "SCALAR",
+              "value": "a]], b"
+            }
+          ],
+          "text": "24\" monitor"
+        }
+      ],
+      "backfill": {
+        "bindings": [],
+        "markdown": "[[claim:partners(self, org:b)|24\" monitor]]\n[[claim:partners(self, \"a]], b\")|24\" monitor]]"
+      }
+    },
+    {
+      "name": "relation_and_claim_legal_binding_omissions",
+      "markdown": "[[rel:partners->org:b#clm:c1@obs:o1]]\n[[rel:partners->org:b#lnk:l1]]\n[[rel:partners->org:b#clm:c2#lnk:l2]]\n[[claim:partners(self, org:b)@obs:o2|done]]",
+      "predicate_arities": {
+        "partners": 2
+      },
+      "primitives": [
+        {
+          "raw": "[[rel:partners->org:b#clm:c1@obs:o1]]",
+          "kind": "rel",
+          "start": 0,
+          "end": 37,
+          "line": 1,
+          "col": 1,
+          "predicate": "partners",
+          "direction": "->",
+          "entity_id": "org:b",
+          "claim_id": "c1",
+          "observation_id": "o1"
+        },
+        {
+          "raw": "[[rel:partners->org:b#lnk:l1]]",
+          "kind": "rel",
+          "start": 38,
+          "end": 68,
+          "line": 2,
+          "col": 1,
+          "predicate": "partners",
+          "direction": "->",
+          "entity_id": "org:b",
+          "link_id": "l1"
+        },
+        {
+          "raw": "[[rel:partners->org:b#clm:c2#lnk:l2]]",
+          "kind": "rel",
+          "start": 69,
+          "end": 106,
+          "line": 3,
+          "col": 1,
+          "predicate": "partners",
+          "direction": "->",
+          "entity_id": "org:b",
+          "claim_id": "c2",
+          "link_id": "l2"
+        },
+        {
+          "raw": "[[claim:partners(self, org:b)@obs:o2|done]]",
+          "kind": "claim",
+          "start": 107,
+          "end": 150,
+          "line": 4,
+          "col": 1,
+          "predicate": "partners",
+          "args": [
+            {
+              "kind": "SELF",
+              "value": "self"
+            },
+            {
+              "kind": "ENTITY",
+              "value": "org:b"
+            }
+          ],
+          "observation_id": "o2",
+          "text": "done"
+        }
+      ]
+    }
+  ],
+  "commonmark": [
+    {
+      "name": "four_backticks_require_at_least_four_to_close",
+      "markdown": "   ````markdown\n[[entity:person:in-code]]\n```\n[[entity:person:still-in-fence]]\n[[opaque:literal]]\n    ````\n[[redacted_obs]]\n   `````\n[[entity:person:shown]]",
+      "primitives": [
+        {
+          "raw": "[[entity:person:shown]]",
+          "kind": "entity",
+          "start": 133,
+          "end": 156,
+          "line": 9,
+          "col": 1,
+          "entity_id": "person:shown"
+        }
+      ]
+    },
+    {
+      "name": "tilde_fence_ignores_backtick_and_short_closers",
+      "markdown": "~~~ demo\n[[rel:broken]]\n```\n~~\n[[entity:person:still-in-code]]\n~~~\n[[entity:person:shown]]",
+      "primitives": [
+        {
+          "raw": "[[entity:person:shown]]",
+          "kind": "entity",
+          "start": 67,
+          "end": 90,
+          "line": 7,
+          "col": 1,
+          "entity_id": "person:shown"
+        }
+      ]
+    },
+    {
+      "name": "inline_code_requires_equal_delimiter_length",
+      "markdown": "`[[entity:ent:secret]]` and `` `[[obs:o-code]]` \\[[opaque:literal]] `` then [[entity:person:shown]]",
+      "primitives": [
+        {
+          "raw": "[[entity:person:shown]]",
+          "kind": "entity",
+          "start": 76,
+          "end": 99,
+          "line": 1,
+          "col": 77,
+          "entity_id": "person:shown"
+        }
+      ]
+    },
+    {
+      "name": "unmatched_inline_backtick_leaves_primitive_active",
+      "markdown": "Unmatched ` in prose before [[entity:person:shown]].",
+      "primitives": [
+        {
+          "raw": "[[entity:person:shown]]",
+          "kind": "entity",
+          "start": 28,
+          "end": 51,
+          "line": 1,
+          "col": 29,
+          "entity_id": "person:shown"
+        }
+      ]
+    },
+    {
+      "name": "backslash_does_not_escape_inline_code_closer",
+      "markdown": "`literal ending in \\` then [[entity:person:shown]]",
+      "primitives": [
+        {
+          "raw": "[[entity:person:shown]]",
+          "kind": "entity",
+          "start": 27,
+          "end": 50,
+          "line": 1,
+          "col": 28,
+          "entity_id": "person:shown"
+        }
+      ]
+    },
+    {
+      "name": "odd_escapes_even_leaves_primitive_active",
+      "markdown": "\\[[entity:person:literal]] \\\\[[entity:person:shown]] \\\\\\[[opaque:literal]]",
+      "primitives": [
+        {
+          "raw": "[[entity:person:shown]]",
+          "kind": "entity",
+          "start": 29,
+          "end": 52,
+          "line": 1,
+          "col": 30,
+          "entity_id": "person:shown"
+        }
+      ]
+    },
+    {
+      "name": "unclosed_fence_extends_to_end_of_document",
+      "markdown": "[[entity:person:shown]]\n~~~\n[[entity:person:in-code]]\n",
+      "primitives": [
+        {
+          "raw": "[[entity:person:shown]]",
+          "kind": "entity",
+          "start": 0,
+          "end": 23,
+          "line": 1,
+          "col": 1,
+          "entity_id": "person:shown"
+        }
+      ]
+    },
+    {
+      "name": "inline_code_does_not_cross_paragraphs",
+      "markdown": "`literal\n\n[[entity:org:secret|Private alias]]",
+      "primitives": [
+        {
+          "raw": "[[entity:org:secret|Private alias]]",
+          "kind": "entity",
+          "start": 10,
+          "end": 45,
+          "line": 3,
+          "col": 1,
+          "entity_id": "org:secret",
+          "text": "Private alias"
+        }
+      ]
+    },
+    {
+      "name": "inline_code_does_not_cross_list_items",
+      "markdown": "- `item one\n- [[entity:org:secret|Private alias]]",
+      "primitives": [
+        {
+          "raw": "[[entity:org:secret|Private alias]]",
+          "kind": "entity",
+          "start": 14,
+          "end": 49,
+          "line": 2,
+          "col": 3,
+          "entity_id": "org:secret",
+          "text": "Private alias"
+        }
+      ]
+    },
+    {
+      "name": "inline_code_spans_multiline_within_paragraph",
+      "markdown": "`code\nstill [[entity:org:secret|x]] code`",
+      "primitives": []
+    },
+    {
+      "name": "quoted_fenced_code_is_literal",
+      "markdown": "> ```text\n> [[entity:org:secret|literal]]\n> ```",
+      "primitives": []
+    },
+    {
+      "name": "list_fence_ends_before_following_paragraph",
+      "markdown": "- item\n  ```text\n  [[entity:org:secret|literal]]\n  ```\n[[entity:org:public|live]]",
+      "primitives": [
+        {
+          "raw": "[[entity:org:public|live]]",
+          "kind": "entity",
+          "start": 55,
+          "end": 81,
+          "line": 5,
+          "col": 1,
+          "entity_id": "org:public",
+          "text": "live"
+        }
+      ]
+    },
+    {
+      "name": "bare_cr_fence_closes_before_live_paragraph",
+      "markdown": "```text\r[[entity:org:secret|literal]]\r```\r[[entity:org:public|live]]",
+      "primitives": [
+        {
+          "raw": "[[entity:org:public|live]]",
+          "kind": "entity",
+          "start": 42,
+          "end": 68,
+          "line": 4,
+          "col": 1,
+          "entity_id": "org:public",
+          "text": "live"
+        }
+      ]
+    },
+    {
+      "name": "quoted_fence_ends_when_quote_container_ends",
+      "markdown": "> ```text\n> [[entity:org:secret|literal]]\n[[entity:org:public|live]]",
+      "primitives": [
+        {
+          "raw": "[[entity:org:public|live]]",
+          "kind": "entity",
+          "start": 42,
+          "end": 68,
+          "line": 3,
+          "col": 1,
+          "entity_id": "org:public",
+          "text": "live"
+        }
+      ]
+    },
+    {
+      "name": "list_fence_ends_before_next_list_item",
+      "markdown": "- ```text\n  [[entity:org:secret|literal]]\n  ```\n- [[entity:org:public|live]]",
+      "primitives": [
+        {
+          "raw": "[[entity:org:public|live]]",
+          "kind": "entity",
+          "start": 50,
+          "end": 76,
+          "line": 4,
+          "col": 3,
+          "entity_id": "org:public",
+          "text": "live"
+        }
+      ]
+    },
+    {
+      "name": "inline_code_does_not_cross_thematic_break",
+      "markdown": "Use ` literally\n___\n[[entity:org:internal|Example Alias]] then `",
+      "predicate_arities": {},
+      "primitives": [
+        {
+          "raw": "[[entity:org:internal|Example Alias]]",
+          "kind": "entity",
+          "start": 20,
+          "end": 57,
+          "line": 3,
+          "col": 1,
+          "entity_id": "org:internal",
+          "text": "Example Alias"
+        }
+      ]
+    },
+    {
+      "name": "lazy_blockquote_continuation_keeps_valid_multiline_code_span_literal",
+      "markdown": "> Example syntax: `\n[[entity:org:sample|Literal]]`",
+      "predicate_arities": {},
+      "primitives": []
+    },
+    {
+      "name": "indented_list_fence_stops_at_outdent_and_parses_outside",
+      "markdown": "- Example:\n\n  ~~~text\n  literal text\n\nOutside: [[entity:org:internal|Example Alias]]",
+      "predicate_arities": {},
+      "primitives": [
+        {
+          "raw": "[[entity:org:internal|Example Alias]]",
+          "kind": "entity",
+          "start": 47,
+          "end": 84,
+          "line": 6,
+          "col": 10,
+          "entity_id": "org:internal",
+          "text": "Example Alias"
+        }
+      ]
+    },
+    {
+      "name": "list_nested_blockquote_fence_remains_literal",
+      "markdown": "- > ~~~text\n  > [[entity:org:sample|Literal]]\n  > ~~~",
+      "predicate_arities": {},
+      "primitives": []
+    }
+  ],
+  "invalid": [
+    {
+      "name": "unclosed_primitive",
+      "markdown": "说明\nSee [[entity:person:open",
+      "predicate_arities": {},
+      "diagnostic": {
+        "line": 2,
+        "col": 5
+      }
+    },
+    {
+      "name": "entity_id_contains_reserved_character",
+      "markdown": "说明\n\nAn ID [[entity:person:bad?key]]",
+      "predicate_arities": {},
+      "diagnostic": {
+        "line": 3,
+        "col": 7
+      }
+    },
+    {
+      "name": "entity_id_has_empty_value",
+      "markdown": "说明\nID [[entity:]]",
+      "predicate_arities": {},
+      "diagnostic": {
+        "line": 2,
+        "col": 4
+      }
+    },
+    {
+      "name": "entity_id_has_no_namespace_colon",
+      "markdown": "说明\n\nID [[entity:person]]",
+      "predicate_arities": {},
+      "diagnostic": {
+        "line": 3,
+        "col": 4
+      }
+    },
+    {
+      "name": "entity_id_has_leading_whitespace",
+      "markdown": "说明\nID [[entity: person:a]]",
+      "predicate_arities": {},
+      "diagnostic": {
+        "line": 2,
+        "col": 4
+      }
+    },
+    {
+      "name": "entity_id_has_trailing_whitespace",
+      "markdown": "说明\n\nID [[entity:person:a ]]",
+      "predicate_arities": {},
+      "diagnostic": {
+        "line": 3,
+        "col": 4
+      }
+    },
+    {
+      "name": "entity_id_contains_percent",
+      "markdown": "说明\nID [[entity:person:a%20b]]",
+      "predicate_arities": {},
+      "diagnostic": {
+        "line": 2,
+        "col": 4
+      }
+    },
+    {
+      "name": "entity_id_contains_non_ascii",
+      "markdown": "说明\n\nID [[entity:person:甲]]",
+      "predicate_arities": {},
+      "diagnostic": {
+        "line": 3,
+        "col": 4
+      }
+    },
+    {
+      "name": "entity_id_contains_reserved_arrow",
+      "markdown": "说明\nID [[entity:person:a->person:b]]",
+      "predicate_arities": {},
+      "diagnostic": {
+        "line": 2,
+        "col": 4
+      }
+    },
+    {
+      "name": "unquoted_scalar_is_not_an_entity_id",
+      "markdown": "说明\n\nClaim [[claim:bribed(self, person:a, 500)]]",
+      "predicate_arities": {
+        "bribed": 3
+      },
+      "diagnostic": {
+        "line": 3,
+        "col": 7
+      }
+    },
+    {
+      "name": "unrelated_entities_without_self",
+      "markdown": "说明\nFull claim [[claim:partners(person:a, org:b)]]",
+      "predicate_arities": {
+        "partners": 2
+      },
+      "diagnostic": {
+        "line": 2,
+        "col": 12
+      }
+    },
+    {
+      "name": "quoted_self_cannot_satisfy_self_requirement",
+      "markdown": "说明\n\nFull claim [[claim:labels(\"self\", org:b, \"text\")]]",
+      "predicate_arities": {
+        "labels": 3
+      },
+      "diagnostic": {
+        "line": 3,
+        "col": 12
+      }
+    },
+    {
+      "name": "arity_mismatch_with_explicit_self",
+      "markdown": "说明\nShort claim [[claim:bribed(self, person:a)]]",
+      "predicate_arities": {
+        "bribed": 3
+      },
+      "diagnostic": {
+        "line": 2,
+        "col": 13
+      }
+    },
+    {
+      "name": "forged_opaque",
+      "markdown": "说明\n\nRead [[opaque:anon-1|[无权查看]]]",
+      "predicate_arities": {},
+      "diagnostic": {
+        "line": 3,
+        "col": 6,
+        "code": "INVALID_WIKI_SYNTAX"
+      }
+    },
+    {
+      "name": "forged_redacted_obs",
+      "markdown": "说明\nRead [[redacted_obs]]",
+      "predicate_arities": {},
+      "diagnostic": {
+        "line": 2,
+        "col": 6,
+        "code": "INVALID_WIKI_SYNTAX"
+      }
+    },
+    {
+      "name": "forged_redacted_claim",
+      "markdown": "说明\n\nRead [[redacted_claim:anon-1|[受限声明]]]",
+      "predicate_arities": {},
+      "diagnostic": {
+        "line": 3,
+        "col": 6,
+        "code": "INVALID_WIKI_SYNTAX"
+      }
+    },
+    {
+      "name": "unfinished_primitive_does_not_consume_next_paragraph",
+      "markdown": "[[entity:org:public|unfinished\n\n[[entity:org:private|secret]]",
+      "predicate_arities": {},
+      "diagnostic": {
+        "line": 1,
+        "col": 1
+      }
+    },
+    {
+      "name": "relation_lnk_before_clm",
+      "markdown": "[[rel:partners->org:b#lnk:l1#clm:c1]]",
+      "predicate_arities": {},
+      "diagnostic": {
+        "line": 1,
+        "col": 1
+      }
+    },
+    {
+      "name": "relation_obs_before_clm",
+      "markdown": "[[rel:partners->org:b@obs:o1#clm:c1]]",
+      "predicate_arities": {},
+      "diagnostic": {
+        "line": 1,
+        "col": 1
+      }
+    },
+    {
+      "name": "relation_obs_before_lnk",
+      "markdown": "[[rel:partners->org:b#clm:c1@obs:o1#lnk:l1]]",
+      "predicate_arities": {},
+      "diagnostic": {
+        "line": 1,
+        "col": 1
+      }
+    },
+    {
+      "name": "claim_obs_before_clm",
+      "markdown": "[[claim:partners(self, org:b)@obs:o1#clm:c1|hi]]",
+      "predicate_arities": {
+        "partners": 2
+      },
+      "diagnostic": {
+        "line": 1,
+        "col": 1
+      }
+    },
+    {
+      "name": "unknown_predicate_cannot_insert_implicit_self",
+      "markdown": "[[claim:mystery(org:a, org:b)]]",
+      "predicate_arities": {},
+      "diagnostic": {
+        "line": 1,
+        "col": 1
+      }
+    },
+    {
+      "name": "diagnostic_column_counts_characters_not_bytes",
+      "markdown": "中文 [[entity:person:bad?key]]",
+      "predicate_arities": {},
+      "diagnostic": {
+        "line": 1,
+        "col": 4
+      }
+    },
+    {
+      "name": "unfinished_primitive_stops_before_thematic_break",
+      "markdown": "[[entity:org:public|unfinished\n___\n[[entity:org:internal|Example Alias]]",
+      "predicate_arities": {},
+      "diagnostic": {
+        "line": 1,
+        "col": 1
+      }
+    },
+    {
+      "name": "malformed_entity_before_live_claim_reports_entity_error",
+      "markdown": "Draft [[entity:bad? then [[claim:p(self, org:sample, \"a]]b\", \"example scalar\")|Example Label]]",
+      "predicate_arities": {},
+      "diagnostic": {
+        "line": 1,
+        "col": 7
+      }
+    }
+  ],
+  "redaction": [
+    {
+      "name": "non_ent_prefix_entity_redacted_in_claim",
+      "markdown": "[[claim:bribed(self, person:secret, \"500万\")|行贿500万]]",
+      "entity_id": "ent:page",
+      "readable_entities": [
+        "ent:page"
+      ],
+      "readable_observations": [],
+      "visible_active_links": [],
+      "redacted_markdown": "[[redacted_claim:anon-1|[受限声明]]]",
+      "has_redacted": true,
+      "forbidden": [
+        "person:secret",
+        "\"500万\"",
+        "行贿500万"
+      ]
+    },
+    {
+      "name": "entity_alias_and_obs_label_wiped_on_redaction",
+      "markdown": "[[entity:ent:secret|机密军工集团]] / [[obs:o-sec|秘密会议录音]]",
+      "entity_id": "ent:page",
+      "readable_entities": [],
+      "readable_observations": [],
+      "visible_active_links": [],
+      "redacted_markdown": "[[opaque:anon-1|[无权查看]]] / [[redacted_obs|[受限依据]]]",
+      "has_redacted": true,
+      "forbidden": [
+        "ent:secret",
+        "o-sec",
+        "机密军工集团",
+        "秘密会议录音"
+      ]
+    },
+    {
+      "name": "embedded_obs_redacted_inside_visible_rel_and_claim",
+      "markdown": "[[rel:partners->org:b#clm:c1#lnk:l1@obs:o-sec|works with]]\n[[claim:bribed(self, person:a, \"500万\")#clm:c2@obs:o-sec|报告]]",
+      "entity_id": "ent:page",
+      "readable_entities": [
+        "ent:page",
+        "org:b",
+        "person:a"
+      ],
+      "readable_observations": [],
+      "visible_active_links": [
+        "l1"
+      ],
+      "redacted_markdown": "[[rel:partners->org:b#clm:c1#lnk:l1@obs:redacted|works with]]\n[[claim:bribed(self, person:a, \"500万\")#clm:c2@obs:redacted|报告]]",
+      "has_redacted": true,
+      "forbidden": [
+        "o-sec"
+      ]
+    },
+    {
+      "name": "unlinked_or_pending_rel_target_uses_anon_and_strips_ids",
+      "markdown": "[[!rel:partners->org:neg#clm:c-neg@obs:o-sec|denies]]\n[[rel:partners<-org:pending#clm:c-pending#lnk:l-pending]]\n[[rel:partners->org:private#clm:c-private]]\n[[rel:partners->org:revoked#clm:c-revoked#lnk:l-revoked]]",
+      "entity_id": "ent:page",
+      "readable_entities": [],
+      "readable_observations": [],
+      "visible_active_links": [],
+      "redacted_markdown": "[[!rel:partners->opaque:anon-1@obs:redacted|denies]]\n[[rel:partners<-opaque:anon-2]]\n[[rel:partners->opaque:anon-3]]\n[[rel:partners->opaque:anon-4]]",
+      "has_redacted": true,
+      "forbidden": [
+        "org:neg",
+        "org:pending",
+        "org:private",
+        "org:revoked",
+        "c-neg",
+        "c-pending",
+        "l-pending",
+        "c-private",
+        "c-revoked",
+        "l-revoked",
+        "o-sec"
+      ]
+    },
+    {
+      "name": "post_redaction_headings_hide_secret_and_skip_fences",
+      "markdown": "````\n## 假标题\n```\n## 仍在代码中\n````\n## 关于 [[entity:ent:secret]]\n## Next",
+      "entity_id": "ent:page",
+      "readable_entities": [],
+      "readable_observations": [],
+      "visible_active_links": [],
+      "redacted_markdown": "````\n## 假标题\n```\n## 仍在代码中\n````\n## 关于 [[opaque:anon-1|[无权查看]]]\n## Next",
+      "has_redacted": true,
+      "forbidden": [
+        "ent:secret"
+      ],
+      "headings": [
+        {
+          "level": 2,
+          "id": "h2-1",
+          "text": "关于 [无权查看]"
+        },
+        {
+          "level": 2,
+          "id": "h2-2",
+          "text": "Next"
+        }
+      ]
+    },
+    {
+      "name": "repeated_mention_only_gets_distinct_anon_ids",
+      "markdown": "[[entity:ent:secret]] then [[entity:ent:secret]]",
+      "entity_id": "ent:page",
+      "readable_entities": [],
+      "readable_observations": [],
+      "visible_active_links": [
+        "l-active"
+      ],
+      "redacted_markdown": "[[opaque:anon-1|[无权查看]]] then [[opaque:anon-2|[无权查看]]]",
+      "has_redacted": true,
+      "forbidden": [
+        "ent:secret"
+      ],
+      "rerender": {
+        "markdown": "[[entity:ent:other-secret]]",
+        "redacted_markdown": "[[opaque:anon-1|[无权查看]]]",
+        "forbidden": [
+          "ent:other-secret"
+        ]
+      }
+    },
+    {
+      "name": "visible_active_link_uses_link_handle_without_consuming_anon",
+      "markdown": "[[rel:partners<-org:secret#clm:c-private#lnk:l-active@obs:o-sec|works with]] / [[entity:org:secret]]",
+      "entity_id": "ent:page",
+      "readable_entities": [],
+      "readable_observations": [],
+      "visible_active_links": [
+        "l-active"
+      ],
+      "redacted_markdown": "[[rel:partners<-opaque:l-active#lnk:l-active@obs:redacted|works with]] / [[opaque:anon-1|[无权查看]]]",
+      "has_redacted": true,
+      "forbidden": [
+        "org:secret",
+        "c-private",
+        "o-sec"
+      ]
+    },
+    {
+      "name": "hidden_observation_claim_and_mention_share_anon_sequence",
+      "markdown": "[[entity:org:secret]] [[obs:o-sec]] [[claim:partners(self, org:secret)#clm:c-private@obs:o-sec|secret phrase]] [[entity:org:other]]",
+      "entity_id": "ent:page",
+      "readable_entities": [
+        "ent:page"
+      ],
+      "readable_observations": [],
+      "visible_active_links": [],
+      "redacted_markdown": "[[opaque:anon-1|[无权查看]]] [[redacted_obs|[受限依据]]] [[redacted_claim:anon-2|[受限声明]]] [[opaque:anon-3|[无权查看]]]",
+      "has_redacted": true,
+      "forbidden": [
+        "org:secret",
+        "org:other",
+        "c-private",
+        "o-sec",
+        "secret phrase"
+      ]
+    },
+    {
+      "name": "hidden_self_redacts_the_whole_claim",
+      "markdown": "[[!claim:partners(self, org:b)#clm:c-private@obs:o-visible|not partners]]",
+      "entity_id": "ent:page",
+      "readable_entities": [
+        "org:b"
+      ],
+      "readable_observations": [
+        "o-visible"
+      ],
+      "visible_active_links": [],
+      "redacted_markdown": "[[redacted_claim:anon-1|[受限声明]]]",
+      "has_redacted": true,
+      "forbidden": [
+        "org:b",
+        "c-private",
+        "o-visible",
+        "not partners"
+      ]
+    },
+    {
+      "name": "nil_policy_fails_closed_for_unknown_references",
+      "markdown": "[[entity:org:unknown|alias]] [[obs:o-unknown|label]]",
+      "entity_id": "ent:page",
+      "readable_entities": [],
+      "readable_observations": [],
+      "visible_active_links": [],
+      "redacted_markdown": "[[opaque:anon-1|[无权查看]]] [[redacted_obs|[受限依据]]]",
+      "has_redacted": true,
+      "forbidden": [
+        "org:unknown",
+        "o-unknown",
+        "alias",
+        "label"
+      ],
+      "nil_policy": true
+    },
+    {
+      "name": "visible_markdown_and_all_four_heading_labels",
+      "markdown": "## [[entity:org:b|Group]] [[rel:partners->org:b@obs:o-public|works with]] [[claim:partners(self, org:b)|Agreement]] [[obs:o-public|Source]]",
+      "entity_id": "ent:page",
+      "readable_entities": [
+        "ent:page",
+        "org:b"
+      ],
+      "readable_observations": [
+        "o-public"
+      ],
+      "visible_active_links": [],
+      "redacted_markdown": "## [[entity:org:b|Group]] [[rel:partners->org:b@obs:o-public|works with]] [[claim:partners(self, org:b)|Agreement]] [[obs:o-public|Source]]",
+      "has_redacted": false,
+      "forbidden": [],
+      "headings": [
+        {
+          "level": 2,
+          "id": "h2-1",
+          "text": "Group works with Agreement Source"
+        }
+      ]
+    },
+    {
+      "name": "code_and_odd_escape_survive_redaction_verbatim",
+      "markdown": "~~~\n[[entity:org:sample]]\n~~~\n`[[obs:o-sample]]` \\[[entity:org:literal]] \\\\[[entity:org:secret]]",
+      "entity_id": "ent:page",
+      "readable_entities": [],
+      "readable_observations": [],
+      "visible_active_links": [],
+      "redacted_markdown": "~~~\n[[entity:org:sample]]\n~~~\n`[[obs:o-sample]]` \\[[entity:org:literal]] \\\\[[opaque:anon-1|[无权查看]]]",
+      "has_redacted": true,
+      "forbidden": [
+        "org:secret"
+      ]
+    },
+    {
+      "name": "unmatched_inline_backtick_leaves_primitive_active_redaction",
+      "markdown": "Unmatched ` in prose before [[entity:person:shown]].",
+      "entity_id": "ent:page",
+      "readable_entities": [],
+      "readable_observations": [],
+      "visible_active_links": [],
+      "redacted_markdown": "Unmatched ` in prose before [[opaque:anon-1|[无权查看]]].",
+      "has_redacted": true,
+      "forbidden": [
+        "person:shown"
+      ]
+    },
+    {
+      "name": "inline_code_requires_equal_delimiter_length_redaction",
+      "markdown": "`[[entity:ent:secret]]` and `` `[[obs:o-code]]` \\[[opaque:literal]] `` then [[entity:person:shown]]",
+      "entity_id": "ent:page",
+      "readable_entities": [],
+      "readable_observations": [],
+      "visible_active_links": [],
+      "redacted_markdown": "`[[entity:ent:secret]]` and `` `[[obs:o-code]]` \\[[opaque:literal]] `` then [[opaque:anon-1|[无权查看]]]",
+      "has_redacted": true,
+      "forbidden": [
+        "person:shown"
+      ]
+    },
+    {
+      "name": "four_backticks_require_at_least_four_to_close_redaction",
+      "markdown": "   ````markdown\n[[entity:person:in-code]]\n```\n[[entity:person:still-in-fence]]\n[[opaque:literal]]\n    ````\n[[redacted_obs]]\n   `````\n[[entity:person:shown]]",
+      "entity_id": "ent:page",
+      "readable_entities": [],
+      "readable_observations": [],
+      "visible_active_links": [],
+      "redacted_markdown": "   ````markdown\n[[entity:person:in-code]]\n```\n[[entity:person:still-in-fence]]\n[[opaque:literal]]\n    ````\n[[redacted_obs]]\n   `````\n[[opaque:anon-1|[无权查看]]]",
+      "has_redacted": true,
+      "forbidden": [
+        "person:shown"
+      ]
+    },
+    {
+      "name": "quoted_namespaced_scalar_is_not_an_entity_reference",
+      "markdown": "[[claim:labels(self, org:public, \"person:restricted\")|External ID]]\n[[claim:labels(org:public, \"person:restricted\")|External ID]]",
+      "entity_id": "ent:page",
+      "readable_entities": [
+        "ent:page",
+        "org:public"
+      ],
+      "readable_observations": [],
+      "visible_active_links": [],
+      "redacted_markdown": "[[claim:labels(self, org:public, \"person:restricted\")|External ID]]\n[[claim:labels(org:public, \"person:restricted\")|External ID]]",
+      "has_redacted": false,
+      "forbidden": []
+    },
+    {
+      "name": "denied_entity_after_readable_entity_redacts_explicit_and_implicit_self_claims",
+      "markdown": "[[claim:introduced(self, org:public, person:restricted, \"internal details\")#clm:c-explicit@obs:o-public|Introduced at meeting]]\n[[claim:introduced(org:public, person:restricted, \"more details\")#clm:c-implicit@obs:o-public|Introduced later]]",
+      "entity_id": "ent:page",
+      "readable_entities": [
+        "ent:page",
+        "org:public"
+      ],
+      "readable_observations": [
+        "o-public"
+      ],
+      "visible_active_links": [],
+      "redacted_markdown": "[[redacted_claim:anon-1|[受限声明]]]\n[[redacted_claim:anon-2|[受限声明]]]",
+      "has_redacted": true,
+      "forbidden": [
+        "org:public",
+        "person:restricted",
+        "internal details",
+        "more details",
+        "c-explicit",
+        "c-implicit",
+        "o-public",
+        "Introduced at meeting",
+        "Introduced later"
+      ]
+    },
+    {
+      "name": "inline_code_does_not_hide_primitive_across_paragraphs",
+      "markdown": "`literal\n\n[[entity:org:secret|Private alias]]",
+      "entity_id": "ent:page",
+      "readable_entities": [],
+      "readable_observations": [],
+      "visible_active_links": [],
+      "redacted_markdown": "`literal\n\n[[opaque:anon-1|[无权查看]]]",
+      "has_redacted": true,
+      "forbidden": [
+        "org:secret",
+        "Private alias"
+      ]
+    },
+    {
+      "name": "inline_code_does_not_hide_primitive_across_list_items",
+      "markdown": "- `item one\n- [[entity:org:secret|Private alias]]",
+      "entity_id": "ent:page",
+      "readable_entities": [],
+      "readable_observations": [],
+      "visible_active_links": [],
+      "redacted_markdown": "- `item one\n- [[opaque:anon-1|[无权查看]]]",
+      "has_redacted": true,
+      "forbidden": [
+        "org:secret",
+        "Private alias"
+      ]
+    },
+    {
+      "name": "multiline_inline_code_survives_redaction_verbatim",
+      "markdown": "`code\nstill [[entity:org:secret|x]] code`",
+      "entity_id": "ent:page",
+      "readable_entities": [],
+      "readable_observations": [],
+      "visible_active_links": [],
+      "redacted_markdown": "`code\nstill [[entity:org:secret|x]] code`",
+      "has_redacted": false,
+      "forbidden": []
+    },
+    {
+      "name": "quoted_fenced_code_is_not_redacted",
+      "markdown": "> ```text\n> [[entity:org:secret|literal]]\n> ```",
+      "entity_id": "ent:page",
+      "readable_entities": [],
+      "readable_observations": [],
+      "visible_active_links": [],
+      "redacted_markdown": "> ```text\n> [[entity:org:secret|literal]]\n> ```",
+      "has_redacted": false,
+      "forbidden": []
+    },
+    {
+      "name": "list_fence_is_literal_and_following_paragraph_redacted",
+      "markdown": "- item\n  ```text\n  [[entity:org:secret|literal]]\n  ```\n[[entity:org:public|live]]",
+      "entity_id": "ent:page",
+      "readable_entities": [],
+      "readable_observations": [],
+      "visible_active_links": [],
+      "redacted_markdown": "- item\n  ```text\n  [[entity:org:secret|literal]]\n  ```\n[[opaque:anon-1|[无权查看]]]",
+      "has_redacted": true,
+      "forbidden": [
+        "org:public"
+      ]
+    },
+    {
+      "name": "bare_cr_fence_skips_literal_and_redacts_following_paragraph",
+      "markdown": "```text\r[[entity:org:secret|literal]]\r```\r[[entity:org:public|live]]",
+      "entity_id": "ent:page",
+      "readable_entities": [],
+      "readable_observations": [],
+      "visible_active_links": [],
+      "redacted_markdown": "```text\r[[entity:org:secret|literal]]\r```\r[[opaque:anon-1|[无权查看]]]",
+      "has_redacted": true,
+      "forbidden": [
+        "org:public"
+      ]
+    },
+    {
+      "name": "unfinished_primitive_does_not_hide_redaction_in_next_paragraph",
+      "markdown": "[[entity:org:public|unfinished\n\n[[entity:org:private|secret]]",
+      "entity_id": "ent:page",
+      "readable_entities": [
+        "org:public"
+      ],
+      "readable_observations": [],
+      "visible_active_links": [],
+      "redacted_markdown": "[[opaque:anon-1|[无权查看]]]\n\n[[opaque:anon-2|[无权查看]]]",
+      "has_redacted": true,
+      "forbidden": [
+        "org:private",
+        "secret",
+        "unfinished"
+      ]
+    },
+    {
+      "name": "malformed_marker_does_not_stop_redaction_of_following_restricted_reference",
+      "markdown": "[[entity:bad!!id]] and [[entity:org:secret|Private]]",
+      "entity_id": "ent:page",
+      "readable_entities": [],
+      "readable_observations": [],
+      "visible_active_links": [],
+      "redacted_markdown": "[[opaque:anon-1|[无权查看]]] and [[opaque:anon-2|[无权查看]]]",
+      "has_redacted": true,
+      "forbidden": [
+        "bad!!id",
+        "org:secret",
+        "Private"
+      ]
+    },
+    {
+      "name": "truncated_marker_is_redacted_conservatively",
+      "markdown": "Draft [[entity:org:secret",
+      "entity_id": "ent:page",
+      "readable_entities": [],
+      "readable_observations": [],
+      "visible_active_links": [],
+      "redacted_markdown": "Draft [[opaque:anon-1|[无权查看]]]",
+      "has_redacted": true,
+      "forbidden": [
+        "org:secret"
+      ]
+    },
+    {
+      "name": "truncated_marker_before_restricted_reference_is_redacted_conservatively",
+      "markdown": "[[entity:org:broken\n[[entity:org:secret|Private]]",
+      "entity_id": "ent:page",
+      "readable_entities": [],
+      "readable_observations": [],
+      "visible_active_links": [],
+      "redacted_markdown": "[[opaque:anon-1|[无权查看]]]",
+      "has_redacted": true,
+      "forbidden": [
+        "org:broken",
+        "org:secret",
+        "Private"
+      ]
+    },
+    {
+      "name": "unreadable_relation_target_redacts_readable_observation",
+      "markdown": "[[rel:partners->org:private#clm:c1#lnk:l-active@obs:o-public]]\n[[rel:partners->org:private#clm:c2@obs:o-public]]",
+      "entity_id": "ent:page",
+      "readable_entities": [],
+      "readable_observations": [
+        "o-public"
+      ],
+      "visible_active_links": [
+        "l-active"
+      ],
+      "redacted_markdown": "[[rel:partners->opaque:l-active#lnk:l-active@obs:redacted]]\n[[rel:partners->opaque:anon-1@obs:redacted]]",
+      "has_redacted": true,
+      "forbidden": [
+        "org:private",
+        "o-public",
+        "c1",
+        "c2"
+      ]
+    },
+    {
+      "name": "post_redaction_toc_setext_inline_code_escapes_and_literal_quote_alias",
+      "markdown": "Title [[entity:org:private|Secret]]\n=====\nSub\n---\n## Example `[[entity:org:secret|Code]]` \\[[entity:org:secret|Esc]]\n## About [[entity:org:public|24\" monitor]]\n> ```text\n> Fake\n> =====\n> ```",
+      "entity_id": "ent:page",
+      "readable_entities": [
+        "org:public"
+      ],
+      "readable_observations": [],
+      "visible_active_links": [],
+      "redacted_markdown": "Title [[opaque:anon-1|[无权查看]]]\n=====\nSub\n---\n## Example `[[entity:org:secret|Code]]` \\[[entity:org:secret|Esc]]\n## About [[entity:org:public|24\" monitor]]\n> ```text\n> Fake\n> =====\n> ```",
+      "has_redacted": true,
+      "forbidden": [
+        "org:private",
+        "Secret"
+      ],
+      "headings": [
+        {
+          "level": 1,
+          "id": "h1-1",
+          "text": "Title [无权查看]"
+        },
+        {
+          "level": 2,
+          "id": "h2-1",
+          "text": "Sub"
+        },
+        {
+          "level": 2,
+          "id": "h2-2",
+          "text": "Example [[entity:org:secret|Code]] [[entity:org:secret|Esc]]"
+        },
+        {
+          "level": 2,
+          "id": "h2-3",
+          "text": "About 24\" monitor"
+        }
+      ]
+    },
+    {
+      "name": "quoted_fence_ends_and_live_paragraph_is_redacted",
+      "markdown": "> ```text\n> [[entity:org:secret|literal]]\n[[entity:org:public|live]]",
+      "entity_id": "ent:page",
+      "readable_entities": [],
+      "readable_observations": [],
+      "visible_active_links": [],
+      "redacted_markdown": "> ```text\n> [[entity:org:secret|literal]]\n[[opaque:anon-1|[无权查看]]]",
+      "has_redacted": true,
+      "forbidden": [
+        "org:public"
+      ]
+    },
+    {
+      "name": "list_fence_ends_before_next_list_item_and_live_item_is_redacted",
+      "markdown": "- ```text\n  [[entity:org:secret|literal]]\n- [[entity:org:public|live]]",
+      "entity_id": "ent:page",
+      "readable_entities": [],
+      "readable_observations": [],
+      "visible_active_links": [],
+      "redacted_markdown": "- ```text\n  [[entity:org:secret|literal]]\n- [[opaque:anon-1|[无权查看]]]",
+      "has_redacted": true,
+      "forbidden": [
+        "org:public"
+      ]
+    },
+    {
+      "name": "unclosed_list_fence_ends_before_outdented_live_paragraph",
+      "markdown": "- ```text\n  [[entity:org:secret|literal]]\n[[entity:org:public|live]]",
+      "entity_id": "ent:page",
+      "readable_entities": [],
+      "readable_observations": [],
+      "visible_active_links": [],
+      "redacted_markdown": "- ```text\n  [[entity:org:secret|literal]]\n[[opaque:anon-1|[无权查看]]]",
+      "has_redacted": true,
+      "forbidden": [
+        "org:public"
+      ]
+    },
+    {
+      "name": "inline_code_boundary_thematic_break_redacts_live_entity",
+      "markdown": "Use ` literally\n___\n[[entity:org:internal|Example Alias]] then `",
+      "entity_id": "ent:page",
+      "readable_entities": [],
+      "readable_observations": [],
+      "visible_active_links": [],
+      "redacted_markdown": "Use ` literally\n___\n[[opaque:anon-1|[无权查看]]] then `",
+      "has_redacted": true,
+      "forbidden": [
+        "org:internal",
+        "Example Alias"
+      ]
+    },
+    {
+      "name": "lazy_blockquote_multiline_code_span_stays_literal",
+      "markdown": "> Example syntax: `\n[[entity:org:sample|Literal]]`",
+      "entity_id": "ent:page",
+      "readable_entities": [],
+      "readable_observations": [],
+      "visible_active_links": [],
+      "redacted_markdown": "> Example syntax: `\n[[entity:org:sample|Literal]]`",
+      "has_redacted": false,
+      "forbidden": []
+    },
+    {
+      "name": "indented_list_fence_outdent_redacts_outside_entity",
+      "markdown": "- Example:\n\n  ~~~text\n  literal text\n\nOutside: [[entity:org:internal|Example Alias]]",
+      "entity_id": "ent:page",
+      "readable_entities": [],
+      "readable_observations": [],
+      "visible_active_links": [],
+      "redacted_markdown": "- Example:\n\n  ~~~text\n  literal text\n\nOutside: [[opaque:anon-1|[无权查看]]]",
+      "has_redacted": true,
+      "forbidden": [
+        "org:internal",
+        "Example Alias"
+      ]
+    },
+    {
+      "name": "list_nested_quote_fence_stays_literal",
+      "markdown": "- > ~~~text\n  > [[entity:org:sample|Literal]]\n  > ~~~",
+      "entity_id": "ent:page",
+      "readable_entities": [],
+      "readable_observations": [],
+      "visible_active_links": [],
+      "redacted_markdown": "- > ~~~text\n  > [[entity:org:sample|Literal]]\n  > ~~~",
+      "has_redacted": false,
+      "forbidden": []
+    },
+    {
+      "name": "unfinished_primitive_at_thematic_break_redacts_both_blocks",
+      "markdown": "[[entity:org:public|unfinished\n___\n[[entity:org:internal|Example Alias]]",
+      "entity_id": "ent:page",
+      "readable_entities": [
+        "org:public"
+      ],
+      "readable_observations": [],
+      "visible_active_links": [],
+      "redacted_markdown": "[[opaque:anon-1|[无权查看]]]\n___\n[[opaque:anon-2|[无权查看]]]",
+      "has_redacted": true,
+      "forbidden": [
+        "org:public",
+        "org:internal",
+        "Example Alias"
+      ]
+    },
+    {
+      "name": "malformed_marker_before_claim_scrubs_entire_claim",
+      "markdown": "Draft [[entity:bad? then [[claim:p(self, org:sample, \"a]]b\", \"example scalar\")|Example Label]]",
+      "entity_id": "ent:page",
+      "readable_entities": [],
+      "readable_observations": [],
+      "visible_active_links": [],
+      "redacted_markdown": "Draft [[opaque:anon-1|[无权查看]]]",
+      "has_redacted": true,
+      "forbidden": [
+        "entity:bad",
+        "org:sample",
+        "a]]b",
+        "example scalar",
+        "Example Label"
+      ]
+    },
+    {
+      "name": "setext_multiline_heading_uses_all_lines_for_toc",
+      "markdown": "Overview [[entity:org:internal|Example Alias]]\ncontinued\n=====",
+      "entity_id": "ent:page",
+      "readable_entities": [],
+      "readable_observations": [],
+      "visible_active_links": [],
+      "redacted_markdown": "Overview [[opaque:anon-1|[无权查看]]]\ncontinued\n=====",
+      "has_redacted": true,
+      "forbidden": [
+        "org:internal",
+        "Example Alias"
+      ],
+      "headings": [
+        {
+          "level": 1,
+          "id": "h1-1",
+          "text": "Overview [无权查看] continued"
+        }
+      ]
+    },
+    {
+      "name": "outdented_thematic_break_after_list_is_not_setext_heading",
+      "markdown": "- Task\n---\n## Next",
+      "entity_id": "ent:page",
+      "readable_entities": [],
+      "readable_observations": [],
+      "visible_active_links": [],
+      "redacted_markdown": "- Task\n---\n## Next",
+      "has_redacted": false,
+      "forbidden": [],
+      "headings": [
+        {
+          "level": 2,
+          "id": "h2-1",
+          "text": "Next"
+        }
+      ]
+    },
+    {
+      "name": "list_fence_skips_fake_heading_and_reads_real_heading",
+      "markdown": "- Example:\n\n  ~~~text\n  # Fake\n  ~~~\n\n## Real\n",
+      "entity_id": "ent:page",
+      "readable_entities": [],
+      "readable_observations": [],
+      "visible_active_links": [],
+      "redacted_markdown": "- Example:\n\n  ~~~text\n  # Fake\n  ~~~\n\n## Real\n",
+      "has_redacted": false,
+      "forbidden": [],
+      "headings": [
+        {
+          "level": 2,
+          "id": "h2-1",
+          "text": "Real"
+        }
+      ]
+    }
+  ]
+}
