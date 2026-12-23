@@ -54,18 +54,22 @@ type spaceDomainWire struct {
 // of reflection-heavy JSON maps. Derived adjacency is omitted and rebuilt lazily
 // by readers that need it.
 func (d SpaceDomain) MarshalJSON() ([]byte, error) {
-	if len(d.cachedJSON) > 0 && d.cachedFP == d.State.PersistFingerprint() {
+	if len(d.cachedJSON) > 0 {
 		return d.cachedJSON, nil
 	}
 	statePayload, err := d.State.EncodePersist()
 	if err != nil {
 		return nil, err
 	}
-	payload, err := persistcodec.Marshal(spaceDomainWire{State: statePayload})
+	payload, err := persistcodec.Marshal(spaceDomainWire{State: statePayload, LastEvents: d.LastEvents})
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(spaceDomainEnvelope{Encoding: "bin-v1", Payload: payload})
+	compressed, err := persistcodec.Compress(payload)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(spaceDomainEnvelope{Encoding: "bin-v1-flate", Payload: compressed})
 }
 
 type spaceDomainCacheEntry struct {
@@ -103,7 +107,7 @@ func lookupSpaceDomainCache(data []byte) (domain.SpaceState, []domain.CognitiveE
 	if entry == nil || !bytes.Equal(entry.raw, data) {
 		return domain.SpaceState{}, nil, 0, nil, false
 	}
-	return entry.state.Clone(), cloneSpaceEvents(entry.events), entry.fp, entry.raw, true
+	return entry.state, entry.events, entry.fp, entry.raw, true
 }
 
 func storeSpaceDomainCache(data []byte, state domain.SpaceState, events []domain.CognitiveEvent, _ uint64) {
@@ -145,16 +149,24 @@ func (d *SpaceDomain) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &probe); err != nil {
 		return err
 	}
-	if probe.Encoding == "bin-v1" {
+	if probe.Encoding == "bin-v1" || probe.Encoding == "bin-v1-flate" {
 		if len(probe.State) != 0 {
 			return errors.New("space domain: mixed binary and legacy payload")
 		}
+		payload := probe.Payload
+		if probe.Encoding == "bin-v1-flate" {
+			var err error
+			payload, err = persistcodec.Decompress(payload)
+			if err != nil {
+				return err
+			}
+		}
 		var wire spaceDomainWire
-		if err := persistcodec.Unmarshal(probe.Payload, &wire); err != nil {
+		if err := persistcodec.Unmarshal(payload, &wire); err != nil {
 			return err
 		}
-		var state domain.SpaceState
-		if err := state.DecodePersist(wire.State); err != nil {
+		state, err := domain.DecodeSpaceStatePersist(wire.State)
+		if err != nil {
 			return err
 		}
 		d.State = state

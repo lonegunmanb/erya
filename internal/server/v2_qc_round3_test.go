@@ -95,7 +95,8 @@ func TestV2API_QC003_RuleFanoutVerifiedHandoff(t *testing.T) {
 	var persistentDrift atomic.Bool
 	var tampered atomic.Int32
 	var targetOcc atomic.Int32
-	var rawCount atomic.Int32
+	var epochCount atomic.Int32
+	var metaCount atomic.Int32
 	delegator := &validatingV2NibDelegator{}
 	api := newWrappedTestAPI(t, server.Options{
 		EvalTimeout: 5 * time.Second, NibDelegator: delegator,
@@ -103,11 +104,11 @@ func TestV2API_QC003_RuleFanoutVerifiedHandoff(t *testing.T) {
 		a = &accountingQueryInvoker{
 			inner: inner,
 			tamper: func(spacePath string, kind space.QueryKind, occurrence int, raw []byte) ([]byte, error) {
-				if !armed.Load() || spacePath != "/public" || kind != space.QueryRawState {
+				if !armed.Load() || spacePath != "/public" || kind != space.QueryEpoch {
 					return raw, nil
 				}
 				hit := occurrence == int(targetOcc.Load())
-				if persistentDrift.Load() && occurrence == 2*int(rawCount.Load()) {
+				if persistentDrift.Load() && occurrence == 2*int(epochCount.Load()) {
 					hit = true
 				}
 				if !hit {
@@ -136,13 +137,20 @@ func TestV2API_QC003_RuleFanoutVerifiedHandoff(t *testing.T) {
 		t.Fatalf("fanout dry eval=%+v", dry)
 	}
 	for _, call := range a.snapshotCalls() {
-		if call.spacePath == "/public" && call.kind == space.QueryRawState {
-			rawCount.Add(1)
-			targetOcc.Store(int32(rawCount.Load()))
+		if call.spacePath != "/public" {
+			continue
+		}
+		switch call.kind {
+		case space.QueryEpoch:
+			epochCount.Add(1)
+			targetOcc.Store(int32(epochCount.Load()))
+			metaCount.Add(1)
+		case space.QueryOntology:
+			metaCount.Add(1)
 		}
 	}
-	if rawCount.Load() < 2 {
-		t.Fatalf("fanout dry raw calls=%d", rawCount.Load())
+	if metaCount.Load() < 2 || epochCount.Load() < 1 {
+		t.Fatalf("fanout dry metadata probes=%d epoch=%d", metaCount.Load(), epochCount.Load())
 	}
 
 	a.reset()

@@ -304,7 +304,7 @@ func (l *Logic) QueryCatalogSnapshot(_ catalog.CatalogCtrl, dom catalog.CatalogD
 	if req.GenerationOnly {
 		return &catalog.GetCatalogResp{Generation: base.State.Generation}, nil
 	}
-	resp := &catalog.GetCatalogResp{Catalog: base.State.Clone(), Generation: base.State.Generation}
+	resp := &catalog.GetCatalogResp{Catalog: base.State, Generation: base.State.Generation}
 	if req.Caller != nil {
 		allowed, denied, err := domaincore.AllowedSearchScope(base.State, *req.Caller)
 		if err != nil {

@@ -568,6 +568,7 @@ func commitBotMutationAndSeedReceipt(t *testing.T, f *spaceFixture) uint64 {
 		t.Fatalf("revision epoch after bot commit = %d, want 2", env.Control.RevisionEpoch)
 	}
 	assertOutboxRevEpoch(t, f.pub.snapshotOutbox(), 2)
+	env.Domain = env.Domain.Clone()
 	if env.Domain.State.Receipts == nil {
 		env.Domain.State.Receipts = map[string]domain.JudgmentReceipt{}
 	}
@@ -877,6 +878,7 @@ func adversarialRetractionAndUTF8(t *testing.T) {
 	}
 	factKey := domain.CanonicalFactKey("flagged", []string{"person:zhang"})
 	env := f.envelope("/ops")
+	env.Domain = env.Domain.Clone()
 	if env.Domain.State.Receipts == nil {
 		env.Domain.State.Receipts = map[string]domain.JudgmentReceipt{}
 	}

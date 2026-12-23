@@ -829,6 +829,7 @@ func v2SeedLargeSpaceState(
 		t.Fatalf("seed large state = %+v, want committed", seed)
 	}
 	env := f.envelope(spacePath)
+	env.Domain = env.Domain.Clone()
 	state := env.Domain.State.Clone()
 	state.Ledger = domain.NewSpaceLedger()
 	total := tombstoneCount + activeCount

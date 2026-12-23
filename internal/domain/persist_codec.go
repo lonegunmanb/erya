@@ -34,13 +34,13 @@ func (s SpaceState) EncodePersist() ([]byte, error) {
 	})
 }
 
-// DecodePersist replaces the state from a compact binary persisted payload.
-func (s *SpaceState) DecodePersist(data []byte) error {
+// DecodeSpaceStatePersist decodes a compact binary persisted space state.
+func DecodeSpaceStatePersist(data []byte) (SpaceState, error) {
 	var wire spaceStatePersist
 	if err := persistcodec.Unmarshal(data, &wire); err != nil {
-		return err
+		return SpaceState{}, err
 	}
-	*s = SpaceState{
+	return SpaceState{
 		SpacePath:     wire.SpacePath,
 		Ontology:      wire.Ontology,
 		CaseOverlays:  wire.CaseOverlays,
@@ -52,8 +52,7 @@ func (s *SpaceState) DecodePersist(data []byte) error {
 		NextSeq:       wire.NextSeq,
 		NextRevID:     wire.NextRevID,
 		NextPendingID: wire.NextPendingID,
-	}
-	return nil
+	}, nil
 }
 
 type catalogStatePersist struct {
@@ -80,13 +79,13 @@ func (c CatalogState) EncodePersist() ([]byte, error) {
 	})
 }
 
-// DecodePersist replaces the catalog from a compact binary persisted payload.
-func (c *CatalogState) DecodePersist(data []byte) error {
+// DecodeCatalogStatePersist decodes a compact binary persisted catalog state.
+func DecodeCatalogStatePersist(data []byte) (CatalogState, error) {
 	var wire catalogStatePersist
 	if err := persistcodec.Unmarshal(data, &wire); err != nil {
-		return err
+		return CatalogState{}, err
 	}
-	*c = CatalogState{
+	return CatalogState{
 		Generation:       wire.Generation,
 		Spaces:           wire.Spaces,
 		AgentCeilings:    wire.AgentCeilings,
@@ -95,6 +94,5 @@ func (c *CatalogState) DecodePersist(data []byte) error {
 		PeerLinks:        wire.PeerLinks,
 		EntityFactIndex:  wire.EntityFactIndex,
 		peerIncident:     peerLinkIncidentIndex(wire.PeerLinks),
-	}
-	return nil
+	}, nil
 }

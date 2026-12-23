@@ -164,7 +164,7 @@ func (e *encoder) value(v reflect.Value) error {
 	return e.encode(v, schemaFor(v.Type()))
 }
 
-func (e *encoder) encode(v reflect.Value, s *typeSchema) error {
+func (e *encoder) encode(v reflect.Value, s *typeSchema) error { //nolint:gocognit,funlen // Exhaustive tagless schema encoder keeps framing linear per kind.
 	switch s.kind {
 	case kindBool:
 		if v.Bool() {
@@ -202,7 +202,7 @@ func (e *encoder) encode(v reflect.Value, s *typeSchema) error {
 			e.out = binary.AppendUvarint(e.out, 0)
 			return nil
 		}
-		e.out = binary.AppendUvarint(e.out, uint64(v.Len())+1)
+		e.out = binary.AppendUvarint(e.out, uint64(v.Len())+1) //nolint:gosec // Len is non-negative; +1 preserves nil-vs-empty distinction.
 		for i := 0; i < v.Len(); i++ {
 			if err := e.encode(v.Index(i), s.elem); err != nil {
 				return fmt.Errorf("%s[%d]: %w", s.typ.String(), i, err)
@@ -311,7 +311,7 @@ func (d *decoder) length() (int, error) {
 	return int(n - 1), nil
 }
 
-func (d *decoder) value(v reflect.Value, s *typeSchema) error {
+func (d *decoder) value(v reflect.Value, s *typeSchema) error { //nolint:gocognit,funlen // Exhaustive tagless schema decoder keeps bounds checks linear per kind.
 	switch s.kind {
 	case kindBool:
 		b, err := d.byte()
@@ -467,7 +467,7 @@ func (d *decoder) readString() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if n > maxAlloc || uint64(d.off)+n > uint64(len(d.buf)) {
+	if d.off < 0 || d.off > len(d.buf) || n > maxAlloc || n > uint64(len(d.buf)-d.off) { //nolint:gosec // len-off is non-negative after the preceding bounds check.
 		return "", ErrMalformed
 	}
 	str := string(d.buf[d.off : d.off+int(n)])

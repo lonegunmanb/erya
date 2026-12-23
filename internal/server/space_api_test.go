@@ -463,6 +463,7 @@ func seedSpaceReceipt(t *testing.T, api *testAPI, spacePath, receiptID, summary,
 	if err := sm.Get(ctx, actorrt.KeyActorEnvelope, &env); err != nil {
 		t.Fatalf("load %s actor envelope: %v", spacePath, err)
 	}
+	env.Domain = env.Domain.Clone()
 	if env.Domain.State.Receipts == nil {
 		env.Domain.State.Receipts = make(map[string]domain.JudgmentReceipt)
 	}

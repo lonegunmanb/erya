@@ -82,7 +82,7 @@ type catalogDomainWire struct {
 }
 
 func (d CatalogDomain) MarshalJSON() ([]byte, error) {
-	if len(d.cachedJSON) > 0 && d.cachedFP == catalogDomainFingerprint(d.State, d.LastEvent, d.OutboxHistory) {
+	if len(d.cachedJSON) > 0 {
 		return d.cachedJSON, nil
 	}
 	statePayload, err := d.State.EncodePersist()
@@ -98,7 +98,11 @@ func (d CatalogDomain) MarshalJSON() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(catalogDomainEnvelope{Encoding: "bin-v1", Payload: payload})
+	compressed, err := persistcodec.Compress(payload)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(catalogDomainEnvelope{Encoding: "bin-v1-flate", Payload: compressed})
 }
 
 func catalogDomainFingerprint(state domain.CatalogState, lastEvent *domain.CognitiveEvent, history []CatalogOutboxPayload) uint64 {
@@ -159,15 +163,15 @@ func cloneCatalogEvent(event *domain.CognitiveEvent) *domain.CognitiveEvent {
 	return &copied
 }
 
-func lookupCatalogDomainCache(data []byte) (domain.CatalogState, *domain.CognitiveEvent, []CatalogOutboxPayload, uint64, bool) {
+func lookupCatalogDomainCache(data []byte) (domain.CatalogState, *domain.CognitiveEvent, []CatalogOutboxPayload, uint64, []byte, bool) {
 	key := maphash.Bytes(catalogDomainCacheSeed, data)
 	catalogDomainCacheMu.Lock()
 	entry := catalogDomainCache[key]
 	catalogDomainCacheMu.Unlock()
 	if entry == nil || !bytes.Equal(entry.raw, data) {
-		return domain.CatalogState{}, nil, nil, 0, false
+		return domain.CatalogState{}, nil, nil, 0, nil, false
 	}
-	return entry.state.Clone(), cloneCatalogEvent(entry.lastEvent), cloneCatalogHistory(entry.history), entry.fp, true
+	return entry.state, cloneCatalogEvent(entry.lastEvent), cloneCatalogHistory(entry.history), entry.fp, entry.raw, true
 }
 
 func storeCatalogDomainCache(data []byte, state domain.CatalogState, lastEvent *domain.CognitiveEvent, history []CatalogOutboxPayload, _ uint64) {
@@ -196,11 +200,11 @@ func storeCatalogDomainCache(data []byte, state domain.CatalogState, lastEvent *
 }
 
 func (d *CatalogDomain) UnmarshalJSON(data []byte) error {
-	if state, lastEvent, history, fp, ok := lookupCatalogDomainCache(data); ok {
+	if state, lastEvent, history, fp, raw, ok := lookupCatalogDomainCache(data); ok {
 		d.State = state
 		d.LastEvent = lastEvent
 		d.OutboxHistory = history
-		d.cachedJSON = bytes.Clone(data)
+		d.cachedJSON = raw
 		d.cachedFP = fp
 		return nil
 	}
@@ -212,16 +216,24 @@ func (d *CatalogDomain) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &probe); err != nil {
 		return err
 	}
-	if probe.Encoding == "bin-v1" {
+	if probe.Encoding == "bin-v1" || probe.Encoding == "bin-v1-flate" {
 		if len(probe.State) != 0 {
 			return errors.New("catalog domain: mixed binary and legacy payload")
 		}
+		payload := probe.Payload
+		if probe.Encoding == "bin-v1-flate" {
+			var err error
+			payload, err = persistcodec.Decompress(payload)
+			if err != nil {
+				return err
+			}
+		}
 		var wire catalogDomainWire
-		if err := persistcodec.Unmarshal(probe.Payload, &wire); err != nil {
+		if err := persistcodec.Unmarshal(payload, &wire); err != nil {
 			return err
 		}
-		var state domain.CatalogState
-		if err := state.DecodePersist(wire.State); err != nil {
+		state, err := domain.DecodeCatalogStatePersist(wire.State)
+		if err != nil {
 			return err
 		}
 		d.State = state

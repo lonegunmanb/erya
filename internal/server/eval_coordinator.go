@@ -929,10 +929,6 @@ func (c *EvalCoordinator) consistentAfter(
 	return consistencyVerified, freshCat, nil
 }
 
-func catalogEpochStable(initial, fresh domain.CatalogState) bool {
-	return initial.Generation == fresh.Generation
-}
-
 // Revalidate evaluates current scope and applies RevalidateAsyncResult only from
 // a version-consistent snapshot.
 func (c *EvalCoordinator) Revalidate(
@@ -1151,17 +1147,6 @@ func (r *actorBoundedGraphReader) checkContext() error {
 		return nil
 	}
 	return r.ctx.Err()
-}
-
-func epochOfState(state *domain.SpaceState) uint64 {
-	if state == nil {
-		return 0
-	}
-	return epochOfFields(state.NextSeq, state.NextRevID)
-}
-
-func epochOfFields(nextSeq, nextRevID uint64) uint64 {
-	return domain.SpaceEpoch(nextSeq, nextRevID)
 }
 
 func (r *actorBoundedGraphReader) readSpaceEpochFresh(spacePath string) (uint64, error) {
@@ -2101,34 +2086,6 @@ func peerLinkPairs(link domain.PeerLink, requested map[string]bool) []peerPair {
 	return pairs
 }
 
-func nonScalarIndexes(argCount int, scalar []int) []int {
-	if len(scalar) == 0 {
-		out := make([]int, 0, argCount)
-		for i := 0; i < argCount; i++ {
-			out = append(out, i)
-		}
-		return out
-	}
-	skip := make(map[int]bool, len(scalar))
-	for _, idx := range scalar {
-		skip[idx] = true
-	}
-	out := make([]int, 0, argCount-len(scalar))
-	for i := 0; i < argCount; i++ {
-		if !skip[i] {
-			out = append(out, i)
-		}
-	}
-	return out
-}
-
-func namespaceRoot(origin, root string) string {
-	if root == "" || origin == "" || strings.Contains(root, "#") {
-		return root
-	}
-	return origin + "#" + root
-}
-
 func (r *actorBoundedGraphReader) readableLocatorsForOrigin(
 	spacePath string,
 ) map[string]domain.FactLocator {
@@ -2245,7 +2202,7 @@ func (s *spaceFactRead) readClaimPages() error {
 	}
 }
 
-func (r *actorBoundedGraphReader) appendSpaceGroundedFacts(
+func (r *actorBoundedGraphReader) appendSpaceGroundedFacts( //nolint:gocognit // Grounding, visibility and bounds checks stay in one bounded scan.
 	facts []domain.SignedFactRecord,
 	grounded []domain.SignedFactRecord,
 	spacePath string,

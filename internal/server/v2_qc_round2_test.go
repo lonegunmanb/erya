@@ -173,7 +173,7 @@ func (a *accountingQueryInvoker) snapshotCalls() []queryCallRecord {
 	return out
 }
 
-func padQueryRawState(raw []byte, padding int) ([]byte, error) {
+func padQueryResponse(raw []byte, padding int) ([]byte, error) {
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &obj); err != nil {
 		return nil, err
@@ -191,30 +191,45 @@ func tamperEpochRaw(raw []byte) ([]byte, error) {
 	if err := json.Unmarshal(raw, &obj); err != nil {
 		return nil, err
 	}
-	stateRaw, ok := obj["state"]
-	if !ok {
-		return raw, nil
-	}
-	var state map[string]json.RawMessage
-	if err := json.Unmarshal(stateRaw, &state); err != nil {
-		return nil, err
-	}
-	var nextSeq uint64
-	if rawSeq, ok := state["next_seq"]; ok {
-		if err := json.Unmarshal(rawSeq, &nextSeq); err != nil {
+	changed := false
+	if stateRaw, ok := obj["state"]; ok {
+		var state map[string]json.RawMessage
+		if err := json.Unmarshal(stateRaw, &state); err != nil {
 			return nil, err
 		}
+		var nextSeq uint64
+		if rawSeq, ok := state["next_seq"]; ok {
+			if err := json.Unmarshal(rawSeq, &nextSeq); err != nil {
+				return nil, err
+			}
+		}
+		tamperedSeq, err := json.Marshal(nextSeq + 1)
+		if err != nil {
+			return nil, err
+		}
+		state["next_seq"] = tamperedSeq
+		nextState, err := json.Marshal(state)
+		if err != nil {
+			return nil, err
+		}
+		obj["state"] = nextState
+		changed = true
 	}
-	tamperedSeq, err := json.Marshal(nextSeq + 1)
-	if err != nil {
-		return nil, err
+	if epochRaw, ok := obj["epoch"]; ok {
+		var epoch uint64
+		if err := json.Unmarshal(epochRaw, &epoch); err != nil {
+			return nil, err
+		}
+		tamperedEpoch, err := json.Marshal(epoch + 1)
+		if err != nil {
+			return nil, err
+		}
+		obj["epoch"] = tamperedEpoch
+		changed = true
 	}
-	state["next_seq"] = tamperedSeq
-	nextState, err := json.Marshal(state)
-	if err != nil {
-		return nil, err
+	if !changed {
+		return raw, nil
 	}
-	obj["state"] = nextState
 	return json.Marshal(obj)
 }
 
@@ -486,7 +501,7 @@ func TestV2API_QC001_ExactActorAccountingAndRetry(t *testing.T) {
 			inner: inner,
 			delay: 2 * time.Millisecond,
 			tamper: func(spacePath string, kind space.QueryKind, occurrence int, raw []byte) ([]byte, error) {
-				if armed.Load() && spacePath == "/public" && kind == space.QueryRawState && occurrence == 2 {
+				if armed.Load() && spacePath == "/public" && kind == space.QueryEpoch && occurrence == 1 {
 					tampered.Add(1)
 					return tamperEpochRaw(raw)
 				}
@@ -524,14 +539,22 @@ func TestV2API_QC001_ExactActorAccountingAndRetry(t *testing.T) {
 		result.CostMetrics.TotalElapsedMs >= 5000 {
 		t.Fatalf("unexpected timing metrics=%+v", result.CostMetrics)
 	}
-	rawStateCalls := 0
+	publicMetaCalls := 0
+	publicEpochCalls := 0
 	for _, call := range a.snapshotCalls() {
-		if call.spacePath == "/public" && call.kind == space.QueryRawState {
-			rawStateCalls++
+		if call.spacePath != "/public" {
+			continue
+		}
+		switch call.kind {
+		case space.QueryOntology:
+			publicMetaCalls++
+		case space.QueryEpoch:
+			publicEpochCalls++
 		}
 	}
-	if rawStateCalls < 3 {
-		t.Fatalf("retry did not repeat metadata probes: %+v", a.snapshotCalls())
+	if publicMetaCalls < 2 || publicEpochCalls < 2 {
+		t.Fatalf("retry did not repeat metadata probes: ontology=%d epoch=%d calls=%+v",
+			publicMetaCalls, publicEpochCalls, a.snapshotCalls())
 	}
 }
 
@@ -606,20 +629,20 @@ func TestV2API_QC001_FreshReplyPayloadOverageStopsNonPublishably(t *testing.T) {
 	}
 	last := dryCalls[len(dryCalls)-1]
 	prev := dryCalls[len(dryCalls)-2]
-	if last.spacePath != "/public" || last.kind != space.QueryRawState ||
-		prev.spacePath != "/" || prev.kind != space.QueryRawState {
+	if last.spacePath != "/public" || last.kind != space.QueryEpoch ||
+		prev.spacePath != "/" || prev.kind != space.QueryEpoch {
 		t.Fatalf("unexpected probe order: %+v", dryCalls)
 	}
 	targetOcc := 0
 	for _, call := range dryCalls {
-		if call.spacePath == "/" && call.kind == space.QueryRawState {
+		if call.spacePath == "/" && call.kind == space.QueryEpoch {
 			targetOcc++
 		}
 	}
 	a.reset()
 	a.tamper = func(spacePath string, kind space.QueryKind, occurrence int, raw []byte) ([]byte, error) {
-		if spacePath == "/" && kind == space.QueryRawState && occurrence == targetOcc {
-			return padQueryRawState(raw, 512*1024)
+		if spacePath == "/" && kind == space.QueryEpoch && occurrence == targetOcc {
+			return padQueryResponse(raw, 512*1024)
 		}
 		return raw, nil
 	}
@@ -634,7 +657,7 @@ func TestV2API_QC001_FreshReplyPayloadOverageStopsNonPublishably(t *testing.T) {
 			len(calls), len(dryCalls)-1, calls)
 	}
 	over := calls[len(calls)-1]
-	if over.spacePath != "/" || over.kind != space.QueryRawState || over.respBytes <= 512*1024 {
+	if over.spacePath != "/" || over.kind != space.QueryEpoch || over.respBytes <= 512*1024 {
 		t.Fatalf("overage probe=%+v", over)
 	}
 	rows, payload, _ := a.expected()
@@ -735,7 +758,7 @@ func TestV2API_QC003_RetryHandoffExactlyOnce(t *testing.T) {
 		a = &accountingQueryInvoker{
 			inner: inner,
 			tamper: func(spacePath string, kind space.QueryKind, occurrence int, raw []byte) ([]byte, error) {
-				if armed.Load() && spacePath == "/public" && kind == space.QueryRawState && occurrence == 2 {
+				if armed.Load() && spacePath == "/public" && kind == space.QueryEpoch && occurrence == 1 {
 					tampered.Add(1)
 					return tamperEpochRaw(raw)
 				}
@@ -780,7 +803,7 @@ func TestV2API_QC004_ProjectionDriftRevalidate(t *testing.T) {
 		a = &accountingQueryInvoker{
 			inner: inner,
 			afterQuery: func(ctx context.Context, req space.QuerySpaceReq) error {
-				if !armed.Load() || req.SpacePath != "/public" || req.Kind != space.QueryRawState {
+				if !armed.Load() || req.SpacePath != "/public" || req.Kind != space.QueryOntology {
 					return nil
 				}
 				once.Do(func() {
@@ -988,7 +1011,7 @@ func TestV2API_QC001_BudgetEdgeNoOverBudgetProbe(t *testing.T) {
 		t.Fatalf("budget edge issued %d SpaceActor calls, want only ontology read: %+v",
 			len(calls), calls)
 	}
-	if calls[0].kind != space.QueryRawState || calls[0].spacePath != "/public" {
+	if calls[0].kind != space.QueryOntology || calls[0].spacePath != "/public" {
 		t.Fatalf("budget edge first call=%+v", calls[0])
 	}
 	rows, payload, _ := a.expected()

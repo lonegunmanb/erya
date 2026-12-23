@@ -32,19 +32,6 @@ func (a *fpAcc) combine(e fpAcc) {
 	a.b ^= mixFP(e.b + 0x94d049bb133111eb)
 }
 
-// Fingerprint returns a deterministic structural hash of v. Map entries are
-// combined order-independently while slices remain order-sensitive. It shares
-// the same reflection schema cache as Marshal/Unmarshal so it stays cheap for
-// large persisted actor states.
-func Fingerprint(v any) uint64 {
-	if v == nil {
-		return 0
-	}
-	acc := fpAcc{a: 0x243f6a8885a308d3, b: 0x13198a2e03707344}
-	fpValue(&acc, reflect.ValueOf(v), schemaFor(reflect.TypeOf(v)))
-	return mixFP(acc.a ^ mixFP(acc.b))
-}
-
 func fpValue(acc *fpAcc, v reflect.Value, s *typeSchema) {
 	switch s.kind {
 	case kindBool:
@@ -54,7 +41,7 @@ func fpValue(acc *fpAcc, v reflect.Value, s *typeSchema) {
 			acc.seq(0)
 		}
 	case kindInt:
-		acc.seq(uint64(v.Int()))
+		acc.seq(uint64(v.Int())) //nolint:gosec // Intentional bit-preserving hash of signed integer state.
 	case kindUint:
 		acc.seq(v.Uint())
 	case kindFloat32:
@@ -82,12 +69,12 @@ func fpValue(acc *fpAcc, v reflect.Value, s *typeSchema) {
 			acc.seq(0x5555)
 			return
 		}
-		acc.seq(0x6666 ^ uint64(v.Len()))
+		acc.seq(0x6666 ^ uint64(v.Len())) //nolint:gosec // Len is non-negative for slices.
 		for i := 0; i < v.Len(); i++ {
 			fpValue(acc, v.Index(i), s.elem)
 		}
 	case kindArray:
-		acc.seq(0x7777 ^ uint64(v.Len()))
+		acc.seq(0x7777 ^ uint64(v.Len())) //nolint:gosec // Len is non-negative for arrays.
 		for i := 0; i < v.Len(); i++ {
 			fpValue(acc, v.Index(i), s.elem)
 		}
@@ -96,7 +83,7 @@ func fpValue(acc *fpAcc, v reflect.Value, s *typeSchema) {
 			acc.seq(0x8888)
 			return
 		}
-		acc.seq(0x9999 ^ uint64(v.Len()))
+		acc.seq(0x9999 ^ uint64(v.Len())) //nolint:gosec // Len is non-negative for maps.
 		iter := v.MapRange()
 		for iter.Next() {
 			entry := fpAcc{a: 0xaaaaaaaaaaaaaaaa, b: 0xbbbbbbbbbbbbbbbb}
@@ -119,7 +106,7 @@ type Hash struct {
 	acc fpAcc
 }
 
-// NewHash starts a structural hash with the same domain separation as Fingerprint.
+// NewHash starts a deterministic structural hash with fixed domain separation.
 func NewHash() *Hash {
 	return &Hash{acc: fpAcc{a: 0x243f6a8885a308d3, b: 0x13198a2e03707344}}
 }
@@ -136,7 +123,7 @@ func (h *Hash) U64(v uint64) {
 
 // I64 hashes an int value.
 func (h *Hash) I64(v int) {
-	h.acc.seq(uint64(v))
+	h.acc.seq(uint64(v)) //nolint:gosec // Intentional bit-preserving hash of int state.
 }
 
 // Bool hashes a boolean value.
