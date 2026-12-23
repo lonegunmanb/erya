@@ -81,8 +81,8 @@ func TestCompose_EryaClusterPassesRealTLCAndLockCache(t *testing.T) {
 	if len(ir.Members) != 3 {
 		t.Fatalf("members = %d, want 3", len(ir.Members))
 	}
-	if len(ir.Channels) != 5 {
-		t.Fatalf("channels = %d, want 5", len(ir.Channels))
+	if len(ir.Channels) != 3 {
+		t.Fatalf("channels = %d, want 3", len(ir.Channels))
 	}
 
 	tlaBytes, cfgBytes, err := specgen.GenerateComposeTLA(ir)
@@ -94,7 +94,7 @@ func TestCompose_EryaClusterPassesRealTLCAndLockCache(t *testing.T) {
 	for _, want := range []string{
 		"---- MODULE EryaCluster ----",
 		"MaxInFlight == 2",
-		"TotalOutstanding == outbox_ch_space_to_journal + outbox_ch_catalog_to_journal + outbox_ch_space_to_catalog + outbox_ch_catalog_to_space + outbox_ch_host_to_via_proj",
+		"TotalOutstanding == outbox_ch_space_to_journal + outbox_ch_catalog_to_journal + outbox_ch_space_to_catalog",
 		"space_revision",
 		"CommitSpaceRevision",
 		"ProgressSteps",
@@ -119,7 +119,6 @@ func TestCompose_EryaClusterPassesRealTLCAndLockCache(t *testing.T) {
 	}
 	for _, id := range []string{
 		"ch_space_to_journal", "ch_catalog_to_journal", "ch_space_to_catalog",
-		"ch_catalog_to_space", "ch_host_to_via_proj",
 	} {
 		for _, prefix := range []string{"obligated_", "outbox_", "acked_", "delivered_"} {
 			if !strings.Contains(tla, prefix+id) {
@@ -251,8 +250,8 @@ func TestCompose_NegativeControlBrokenAckFailsTLC(t *testing.T) {
 			wantError: "Temporal properties were violated",
 		},
 		{
-			name:      "missingProjectionDispatch",
-			old:       "    \\/ Enqueue_ch_host_to_via_proj\n",
+			name:      "missingSpaceToCatalogDispatch",
+			old:       "    \\/ Enqueue_ch_space_to_catalog\n",
 			new:       "",
 			wantError: "Temporal properties were violated",
 			cfg:       "SPECIFICATION Spec\nPROPERTY LiveCrossActorPipelineConverges\n",
@@ -265,9 +264,9 @@ func TestCompose_NegativeControlBrokenAckFailsTLC(t *testing.T) {
 			cfg:       "SPECIFICATION Spec\nPROPERTY LiveCrossActorPipelineConverges\n",
 		},
 		{
-			name:      "suppressedProjectionObligation",
-			old:       "    /\\ obligated_ch_host_to_via_proj' = 1\n",
-			new:       "    /\\ obligated_ch_host_to_via_proj' = 0\n",
+			name:      "suppressedSpaceToCatalogObligation",
+			old:       "    /\\ obligated_ch_space_to_catalog' = 1\n",
+			new:       "    /\\ obligated_ch_space_to_catalog' = 0\n",
 			wantError: "Temporal properties were violated",
 			cfg:       "SPECIFICATION Spec\nPROPERTY LiveCrossActorPipelineConverges\n",
 		},
@@ -352,9 +351,14 @@ func TestCompose_EryaClusterRequiresDirectJournalAndProjectionChannels(t *testin
 			needle:     "direct Space-to-journal",
 		},
 		{
-			name:       "omittedHostToViaProj",
-			removeLine: "//erya:channel name=HostToViaProj from=Space to=Space boundary=SYMLINK_PROJECTION method=ReceiveProjection",
-			needle:     "via-space projection",
+			name:       "omittedCatalogToJournal",
+			removeLine: "//erya:channel name=CatalogToJournal from=SpaceCatalog to=EventJournal boundary=SPACE_TO_JOURNAL method=AppendBatch",
+			needle:     "direct Catalog-to-journal",
+		},
+		{
+			name:       "omittedSpaceToCatalog",
+			removeLine: "//erya:channel name=SpaceToCatalog from=Space to=SpaceCatalog boundary=SPACE_TO_CATALOG method=SyncFootprint",
+			needle:     "Space-to-catalog",
 		},
 	}
 	for _, tc := range cases {
@@ -377,7 +381,7 @@ func TestCompose_EryaClusterRequiresDirectJournalAndProjectionChannels(t *testin
 	}
 
 	base := composeLoadErya(t)
-	for _, omitName := range []string{"SpaceToJournal", "HostToViaProj"} {
+	for _, omitName := range []string{"SpaceToJournal", "CatalogToJournal", "SpaceToCatalog"} {
 		t.Run("generatorRejects_"+omitName, func(t *testing.T) {
 			clone := *base
 			clone.Channels = nil

@@ -420,11 +420,18 @@ var eryaClusterRequiredChannels = []requiredComposeChannel{
 		method:    "AppendBatch",
 	},
 	{
-		label:     "via-space projection",
-		boundary:  boundarySymlinkProj,
+		label:     "direct Catalog-to-journal",
+		boundary:  boundarySpaceToJournal,
+		fromActor: "SpaceCatalogActor",
+		toActor:   "EventJournalActor",
+		method:    "AppendBatch",
+	},
+	{
+		label:     "Space-to-catalog",
+		boundary:  "SPACE_TO_CATALOG",
 		fromActor: "SpaceActor",
-		toActor:   "SpaceActor",
-		method:    "ReceiveProjection",
+		toActor:   "SpaceCatalogActor",
+		method:    "SyncFootprint",
 	},
 }
 

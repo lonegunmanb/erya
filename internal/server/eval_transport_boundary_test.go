@@ -32,6 +32,17 @@ func (r *transportBoundaryRecorder) InvokeActor(
 	actorType, actorID, method string,
 	payload []byte,
 ) ([]byte, error) {
+	if actorType == "SpaceCatalogActor" && method == "GetCatalogSnapshot" {
+		start := time.Now()
+		raw, err := r.inner.InvokeActor(ctx, actorType, actorID, method, payload)
+		elapsed := time.Since(start)
+		r.mu.Lock()
+		r.req += len(payload)
+		r.resp += len(raw)
+		r.wait += elapsed
+		r.mu.Unlock()
+		return raw, err
+	}
 	if actorType != "SpaceActor" || method != "QuerySpace" {
 		return r.inner.InvokeActor(ctx, actorType, actorID, method, payload)
 	}
@@ -192,8 +203,7 @@ func TestEvalTransportBoundaryReplyAccounting(t *testing.T) {
 	}
 	recorder := &transportBoundaryRecorder{inner: cluster.Invoker(), delay: 10 * time.Millisecond}
 	srv, err := NewServer(recorder, Options{
-		EnableV2WriteGate: true,
-		EvalTimeout:       80 * time.Millisecond,
+		EvalTimeout: 80 * time.Millisecond,
 	})
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)

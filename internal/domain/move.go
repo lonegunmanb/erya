@@ -242,6 +242,7 @@ func UpsertEntityFactLocators(
 		merged = append(merged, copied)
 	}
 	next.EntityFactIndex[entityID] = merged
+	next.evidenceIndex = buildEvidenceEntityIndex(next.EntityFactIndex)
 	next.Generation++
 	return next
 }

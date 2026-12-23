@@ -95,12 +95,12 @@ func (a AgentCeiling) Clone() AgentCeiling {
 type catalogStateCodec[
 	SpacesT any,
 	CeilingsT any,
-	SymlinksT any,
 	FootprintsT any,
 	RegistryT any,
 	LinksT any,
 	FactsT any,
 	IncidentT any,
+	EvidenceT any,
 ] struct {
 	// Generation is bumped by every domain catalog mutator and mixed into CatalogEpoch.
 	// CatalogEpoch also hashes touched catalog state as a fallback for callers that
@@ -108,7 +108,6 @@ type catalogStateCodec[
 	Generation       uint64      `json:"generation,omitempty"`
 	Spaces           SpacesT     `json:"spaces"`
 	AgentCeilings    CeilingsT   `json:"agent_ceilings,omitempty"`
-	Symlinks         SymlinksT   `json:"symlinks,omitempty"`
 	EntityFootprints FootprintsT `json:"entity_footprints,omitempty"`
 	EntityRegistry   RegistryT   `json:"entity_registry,omitempty"`
 	PeerLinks        LinksT      `json:"peer_links,omitempty"`
@@ -116,15 +115,18 @@ type catalogStateCodec[
 	// peerIncident indexes link IDs by endpoint entity so preview lookups never
 	// scan the full PeerLinks map. It is derived and rebuilt on Clone/mutation.
 	peerIncident IncidentT
+	// evidenceIndex maps origin space + claim ID to entity IDs whose fact
+	// locators reference that claim. It is derived and rebuilt on Clone/decode.
+	evidenceIndex EvidenceT
 }
 
-// UnmarshalJSON rebuilds the derived endpoint index after snapshot decoding so
-// previews over transported catalogs stay endpoint-keyed without rescanning links.
+// UnmarshalJSON rebuilds the derived endpoint and evidence indexes after
+// snapshot decoding so previews and scoped reads stay bounded without scanning.
 func (c *catalogStateCodec[
-	SpacesT, CeilingsT, SymlinksT, FootprintsT, RegistryT, LinksT, FactsT, IncidentT,
+	SpacesT, CeilingsT, FootprintsT, RegistryT, LinksT, FactsT, IncidentT, EvidenceT,
 ]) UnmarshalJSON(data []byte) error {
 	type codecAlias catalogStateCodec[
-		SpacesT, CeilingsT, SymlinksT, FootprintsT, RegistryT, LinksT, FactsT, IncidentT,
+		SpacesT, CeilingsT, FootprintsT, RegistryT, LinksT, FactsT, IncidentT, EvidenceT,
 	]
 	var decoded codecAlias
 	if err := json.Unmarshal(data, &decoded); err != nil {
@@ -132,11 +134,21 @@ func (c *catalogStateCodec[
 	}
 	dst := c
 	*dst = catalogStateCodec[
-		SpacesT, CeilingsT, SymlinksT, FootprintsT, RegistryT, LinksT, FactsT, IncidentT,
+		SpacesT, CeilingsT, FootprintsT, RegistryT, LinksT, FactsT, IncidentT, EvidenceT,
 	](decoded)
 	if links, ok := any(dst.PeerLinks).(map[string]PeerLink); ok {
 		if incident, ok := any(peerLinkIncidentIndex(links)).(IncidentT); ok {
 			dst.peerIncident = incident
+		}
+	}
+	if footprints, ok := any(dst.EntityFootprints).(map[string][]FootprintEntry); ok {
+		if normalized, ok := any(normalizeFootprintMap(footprints)).(FootprintsT); ok {
+			dst.EntityFootprints = normalized
+		}
+	}
+	if facts, ok := any(dst.EntityFactIndex).(map[string][]FactLocator); ok {
+		if evidence, ok := any(buildEvidenceEntityIndex(facts)).(EvidenceT); ok {
+			dst.evidenceIndex = evidence
 		}
 	}
 	return nil
@@ -146,18 +158,74 @@ type CatalogState struct {
 	catalogStateCodec[
 		map[string]SpaceNode,
 		map[string]AgentCeiling,
-		map[string]SymlinkDef,
 		map[string][]FootprintEntry,
 		map[string]EntityMeta,
 		map[string]PeerLink,
 		map[string][]FactLocator,
 		map[string][]string,
+		map[string][]string,
 	]
+}
+
+// WithDerivedIndexes returns a copy with the endpoint and evidence lookup
+// indexes recomputed from the current catalog maps.
+func (c CatalogState) WithDerivedIndexes() CatalogState {
+	c.peerIncident = peerLinkIncidentIndex(c.PeerLinks)
+	c.evidenceIndex = buildEvidenceEntityIndex(c.EntityFactIndex)
+	return c
+}
+
+func buildEvidenceEntityIndex(index map[string][]FactLocator) map[string][]string {
+	out := make(map[string][]string)
+	for entityID, locators := range index {
+		for _, loc := range locators {
+			key := evidenceIndexKey(loc.OriginSpacePath, loc.ClaimID)
+			out[key] = append(out[key], entityID)
+		}
+	}
+	for key, ids := range out {
+		slices.Sort(ids)
+		out[key] = slices.Compact(ids)
+	}
+	return out
+}
+
+func evidenceIndexKey(origin, claimID string) string {
+	return origin + "\x00" + claimID
+}
+
+// EvidenceEntityIDs returns the sorted entity IDs whose indexed fact locators
+// reference the given evidence origin and claim ID.
+func (s CatalogState) EvidenceEntityIDs(origin, claimID string) []string {
+	if origin == "" || claimID == "" {
+		return nil
+	}
+	if s.evidenceIndex != nil {
+		return slices.Clone(s.evidenceIndex[evidenceIndexKey(origin, claimID)])
+	}
+	seen := make(map[string]bool)
+	for entityID, locators := range s.EntityFactIndex {
+		for _, loc := range locators {
+			if loc.OriginSpacePath == origin && loc.ClaimID == claimID {
+				seen[entityID] = true
+				break
+			}
+		}
+	}
+	ids := make([]string, 0, len(seen))
+	for id := range seen {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	return ids
 }
 
 func ensureCatalogPeerIndex(cat CatalogState) CatalogState {
 	if cat.peerIncident == nil {
 		cat.peerIncident = peerLinkIncidentIndex(cat.PeerLinks)
+	}
+	if cat.evidenceIndex == nil {
+		cat.evidenceIndex = buildEvidenceEntityIndex(cat.EntityFactIndex)
 	}
 	return cat
 }
@@ -171,10 +239,6 @@ func (c CatalogState) Clone() CatalogState {
 	for id, ceiling := range c.AgentCeilings {
 		ceilings[id] = ceiling.Clone()
 	}
-	symlinks := make(map[string]SymlinkDef, len(c.Symlinks))
-	for id, def := range c.Symlinks {
-		symlinks[id] = cloneSymlinkDef(def)
-	}
 	footprints := make(map[string][]FootprintEntry, len(c.EntityFootprints))
 	for entityID, entries := range c.EntityFootprints {
 		footprints[entityID] = slices.Clone(entries)
@@ -184,17 +248,19 @@ func (c CatalogState) Clone() CatalogState {
 		entities[entityID] = meta
 	}
 	links := clonePeerLinks(c.PeerLinks)
-	return CatalogState{
+	factIndex := cloneEntityFactIndex(c.EntityFactIndex)
+	cloned := CatalogState{
 		Generation:       c.Generation,
 		Spaces:           spaces,
 		AgentCeilings:    ceilings,
-		Symlinks:         symlinks,
 		EntityFootprints: footprints,
 		EntityRegistry:   entities,
 		PeerLinks:        links,
-		EntityFactIndex:  cloneEntityFactIndex(c.EntityFactIndex),
-		peerIncident:     peerLinkIncidentIndex(links),
+		EntityFactIndex:  factIndex,
 	}
+	cloned.peerIncident = peerLinkIncidentIndex(links)
+	cloned.evidenceIndex = buildEvidenceEntityIndex(factIndex)
+	return cloned
 }
 
 func peerLinkIncidentIndex(links map[string]PeerLink) map[string][]string {
@@ -305,7 +371,6 @@ func NewBootstrapCatalogState(rootAdminUserID string) (CatalogState, error) {
 			},
 		},
 		AgentCeilings:   make(map[string]AgentCeiling),
-		Symlinks:        make(map[string]SymlinkDef),
 		EntityRegistry:  make(map[string]EntityMeta),
 		PeerLinks:       make(map[string]PeerLink),
 		EntityFactIndex: make(map[string][]FactLocator),

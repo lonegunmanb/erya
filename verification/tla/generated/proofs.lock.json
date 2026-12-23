@@ -3,10 +3,10 @@
   "proofs": {
     "EryaCluster": {
       "spec_name": "EryaCluster",
-      "sha256": "103b8457723745298139a803d9cac65b33b573feb7f6a83257da0e7a444caf5d",
-      "states_generated": 2403,
-      "distinct_states": 513,
-      "verified_at_utc": "2026-12-20T08:52:51Z"
+      "sha256": "eb0f1ffbd25366bed95cab7a28fc9965fd1bc093982de0f80c60abce06fcb537",
+      "states_generated": 219,
+      "distinct_states": 57,
+      "verified_at_utc": "2026-12-23T12:53:47Z"
     },
     "EventJournal": {
       "spec_name": "EventJournal",
@@ -24,17 +24,17 @@
     },
     "Space": {
       "spec_name": "Space",
-      "sha256": "58889bdac47590b8f9cb4cf9f2363d535236576c6d9830f265a46768a8d81e1c",
-      "states_generated": 2283402,
-      "distinct_states": 313084,
-      "verified_at_utc": "2026-12-22T20:45:02Z"
+      "sha256": "b47bf377356c369d7ecd853235f9c64f46b968857bbada1691c11d6cfdf4cfff",
+      "states_generated": 4904,
+      "distinct_states": 652,
+      "verified_at_utc": "2026-12-23T12:53:47Z"
     },
     "SpaceCatalog": {
       "spec_name": "SpaceCatalog",
-      "sha256": "36a04d448142427e89590212765ebc479fcaa3316923cad4e6499867bb6e3ca1",
-      "states_generated": 8968982,
-      "distinct_states": 997978,
-      "verified_at_utc": "2026-12-22T20:43:52Z"
+      "sha256": "93910e8a27b6a874d40389a3dbe848382e3c07c2299f2287417d0241af9a5a4d",
+      "states_generated": 152,
+      "distinct_states": 28,
+      "verified_at_utc": "2026-12-23T12:53:47Z"
     },
     "WorkerTicket": {
       "spec_name": "WorkerTicket",

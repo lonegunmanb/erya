@@ -314,7 +314,7 @@ func TestCatalogActor_V2PeeringMoveAndFactIndex_HappyPath(t *testing.T) {
 	}
 }
 
-func TestCatalogActor_ProjectionSyncCannotClaimEntityOwnership(t *testing.T) {
+func TestCatalogActor_StaleFootprintSyncCannotClaimEntityOwnership(t *testing.T) {
 	fix := newCatalogFixture(t)
 	admin := catalogAdmin()
 	for _, path := range []string{"/m", "/h"} {
@@ -324,45 +324,50 @@ func TestCatalogActor_ProjectionSyncCannotClaimEntityOwnership(t *testing.T) {
 			SpacePath: path,
 		})
 	}
-	mountState, err := domain.NewSpaceState("/m")
-	if err != nil {
-		t.Fatalf("NewSpaceState(/m): %v", err)
-	}
-	mountState.SymlinkProjections["link:mount"] = []domain.BaselineFact{{
-		Predicate:         "projected",
-		Args:              []string{"entity:proj"},
-		RootObsIDs:        []string{"obs:mount"},
-		OriginSpace:       "/m",
-		EntityRoleIndexes: []int{0},
-		EntityRoleKinds:   []string{"person"},
-	}}
-	hostState, err := domain.NewSpaceState("/h")
-	if err != nil {
-		t.Fatalf("NewSpaceState(/h): %v", err)
-	}
-	hostState.Ledger.Observations["obs:h"] = domain.Observation{
-		ID: "obs:h", SpacePath: "/h", Seq: 1,
-	}
-	hostState.Ledger.Claims["claim:h"] = domain.Claim{
-		ID:            "claim:h",
-		ObsID:         "obs:h",
-		Predicate:     "native_rel",
-		ArgMentionIDs: []string{"entity:proj"},
-		Polarity:      domain.PolarityPositive,
-		Seq:           1,
+	seed := func(spacePath string) domain.SpaceState {
+		t.Helper()
+		state, err := domain.NewSpaceState(spacePath)
+		if err != nil {
+			t.Fatalf("NewSpaceState(%s): %v", spacePath, err)
+		}
+		obsID := "obs:" + spacePath
+		state.Ledger.Observations[obsID] = domain.Observation{
+			ID: obsID, SpacePath: spacePath, Seq: 1,
+		}
+		state.Ledger.Claims["claim:"+spacePath] = domain.Claim{
+			ID:            "claim:" + spacePath,
+			ObsID:         obsID,
+			Predicate:     "native_rel",
+			ArgMentionIDs: []string{"entity:proj"},
+			Polarity:      domain.PolarityPositive,
+			Seq:           1,
+		}
+		return state
 	}
 
-	v2SyncFootprint(t, fix, "/m", mountState)
-	if got, ok := v2Snapshot(t, fix).EntityRegistry["entity:proj"]; ok {
-		t.Fatalf("mount-only sync registered owner %q, want no owner", got.OwnerSpacePath)
-	}
-	v2SyncFootprint(t, fix, "/h", hostState)
+	v2SyncFootprint(t, fix, "/h", seed("/h"))
 	if got := v2Snapshot(t, fix).EntityRegistry["entity:proj"]; got.OwnerSpacePath != "/h" {
 		t.Fatalf("host native sync owner = %q, want /h", got.OwnerSpacePath)
 	}
-	v2SyncFootprint(t, fix, "/m", mountState)
-	if got := v2Snapshot(t, fix).EntityRegistry["entity:proj"]; got.OwnerSpacePath != "/h" {
-		t.Fatalf("late mount sync overwrote owner = %q, want /h", got.OwnerSpacePath)
+	v2SyncFootprint(t, fix, "/m", seed("/m"))
+	snap := v2Snapshot(t, fix)
+	if got := snap.EntityRegistry["entity:proj"]; got.OwnerSpacePath != "/h" {
+		t.Fatalf("stale mount sync claimed ownership = %q, want /h", got.OwnerSpacePath)
+	}
+	if got := snap.EntityFootprints["entity:proj"]; len(got) != 2 {
+		t.Fatalf("footprint entries = %+v, want two native entries", got)
+	}
+	emptyMount, err := domain.NewSpaceState("/m")
+	if err != nil {
+		t.Fatalf("NewSpaceState(empty /m): %v", err)
+	}
+	v2SyncFootprint(t, fix, "/m", emptyMount)
+	snap = v2Snapshot(t, fix)
+	if got := snap.EntityRegistry["entity:proj"]; got.OwnerSpacePath != "/h" {
+		t.Fatalf("owner after mount footprint removal = %q, want /h", got.OwnerSpacePath)
+	}
+	if got := snap.EntityFootprints["entity:proj"]; len(got) != 1 || got[0].SpacePath != "/h" {
+		t.Fatalf("footprint after mount removal = %+v, want only /h", got)
 	}
 }
 

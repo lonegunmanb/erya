@@ -501,7 +501,6 @@ func (inst *serverInstance) buildHandler(
 	serverOpts := server.Options{
 		EventPollInterval: inst.opts.EventPollInterval,
 		SearchBackend:     backend,
-		EnableV2WriteGate: true,
 	}
 	if inst.opts.AuthToken != "" {
 		serverOpts.Authenticator = NewBearerTokenAuthenticator(inst.opts.AuthToken)

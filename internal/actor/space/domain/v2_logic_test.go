@@ -55,7 +55,6 @@ func v2SpaceApplyMutation(
 		Catalog:            f.cat,
 		AncestorOntologies: f.layers,
 		Principal:          principal,
-		UseV2WriteGate:     true,
 		WriteDiffMaxFacts:  maxFacts,
 		Summary:            summary,
 		Mutation:           mut,
@@ -76,7 +75,6 @@ func v2SpaceQuery(
 
 func TestSpaceActor_V2WriteGateAndQueryEntitySlice_HappyPath(t *testing.T) {
 	f := newSpaceFixture(t)
-	f.pub.setAutoDispatch(true)
 
 	// Owner (admin has PermGovern) writes directly through the v2 gate.
 	direct := v2SpaceApplyMutation(
@@ -220,7 +218,6 @@ func TestSpaceActor_QueryEntitySlice_InvalidLimitRejected(t *testing.T) {
 func TestActorV2_Adversarial(t *testing.T) {
 	t.Run("ce08_write_diff_budget_exceeded_still_commits_fact_with_reeval_event", func(t *testing.T) {
 		f := newSpaceFixture(t)
-		f.pub.setAutoDispatch(true)
 		f.pub.clear()
 
 		mut := v2SpaceClaimsMutation("/ops", "ce08w", 4, f.admin)
@@ -325,7 +322,6 @@ func TestActorV2_Adversarial(t *testing.T) {
 
 	t.Run("bot_rejected_on_v2_write_gate", func(t *testing.T) {
 		f := newSpaceFixture(t)
-		f.pub.setAutoDispatch(true)
 		bot := spaceAgent("user:alice", "batch-v2-bot")
 
 		ro := v2SpaceApplyMutation(
@@ -352,18 +348,6 @@ func TestActorV2_Adversarial(t *testing.T) {
 			t.Fatal("bot pending write leaked into ledger claims")
 		}
 	})
-}
-
-func v2SpaceQueryAt(
-	t *testing.T,
-	f *spaceFixture,
-	spacePath string,
-	req space.QuerySpaceReq,
-) (*space.QuerySpaceResp, error) {
-	t.Helper()
-	req.SpacePath = spacePath
-	req.AncestorOntologies = f.layers
-	return f.actor(spacePath).QuerySpace(context.Background(), req)
 }
 
 func v2SpaceEntityMutation(
@@ -414,7 +398,6 @@ func v2ExplodingMutation(
 
 func TestSpaceActor_QueryEntitySlice_BoundedScanWithManyUnrelatedRows(t *testing.T) {
 	f := newSpaceFixture(t)
-	f.pub.setAutoDispatch(true)
 
 	mut := v2SpaceClaimsMutation("/ops", "noise", 120, f.admin)
 	target := v2SpaceEntityMutation("/ops", "person:target", "claim:target", "flagged", f.admin)
@@ -467,9 +450,8 @@ func TestSpaceActor_QueryEntitySlice_BoundedScanWithManyUnrelatedRows(t *testing
 	}
 }
 
-func TestSpaceActor_QueryEntitySlice_ContinuationAcrossKinds(t *testing.T) {
+func TestSpaceActor_QueryEntitySlice_ContinuationAcrossActiveAndTombstonedClaims(t *testing.T) {
 	f := newSpaceFixture(t)
-	f.pub.setAutoDispatch(true)
 
 	mut := domain.WriteMutation{
 		Mentions: []domain.ScopedMention{{
@@ -529,66 +511,10 @@ func TestSpaceActor_QueryEntitySlice_ContinuationAcrossKinds(t *testing.T) {
 			t.Fatalf("claim %s seen %d times, want once (all=%v)", id, seen[id], seen)
 		}
 	}
-
-	facts := make([]domain.BaselineFact, 0, 3)
-	for i := 1; i <= 3; i++ {
-		facts = append(facts, domain.BaselineFact{
-			Predicate: "public_flag", Args: []string{"person:cont"},
-			RootObsIDs: []string{fmt.Sprintf("obs:proj:%d", i)}, OriginSpace: "/china",
-			EntityRoleIndexes: []int{0}, EntityRoleKinds: []string{"person"},
-		})
-	}
-	proj := receiveProjection(t, f, 1, facts, false)
-	if !proj.Accepted {
-		t.Fatalf("ReceiveProjection: %+v", proj)
-	}
-	mountClaim := v2SpaceApplyMutation(
-		t, f, "/overseas/sg", "mount claim", f.admin,
-		v2SpaceEntityMutation("/overseas/sg", "person:cont", "claim:cont:mount", "flagged", f.admin),
-		100,
-	)
-	if !mountClaim.Accepted || mountClaim.Result.Outcome != domain.OutcomeCommitted {
-		t.Fatalf("mount claim = %+v, want committed", mountClaim)
-	}
-	seenClaims := map[string]int{}
-	seenFacts := map[string]int{}
-	offset = 0
-	for page := 0; page < 10; page++ {
-		resp, err := v2SpaceQueryAt(t, f, "/overseas/sg", space.QuerySpaceReq{
-			Kind: space.QueryEntitySlice, EntityIDs: []string{"person:cont"},
-			IncludeSpaceFacts: true, MaxRows: 1, Offset: offset,
-		})
-		if err != nil {
-			t.Fatalf("mount page offset %d: %v", offset, err)
-		}
-		for _, claim := range resp.Claims {
-			seenClaims[claim.ID]++
-		}
-		for _, fact := range resp.SpaceFacts {
-			seenFacts[fact.RootObsIDs[0]]++
-		}
-		if !resp.HasMore {
-			break
-		}
-		if resp.NextOffset <= offset {
-			t.Fatalf("mount NextOffset did not advance: offset=%d next=%d", offset, resp.NextOffset)
-		}
-		offset = resp.NextOffset
-	}
-	if seenClaims["claim:cont:mount"] != 1 {
-		t.Fatalf("mount claim seen %d times, want once", seenClaims["claim:cont:mount"])
-	}
-	for i := 1; i <= 3; i++ {
-		key := fmt.Sprintf("obs:proj:%d", i)
-		if seenFacts[key] != 1 {
-			t.Fatalf("projected fact %s seen %d times, want once", key, seenFacts[key])
-		}
-	}
 }
 
 func TestSpaceActor_QueryEntitySlice_AllowlistWireSemantics(t *testing.T) {
 	f := newSpaceFixture(t)
-	f.pub.setAutoDispatch(true)
 	write := v2SpaceApplyMutation(
 		t, f, "/ops", "allowlist", f.admin,
 		v2SpaceClaimsMutation("/ops", "allow", 2, f.admin), 100,
@@ -662,9 +588,8 @@ func TestSpaceActor_QueryEntitySlice_AllowlistWireSemantics(t *testing.T) {
 	}
 }
 
-func TestSpaceActor_QueryEntitySlice_BaselineScalarLiteralNotMatched(t *testing.T) {
+func TestSpaceActor_QueryEntitySlice_ScalarClaimArgNotMatched(t *testing.T) {
 	f := newSpaceFixture(t)
-	f.pub.setAutoDispatch(true)
 	layer, err := domain.RegisterTerm(nil, f.layers[0], domain.TermDef{
 		Name: "label_ref", Kind: domain.TermPredicate,
 		Roles: []domain.RoleDef{
@@ -678,45 +603,50 @@ func TestSpaceActor_QueryEntitySlice_BaselineScalarLiteralNotMatched(t *testing.
 	}
 	f.layers = []domain.OntologyLayer{layer}
 
-	facts := []domain.BaselineFact{{
-		Predicate:         "label_ref",
-		Args:              []string{"person:target", "person:other"},
-		RootObsIDs:        []string{"obs:scalar:1"},
-		OriginSpace:       "/china",
-		EntityRoleIndexes: []int{0, 1},
-		EntityRoleKinds:   []string{"person", "string"},
-	}}
-	proj := receiveProjection(t, f, 1, facts, false)
-	if !proj.Accepted {
-		t.Fatalf("ReceiveProjection: %+v", proj)
+	mut := domain.WriteMutation{
+		Observations: []domain.Observation{{
+			ID: "obs:scalar:1", SpacePath: "/ops", SourceID: "src:scalar:1",
+			SourceKind: domain.SourceDirectRecord, Excerpt: "scalar", Author: f.admin,
+		}},
+		Mentions: []domain.ScopedMention{
+			{ID: "person:target", ObsID: "obs:scalar:1", EntityKind: "person", SurfaceText: "target"},
+			{ID: "person:other", ObsID: "obs:scalar:1", EntityKind: "person", SurfaceText: "other"},
+		},
+		Claims: []domain.Claim{{
+			ID: "claim:scalar:1", ObsID: "obs:scalar:1", Predicate: "label_ref",
+			ArgMentionIDs:    []string{"person:target", "person:other"},
+			ScalarArgIndexes: []int{1},
+			Polarity:         domain.PolarityPositive, Author: f.admin,
+		}},
+	}
+	write := v2SpaceApplyMutation(t, f, "/ops", "scalar claim", f.admin, mut, 100)
+	if !write.Accepted || write.Result.Outcome != domain.OutcomeCommitted {
+		t.Fatalf("scalar claim write = %+v, want committed", write)
 	}
 
-	other, err := v2SpaceQueryAt(t, f, "/overseas/sg", space.QuerySpaceReq{
-		Kind: space.QueryEntitySlice, EntityIDs: []string{"person:other"},
-		IncludeSpaceFacts: true, MaxRows: 10,
+	other, err := v2SpaceQuery(t, f, space.QuerySpaceReq{
+		Kind: space.QueryEntitySlice, EntityIDs: []string{"person:other"}, MaxRows: 10,
 	})
 	if err != nil {
 		t.Fatalf("QueryEntitySlice(scalar literal): %v", err)
 	}
-	if len(other.SpaceFacts) != 0 || other.Total != 0 {
+	if len(other.Claims) != 0 || other.Total != 0 {
 		t.Fatalf("scalar literal matched entity slice: %+v", other)
 	}
 
-	target, err := v2SpaceQueryAt(t, f, "/overseas/sg", space.QuerySpaceReq{
-		Kind: space.QueryEntitySlice, EntityIDs: []string{"person:target"},
-		IncludeSpaceFacts: true, MaxRows: 10,
+	target, err := v2SpaceQuery(t, f, space.QuerySpaceReq{
+		Kind: space.QueryEntitySlice, EntityIDs: []string{"person:target"}, MaxRows: 10,
 	})
 	if err != nil {
 		t.Fatalf("QueryEntitySlice(entity role): %v", err)
 	}
-	if len(target.SpaceFacts) != 1 || target.SpaceFacts[0].Predicate != "label_ref" {
-		t.Fatalf("entity role fact = %+v, want label_ref fact", target.SpaceFacts)
+	if len(target.Claims) != 1 || target.Claims[0].ID != "claim:scalar:1" {
+		t.Fatalf("entity role claims = %+v, want claim:scalar:1", target.Claims)
 	}
 }
 
 func TestSpaceActor_QueryPagination_OverflowClamped(t *testing.T) {
 	f := newSpaceFixture(t)
-	f.pub.setAutoDispatch(true)
 	write := v2SpaceApplyMutation(
 		t, f, "/ops", "overflow one", f.admin,
 		v2SpaceClaimsMutation("/ops", "ov", 2, f.admin), 100,
@@ -763,7 +693,6 @@ func TestSpaceActor_QueryPagination_OverflowClamped(t *testing.T) {
 
 func TestSpaceActor_PendingReviewInOversizedLedger_NoCommitEvent(t *testing.T) {
 	f := newSpaceFixture(t)
-	f.pub.setAutoDispatch(true)
 	seed := v2SpaceApplyMutation(
 		t, f, "/ops", "seed exploding rule", f.admin,
 		v2ExplodingMutation("/ops", "pend", 4, f.admin), 1000,
@@ -818,73 +747,70 @@ func TestSpaceActor_PendingReviewInOversizedLedger_NoCommitEvent(t *testing.T) {
 	}
 }
 
-func TestSpaceActor_V2PendingOrigin_PersistedAndProjectsAfterApproval(t *testing.T) {
+func TestSpaceActor_V2PendingReviewPersistedAndCommitsAfterApproval(t *testing.T) {
 	f := newSpaceFixture(t)
-	f.pub.setAutoDispatch(true)
-	f.cat = mustGrantSpace(t, f.cat, f.admin, "/china", "user:bob", domain.PermWrite)
-	f.cat = mustGrantSpace(t, f.cat, f.admin, "/overseas/sg", "user:bob", domain.PermWrite)
+	f.cat = mustGrantSpace(t, f.cat, f.admin, "/ops", "user:bob", domain.PermWrite)
 	bob := spaceUser("user:bob")
 	mut := domain.WriteMutation{
 		Observations: []domain.Observation{{
-			ID: "obs:origin:1", SpacePath: "/china", SourceID: "src:origin:1",
+			ID: "obs:origin:1", SpacePath: "/ops", SourceID: "src:origin:1",
 			SourceKind: domain.SourceDirectRecord, Excerpt: "origin", Author: bob,
 		}},
 		Mentions: []domain.ScopedMention{{
 			ID: "person:zhang", ObsID: "obs:origin:1", EntityKind: "person", SurfaceText: "张伟",
 		}},
 		Claims: []domain.Claim{{
-			ID: "claim:origin:1", ObsID: "obs:origin:1", Predicate: "public_flag",
+			ID: "claim:origin:1", ObsID: "obs:origin:1", Predicate: "flagged",
 			ArgMentionIDs: []string{"person:zhang"}, Polarity: domain.PolarityPositive, Author: bob,
 		}},
 	}
 	resp := f.apply(space.ApplyMutationReq{
-		SpacePath: "/china", Catalog: f.cat, AncestorOntologies: f.layers,
-		Principal: bob, ViaSymlink: "/overseas/sg",
-		NotifyViaSpace: "/overseas/sg", NotifyLinkID: "link:sg",
-		UseV2WriteGate: true, WriteDiffMaxFacts: 100,
-		Summary: "pending write through symlink", Mutation: mut,
+		SpacePath: "/ops", Catalog: f.cat, AncestorOntologies: f.layers,
+		Principal: bob, WriteDiffMaxFacts: 100,
+		Summary: "pending write", Mutation: mut,
 	})
 	if !resp.Accepted || resp.Result.Outcome != domain.OutcomeQueuedForReview ||
 		resp.Result.Pending == nil {
-		t.Fatalf("v2 pending origin write = %+v, want queued", resp)
+		t.Fatalf("pending write = %+v, want queued", resp)
 	}
-	env := f.envelope("/china")
+	env := f.envelope("/ops")
 	if len(env.Domain.State.PendingQueue) != 1 {
 		t.Fatalf("pending queue = %+v, want one", env.Domain.State.PendingQueue)
 	}
 	pending := env.Domain.State.PendingQueue[0]
-	if pending.NotifyViaSpace != "/overseas/sg" || pending.NotifyLinkID != "link:sg" {
-		t.Fatalf("v2 pending origin lost: %+v", pending)
+	if _, ok := env.Domain.State.Ledger.Claims["claim:origin:1"]; ok {
+		t.Fatal("pending write leaked into ledger claims")
 	}
 
 	f.pub.clear()
-	review, err := f.actor("/china").ReviewPending(context.Background(), space.ReviewPendingReq{
-		SpacePath: "/china", Catalog: f.cat, AncestorOntologies: f.layers,
+	review, err := f.actor("/ops").ReviewPending(context.Background(), space.ReviewPendingReq{
+		SpacePath: "/ops", Catalog: f.cat, AncestorOntologies: f.layers,
 		Reviewer: f.admin, PendingID: pending.ID, Approve: true, Comment: "approve origin",
-		NotifyViaSpace: pending.NotifyViaSpace, NotifyLinkID: pending.NotifyLinkID,
 	})
 	if err != nil {
 		t.Fatalf("ReviewPending(origin): %v", err)
 	}
-	if !review.Accepted || review.Result.Outcome != domain.OutcomeCommitted {
-		t.Fatalf("review origin = %+v, want committed", review)
+	if !review.Accepted || review.Result.Outcome != domain.OutcomeCommitted ||
+		review.Result.Revision == nil {
+		t.Fatalf("review origin = %+v, want committed revision", review)
 	}
-	after := f.envelope("/china")
-	payload, ok := after.Domain.PendingProjections["/overseas/sg"]["link:sg"]
-	if !ok || payload.LinkID != "link:sg" || len(payload.Facts) == 0 {
-		t.Fatalf("pending projections after approval = %+v, want link:sg with facts",
-			after.Domain.PendingProjections)
+	after := f.envelope("/ops")
+	if _, ok := after.Domain.State.Ledger.Claims["claim:origin:1"]; !ok {
+		t.Fatal("approved claim missing from ledger")
 	}
-	projections := projectionEnvelopes(f.pub.snapshotOutbox())
-	if len(projections) != 1 {
-		t.Fatalf("projection outbox after approval = %+v, want exactly one", projections)
+	if len(after.Domain.State.PendingQueue) != 1 ||
+		after.Domain.State.PendingQueue[0].Status != domain.PendingApproved {
+		t.Fatalf("pending after approval = %+v, want approved", after.Domain.State.PendingQueue)
 	}
-	var body space.ReceiveProjReq
-	if err := json.Unmarshal(projections[0].Payload, &body); err != nil {
-		t.Fatalf("decode projection payload: %v", err)
+	outbox := f.pub.snapshotOutbox()
+	if countBoundary(outbox, "SPACE_TO_JOURNAL") != 1 ||
+		countBoundary(outbox, "SPACE_TO_CATALOG") != 1 {
+		t.Fatalf("approval outbox = %+v, want journal + catalog", outbox)
 	}
-	if body.SpacePath != "/overseas/sg" || body.LinkID != "link:sg" || len(body.Facts) == 0 {
-		t.Fatalf("projection payload = %+v, want refreshed /overseas/sg link:sg", body)
+	for _, env := range outbox {
+		if env.TargetMethod == "ReceiveProjection" || env.TargetMethod == "DispatchProjection" {
+			t.Fatalf("approval staged retired projection outbox: %+v", env)
+		}
 	}
 }
 
@@ -893,10 +819,8 @@ func v2SeedLargeSpaceState(
 	f *spaceFixture,
 	spacePath string,
 	tombstoneCount, activeCount int,
-	facts []domain.BaselineFact,
 ) {
 	t.Helper()
-	f.pub.setAutoDispatch(true)
 	seed := v2SpaceApplyMutation(
 		t, f, spacePath, "seed large state", f.admin,
 		v2SpaceEntityMutation(spacePath, "person:seed", "claim:seed", "flagged", f.admin), 100,
@@ -905,9 +829,9 @@ func v2SeedLargeSpaceState(
 		t.Fatalf("seed large state = %+v, want committed", seed)
 	}
 	env := f.envelope(spacePath)
+	env.Domain = env.Domain.Clone()
 	state := env.Domain.State.Clone()
 	state.Ledger = domain.NewSpaceLedger()
-	state.InheritedBaseline = facts
 	total := tombstoneCount + activeCount
 	for i := 0; i < total; i++ {
 		obsID := fmt.Sprintf("obs:bulk:%05d", i)
@@ -939,7 +863,7 @@ func TestSpaceActor_QueryActiveClaims_ContinuationBeyondScanCapAndTombstonePrefi
 	f := newSpaceFixture(t)
 	const tombstoneCount = 500
 	const activeCount = 4097
-	v2SeedLargeSpaceState(t, f, "/ops", tombstoneCount, activeCount, nil)
+	v2SeedLargeSpaceState(t, f, "/ops", tombstoneCount, activeCount)
 
 	seen := map[string]int{}
 	offset := 0
@@ -997,7 +921,7 @@ func TestSpaceActor_QueryEntitySlice_ContinuationBeyondScanCapAndTombstonePrefix
 	f := newSpaceFixture(t)
 	const tombstoneCount = 2200
 	const activeCount = 2000
-	v2SeedLargeSpaceState(t, f, "/ops", tombstoneCount, activeCount, nil)
+	v2SeedLargeSpaceState(t, f, "/ops", tombstoneCount, activeCount)
 
 	seenTomb := map[string]int{}
 	seenActive := map[string]int{}
@@ -1053,76 +977,5 @@ func TestSpaceActor_QueryEntitySlice_ContinuationBeyondScanCapAndTombstonePrefix
 	}
 	if seenActive["claim:bulk:04199"] != 1 {
 		t.Fatalf("last active claim missing: %v", seenActive["claim:bulk:04199"])
-	}
-}
-
-func TestSpaceActor_QueryEntitySlice_FactScanBudgetAdvancesCursor(t *testing.T) {
-	t.Parallel()
-	f := newSpaceFixture(t)
-	facts := make([]domain.BaselineFact, 0, 5003)
-	for i := 0; i < 5000; i++ {
-		facts = append(facts, domain.BaselineFact{
-			Predicate: "public_flag", Args: []string{"person:other"},
-			RootObsIDs: []string{fmt.Sprintf("obs:noise:%04d", i)}, OriginSpace: "/china",
-			EntityRoleIndexes: []int{0}, EntityRoleKinds: []string{"person"},
-		})
-	}
-	for i := 1; i <= 3; i++ {
-		facts = append(facts, domain.BaselineFact{
-			Predicate: "public_flag", Args: []string{"person:bulk"},
-			RootObsIDs: []string{fmt.Sprintf("obs:target:%d", i)}, OriginSpace: "/china",
-			EntityRoleIndexes: []int{0}, EntityRoleKinds: []string{"person"},
-		})
-	}
-	v2SeedLargeSpaceState(t, f, "/ops", 0, 0, facts)
-
-	seen := map[string]int{}
-	offset := 0
-	pages := 0
-	var first *space.QuerySpaceResp
-	for {
-		resp, err := v2SpaceQuery(t, f, space.QuerySpaceReq{
-			Kind: space.QueryEntitySlice, EntityIDs: []string{"person:bulk"},
-			IncludeSpaceFacts: true, MaxRows: 1, Offset: offset,
-		})
-		if err != nil {
-			t.Fatalf("fact slice offset %d: %v", offset, err)
-		}
-		pages++
-		if pages == 1 {
-			first = resp
-		}
-		if pages > 6 {
-			t.Fatalf("fact slice pagination did not terminate at offset %d", offset)
-		}
-		if resp.RowsRead > 4096 {
-			t.Fatalf("fact slice scanned %d rows, want bounded <= 4096", resp.RowsRead)
-		}
-		for _, fact := range resp.SpaceFacts {
-			seen[fact.RootObsIDs[0]]++
-		}
-		if !resp.HasMore {
-			break
-		}
-		if resp.NextOffset <= offset {
-			t.Fatalf("fact slice NextOffset did not advance: offset=%d next=%d", offset, resp.NextOffset)
-		}
-		offset = resp.NextOffset
-	}
-	if first == nil || len(first.SpaceFacts) != 0 || !first.HasMore ||
-		first.RowsRead != 4096 || first.NextOffset != 4096 {
-		t.Fatalf("first fact page = %+v, want bounded scan advancing cursor to 4096", first)
-	}
-	if pages != 4 {
-		t.Fatalf("fact slice pages = %d, want 4", pages)
-	}
-	if len(seen) != 3 {
-		t.Fatalf("target facts seen = %d, want 3", len(seen))
-	}
-	for i := 1; i <= 3; i++ {
-		key := fmt.Sprintf("obs:target:%d", i)
-		if seen[key] != 1 {
-			t.Fatalf("target fact %s seen %d times, want once", key, seen[key])
-		}
 	}
 }

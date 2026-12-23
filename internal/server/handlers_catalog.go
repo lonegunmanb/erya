@@ -166,69 +166,6 @@ func (s *catalogServer) handleSetAgentCeiling(w http.ResponseWriter, r *http.Req
 	}, http.StatusOK, nil)
 }
 
-func (s *catalogServer) handleRegisterSymlink(w http.ResponseWriter, r *http.Request) {
-	var def domain.SymlinkDef
-	if !decodeOrFail(w, r, &def,
-		"link_id", "via_space_path", "host_space_path", "entity_id", "mode") {
-		return
-	}
-	s.dispatchCatalogCommand(w, r, catalog.CatalogCommandReq{
-		Kind:         catalog.CmdRegisterSymlink,
-		SpacePath:    def.HostSpacePath,
-		ViaSpacePath: def.ViaSpacePath,
-		Symlink:      &def,
-	}, http.StatusCreated, func(cat domain.CatalogState, principal protocol.CallerPrincipal, code string) string {
-		return maskRegisterSymlinkError(cat, principal, def, code)
-	})
-}
-
-func (s *catalogServer) handleUnlinkSymlink(w http.ResponseWriter, r *http.Request) {
-	principal, ok := principalFromRequest(w, r)
-	if !ok {
-		return
-	}
-	snapshot, err := s.client.GetCatalogSnapshot(r.Context(), catalog.GetCatalogReq{Caller: &principal})
-	if err != nil {
-		writeInternalError(w)
-		return
-	}
-	linkID := resolveRouteLinkID(r)
-	link, ok := snapshot.Catalog.Symlinks[linkID]
-	if !ok {
-		WriteError(w, http.StatusNotFound, "NOT_FOUND", "symlink not found")
-		return
-	}
-	resp, err := s.client.ApplyCatalogCommand(r.Context(), catalog.CatalogCommandReq{
-		Kind:         catalog.CmdUnlinkSymlink,
-		Actor:        principal,
-		SpacePath:    link.HostSpacePath,
-		ViaSpacePath: link.ViaSpacePath,
-		LinkID:       linkID,
-	})
-	if err != nil {
-		writeInternalError(w)
-		return
-	}
-	if !resp.Accepted {
-		if !callerCanUnlink(snapshot.Catalog, principal, link) &&
-			!symlinkObservable(snapshot.Catalog, principal, link) {
-			WriteError(w, http.StatusNotFound, "NOT_FOUND", "symlink not found")
-			return
-		}
-		if !principal.IsHumanGovernanceAuthorized() {
-			writeCommandRejected(w, "GOVERNANCE_HUMAN_ONLY")
-			return
-		}
-		writeCommandRejected(w, resp.ErrorCode)
-		return
-	}
-	if err := s.fenceHostUnlink(r.Context(), principal, link); err != nil {
-		writeInternalError(w)
-		return
-	}
-	WriteJSON(w, http.StatusOK, resp)
-}
-
 func (s *catalogServer) dispatchCatalogCommand(
 	w http.ResponseWriter,
 	r *http.Request,
@@ -311,9 +248,34 @@ func readJSONObjectBody(w http.ResponseWriter, r *http.Request) ([]byte, map[str
 // decodeLegacyValidatedBody preserves the v1 decoder contract: only top-level
 // null fields are rejected and nested optional fields are left to Go decoding.
 func decodeLegacyValidatedBody(w http.ResponseWriter, r *http.Request, dst any, required []string) error {
+	return decodeLegacyValidatedBodyWithForbidden(w, r, dst, required, nil)
+}
+
+type retiredFieldError struct {
+	field string
+}
+
+func (e retiredFieldError) Error() string {
+	return "field " + e.field + " is retired and no longer supported"
+}
+
+func decodeLegacyValidatedBodyWithForbidden(
+	w http.ResponseWriter,
+	r *http.Request,
+	dst any,
+	required []string,
+	forbidden []string,
+) error {
 	body, fields, err := readJSONObjectBody(w, r)
 	if err != nil {
 		return err
+	}
+	for _, name := range forbidden {
+		for key := range fields {
+			if strings.EqualFold(key, name) {
+				return retiredFieldError{field: name}
+			}
+		}
 	}
 	for name, raw := range fields {
 		if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
@@ -326,6 +288,26 @@ func decodeLegacyValidatedBody(w http.ResponseWriter, r *http.Request, dst any, 
 		}
 	}
 	return json.Unmarshal(body, dst)
+}
+
+func decodeLegacyRejectingFields(
+	w http.ResponseWriter,
+	r *http.Request,
+	dst any,
+	required []string,
+	forbidden ...string,
+) bool {
+	err := decodeLegacyValidatedBodyWithForbidden(w, r, dst, required, forbidden)
+	if err == nil {
+		return true
+	}
+	var retired retiredFieldError
+	if errors.As(err, &retired) {
+		WriteError(w, http.StatusBadRequest, "RETIRED_V1_FIELD", retired.Error())
+		return false
+	}
+	WriteError(w, http.StatusBadRequest, "INVALID_INPUT", "invalid request body")
+	return false
 }
 
 func decodeV2ValidatedBody(w http.ResponseWriter, r *http.Request, dst any, required []string) error {
@@ -405,7 +387,6 @@ func projectCatalogForCaller(
 	projected := cat.Clone()
 	projected.Spaces = make(map[string]domain.SpaceNode)
 	projected.AgentCeilings = make(map[string]domain.AgentCeiling)
-	projected.Symlinks = make(map[string]domain.SymlinkDef)
 	projected.EntityFootprints = make(map[string][]domain.FootprintEntry)
 	projected.EntityRegistry = make(map[string]domain.EntityMeta)
 	projected.PeerLinks = make(map[string]domain.PeerLink)
@@ -420,7 +401,6 @@ func projectCatalogForCaller(
 		}
 	}
 	projectAgentCeilings(projected.AgentCeilings, cat, allowed, denied)
-	projectSymlinks(projected, cat, principal, allowed, denied)
 	projectFootprints(projected, cat, principal, allowed, denied)
 	projectEntityRegistry(projected, cat, principal, allowed, denied)
 	projectPeerLinks(projected, cat, principal, allowed, denied)
@@ -457,32 +437,6 @@ func projectAgentCeilings(
 		if visible, ok := projectCeilingForCaller(ceiling, allowed, denied); ok {
 			dst[agentID] = visible
 		}
-	}
-}
-
-func projectSymlinks(
-	projected domain.CatalogState,
-	cat domain.CatalogState,
-	principal protocol.CallerPrincipal,
-	allowed, denied []string,
-) {
-	for linkID, link := range cat.Symlinks {
-		if !domain.MatchSearchScope(link.HostSpacePath, allowed, denied) ||
-			!domain.MatchSearchScope(link.ViaSpacePath, allowed, denied) {
-			continue
-		}
-		if meta, ok := cat.EntityRegistry[link.EntityID]; ok {
-			if !domain.MatchSearchScope(meta.OwnerSpacePath, allowed, denied) {
-				continue
-			}
-			readable, err := domain.CanCallerReadObject(
-				cat, principal, meta.OwnerSpacePath, meta.OwnerSpacePath, meta.Visibility,
-			)
-			if err != nil || !readable {
-				continue
-			}
-		}
-		projected.Symlinks[linkID] = link
 	}
 }
 
@@ -774,81 +728,6 @@ func maskUnobservableTreeSpaceError(code string) string {
 	}
 }
 
-func maskRegisterSymlinkError(
-	cat domain.CatalogState,
-	principal protocol.CallerPrincipal,
-	def domain.SymlinkDef,
-	code string,
-) string {
-	via, host, ok := normalizedSymlinkShape(def)
-	if !ok {
-		return code
-	}
-	viaObs := spaceObservable(cat, principal, via)
-	hostObs := spaceObservable(cat, principal, host)
-	if (viaObs && !spaceGoverned(cat, principal, via)) ||
-		(hostObs && !spaceGoverned(cat, principal, host)) {
-		return maskSymlinkPermissionCodes(code)
-	}
-	if !viaObs || !hostObs {
-		_, viaGoverned := nearestObservableSpaceGoverned(cat, principal, via)
-		_, hostGoverned := nearestObservableSpaceGoverned(cat, principal, host)
-		if viaGoverned && hostGoverned {
-			return maskSymlinkNotFoundCodes(code)
-		}
-		return maskSymlinkPermissionCodes(code)
-	}
-	return code
-}
-
-func maskSymlinkPermissionCodes(code string) string {
-	switch code {
-	case "PERMISSION_DENIED", "GOVERNANCE_HUMAN_ONLY", "NOT_FOUND",
-		"SPACE_NOT_FOUND", "INVALID_INPUT", "INVALID_SYMLINK",
-		"SPACE_ALREADY_EXISTS":
-		return "PERMISSION_DENIED"
-	default:
-		return code
-	}
-}
-
-func maskSymlinkNotFoundCodes(code string) string {
-	switch code {
-	case "PERMISSION_DENIED", "GOVERNANCE_HUMAN_ONLY", "NOT_FOUND",
-		"SPACE_NOT_FOUND", "INVALID_INPUT", "INVALID_SYMLINK",
-		"SPACE_ALREADY_EXISTS":
-		return "NOT_FOUND"
-	default:
-		return code
-	}
-}
-
-func normalizedSymlinkShape(def domain.SymlinkDef) (string, string, bool) {
-	if strings.TrimSpace(def.LinkID) == "" || strings.TrimSpace(def.EntityID) == "" {
-		return "", "", false
-	}
-	if def.Mode != domain.SymlinkRO && def.Mode != domain.SymlinkRW {
-		return "", "", false
-	}
-	via, err := domain.NormalizeSpacePath(def.ViaSpacePath)
-	if err != nil {
-		return "", "", false
-	}
-	host, err := domain.NormalizeSpacePath(def.HostSpacePath)
-	if err != nil {
-		return "", "", false
-	}
-	if via == host || domain.IsStrictAncestor(via, host) || domain.IsStrictAncestor(host, via) {
-		return "", "", false
-	}
-	for _, predicate := range def.AllowedPredicates {
-		if strings.TrimSpace(predicate) == "" {
-			return "", "", false
-		}
-	}
-	return via, host, true
-}
-
 func spaceObservable(
 	cat domain.CatalogState,
 	principal protocol.CallerPrincipal,
@@ -903,24 +782,6 @@ func spaceGoverned(
 ) bool {
 	perm, err := domain.EffectivePermissions(cat, principal, path)
 	return err == nil && perm.Has(domain.PermGovern)
-}
-
-func callerCanUnlink(
-	cat domain.CatalogState,
-	principal protocol.CallerPrincipal,
-	link domain.SymlinkDef,
-) bool {
-	return spaceGoverned(cat, principal, link.HostSpacePath) ||
-		spaceGoverned(cat, principal, link.ViaSpacePath)
-}
-
-func symlinkObservable(
-	cat domain.CatalogState,
-	principal protocol.CallerPrincipal,
-	link domain.SymlinkDef,
-) bool {
-	return spaceObservable(cat, principal, link.HostSpacePath) &&
-		spaceObservable(cat, principal, link.ViaSpacePath)
 }
 
 func directParentPath(path string) string {

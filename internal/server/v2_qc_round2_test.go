@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lonegunmanb/erya/internal/actor/catalog"
 	"github.com/lonegunmanb/erya/internal/actor/space"
 	"github.com/lonegunmanb/erya/internal/actorhost"
 	"github.com/lonegunmanb/erya/internal/domain"
@@ -49,6 +50,7 @@ func newWrappedTestAPI(
 }
 
 type queryCallRecord struct {
+	method       string
 	spacePath    string
 	kind         space.QueryKind
 	reqBytes     int
@@ -85,6 +87,7 @@ func (a *accountingQueryInvoker) record(
 	err error,
 ) queryCallRecord {
 	rec := queryCallRecord{
+		method:       "QuerySpace",
 		spacePath:    req.SpacePath,
 		kind:         req.Kind,
 		reqBytes:     len(payload),
@@ -111,11 +114,42 @@ func (a *accountingQueryInvoker) record(
 	return rec
 }
 
+func (a *accountingQueryInvoker) recordCatalog(req catalog.GetCatalogReq, payload, raw []byte, err error) {
+	rec := queryCallRecord{
+		method:    "GetCatalogSnapshot",
+		reqBytes:  len(payload),
+		respBytes: len(raw),
+		err:       err,
+	}
+	if err == nil {
+		var resp catalog.GetCatalogResp
+		if unmarshalErr := json.Unmarshal(raw, &resp); unmarshalErr == nil {
+			switch {
+			case req.GenerationOnly:
+			case req.Scoped:
+				rec.rows = len(resp.ScopedEntityIDs)
+			default:
+				rec.rows = len(resp.Catalog.EntityRegistry)
+			}
+		}
+	}
+	a.mu.Lock()
+	a.calls = append(a.calls, rec)
+	a.mu.Unlock()
+}
+
 func (a *accountingQueryInvoker) InvokeActor(
 	ctx context.Context,
 	actorType, actorID, method string,
 	payload []byte,
 ) ([]byte, error) {
+	if actorType == "SpaceCatalogActor" && method == "GetCatalogSnapshot" {
+		var req catalog.GetCatalogReq
+		_ = json.Unmarshal(payload, &req)
+		raw, err := a.inner.InvokeActor(ctx, actorType, actorID, method, payload)
+		a.recordCatalog(req, payload, raw, err)
+		return raw, err
+	}
 	if actorType != "SpaceActor" || method != "QuerySpace" {
 		return a.inner.InvokeActor(ctx, actorType, actorID, method, payload)
 	}
@@ -172,7 +206,7 @@ func (a *accountingQueryInvoker) snapshotCalls() []queryCallRecord {
 	return out
 }
 
-func padQueryRawState(raw []byte, padding int) ([]byte, error) {
+func padQueryResponse(raw []byte, padding int) ([]byte, error) {
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &obj); err != nil {
 		return nil, err
@@ -185,25 +219,50 @@ func padQueryRawState(raw []byte, padding int) ([]byte, error) {
 	return json.Marshal(obj)
 }
 
-func tamperProjectionRaw(raw []byte) ([]byte, error) {
+func tamperEpochRaw(raw []byte) ([]byte, error) {
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &obj); err != nil {
 		return nil, err
 	}
-	stateRaw, ok := obj["state"]
-	if !ok {
+	changed := false
+	if stateRaw, ok := obj["state"]; ok {
+		var state map[string]json.RawMessage
+		if err := json.Unmarshal(stateRaw, &state); err != nil {
+			return nil, err
+		}
+		var nextSeq uint64
+		if rawSeq, ok := state["next_seq"]; ok {
+			if err := json.Unmarshal(rawSeq, &nextSeq); err != nil {
+				return nil, err
+			}
+		}
+		tamperedSeq, err := json.Marshal(nextSeq + 1)
+		if err != nil {
+			return nil, err
+		}
+		state["next_seq"] = tamperedSeq
+		nextState, err := json.Marshal(state)
+		if err != nil {
+			return nil, err
+		}
+		obj["state"] = nextState
+		changed = true
+	}
+	if epochRaw, ok := obj["epoch"]; ok {
+		var epoch uint64
+		if err := json.Unmarshal(epochRaw, &epoch); err != nil {
+			return nil, err
+		}
+		tamperedEpoch, err := json.Marshal(epoch + 1)
+		if err != nil {
+			return nil, err
+		}
+		obj["epoch"] = tamperedEpoch
+		changed = true
+	}
+	if !changed {
 		return raw, nil
 	}
-	var state map[string]json.RawMessage
-	if err := json.Unmarshal(stateRaw, &state); err != nil {
-		return nil, err
-	}
-	state["symlink_projections"] = json.RawMessage(`{"link-tamper":[]}`)
-	nextState, err := json.Marshal(state)
-	if err != nil {
-		return nil, err
-	}
-	obj["state"] = nextState
 	return json.Marshal(obj)
 }
 
@@ -233,7 +292,7 @@ func applyScalarNotice(
 
 func TestV2API_QC022_NativeSnapshotRevalidateRoundTrip(t *testing.T) {
 	t.Parallel()
-	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
+	api := newTestAPI(t, server.Options{})
 	admin := adminHeaders()
 	createTestSpaces(t, api, admin, "/public")
 	v2SetupRootOntology(t, api, admin)
@@ -350,7 +409,7 @@ func TestV2API_QC024_LegacyNestedNullDecoding(t *testing.T) {
 
 func TestV2API_QC002_ScalarOnlyDirectoryAndImport(t *testing.T) {
 	t.Parallel()
-	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
+	api := newTestAPI(t, server.Options{})
 	admin := adminHeaders()
 	createTestSpaces(t, api, admin, "/public", "/consumer")
 	v2SetupRootOntology(t, api, admin)
@@ -401,7 +460,7 @@ func TestV2API_QC002_ScalarOnlyDirectoryAndImport(t *testing.T) {
 
 func TestV2API_QC023_SettingsMaskedAuthorization(t *testing.T) {
 	t.Parallel()
-	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
+	api := newTestAPI(t, server.Options{})
 	admin := adminHeaders()
 	createTestSpaces(t, api, admin, "/public", "/vault")
 	grantTestPermission(t, api, admin, "/vault", "user:admin", 7)
@@ -470,14 +529,14 @@ func TestV2API_QC001_ExactActorAccountingAndRetry(t *testing.T) {
 	var a *accountingQueryInvoker
 	var tampered atomic.Int32
 	var armed atomic.Bool
-	api := newWrappedTestAPI(t, server.Options{EnableV2WriteGate: true}, func(inner relayInvoker) relayInvoker {
+	api := newWrappedTestAPI(t, server.Options{}, func(inner relayInvoker) relayInvoker {
 		a = &accountingQueryInvoker{
 			inner: inner,
 			delay: 2 * time.Millisecond,
 			tamper: func(spacePath string, kind space.QueryKind, occurrence int, raw []byte) ([]byte, error) {
-				if armed.Load() && spacePath == "/public" && kind == space.QueryRawState && occurrence == 2 {
+				if armed.Load() && spacePath == "/public" && kind == space.QueryEpoch && occurrence == 1 {
 					tampered.Add(1)
-					return tamperProjectionRaw(raw)
+					return tamperEpochRaw(raw)
 				}
 				return raw, nil
 			},
@@ -513,22 +572,29 @@ func TestV2API_QC001_ExactActorAccountingAndRetry(t *testing.T) {
 		result.CostMetrics.TotalElapsedMs >= 5000 {
 		t.Fatalf("unexpected timing metrics=%+v", result.CostMetrics)
 	}
-	rawStateCalls := 0
+	publicMetaCalls := 0
+	publicEpochCalls := 0
 	for _, call := range a.snapshotCalls() {
-		if call.spacePath == "/public" && call.kind == space.QueryRawState {
-			rawStateCalls++
+		if call.spacePath != "/public" {
+			continue
+		}
+		switch call.kind {
+		case space.QueryOntology:
+			publicMetaCalls++
+		case space.QueryEpoch:
+			publicEpochCalls++
 		}
 	}
-	if rawStateCalls < 3 {
-		t.Fatalf("retry did not repeat metadata probes: %+v", a.snapshotCalls())
+	if publicMetaCalls < 2 || publicEpochCalls < 2 {
+		t.Fatalf("retry did not repeat metadata probes: ontology=%d epoch=%d calls=%+v",
+			publicMetaCalls, publicEpochCalls, a.snapshotCalls())
 	}
 }
 
 func TestV2API_QC001_TimeoutAccountingIncludesFailedCall(t *testing.T) {
 	var a *accountingQueryInvoker
 	api := newWrappedTestAPI(t, server.Options{
-		EnableV2WriteGate: true,
-		EvalTimeout:       50 * time.Millisecond,
+		EvalTimeout: 50 * time.Millisecond,
 	}, func(inner relayInvoker) relayInvoker {
 		a = &accountingQueryInvoker{inner: inner}
 		return a
@@ -574,7 +640,7 @@ func TestV2API_QC001_TimeoutAccountingIncludesFailedCall(t *testing.T) {
 
 func TestV2API_QC001_FreshReplyPayloadOverageStopsNonPublishably(t *testing.T) {
 	var a *accountingQueryInvoker
-	api := newWrappedTestAPI(t, server.Options{EnableV2WriteGate: true}, func(inner relayInvoker) relayInvoker {
+	api := newWrappedTestAPI(t, server.Options{}, func(inner relayInvoker) relayInvoker {
 		a = &accountingQueryInvoker{inner: inner}
 		return a
 	})
@@ -596,20 +662,20 @@ func TestV2API_QC001_FreshReplyPayloadOverageStopsNonPublishably(t *testing.T) {
 	}
 	last := dryCalls[len(dryCalls)-1]
 	prev := dryCalls[len(dryCalls)-2]
-	if last.spacePath != "/public" || last.kind != space.QueryRawState ||
-		prev.spacePath != "/" || prev.kind != space.QueryRawState {
+	if last.spacePath != "/public" || last.kind != space.QueryEpoch ||
+		prev.spacePath != "/" || prev.kind != space.QueryEpoch {
 		t.Fatalf("unexpected probe order: %+v", dryCalls)
 	}
 	targetOcc := 0
 	for _, call := range dryCalls {
-		if call.spacePath == "/" && call.kind == space.QueryRawState {
+		if call.spacePath == "/" && call.kind == space.QueryEpoch {
 			targetOcc++
 		}
 	}
 	a.reset()
 	a.tamper = func(spacePath string, kind space.QueryKind, occurrence int, raw []byte) ([]byte, error) {
-		if spacePath == "/" && kind == space.QueryRawState && occurrence == targetOcc {
-			return padQueryRawState(raw, 512*1024)
+		if spacePath == "/" && kind == space.QueryEpoch && occurrence == targetOcc {
+			return padQueryResponse(raw, 512*1024)
 		}
 		return raw, nil
 	}
@@ -624,7 +690,7 @@ func TestV2API_QC001_FreshReplyPayloadOverageStopsNonPublishably(t *testing.T) {
 			len(calls), len(dryCalls)-1, calls)
 	}
 	over := calls[len(calls)-1]
-	if over.spacePath != "/" || over.kind != space.QueryRawState || over.respBytes <= 512*1024 {
+	if over.spacePath != "/" || over.kind != space.QueryEpoch || over.respBytes <= 512*1024 {
 		t.Fatalf("overage probe=%+v", over)
 	}
 	rows, payload, _ := a.expected()
@@ -640,7 +706,7 @@ func TestV2API_QC001_FreshReplyPayloadOverageStopsNonPublishably(t *testing.T) {
 func TestV2API_QC001_SparseAllowlistClipping(t *testing.T) {
 	t.Parallel()
 	var a *accountingQueryInvoker
-	api := newWrappedTestAPI(t, server.Options{EnableV2WriteGate: true}, func(inner relayInvoker) relayInvoker {
+	api := newWrappedTestAPI(t, server.Options{}, func(inner relayInvoker) relayInvoker {
 		a = &accountingQueryInvoker{inner: inner}
 		return a
 	})
@@ -719,16 +785,15 @@ func TestV2API_QC003_RetryHandoffExactlyOnce(t *testing.T) {
 	var armed atomic.Bool
 	delegator := &validatingV2NibDelegator{}
 	api := newWrappedTestAPI(t, server.Options{
-		EnableV2WriteGate: true,
-		EvalTimeout:       5 * time.Second,
-		NibDelegator:      delegator,
+		EvalTimeout:  5 * time.Second,
+		NibDelegator: delegator,
 	}, func(inner relayInvoker) relayInvoker {
 		a = &accountingQueryInvoker{
 			inner: inner,
 			tamper: func(spacePath string, kind space.QueryKind, occurrence int, raw []byte) ([]byte, error) {
-				if armed.Load() && spacePath == "/public" && kind == space.QueryRawState && occurrence == 2 {
+				if armed.Load() && spacePath == "/public" && kind == space.QueryEpoch && occurrence == 1 {
 					tampered.Add(1)
-					return tamperProjectionRaw(raw)
+					return tamperEpochRaw(raw)
 				}
 				return raw, nil
 			},
@@ -766,34 +831,34 @@ func TestV2API_QC004_ProjectionDriftRevalidate(t *testing.T) {
 	var once sync.Once
 	var api *testAPI
 	var roots []domain.OntologyLayer
-	api = newWrappedTestAPI(t, server.Options{EnableV2WriteGate: true}, func(inner relayInvoker) relayInvoker {
+	var catSnap domain.CatalogState
+	api = newWrappedTestAPI(t, server.Options{}, func(inner relayInvoker) relayInvoker {
 		a = &accountingQueryInvoker{
 			inner: inner,
 			afterQuery: func(ctx context.Context, req space.QuerySpaceReq) error {
-				if !armed.Load() || req.SpacePath != "/public" || req.Kind != space.QueryRawState {
+				if !armed.Load() || req.SpacePath != "/public" || req.Kind != space.QueryOntology {
 					return nil
 				}
 				once.Do(func() {
-					resp, err := api.cluster.Space("/public").ReceiveProjection(context.Background(),
-						space.ReceiveProjReq{
+					resp, err := api.cluster.Space("/public").ApplyMutation(context.Background(),
+						space.ApplyMutationReq{
 							SpacePath:          "/public",
+							Catalog:            catSnap,
 							AncestorOntologies: roots,
-							LinkID:             "link-proj-drift",
-							Epoch:              1,
-							Facts: []domain.BaselineFact{{
-								Predicate:         "flagged",
-								Args:              []string{"person:late"},
-								RootObsIDs:        []string{"obs-proj"},
-								OriginSpace:       "/public",
-								EntityRoleIndexes: []int{0},
-								EntityRoleKinds:   []string{"person"},
-							}},
+							Principal:          adminPrincipal,
+							Summary:            "drift injection",
+							Mutation: v2FactMutation("/public", "obs-proj-drift", "claim-proj-drift", "flagged",
+								domain.PolarityPositive, adminPrincipal, v2Person("person:late-drift", "Late Drift")),
 						})
 					injectMu.Lock()
 					if err != nil {
 						injectErr = err
 					} else if resp == nil || !resp.Accepted {
-						injectErr = errors.New("projection was not accepted")
+						if resp != nil {
+							injectErr = fmt.Errorf("mutation was not accepted: %s", resp.ErrorCode)
+						} else {
+							injectErr = errors.New("mutation was not accepted")
+						}
 					}
 					injectMu.Unlock()
 				})
@@ -823,6 +888,13 @@ func TestV2API_QC004_ProjectionDriftRevalidate(t *testing.T) {
 		t.Fatalf("public raw state=%+v err=%v", pubResp, err)
 	}
 	roots = []domain.OntologyLayer{rootResp.State.Ontology, pubResp.State.Ontology}
+	catResp, err := api.cluster.Catalog().GetCatalogSnapshot(ctx, catalog.GetCatalogReq{
+		Caller: &adminPrincipal,
+	})
+	if err != nil || catResp == nil {
+		t.Fatalf("catalog snapshot=%+v err=%v", catResp, err)
+	}
+	catSnap = catResp.Catalog
 
 	reqBody := v2EvalReq("ROOTS", "/public", []string{"person:late"}, map[string]any{"max_hops": 1})
 	initial := v2Eval(t, api, admin, reqBody, http.StatusOK)
@@ -858,7 +930,7 @@ func TestV2API_QC004_ProjectionDriftRevalidate(t *testing.T) {
 
 func TestV2API_QC007_OpaqueEvidenceAtUnreadablePeer(t *testing.T) {
 	t.Parallel()
-	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
+	api := newTestAPI(t, server.Options{})
 	admin := adminHeaders()
 	createTestSpaces(t, api, admin, "/public", "/vault")
 	grantTestPermission(t, api, admin, "/vault", "user:admin", 7)
@@ -950,7 +1022,7 @@ func TestV2API_QC007_OpaqueEvidenceAtUnreadablePeer(t *testing.T) {
 func TestV2API_QC001_BudgetEdgeNoOverBudgetProbe(t *testing.T) {
 	t.Parallel()
 	var a *accountingQueryInvoker
-	api := newWrappedTestAPI(t, server.Options{EnableV2WriteGate: true}, func(inner relayInvoker) relayInvoker {
+	api := newWrappedTestAPI(t, server.Options{}, func(inner relayInvoker) relayInvoker {
 		a = &accountingQueryInvoker{inner: inner}
 		return a
 	})
@@ -969,10 +1041,10 @@ func TestV2API_QC001_BudgetEdgeNoOverBudgetProbe(t *testing.T) {
 	}
 	calls := a.snapshotCalls()
 	if len(calls) != 1 {
-		t.Fatalf("budget edge issued %d SpaceActor calls, want only ontology read: %+v",
+		t.Fatalf("budget edge issued %d calls, want only the catalog read: %+v",
 			len(calls), calls)
 	}
-	if calls[0].kind != space.QueryRawState || calls[0].spacePath != "/public" {
+	if calls[0].method != "GetCatalogSnapshot" || calls[0].rows != 1 {
 		t.Fatalf("budget edge first call=%+v", calls[0])
 	}
 	rows, payload, _ := a.expected()
@@ -983,6 +1055,23 @@ func TestV2API_QC001_BudgetEdgeNoOverBudgetProbe(t *testing.T) {
 	if payload != calls[0].reqBytes+calls[0].respBytes {
 		t.Fatalf("budget edge payload=%d want %d", payload, calls[0].reqBytes+calls[0].respBytes)
 	}
+
+	a.reset()
+	roomy := v2RootsEval(t, api, admin, "/public", []string{"person:edge"},
+		map[string]any{"max_rows_scanned": 2})
+	if roomy.Status != domain.EvalIncompleteBudgetExceeded || roomy.Publishable {
+		t.Fatalf("budget edge roomy eval=%+v", roomy)
+	}
+	roomyCalls := a.snapshotCalls()
+	if len(roomyCalls) < 2 || roomyCalls[0].method != "GetCatalogSnapshot" ||
+		roomyCalls[1].kind != space.QueryOntology || roomyCalls[1].spacePath != "/public" {
+		t.Fatalf("budget edge roomy calls=%+v", roomyCalls)
+	}
+	rows, payload, _ = a.expected()
+	if rows > 2 || roomy.CostMetrics.RowsRead != rows || roomy.CostMetrics.PayloadBytes != payload {
+		t.Fatalf("budget edge roomy metrics=%+v expected rows=%d payload=%d calls=%+v",
+			roomy.CostMetrics, rows, payload, roomyCalls)
+	}
 }
 
 func TestV2API_QC003_PopulatedDirectoryTimeoutBeforeCollection(t *testing.T) {
@@ -990,9 +1079,8 @@ func TestV2API_QC003_PopulatedDirectoryTimeoutBeforeCollection(t *testing.T) {
 	var a *accountingQueryInvoker
 	delegator := &validatingV2NibDelegator{}
 	api := newWrappedTestAPI(t, server.Options{
-		EnableV2WriteGate: true,
-		EvalTimeout:       350 * time.Millisecond,
-		NibDelegator:      delegator,
+		EvalTimeout:  350 * time.Millisecond,
+		NibDelegator: delegator,
 	}, func(inner relayInvoker) relayInvoker {
 		a = &accountingQueryInvoker{inner: inner}
 		return a
@@ -1033,9 +1121,8 @@ func TestV2API_QC003_FinalProbeTimeoutBounded(t *testing.T) {
 	var a *accountingQueryInvoker
 	delegator := &validatingV2NibDelegator{}
 	api := newWrappedTestAPI(t, server.Options{
-		EnableV2WriteGate: true,
-		EvalTimeout:       350 * time.Millisecond,
-		NibDelegator:      delegator,
+		EvalTimeout:  350 * time.Millisecond,
+		NibDelegator: delegator,
 	}, func(inner relayInvoker) relayInvoker {
 		a = &accountingQueryInvoker{inner: inner}
 		return a
@@ -1057,12 +1144,17 @@ func TestV2API_QC003_FinalProbeTimeoutBounded(t *testing.T) {
 	if dry.Status != domain.EvalComplete || !dry.Publishable {
 		t.Fatalf("dry final probe eval=%+v", dry)
 	}
-	totalCalls := len(a.snapshotCalls())
-	if totalCalls < 3 {
+	spaceCalls := 0
+	for _, call := range a.snapshotCalls() {
+		if call.method == "QuerySpace" {
+			spaceCalls++
+		}
+	}
+	if spaceCalls < 3 {
 		t.Fatalf("dry final probe calls=%+v", a.snapshotCalls())
 	}
 	a.reset()
-	a.blockAt = int64(totalCalls)
+	a.blockAt = int64(spaceCalls)
 	start := time.Now()
 	result := v2Eval(t, api, admin,
 		v2EvalReq("DIRECTORY", "/public", []string{}, map[string]any{"max_hops": 1}),
@@ -1088,7 +1180,7 @@ func TestV2API_QC003_FinalProbeTimeoutBounded(t *testing.T) {
 
 func TestV2API_QC007_OpaqueMovedPeerEvidence(t *testing.T) {
 	t.Parallel()
-	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
+	api := newTestAPI(t, server.Options{})
 	admin := adminHeaders()
 	createTestSpaces(t, api, admin, "/public", "/vault")
 	grantTestPermission(t, api, admin, "/vault", "user:admin", 7)
@@ -1180,4 +1272,203 @@ func TestV2API_Adversarial(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, tc.run)
 	}
+}
+
+func TestV2API_QC013_PeerLinkIndependentEvidence(t *testing.T) {
+	t.Parallel()
+	t.Run("readable_independent_evidence_and_retraction", func(t *testing.T) {
+		t.Parallel()
+		api := newTestAPI(t, server.Options{})
+		admin := adminHeaders()
+		createTestSpaces(t, api, admin, "/public", "/vault")
+		grantTestPermission(t, api, admin, "/vault", "user:admin", 7)
+		v2SetupRootOntology(t, api, admin)
+		for _, path := range []string{"/public", "/vault"} {
+			v2SetImports(t, api, admin, path, v2RootImports(), http.StatusOK)
+		}
+		v2ApplyFact(t, api, admin, "/public", "obs-qc013-src", "claim-qc013-src", "flagged",
+			domain.PolarityPositive, adminPrincipal, v2Person("person:qc013-src", "公开源"))
+		v2ApplyFact(t, api, admin, "/public", "obs-qc013-ev", "claim-qc013-ev", "flagged",
+			domain.PolarityPositive, adminPrincipal, v2Person("person:qc013-ev", "独立证据"))
+		v2ApplyFact(t, api, admin, "/vault", "obs-qc013-tgt", "claim-qc013-tgt", "flagged",
+			domain.PolarityPositive, adminPrincipal, v2Person("person:qc013-tgt", "目标"))
+		for entity, spacePath := range map[string]string{
+			"person:qc013-src": "/public",
+			"person:qc013-ev":  "/public",
+			"person:qc013-tgt": "/vault",
+		} {
+			v2Call(t, api, http.MethodPut, "/api/v1/entities/"+entity+"/settings", admin, map[string]any{
+				"space_path": spacePath, "visibility": "PUBLIC",
+			}, http.StatusOK)
+		}
+		v2Call(t, api, http.MethodPost, "/api/v1/links", admin, map[string]any{
+			"link_id": "link-qc013", "source_space_path": "/public", "source_entity_id": "person:qc013-src",
+			"target_space_path": "/vault", "target_entity_id": "person:qc013-tgt",
+			"predicate": "flagged", "evidence_origin_space": "/public", "evidence_claim_id": "claim-qc013-ev",
+		}, http.StatusCreated)
+		activateTestPeerLink(t, api, admin, "link-qc013")
+
+		before := v2RootsEval(t, api, admin, "/public", []string{"person:qc013-src"},
+			map[string]any{"max_hops": 1})
+		if before.Status != domain.EvalComplete || !before.Publishable || before.Snapshot == nil {
+			t.Fatalf("independent evidence peer eval=%+v", before)
+		}
+		v2RequireFact(t, before.Snapshot, `flagged("person:qc013-tgt")`)
+		if before.CostMetrics.RowsRead <= 0 || before.CostMetrics.PayloadBytes <= 0 {
+			t.Fatalf("independent evidence lookup I/O not counted: %+v", before.CostMetrics)
+		}
+
+		v2ApplyMutation(t, api, admin, "/public", "retract independent evidence",
+			domain.WriteMutation{Tombstones: []domain.Tombstone{{
+				ID: "tomb-qc013-ev", TargetKind: domain.TargetClaim, TargetID: "claim-qc013-ev",
+				Reason: "evidence retracted", Author: adminPrincipal,
+			}}}, http.StatusOK)
+		afterRetract := v2RootsEval(t, api, admin, "/public", []string{"person:qc013-src"},
+			map[string]any{"max_hops": 1})
+		if afterRetract.Status != domain.EvalComplete || afterRetract.Snapshot == nil {
+			t.Fatalf("post-retract eval=%+v", afterRetract)
+		}
+		if _, ok := v2FactByKey(afterRetract.Snapshot, `flagged("person:qc013-tgt")`); ok {
+			t.Fatalf("retracted independent evidence still traversed: %+v", afterRetract.Snapshot)
+		}
+	})
+
+	t.Run("unreadable_evidence_excluded_without_leak", func(t *testing.T) {
+		t.Parallel()
+		api := newTestAPI(t, server.Options{})
+		admin := adminHeaders()
+		createTestSpaces(t, api, admin, "/public", "/other", "/vault")
+		grantTestPermission(t, api, admin, "/vault", "user:admin", 7)
+		v2SetupRootOntology(t, api, admin)
+		for _, path := range []string{"/public", "/other", "/vault"} {
+			v2SetImports(t, api, admin, path, v2RootImports(), http.StatusOK)
+		}
+		v2ApplyFact(t, api, admin, "/public", "obs-qc013-u-src", "claim-qc013-u-src", "flagged",
+			domain.PolarityPositive, adminPrincipal, v2Person("person:qc013-u-src", "公开源"))
+		v2ApplyFact(t, api, admin, "/other", "obs-qc013-u-tgt", "claim-qc013-u-tgt", "flagged",
+			domain.PolarityPositive, adminPrincipal, v2Person("person:qc013-u-tgt", "可见目标"))
+		// Independent evidence entity owned by the vault-fenced directory.
+		v2ApplyFact(t, api, admin, "/vault", "obs-qc013-vault-ev", "claim-qc013-vault-ev", "flagged",
+			domain.PolarityPositive, adminPrincipal, v2Person("person:qc013-vault-ev", "机密证据"))
+		// Evidence claim in the readable directory naming the vault-owned entity.
+		v2ApplyFact(t, api, admin, "/public", "obs-qc013-hidden-ev", "claim-qc013-hidden-ev", "flagged",
+			domain.PolarityPositive, adminPrincipal, v2Person("person:qc013-vault-ev", "机密证据"))
+		for entity, spacePath := range map[string]string{
+			"person:qc013-u-src":    "/public",
+			"person:qc013-u-tgt":    "/other",
+			"person:qc013-vault-ev": "/vault",
+		} {
+			v2Call(t, api, http.MethodPut, "/api/v1/entities/"+entity+"/settings", admin, map[string]any{
+				"space_path": spacePath, "visibility": "PUBLIC",
+			}, http.StatusOK)
+		}
+		v2Call(t, api, http.MethodPost, "/api/v1/links", admin, map[string]any{
+			"link_id": "link-qc013-vault-origin", "source_space_path": "/public",
+			"source_entity_id": "person:qc013-u-src", "target_space_path": "/other",
+			"target_entity_id": "person:qc013-u-tgt", "predicate": "flagged",
+			"evidence_origin_space": "/vault", "evidence_claim_id": "claim-qc013-vault-ev",
+		}, http.StatusCreated)
+		v2Call(t, api, http.MethodPost, "/api/v1/links", admin, map[string]any{
+			"link_id": "link-qc013-hidden-entity", "source_space_path": "/public",
+			"source_entity_id": "person:qc013-u-src", "target_space_path": "/other",
+			"target_entity_id": "person:qc013-u-tgt", "predicate": "flagged",
+			"evidence_origin_space": "/public", "evidence_claim_id": "claim-qc013-hidden-ev",
+		}, http.StatusCreated)
+		activateTestPeerLink(t, api, admin, "link-qc013-vault-origin")
+		activateTestPeerLink(t, api, admin, "link-qc013-hidden-entity")
+		adminEval := v2RootsEval(t, api, admin, "/public", []string{"person:qc013-u-src"},
+			map[string]any{"max_hops": 1})
+		if adminEval.Status != domain.EvalComplete || adminEval.Snapshot == nil {
+			t.Fatalf("admin independent evidence eval=%+v", adminEval)
+		}
+		v2RequireFact(t, adminEval.Snapshot, `flagged("person:qc013-u-tgt")`)
+
+		setTestVaultFence(t, api, admin, "/vault", true)
+		grantTestPermission(t, api, admin, "/public", "user:bob", 1)
+		grantTestPermission(t, api, admin, "/other", "user:bob", 1)
+		bob := headersFor(protocol.PrincipalUser, "user:bob")
+		bobEval := v2RootsEval(t, api, bob, "/public", []string{"person:qc013-u-src"},
+			map[string]any{"max_hops": 1})
+		if bobEval.Status != domain.EvalComplete || !bobEval.Publishable || bobEval.Snapshot == nil {
+			t.Fatalf("bob unreadable evidence eval=%+v", bobEval)
+		}
+		if _, ok := v2FactByKey(bobEval.Snapshot, `flagged("person:qc013-u-tgt")`); ok {
+			t.Fatalf("unreadable evidence still traversed: %+v", bobEval.Snapshot)
+		}
+		if bobEval.CostMetrics.RowsRead <= 0 || bobEval.CostMetrics.PayloadBytes <= 0 {
+			t.Fatalf("bob unreadable evidence I/O not counted: %+v", bobEval.CostMetrics)
+		}
+		raw := v2Call(t, api, http.MethodPost, "/api/v1/eval", bob,
+			v2EvalReq("ROOTS", "/public", []string{"person:qc013-u-src"}, map[string]any{"max_hops": 1}),
+			http.StatusOK)
+		for _, forbidden := range []string{
+			"/vault", "person:qc013-vault-ev", "claim-qc013-vault-ev", "obs-qc013-vault-ev",
+			"claim-qc013-hidden-ev", "obs-qc013-hidden-ev",
+		} {
+			if strings.Contains(string(raw), forbidden) {
+				t.Fatalf("bob unreadable evidence eval leaked %q: %s", forbidden, raw)
+			}
+		}
+	})
+
+	t.Run("three_hop_independent_evidence_frontier", func(t *testing.T) {
+		t.Parallel()
+		api := newTestAPI(t, server.Options{})
+		admin := adminHeaders()
+		createTestSpaces(t, api, admin, "/public", "/other", "/vault")
+		grantTestPermission(t, api, admin, "/vault", "user:admin", 7)
+		v2SetupRootOntology(t, api, admin)
+		for _, path := range []string{"/public", "/other", "/vault"} {
+			v2SetImports(t, api, admin, path, v2RootImports(), http.StatusOK)
+		}
+		for _, fact := range []struct {
+			space, obs, claim, entity, label string
+		}{
+			{"/public", "obs-qc015-a", "claim-qc015-a", "person:qc015-a", "起点"},
+			{"/other", "obs-qc015-b", "claim-qc015-b", "person:qc015-b", "二跳"},
+			{"/vault", "obs-qc015-c", "claim-qc015-c", "person:qc015-c", "三跳"},
+			{"/other", "obs-qc015-d", "claim-qc015-d", "person:qc015-d", "终点"},
+		} {
+			v2ApplyFact(t, api, admin, fact.space, fact.obs, fact.claim, "flagged",
+				domain.PolarityPositive, adminPrincipal, v2Person(fact.entity, fact.label))
+		}
+		for entity, spacePath := range map[string]string{
+			"person:qc015-a": "/public",
+			"person:qc015-b": "/other",
+			"person:qc015-c": "/vault",
+			"person:qc015-d": "/other",
+		} {
+			v2Call(t, api, http.MethodPut, "/api/v1/entities/"+entity+"/settings", admin, map[string]any{
+				"space_path": spacePath, "visibility": "PUBLIC",
+			}, http.StatusOK)
+		}
+		links := []struct {
+			id, srcSpace, src, tgtSpace, tgt, evSpace, evClaim string
+		}{
+			{"link-qc015-ab", "/public", "person:qc015-a", "/other", "person:qc015-b", "/vault", "claim-qc015-c"},
+			{"link-qc015-bc", "/other", "person:qc015-b", "/vault", "person:qc015-c", "/other", "claim-qc015-b"},
+			{"link-qc015-cd", "/vault", "person:qc015-c", "/other", "person:qc015-d", "/public", "claim-qc015-a"},
+		}
+		for _, link := range links {
+			v2Call(t, api, http.MethodPost, "/api/v1/links", admin, map[string]any{
+				"link_id": link.id, "source_space_path": link.srcSpace,
+				"source_entity_id": link.src, "target_space_path": link.tgtSpace,
+				"target_entity_id": link.tgt, "predicate": "flagged",
+				"evidence_origin_space": link.evSpace, "evidence_claim_id": link.evClaim,
+			}, http.StatusCreated)
+			activateTestPeerLink(t, api, admin, link.id)
+		}
+		eval := v2RootsEval(t, api, admin, "/public", []string{"person:qc015-a"},
+			map[string]any{"max_hops": 3})
+		if eval.Status != domain.EvalComplete || !eval.Publishable || eval.Snapshot == nil {
+			t.Fatalf("three-hop independent evidence eval=%+v", eval)
+		}
+		for _, want := range []string{
+			`flagged("person:qc015-b")`,
+			`flagged("person:qc015-c")`,
+			`flagged("person:qc015-d")`,
+		} {
+			v2RequireFact(t, eval.Snapshot, want)
+		}
+	})
 }

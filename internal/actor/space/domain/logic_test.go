@@ -12,7 +12,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/lonegunmanb/erya/internal/actor/journal"
 	journaldomain "github.com/lonegunmanb/erya/internal/actor/journal/domain"
@@ -72,26 +71,12 @@ func TestGeneratedGoMatchesSpec(t *testing.T) {
 
 func TestSpaceActor_ThreeGearModesReviewAndBotRollback(t *testing.T) {
 	f := newSpaceFixture(t)
-	f.pub.setAutoDispatch(true)
 	assertReadOnlyRejected(t, f)
 	pendingID := queueReviewMutation(t, f)
 	approvedRev := approvePendingRevision(t, f, pendingID)
 	f.cat = mustSetSpaceMode(t, f.cat, f.admin, "/ops", domain.AgentModeAutopilot)
 	badRev := commitBotMutationAndSeedReceipt(t, f)
 	assertBotRollback(t, f, approvedRev, badRev)
-}
-
-func TestSpaceActor_ProjectionQueueDrainAndStaleEpochFence(t *testing.T) {
-	f := newSpaceFixture(t)
-	f.pub.setAutoDispatch(true)
-	payload := applyHostProjection(t, f)
-	assertProjectionAccepted(t, f, payload, 1, 1)
-	assertProjectionAccepted(t, f, payload, 1, 1)
-	assertProjectionAccepted(t, f, payload, 1, 1)
-	assertProjectionAccepted(t, f, payload, 2, 2)
-	assertStaleProjectionRejected(t, f, payload, 1)
-	assertUnlinkClearsProjectionAndFlagsReceipt(t, f, payload, 3, 3)
-	assertStaleProjectionRejected(t, f, payload, 2)
 }
 
 func TestSpaceActor_Adversarial(t *testing.T) {
@@ -103,7 +88,7 @@ func TestSpaceActor_Adversarial(t *testing.T) {
 		{name: "cold_state_and_deactivate_recovery", run: adversarialColdAndRecovery},
 		{name: "fail_closed_and_zero_pollution", run: adversarialFailClosed},
 		{name: "utf8_retraction_and_sibling_isolation", run: adversarialRetractionAndUTF8},
-		{name: "branch_contract_queue_dedup_and_review_guard", run: adversarialQueueDedup},
+		{name: "blank_review_comment_guard", run: adversarialReviewCommentGuard},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -151,7 +136,7 @@ func newSpaceFixture(t *testing.T) *spaceFixture {
 		reviewer: spaceUser("user:alice"),
 		agent:    spaceAgent("user:alice", ""),
 	}
-	pub := &spacePublisher{autoDispatch: true}
+	pub := &spacePublisher{}
 	fix.journal = actorrt.NewMemHarness(func() *journal.EventJournalActor {
 		return journal.NewEventJournalActor(
 			actorrt.Config[journal.JournalCtrl, journal.JournalDomain]{},
@@ -226,19 +211,6 @@ func spaceFixtureCatalog(t *testing.T) domain.CatalogState {
 	})
 	if err != nil {
 		t.Fatalf("SetAgentCeiling: %v", err)
-	}
-	cat = next
-	link := domain.SymlinkDef{
-		LinkID:            "link:sg",
-		ViaSpacePath:      "/overseas/sg",
-		HostSpacePath:     "/china",
-		EntityID:          "person:zhang",
-		Mode:              domain.SymlinkRW,
-		AllowedPredicates: []string{"public_flag"},
-	}
-	next, err = domain.RegisterSymlink(cat, admin, link)
-	if err != nil {
-		t.Fatalf("RegisterSymlink: %v", err)
 	}
 	return next
 }
@@ -323,25 +295,11 @@ func spacePredicateTerm(name string, publicBaseline bool) domain.TermDef {
 }
 
 type spacePublisher struct {
-	mu              sync.Mutex
-	harness         *actorrt.MemHarness[*space.SpaceActor]
-	journal         *actorrt.MemHarness[*journal.EventJournalActor]
-	outbox          []protocol.OutboxEnvelope
-	wakes           []protocol.WakeEnvelope
-	autoDispatch    bool
-	dispatchSaveErr error
-}
-
-func (p *spacePublisher) setAutoDispatch(enabled bool) {
-	p.mu.Lock()
-	p.autoDispatch = enabled
-	p.mu.Unlock()
-}
-
-func (p *spacePublisher) failNextDispatch(err error) {
-	p.mu.Lock()
-	p.dispatchSaveErr = err
-	p.mu.Unlock()
+	mu      sync.Mutex
+	harness *actorrt.MemHarness[*space.SpaceActor]
+	journal *actorrt.MemHarness[*journal.EventJournalActor]
+	outbox  []protocol.OutboxEnvelope
+	wakes   []protocol.WakeEnvelope
 }
 
 func (p *spacePublisher) PublishOutbox(ctx context.Context, env protocol.OutboxEnvelope) error {
@@ -367,25 +325,10 @@ func (p *spacePublisher) PublishOutbox(ctx context.Context, env protocol.OutboxE
 	return err
 }
 
-func (p *spacePublisher) PublishWake(ctx context.Context, wake protocol.WakeEnvelope) error {
+func (p *spacePublisher) PublishWake(_ context.Context, wake protocol.WakeEnvelope) error {
 	p.mu.Lock()
 	p.wakes = append(p.wakes, wake)
-	auto := p.autoDispatch
-	failErr := p.dispatchSaveErr
-	if wake.TargetActorType == "SpaceActor" && wake.TargetMethod == "DispatchProjection" && failErr != nil {
-		p.dispatchSaveErr = nil
-	} else {
-		failErr = nil
-	}
 	p.mu.Unlock()
-	if failErr != nil {
-		p.harness.StateManager(wake.TargetActorID).FailNextSave(failErr)
-	}
-	if auto && wake.TargetActorType == "SpaceActor" && wake.TargetMethod == "DispatchProjection" {
-		_, _ = p.harness.GetOrActivate(wake.TargetActorID).DispatchProjection(
-			ctx, space.DispatchProjReq{},
-		)
-	}
 	return nil
 }
 
@@ -397,12 +340,6 @@ func (p *spacePublisher) snapshotOutbox() []protocol.OutboxEnvelope {
 		out[i] = cloneOutboxEnvelope(env)
 	}
 	return out
-}
-
-func (p *spacePublisher) snapshotWakes() []protocol.WakeEnvelope {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return slices.Clone(p.wakes)
 }
 
 func (p *spacePublisher) clear() {
@@ -631,6 +568,7 @@ func commitBotMutationAndSeedReceipt(t *testing.T, f *spaceFixture) uint64 {
 		t.Fatalf("revision epoch after bot commit = %d, want 2", env.Control.RevisionEpoch)
 	}
 	assertOutboxRevEpoch(t, f.pub.snapshotOutbox(), 2)
+	env.Domain = env.Domain.Clone()
 	if env.Domain.State.Receipts == nil {
 		env.Domain.State.Receipts = map[string]domain.JudgmentReceipt{}
 	}
@@ -711,228 +649,6 @@ func assertBotRollback(t *testing.T, f *spaceFixture, approvedRev, badRev uint64
 	if domain.QueryFactStatus(*eval.Snapshot, "flagged", "person:badbot").Status == domain.StatusSupported {
 		t.Fatalf("bad bot fact still supported: %+v", eval.Snapshot.Facts)
 	}
-}
-
-func applyHostProjection(t *testing.T, f *spaceFixture) space.PendingProjPayload {
-	t.Helper()
-	f.pub.clear()
-	author := f.admin
-	mut := domain.WriteMutation{
-		Observations: []domain.Observation{{
-			ID: "obs:china:1", SpacePath: "/china", SourceID: "src:china:1",
-			SourceKind: domain.SourceDirectRecord, Excerpt: "张伟在上海的记录", Author: author,
-		}},
-		Mentions: []domain.ScopedMention{{
-			ID: "person:zhang", ObsID: "obs:china:1",
-			EntityKind: "person", SurfaceText: "张伟",
-		}},
-		Claims: []domain.Claim{
-			{
-				ID: "claim:china:public", ObsID: "obs:china:1", Predicate: "public_flag",
-				ArgMentionIDs: []string{"person:zhang"}, Polarity: domain.PolarityPositive,
-				Author: author,
-			},
-			{
-				ID: "claim:china:secret", ObsID: "obs:china:1", Predicate: "secret_flag",
-				ArgMentionIDs: []string{"person:zhang"}, Polarity: domain.PolarityPositive,
-				Author: author,
-			},
-		},
-	}
-	resp := f.apply(space.ApplyMutationReq{
-		SpacePath:          "/china",
-		Catalog:            f.cat,
-		AncestorOntologies: f.layers,
-		Principal:          author,
-		NotifyViaSpace:     "/overseas/sg",
-		NotifyLinkID:       "link:sg",
-		Summary:            "project public flag",
-		Mutation:           mut,
-	})
-	if !resp.Accepted || resp.Result.Outcome != domain.OutcomeCommitted {
-		t.Fatalf("host projection write = %+v, want committed", resp)
-	}
-	env := f.envelope("/china")
-	if env.Control.RevisionEpoch != 1 {
-		t.Fatalf("revision epoch after projection commit = %d, want 1", env.Control.RevisionEpoch)
-	}
-	payload, ok := env.Domain.PendingProjections["/overseas/sg"]["link:sg"]
-	if !ok {
-		t.Fatalf("pending projections = %+v, want /overseas/sg -> link:sg", env.Domain.PendingProjections)
-	}
-	if payload.LinkID != "link:sg" || payload.Epoch != 1 || len(payload.Facts) == 0 {
-		t.Fatalf("pending projection = %+v, want link:sg epoch 1 with facts", payload)
-	}
-	for _, fact := range payload.Facts {
-		if fact.Predicate != "public_flag" ||
-			!slices.Contains(fact.Args, "person:zhang") ||
-			!slices.Contains(fact.RootObsIDs, "obs:china:1") {
-			t.Fatalf("projected fact = %+v, want public_flag(person:zhang) with root obs", fact)
-		}
-	}
-	if len(env.Control.ProjectionQueue) != 0 {
-		t.Fatalf("projection queue = %+v, want drained", env.Control.ProjectionQueue)
-	}
-	assertWake(t, f.pub.snapshotWakes(), "/china", "DispatchProjection", "host_mutated")
-	projections := projectionEnvelopes(f.pub.snapshotOutbox())
-	if len(projections) != 1 {
-		t.Fatalf("projection outbox = %+v, want exactly one", projections)
-	}
-	wire := projections[0]
-	if wire.SenderActorType != "SpaceActor" || wire.SenderActorID != "/china" ||
-		wire.TargetActorType != "SpaceActor" || wire.TargetActorID != "/overseas/sg" ||
-		wire.TargetMethod != "ReceiveProjection" {
-		t.Fatalf("projection envelope metadata = %+v", wire)
-	}
-	var body space.ReceiveProjReq
-	if err := json.Unmarshal(wire.Payload, &body); err != nil {
-		t.Fatalf("decode projection payload: %v", err)
-	}
-	if body.SpacePath != "/overseas/sg" || body.LinkID != "link:sg" ||
-		body.Epoch != 1 || len(body.Facts) == 0 {
-		t.Fatalf("projection payload = %+v, want ReceiveProjReq for link:sg epoch 1", body)
-	}
-	assertOutboxRevEpoch(t, f.pub.snapshotOutbox(), 1)
-	return payload
-}
-
-func assertProjectionAccepted(
-	t *testing.T,
-	f *spaceFixture,
-	payload space.PendingProjPayload,
-	reqEpoch, wantObservedEpoch uint64,
-) {
-	t.Helper()
-	resp := receiveProjection(t, f, reqEpoch, payload.Facts, false)
-	if !resp.Accepted || resp.StaleEpoch {
-		t.Fatalf("ReceiveProjection(epoch=%d) = %+v, want accepted", reqEpoch, resp)
-	}
-	env := f.envelope("/overseas/sg")
-	if env.Domain.LinkEpochs[payload.LinkID] != wantObservedEpoch {
-		t.Fatalf("observed link epoch = %d, want %d", env.Domain.LinkEpochs[payload.LinkID], wantObservedEpoch)
-	}
-	gotFacts := env.Domain.State.SymlinkProjections[payload.LinkID]
-	if !reflect.DeepEqual(gotFacts, payload.Facts) {
-		t.Fatalf("projected facts = %+v, want %+v", gotFacts, payload.Facts)
-	}
-	if !env.Domain.State.Adjacency.BaselineCovered {
-		t.Fatalf("adjacency not rebuilt with baseline coverage: %+v", env.Domain.State.Adjacency)
-	}
-}
-
-func assertStaleProjectionRejected(
-	t *testing.T,
-	f *spaceFixture,
-	payload space.PendingProjPayload,
-	staleEpoch uint64,
-) {
-	t.Helper()
-	before := f.envelope("/overseas/sg")
-	outBefore := len(f.pub.snapshotOutbox())
-	resp := receiveProjection(t, f, staleEpoch, payload.Facts, false)
-	if resp.Accepted || !resp.StaleEpoch {
-		t.Fatalf("stale projection = %+v, want Accepted=false StaleEpoch=true", resp)
-	}
-	raw, err := json.Marshal(resp)
-	if err != nil {
-		t.Fatalf("marshal stale response: %v", err)
-	}
-	if got := protocol.ClassifyAckVerdict(
-		protocol.HandoffBoundary("SYMLINK_PROJECTION"), raw, nil,
-	); got != protocol.AckStaleOrDeleted {
-		t.Fatalf("ClassifyAckVerdict(stale) = %q, want %q", got, protocol.AckStaleOrDeleted)
-	}
-	after := f.envelope("/overseas/sg")
-	if !reflect.DeepEqual(before, after) {
-		t.Fatalf("stale projection mutated state: before=%+v after=%+v", before, after)
-	}
-	if len(f.pub.snapshotOutbox()) != outBefore {
-		t.Fatal("stale projection staged unintended outbox")
-	}
-}
-
-func assertUnlinkClearsProjectionAndFlagsReceipt(
-	t *testing.T,
-	f *spaceFixture,
-	payload space.PendingProjPayload,
-	unlinkEpoch, wantObservedEpoch uint64,
-) {
-	t.Helper()
-	fact := payload.Facts[0]
-	factKey := domain.CanonicalFactKey(fact.Predicate, fact.Args)
-	env := f.envelope("/overseas/sg")
-	if env.Domain.State.Receipts == nil {
-		env.Domain.State.Receipts = map[string]domain.JudgmentReceipt{}
-	}
-	env.Domain.State.Receipts["receipt:proj"] = domain.JudgmentReceipt{
-		ID:               "receipt:proj",
-		Summary:          "depends on projected fact",
-		DependedFactKeys: []string{factKey},
-	}
-	f.saveEnvelope("/overseas/sg", env)
-	resp := receiveProjection(t, f, unlinkEpoch, nil, true)
-	if !resp.Accepted || !slices.Contains(resp.FlaggedReceiptIDs, "receipt:proj") {
-		t.Fatalf("unlink projection = %+v, want receipt flagged", resp)
-	}
-	env = f.envelope("/overseas/sg")
-	if env.Domain.LinkEpochs[payload.LinkID] != wantObservedEpoch {
-		t.Fatalf("observed link epoch after unlink = %d, want %d",
-			env.Domain.LinkEpochs[payload.LinkID], wantObservedEpoch)
-	}
-	if _, ok := env.Domain.State.SymlinkProjections[payload.LinkID]; ok {
-		t.Fatalf("unlink left projection: %+v", env.Domain.State.SymlinkProjections)
-	}
-	receipt := env.Domain.State.Receipts["receipt:proj"]
-	if !receipt.NeedsReview {
-		t.Fatalf("receipt after unlink = %+v, want NeedsReview", receipt)
-	}
-	eval := queryEvalSnapshot(t, f, "/overseas/sg")
-	if domain.QueryFactStatus(*eval.Snapshot, fact.Predicate, fact.Args[0]).Status == domain.StatusSupported {
-		t.Fatalf("projected fact still supported after unlink: %+v", eval.Snapshot.Facts)
-	}
-}
-
-func receiveProjection(
-	t *testing.T,
-	f *spaceFixture,
-	epoch uint64,
-	facts []domain.BaselineFact,
-	unlinked bool,
-) *space.ReceiveProjResp {
-	t.Helper()
-	resp, err := f.actor("/overseas/sg").ReceiveProjection(context.Background(), space.ReceiveProjReq{
-		SpacePath:          "/overseas/sg",
-		AncestorOntologies: f.layers,
-		LinkID:             "link:sg",
-		Epoch:              epoch,
-		Unlinked:           unlinked,
-		Facts:              facts,
-	})
-	if err != nil {
-		t.Fatalf("ReceiveProjection(epoch=%d): %v", epoch, err)
-	}
-	return resp
-}
-
-func projectionEnvelopes(outbox []protocol.OutboxEnvelope) []protocol.OutboxEnvelope {
-	var out []protocol.OutboxEnvelope
-	for _, env := range outbox {
-		if string(env.Boundary) == "SYMLINK_PROJECTION" {
-			out = append(out, env)
-		}
-	}
-	return out
-}
-
-func assertWake(t *testing.T, wakes []protocol.WakeEnvelope, id, method, reason string) {
-	t.Helper()
-	for _, wake := range wakes {
-		if wake.TargetActorType == "SpaceActor" && wake.TargetActorID == id &&
-			wake.TargetMethod == method && wake.Reason == reason {
-			return
-		}
-	}
-	t.Fatalf("wakes = %+v, want SpaceActor/%s %s reason %s", wakes, id, method, reason)
 }
 
 func countEvent(events []domain.CognitiveEvent, want string) int {
@@ -1162,6 +878,7 @@ func adversarialRetractionAndUTF8(t *testing.T) {
 	}
 	factKey := domain.CanonicalFactKey("flagged", []string{"person:zhang"})
 	env := f.envelope("/ops")
+	env.Domain = env.Domain.Clone()
 	if env.Domain.State.Receipts == nil {
 		env.Domain.State.Receipts = map[string]domain.JudgmentReceipt{}
 	}
@@ -1214,9 +931,8 @@ func adversarialRetractionAndUTF8(t *testing.T) {
 	}
 }
 
-func adversarialQueueDedup(t *testing.T) {
+func adversarialReviewCommentGuard(t *testing.T) {
 	f := newSpaceFixture(t)
-	f.pub.setAutoDispatch(false)
 	pendingID := queueReviewMutation(t, f)
 	beforeReview := f.envelope("/ops")
 	reviewResp, err := f.actor("/ops").ReviewPending(context.Background(), space.ReviewPendingReq{
@@ -1229,89 +945,6 @@ func adversarialQueueDedup(t *testing.T) {
 	if afterReview := f.envelope("/ops"); !reflect.DeepEqual(beforeReview, afterReview) {
 		t.Fatal("blank comment review polluted pending state")
 	}
-	f.pub.clear()
-	first := spaceMutationReq(
-		f, "/china", "obs:qdup:1", "person:zhang", "claim:qdup:1", "public_flag",
-		"张伟", "first projection", f.admin,
-	)
-	first.NotifyViaSpace = "/overseas/sg"
-	first.NotifyLinkID = "link:sg"
-	if resp := f.apply(first); !resp.Accepted || resp.Result.Outcome != domain.OutcomeCommitted {
-		t.Fatalf("first projection write = %+v", resp)
-	}
-	second := spaceMutationReq(
-		f, "/china", "obs:qdup:2", "person:other", "claim:qdup:2", "public_flag",
-		"other", "second projection", f.admin,
-	)
-	second.NotifyViaSpace = "/overseas/sg"
-	second.NotifyLinkID = "link:sg"
-	if resp := f.apply(second); !resp.Accepted || resp.Result.Outcome != domain.OutcomeCommitted {
-		t.Fatalf("second projection write = %+v", resp)
-	}
-	env := f.envelope("/china")
-	if len(env.Control.ProjectionQueue) != 1 ||
-		env.Control.ProjectionQueue[0] != "/overseas/sg" {
-		t.Fatalf("projection queue = %+v, want single deduped via", env.Control.ProjectionQueue)
-	}
-	pendingFacts := env.Domain.PendingProjections["/overseas/sg"]["link:sg"].Facts
-	if len(pendingFacts) != 1 || !containsProjectedFact(pendingFacts, "public_flag", "person:zhang") {
-		t.Fatalf("pending projection after dedup = %+v, want link-filtered person:zhang fact", pendingFacts)
-	}
-	retract := domain.WriteMutation{Tombstones: []domain.Tombstone{
-		{
-			ID: "tomb:qdup:1", TargetKind: domain.TargetClaim, TargetID: "claim:qdup:1",
-			Reason: "retract first projection fact", Author: f.admin,
-		},
-		{
-			ID: "tomb:qdup:2", TargetKind: domain.TargetClaim, TargetID: "claim:qdup:2",
-			Reason: "retract second projection fact", Author: f.admin,
-		},
-	}}
-	retractResp := f.apply(space.ApplyMutationReq{
-		SpacePath: "/china", Catalog: f.cat, AncestorOntologies: f.layers,
-		Principal: f.admin, NotifyViaSpace: "/overseas/sg", NotifyLinkID: "link:sg",
-		Summary: "retract queued projection facts", Mutation: retract,
-	})
-	if !retractResp.Accepted || retractResp.Result.Outcome != domain.OutcomeCommitted {
-		t.Fatalf("projection retraction write = %+v", retractResp)
-	}
-	env = f.envelope("/china")
-	if len(env.Control.ProjectionQueue) != 1 ||
-		env.Control.ProjectionQueue[0] != "/overseas/sg" {
-		t.Fatalf("projection queue after retraction = %+v, want single deduped via",
-			env.Control.ProjectionQueue)
-	}
-	if facts := env.Domain.PendingProjections["/overseas/sg"]["link:sg"].Facts; len(facts) != 0 {
-		t.Fatalf("post-coalescing pending facts = %+v, want retracted facts removed", facts)
-	}
-	f.pub.clear()
-	drainResp, err := f.actor("/china").DispatchProjection(
-		context.Background(), space.DispatchProjReq{},
-	)
-	if err != nil {
-		t.Fatalf("DispatchProjection manual drain: %v", err)
-	}
-	if drainResp == nil || !drainResp.Dispatched {
-		t.Fatalf("DispatchProjection response = %+v, want dispatched", drainResp)
-	}
-	if env := f.envelope("/china"); len(env.Control.ProjectionQueue) != 0 {
-		t.Fatalf("projection queue after drain = %+v, want empty", env.Control.ProjectionQueue)
-	}
-	if got := len(projectionEnvelopes(f.pub.snapshotOutbox())); got != 1 {
-		t.Fatalf("projection envelopes after drain = %d, want 1", got)
-	}
-	if facts := f.envelope("/china").Domain.PendingProjections["/overseas/sg"]["link:sg"].Facts; len(facts) != 0 {
-		t.Fatalf("dispatched pending facts = %+v, want retracted facts absent", facts)
-	}
-}
-
-func containsProjectedFact(facts []domain.BaselineFact, predicate, arg string) bool {
-	for _, fact := range facts {
-		if fact.Predicate == predicate && slices.Contains(fact.Args, arg) {
-			return true
-		}
-	}
-	return false
 }
 
 func assertOutboxRevEpoch(t *testing.T, outbox []protocol.OutboxEnvelope, want uint64) {
@@ -1338,330 +971,5 @@ func assertOutboxRevEpoch(t *testing.T, outbox []protocol.OutboxEnvelope, want u
 	}
 	if seen["SPACE_TO_JOURNAL"] != 1 || seen["SPACE_TO_CATALOG"] != 1 {
 		t.Fatalf("outbox rev_epoch counts = %+v, want one journal + one catalog epoch %d", seen, want)
-	}
-}
-
-func addHongKongLink(t *testing.T, cat domain.CatalogState, entityID string) domain.CatalogState {
-	t.Helper()
-	admin := spaceAdmin()
-	next := mustCreateSpace(t, cat, admin, "/overseas/hk", domain.AgentModeReadOnly)
-	next, err := domain.RegisterSymlink(next, admin, domain.SymlinkDef{
-		LinkID:            "link:hk",
-		ViaSpacePath:      "/overseas/hk",
-		HostSpacePath:     "/china",
-		EntityID:          entityID,
-		Mode:              domain.SymlinkRW,
-		AllowedPredicates: []string{"public_flag"},
-	})
-	if err != nil {
-		t.Fatalf("RegisterSymlink(link:hk): %v", err)
-	}
-	return next
-}
-
-func addSecondSGSymlink(t *testing.T, cat domain.CatalogState, entityID string) domain.CatalogState {
-	t.Helper()
-	next, err := domain.RegisterSymlink(cat, spaceAdmin(), domain.SymlinkDef{
-		LinkID:            "link:sg-other",
-		ViaSpacePath:      "/overseas/sg",
-		HostSpacePath:     "/china",
-		EntityID:          entityID,
-		Mode:              domain.SymlinkRW,
-		AllowedPredicates: []string{"public_flag"},
-	})
-	if err != nil {
-		t.Fatalf("RegisterSymlink(link:sg-other): %v", err)
-	}
-	return next
-}
-
-func TestSpaceActor_CoalescingDistinctLinksSameSubscriber(t *testing.T) {
-	f := newSpaceFixture(t)
-	f.pub.setAutoDispatch(false)
-	f.cat = addSecondSGSymlink(t, f.cat, "person:other")
-	first := spaceMutationReq(
-		f, "/china", "obs:two:1", "person:zhang", "claim:two:1", "public_flag",
-		"张伟", "first link", f.admin,
-	)
-	first.NotifyViaSpace = "/overseas/sg"
-	first.NotifyLinkID = "link:sg"
-	if resp := f.apply(first); !resp.Accepted || resp.Result.Outcome != domain.OutcomeCommitted {
-		t.Fatalf("first distinct-link write = %+v", resp)
-	}
-	second := spaceMutationReq(
-		f, "/china", "obs:two:2", "person:other", "claim:two:2", "public_flag",
-		"other", "second link", f.admin,
-	)
-	second.NotifyViaSpace = "/overseas/sg"
-	second.NotifyLinkID = "link:sg-other"
-	if resp := f.apply(second); !resp.Accepted || resp.Result.Outcome != domain.OutcomeCommitted {
-		t.Fatalf("second distinct-link write = %+v", resp)
-	}
-	env := f.envelope("/china")
-	if len(env.Control.ProjectionQueue) != 2 {
-		t.Fatalf("projection queue = %+v, want two entries for two dirty links",
-			env.Control.ProjectionQueue)
-	}
-	pending := env.Domain.PendingProjections["/overseas/sg"]
-	if len(pending) != 2 {
-		t.Fatalf("pending projections = %+v, want both link:sg and link:sg-other", pending)
-	}
-	if !containsProjectedFact(pending["link:sg"].Facts, "public_flag", "person:zhang") {
-		t.Fatalf("link:sg snapshot lost: %+v", pending["link:sg"])
-	}
-	if !containsProjectedFact(pending["link:sg-other"].Facts, "public_flag", "person:other") {
-		t.Fatalf("link:sg-other snapshot lost: %+v", pending["link:sg-other"])
-	}
-	f.pub.clear()
-	for i := 0; i < 2; i++ {
-		resp, err := f.actor("/china").DispatchProjection(
-			context.Background(), space.DispatchProjReq{},
-		)
-		if err != nil || resp == nil || !resp.Dispatched {
-			t.Fatalf("DispatchProjection #%d = %+v err=%v", i+1, resp, err)
-		}
-	}
-	if got := len(projectionEnvelopes(f.pub.snapshotOutbox())); got != 2 {
-		t.Fatalf("projection outbox count = %d, want 2 (one per dirty link)", got)
-	}
-	finalEnv := f.envelope("/china")
-	if len(finalEnv.Control.ProjectionQueue) != 0 {
-		t.Fatalf("projection queue after drain = %+v, want empty", finalEnv.Control.ProjectionQueue)
-	}
-	finalPending := finalEnv.Domain.PendingProjections["/overseas/sg"]
-	if len(finalPending) != 2 ||
-		!containsProjectedFact(finalPending["link:sg"].Facts, "public_flag", "person:zhang") ||
-		!containsProjectedFact(finalPending["link:sg-other"].Facts, "public_flag", "person:other") {
-		t.Fatalf("dispatched snapshots = %+v, want both links preserved", finalPending)
-	}
-}
-
-func TestSpaceActor_ReminderRegistrationFailurePreservesCommit(t *testing.T) {
-	f := newSpaceFixture(t)
-	f.pub.setAutoDispatch(false)
-	schedulerErr := errors.New("transient scheduler registration failure")
-	f.harness.Reminders().FailNextRegister(schedulerErr)
-	first := spaceMutationReq(
-		f, "/china", "obs:reg:1", "person:reg", "claim:reg:1", "public_flag",
-		"重试实体", "registration failure", f.admin,
-	)
-	first.NotifyViaSpace = "/overseas/sg"
-	first.NotifyLinkID = "link:sg"
-	if resp := f.apply(first); !resp.Accepted || resp.Result.Outcome != domain.OutcomeCommitted {
-		t.Fatalf("first write under scheduler failure = %+v, want committed", resp)
-	}
-	env := f.envelope("/china")
-	if env.Control.RevisionEpoch != 1 {
-		t.Fatalf("revision epoch after scheduler failure = %d, want 1", env.Control.RevisionEpoch)
-	}
-	if !reflect.DeepEqual(env.Control.ProjectionQueue, []string{"/overseas/sg"}) {
-		t.Fatalf("projection queue after scheduler failure = %+v, want retained via",
-			env.Control.ProjectionQueue)
-	}
-	if _, ok := env.ReminderDeadlines["space-proj-retry"]; !ok {
-		t.Fatalf("reminder deadline lost after scheduler failure: %+v", env.ReminderDeadlines)
-	}
-	if _, ok := env.Domain.PendingProjections["/overseas/sg"]["link:sg"]; !ok {
-		t.Fatalf("pending projection lost after scheduler failure: %+v", env.Domain.PendingProjections)
-	}
-	if f.harness.Reminders().HasReminder("SpaceActor", "/china", "space-proj-retry") {
-		t.Fatal("reminder unexpectedly registered despite injected failure")
-	}
-	assertOutboxRevEpoch(t, f.pub.snapshotOutbox(), 1)
-	second := spaceMutationReq(
-		f, "/china", "obs:reg:2", "person:reg2", "claim:reg:2", "public_flag",
-		"重试实体2", "second write", f.admin,
-	)
-	second.NotifyViaSpace = "/overseas/sg"
-	second.NotifyLinkID = "link:sg"
-	if resp := f.apply(second); !resp.Accepted || resp.Result.Outcome != domain.OutcomeCommitted {
-		t.Fatalf("second write after scheduler recovery = %+v, want committed", resp)
-	}
-	env = f.envelope("/china")
-	if env.Control.RevisionEpoch != 2 {
-		t.Fatalf("revision epoch after second write = %d, want 2", env.Control.RevisionEpoch)
-	}
-	if !f.harness.Reminders().HasReminder("SpaceActor", "/china", "space-proj-retry") {
-		t.Fatal("pending reminder was not re-registered by reconcileReminders")
-	}
-	epochs := make([]uint64, 0, 4)
-	for _, wire := range f.pub.snapshotOutbox() {
-		boundary := string(wire.Boundary)
-		if boundary != "SPACE_TO_JOURNAL" && boundary != "SPACE_TO_CATALOG" {
-			continue
-		}
-		var payload map[string]any
-		if err := json.Unmarshal(wire.Payload, &payload); err != nil {
-			t.Fatalf("decode %s payload: %v", boundary, err)
-		}
-		raw, ok := payload["rev_epoch"]
-		if !ok {
-			continue
-		}
-		val, ok := raw.(float64)
-		if !ok {
-			t.Fatalf("%s rev_epoch = %T, want number", boundary, raw)
-		}
-		epochs = append(epochs, uint64(val))
-	}
-	wantEpochs := []uint64{1, 1, 2, 2}
-	if !reflect.DeepEqual(epochs, wantEpochs) {
-		t.Fatalf("serialized outbox epochs = %v, want %v (no duplicate revision epochs)", epochs, wantEpochs)
-	}
-}
-
-func TestSpaceActor_ProjectionQueueRetryDurability(t *testing.T) {
-	t.Run("initial wake failure recovers from durable retry", func(t *testing.T) {
-		f := newSpaceFixture(t)
-		f.pub.setAutoDispatch(true)
-		f.pub.failNextDispatch(errors.New("transient dispatch save failure"))
-		req := spaceMutationReq(
-			f, "/china", "obs:retry:1", "person:retry", "claim:retry:1", "public_flag",
-			"重试实体", "初始入队重试", f.admin,
-		)
-		req.NotifyViaSpace = "/overseas/sg"
-		req.NotifyLinkID = "link:sg"
-		resp := f.apply(req)
-		if !resp.Accepted || resp.Result.Outcome != domain.OutcomeCommitted {
-			t.Fatalf("host projection write = %+v, want committed", resp)
-		}
-		env := f.envelope("/china")
-		if !reflect.DeepEqual(env.Control.ProjectionQueue, []string{"/overseas/sg"}) {
-			t.Fatalf("projection queue = %+v, want pending /overseas/sg", env.Control.ProjectionQueue)
-		}
-		if _, ok := env.ReminderDeadlines["space-proj-retry"]; !ok {
-			t.Fatalf("reminder deadlines = %+v, want persisted space-proj-retry", env.ReminderDeadlines)
-		}
-		if !f.harness.Reminders().HasReminder("SpaceActor", "/china", "space-proj-retry") {
-			t.Fatal("initial enqueue did not register durable retry reminder")
-		}
-		if got := len(projectionEnvelopes(f.pub.snapshotOutbox())); got != 0 {
-			t.Fatalf("projection envelopes after failed wake = %d, want 0", got)
-		}
-		f.pub.clear()
-		env.ReminderDeadlines["space-proj-retry"] = time.Now().Add(-time.Second).UnixNano()
-		f.saveEnvelope("/china", env)
-		f.harness.SimulateDeactivate("/china")
-		if err := f.harness.FireReminder("/china", "space-proj-retry"); err != nil {
-			t.Fatalf("FireReminder(space-proj-retry): %v", err)
-		}
-		env = f.envelope("/china")
-		if len(env.Control.ProjectionQueue) != 0 {
-			t.Fatalf("projection queue after retry = %+v, want drained", env.Control.ProjectionQueue)
-		}
-		if _, ok := env.ReminderDeadlines["space-proj-retry"]; ok {
-			t.Fatalf("reminder deadlines after drain = %+v, want cleared", env.ReminderDeadlines)
-		}
-		if f.harness.Reminders().HasReminder("SpaceActor", "/china", "space-proj-retry") {
-			t.Fatal("space-proj-retry still registered after queue drain")
-		}
-		if got := len(projectionEnvelopes(f.pub.snapshotOutbox())); got != 1 {
-			t.Fatalf("projection envelopes after retry = %d, want 1", got)
-		}
-	})
-	t.Run("tail subscriber retry survives transient failure", func(t *testing.T) {
-		f := newSpaceFixture(t)
-		f.cat = addHongKongLink(t, f.cat, "person:other")
-		f.pub.setAutoDispatch(false)
-		first := spaceMutationReq(
-			f, "/china", "obs:tail:1", "person:zhang", "claim:tail:1", "public_flag",
-			"张伟", "first via", f.admin,
-		)
-		first.NotifyViaSpace = "/overseas/sg"
-		first.NotifyLinkID = "link:sg"
-		if resp := f.apply(first); !resp.Accepted || resp.Result.Outcome != domain.OutcomeCommitted {
-			t.Fatalf("first projection write = %+v", resp)
-		}
-		second := spaceMutationReq(
-			f, "/china", "obs:tail:2", "person:other", "claim:tail:2", "public_flag",
-			"other", "second via", f.admin,
-		)
-		second.NotifyViaSpace = "/overseas/hk"
-		second.NotifyLinkID = "link:hk"
-		if resp := f.apply(second); !resp.Accepted || resp.Result.Outcome != domain.OutcomeCommitted {
-			t.Fatalf("second projection write = %+v", resp)
-		}
-		env := f.envelope("/china")
-		if !reflect.DeepEqual(env.Control.ProjectionQueue, []string{"/overseas/sg", "/overseas/hk"}) {
-			t.Fatalf("projection queue = %+v, want both vias", env.Control.ProjectionQueue)
-		}
-		if _, ok := env.ReminderDeadlines["space-proj-retry"]; !ok {
-			t.Fatalf("reminder deadlines = %+v, want persisted retry", env.ReminderDeadlines)
-		}
-		f.pub.clear()
-		if _, err := f.actor("/china").DispatchProjection(
-			context.Background(), space.DispatchProjReq{},
-		); err != nil {
-			t.Fatalf("first DispatchProjection: %v", err)
-		}
-		env = f.envelope("/china")
-		if !reflect.DeepEqual(env.Control.ProjectionQueue, []string{"/overseas/hk"}) {
-			t.Fatalf("projection queue after head pop = %+v, want tail /overseas/hk",
-				env.Control.ProjectionQueue)
-		}
-		if _, ok := env.ReminderDeadlines["space-proj-retry"]; !ok {
-			t.Fatalf("reminder deadline cleared while tail queued: %+v", env.ReminderDeadlines)
-		}
-		if !f.harness.Reminders().HasReminder("SpaceActor", "/china", "space-proj-retry") {
-			t.Fatal("reminder unregistered while tail queued")
-		}
-		sentinel := errors.New("transient tail dispatch failure")
-		f.harness.StateManager("/china").FailNextSave(sentinel)
-		if _, err := f.actor("/china").DispatchProjection(
-			context.Background(), space.DispatchProjReq{},
-		); !errors.Is(err, sentinel) {
-			t.Fatalf("second DispatchProjection err = %v, want %v", err, sentinel)
-		}
-		env = f.envelope("/china")
-		if !reflect.DeepEqual(env.Control.ProjectionQueue, []string{"/overseas/hk"}) {
-			t.Fatalf("projection queue after failed tail dispatch = %+v, want tail retained",
-				env.Control.ProjectionQueue)
-		}
-		if _, ok := env.ReminderDeadlines["space-proj-retry"]; !ok {
-			t.Fatalf("reminder deadline lost after failed tail dispatch: %+v", env.ReminderDeadlines)
-		}
-		env.ReminderDeadlines["space-proj-retry"] = time.Now().Add(-time.Second).UnixNano()
-		f.saveEnvelope("/china", env)
-		f.harness.SimulateDeactivate("/china")
-		if err := f.harness.FireReminder("/china", "space-proj-retry"); err != nil {
-			t.Fatalf("FireReminder(tail retry): %v", err)
-		}
-		env = f.envelope("/china")
-		if len(env.Control.ProjectionQueue) != 0 {
-			t.Fatalf("projection queue after tail retry = %+v, want drained", env.Control.ProjectionQueue)
-		}
-		if _, ok := env.ReminderDeadlines["space-proj-retry"]; ok {
-			t.Fatalf("reminder deadlines after tail drain = %+v, want cleared", env.ReminderDeadlines)
-		}
-		if f.harness.Reminders().HasReminder("SpaceActor", "/china", "space-proj-retry") {
-			t.Fatal("space-proj-retry still registered after tail drain")
-		}
-		if got := len(projectionEnvelopes(f.pub.snapshotOutbox())); got != 2 {
-			t.Fatalf("projection envelopes after tail drain = %d, want 2", got)
-		}
-	})
-}
-
-func TestSpaceActor_UnlinkEpochFenceTombstone(t *testing.T) {
-	f := newSpaceFixture(t)
-	first := receiveProjection(t, f, 2, nil, true)
-	if !first.Accepted {
-		t.Fatalf("unlink projection = %+v, want accepted", first)
-	}
-	lateSame := receiveProjection(t, f, 2, []domain.BaselineFact{{
-		Predicate: "public_flag", Args: []string{"person:zhang"},
-	}}, false)
-	if lateSame.Accepted || !lateSame.StaleEpoch {
-		t.Fatalf("same-epoch post-unlink projection = %+v, want stale rejection", lateSame)
-	}
-	lateNewer := receiveProjection(t, f, 3, []domain.BaselineFact{{
-		Predicate: "public_flag", Args: []string{"person:zhang"},
-	}}, false)
-	if lateNewer.Accepted || !lateNewer.StaleEpoch {
-		t.Fatalf("newer non-unlink projection = %+v, want stale rejection", lateNewer)
-	}
-	env := f.envelope("/overseas/sg")
-	if _, ok := env.Domain.State.SymlinkProjections["link:sg"]; ok {
-		t.Fatalf("unlink tombstone resurrected projection: %+v", env.Domain.State.SymlinkProjections)
 	}
 }

@@ -19,8 +19,6 @@ type HoistRecommendation string
 
 const (
 	RecommendKeepLocal            HoistRecommendation = "KEEP_LOCAL"
-	RecommendCreateSymlink        HoistRecommendation = "CREATE_SYMLINK"
-	RecommendHoistToLCA           HoistRecommendation = "HOIST_TO_LCA"
 	RecommendBlockedByPermissions HoistRecommendation = "BLOCKED_BY_RESTRICTED_REFS"
 )
 
@@ -184,10 +182,7 @@ func recommendHoist(cat CatalogState, visibleSpaces []string, restrictedCount in
 		return hoistAdvice{}, fmt.Errorf("graph preview: %w", err)
 	}
 	affected := countAffectedSiblings(cat, lca, visibleSpaces)
-	if lca == "/" && affected >= 3 {
-		return hoistAdvice{lca: lca, affectedSiblings: affected, recommendation: RecommendCreateSymlink}, nil
-	}
-	return hoistAdvice{lca: lca, affectedSiblings: affected, recommendation: RecommendHoistToLCA}, nil
+	return hoistAdvice{lca: lca, affectedSiblings: affected, recommendation: RecommendKeepLocal}, nil
 }
 
 func countAffectedSiblings(cat CatalogState, lca string, visibleSpaces []string) int {
@@ -324,35 +319,13 @@ func graphBuilderEnsureAdjacency(b *graphBuilder, path string) AdjacencyIndex {
 		return newAdjacencyIndex()
 	}
 	adj := state.Adjacency
-	if adjacencyIsEmpty(adj) || (hasEffectiveBaselineFacts(state) && !adj.BaselineCovered) {
-		adj = RebuildSpaceAdjacency(spaceEffectiveOntology(b.cat, b.states, path, state), state)
+	if adjacencyIsEmpty(adj) {
+		onto := baseSpaceEffectiveOntology(b.states, path, state)
+		mergeMissingTerms(&onto, footprintOntology(state))
+		adj = RebuildSpaceAdjacency(onto, state)
 	}
 	b.adjBySpace[path] = adj
 	return adj
-}
-
-func spaceEffectiveOntology(
-	cat CatalogState,
-	spaces map[string]SpaceState,
-	path string,
-	state SpaceState,
-) EffectiveOntology {
-	onto := baseSpaceEffectiveOntology(spaces, path, state)
-	mergeMissingTerms(&onto, footprintOntology(state))
-	for _, linkID := range slices.Sorted(maps.Keys(state.SymlinkProjections)) {
-		link, ok := cat.Symlinks[linkID]
-		if !ok {
-			continue
-		}
-		hostState, ok := spaces[link.HostSpacePath]
-		if !ok {
-			continue
-		}
-		hostOnto := baseSpaceEffectiveOntology(spaces, link.HostSpacePath, hostState)
-		mergeMissingTerms(&hostOnto, footprintOntology(hostState))
-		mergeMissingTerms(&onto, hostOnto)
-	}
-	return onto
 }
 
 func baseSpaceEffectiveOntology(spaces map[string]SpaceState, path string, state SpaceState) EffectiveOntology {
