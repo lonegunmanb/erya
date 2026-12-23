@@ -231,6 +231,14 @@ func filterSearchHits(
 		if !searchHitWithinPrefix(query.SpacePrefix, hit.SpacePath) {
 			continue
 		}
+		if cat.Spaces[hit.SpacePath].Archived {
+			continue
+		}
+		if hit.EntityID != "" {
+			if meta, ok := cat.EntityRegistry[hit.EntityID]; ok && meta.Archived {
+				continue
+			}
+		}
 		if !searchHitObjectReadable(ctx, client, ledgers, cat, principal, hit) {
 			continue
 		}
@@ -253,7 +261,7 @@ func searchHitObjectReadable(
 			return false
 		}
 		meta, exists := cat.EntityRegistry[canonical]
-		if !exists {
+		if !exists || meta.Archived {
 			return false
 		}
 		readable, err := domain.CanCallerReadObject(
@@ -264,6 +272,9 @@ func searchHitObjectReadable(
 	meta, ok := cat.EntityRegistry[hit.EntityID]
 	if !ok {
 		return true
+	}
+	if meta.Archived {
+		return false
 	}
 	readable, err := domain.CanCallerReadObject(
 		cat, principal, hit.SpacePath, meta.OwnerSpacePath, meta.Visibility,

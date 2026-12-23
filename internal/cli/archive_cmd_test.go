@@ -16,7 +16,6 @@ import (
 )
 
 func TestArchiveCLI_SpaceArchive(t *testing.T) {
-	t.Skip("pending implementation in next worker")
 	const path, reason = "/cli-research", "研究完成：保留原始记录"
 	env, wire := newArchiveCLIEnv(t, path)
 	out, req := archiveCLIRun(t, env, wire, http.MethodPost, "/api/v1/spaces/archive",
@@ -34,7 +33,6 @@ func TestArchiveCLI_SpaceArchive(t *testing.T) {
 }
 
 func TestArchiveCLI_EntityArchive(t *testing.T) {
-	t.Skip("pending implementation in next worker")
 	const path, reason = "/cli-records", "source corrections"
 	ids := []string{"person:原文%?#", "person:second"}
 	env, wire := newArchiveCLIEnv(t, path)
@@ -60,7 +58,6 @@ func TestArchiveCLI_EntityArchive(t *testing.T) {
 }
 
 func TestArchiveCLI_List(t *testing.T) {
-	t.Skip("pending implementation in next worker")
 	const match, other = "/cli-secret-room", "/cli-unmatched-room"
 	env, wire := newArchiveCLIEnv(t, match, other)
 	for _, path := range []string{match, other} {
@@ -85,7 +82,6 @@ func TestArchiveCLI_List(t *testing.T) {
 }
 
 func TestArchiveCLI_Restore(t *testing.T) {
-	t.Skip("pending implementation in next worker")
 	const parent, source, destination = "/cli-archive", "/cli-archive/child", "/cli-restore"
 	const id, claim = "person:restore-me", "claim-restore-me"
 	env, wire := newArchiveCLIEnv(t, parent, source, destination)

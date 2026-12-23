@@ -33,6 +33,7 @@ func newEntityCmd(rt *Runtime) *cobra.Command {
 		newEntityPreviewCmd(rt),
 		newEntityMoveCmd(rt),
 		newEntitySettingsCmd(rt),
+		newEntityArchiveCmd(rt),
 	)
 	return cmd
 }

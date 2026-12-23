@@ -27,7 +27,6 @@ const (
 )
 
 func TestArchiveAPI_SpaceAndEntityArchiveRestore_PreservesManualTombstones(t *testing.T) {
-	t.Skip("pending implementation in next worker")
 	t.Parallel()
 	for _, tc := range []struct {
 		name string
@@ -170,7 +169,6 @@ func archiveSpaceRoundTrip(t *testing.T) {
 }
 
 func TestArchiveAPI_KindClaimBoundedScanAndCLI(t *testing.T) {
-	t.Skip("pending implementation in next worker")
 	t.Parallel()
 	const path, entity, limit = "/archive-pages", "person:archive-pages", 10
 	api := newStage6API(t, nil)
@@ -309,7 +307,6 @@ func (s *archiveScanInvoker) assertPages(t *testing.T, limit int, returned map[s
 }
 
 func TestArchiveAPI_RootConfirmMismatchOrPathConflict_Returns400Or409(t *testing.T) {
-	t.Skip("pending implementation in next worker")
 	t.Parallel()
 	api := newStage6API(t, nil)
 	createTestSpaces(t, api, adminHeaders(), "/occupied")
@@ -348,7 +345,6 @@ func TestArchiveAPI_NoPurgeEndpoint_Returns404Or405(t *testing.T) {
 }
 
 func TestArchiveAPI_Adversarial(t *testing.T) {
-	t.Skip("pending implementation in next worker")
 	t.Parallel()
 	for _, tc := range []struct {
 		name string
@@ -614,7 +610,7 @@ func archiveClient(t *testing.T, api *testAPI) *server.ActorClient {
 
 func archiveCatalog(t *testing.T, api *testAPI) domain.CatalogState {
 	t.Helper()
-	resp, err := archiveClient(t, api).GetCatalogSnapshot(t.Context(), catalog.GetCatalogReq{})
+	resp, err := api.cluster.Catalog().GetCatalogSnapshot(t.Context(), catalog.GetCatalogReq{})
 	if err != nil {
 		t.Fatalf("get catalog actor snapshot: %v", err)
 	}
@@ -742,4 +738,63 @@ func archiveAssertSingleAppend(t *testing.T, before, after domain.SpaceLedger) {
 			t.Fatalf("existing tombstone %q changed: got %+v, want %+v", id, got, old)
 		}
 	}
+}
+
+func TestArchiveAPI_SpaceRestore_LocalClaimsExactBatch(t *testing.T) {
+	t.Parallel()
+	const parent, child = "/restore-local-dept", "/restore-local-dept/team"
+	const manualEntity, manualClaim = "person:restore-local-manual", "claim-restore-local-manual"
+	const parentEntity, parentClaim = "person:restore-local-dept", "claim-restore-local-dept"
+	const childEntity, childClaim = "person:restore-local-team", "claim-restore-local-team"
+	const manualTomb = "tomb-" + manualClaim
+	api := newStage6API(t, nil)
+	stage6Setup(t, api, parent, child)
+	stage6Flag(t, api, child, "restore-local-manual", manualEntity, domain.PolarityPositive)
+	stage6Retract(t, api, child, domain.TargetClaim, manualClaim)
+	stage6Flag(t, api, parent, "restore-local-dept", parentEntity, domain.PolarityPositive)
+	stage6Flag(t, api, child, "restore-local-team", childEntity, domain.PolarityPositive)
+	parentBefore, childBefore := archiveLedger(t, api, parent), archiveLedger(t, api, child)
+
+	archiveWriteOK(t, api, archiveSpaceRoute, archiveSpaceBody(parent))
+	batch := archiveCatalog(t, api).Spaces[parent].ArchiveBatchID
+	parentArchived, childArchived := archiveLedger(t, api, parent), archiveLedger(t, api, child)
+	parentTomb := archiveAssertTombstone(t, parentBefore, parentArchived, batch, parentClaim)
+	childTomb := archiveAssertTombstone(t, childBefore, childArchived, batch, childClaim)
+
+	archiveWriteOK(t, api, archiveRestore, server.RestoreArchivedHTTPReq{
+		Kind: domain.ArchiveKindSpace, ID: parent, RestoreLocalClaims: true,
+	})
+	cat := archiveCatalog(t, api)
+	if cat.Spaces[parent].Archived || !cat.Spaces[child].Archived || !cat.EntityRegistry[parentEntity].Archived {
+		t.Fatal("space restore must reactivate only the directory record")
+	}
+	parentRestored, childRestored := archiveLedger(t, api, parent), archiveLedger(t, api, child)
+	archiveClaimActivity(t, parentRestored, map[string]bool{parentClaim: true})
+	archiveClaimActivity(t, childRestored, map[string]bool{childClaim: true, manualClaim: false})
+	archiveAssertRetraction(t, parentArchived, parentRestored, parentTomb)
+	archiveAssertRetraction(t, childArchived, childRestored, childTomb)
+	if _, ok := childRestored.Tombstones[manualTomb]; !ok {
+		t.Fatal("space restore removed the manual tombstone")
+	}
+	for _, tomb := range childRestored.Tombstones {
+		if tomb.TargetKind == domain.TargetTombstone && tomb.TargetID == manualTomb {
+			t.Fatalf("space restore resurrected manually withdrawn claim: %+v", tomb)
+		}
+	}
+}
+
+func TestArchiveAPI_ArchiveBin_RejectsAgent(t *testing.T) {
+	t.Parallel()
+	const dir, entity, agentID = "/agent-archive-bin", "person:agent-archive-bin", "agent:archive-bin-reader"
+	api := newStage6API(t, nil)
+	stage6Setup(t, api, dir)
+	stage6Flag(t, api, dir, "agent-archive-bin", entity, domain.PolarityPositive)
+	archiveWriteOK(t, api, archiveSpaceRoute, archiveSpaceBody(dir))
+	mustAPICommand(t, api, http.MethodPut, "/api/v1/agents/ceilings", adminHeaders(), map[string]any{
+		"agent_id": agentID, "max_perm": domain.PermAll, "allowed_prefixes": []string{dir},
+	}, http.StatusOK)
+	agent := headersFor(protocol.PrincipalAgent, agentID)
+	agent[server.HeaderOnBehalfOf] = adminPrincipal.IdentityID
+	status, raw := api.do(t, http.MethodGet, archiveBinRoute+"?kind=ALL", agent, nil)
+	assertAPIError(t, status, http.StatusForbidden, "GOVERNANCE_HUMAN_ONLY", raw)
 }
