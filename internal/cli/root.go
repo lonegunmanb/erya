@@ -126,6 +126,7 @@ func buildRootCmd(rt *Runtime) *cobra.Command {
 		newAgentCmd(rt),
 		newLinkCmd(rt),
 		newEntityCmd(rt),
+		newArchiveCmd(rt),
 		newEvalCmd(rt),
 		newSearchCmd(rt),
 		newEventsCmd(rt),

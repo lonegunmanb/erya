@@ -313,6 +313,7 @@ func newSpaceCmd(rt *Runtime) *cobra.Command {
 		newSpaceGrantCmd(rt),
 		newSpaceVisibilityCmd(rt),
 		newSpaceImportsCmd(rt),
+		newSpaceArchiveCmd(rt),
 	)
 	addSpaceMutationCmds(cmd, rt)
 	return cmd

@@ -386,12 +386,16 @@ func projectCatalogForCaller(
 ) domain.CatalogState {
 	projected := cat.Clone()
 	projected.Spaces = make(map[string]domain.SpaceNode)
+	projected.ArchivedSpaces = nil
 	projected.AgentCeilings = make(map[string]domain.AgentCeiling)
 	projected.EntityFootprints = make(map[string][]domain.FootprintEntry)
 	projected.EntityRegistry = make(map[string]domain.EntityMeta)
 	projected.PeerLinks = make(map[string]domain.PeerLink)
 	projected.EntityFactIndex = make(map[string][]domain.FactLocator)
 	for path, node := range cat.Spaces {
+		if node.Archived {
+			continue
+		}
 		if domain.MatchSearchScope(path, allowed, denied) {
 			visible := node.Clone()
 			visible.Imports = filterReadableImports(
@@ -448,7 +452,7 @@ func projectFootprints(
 ) {
 	for entityID, entries := range cat.EntityFootprints {
 		if meta, ok := cat.EntityRegistry[entityID]; ok {
-			if !domain.MatchSearchScope(meta.OwnerSpacePath, allowed, denied) {
+			if meta.Archived || !domain.MatchSearchScope(meta.OwnerSpacePath, allowed, denied) {
 				continue
 			}
 			readable, err := domain.CanCallerReadObject(
@@ -460,6 +464,9 @@ func projectFootprints(
 		}
 		visible := make([]domain.FootprintEntry, 0, len(entries))
 		for _, entry := range entries {
+			if cat.Spaces[entry.SpacePath].Archived {
+				continue
+			}
 			if domain.MatchSearchScope(entry.SpacePath, allowed, denied) {
 				visible = append(visible, entry)
 			}
@@ -477,7 +484,7 @@ func projectEntityRegistry(
 	allowed, denied []string,
 ) {
 	for entityID, meta := range cat.EntityRegistry {
-		if !domain.MatchSearchScope(meta.OwnerSpacePath, allowed, denied) {
+		if meta.Archived || !domain.MatchSearchScope(meta.OwnerSpacePath, allowed, denied) {
 			continue
 		}
 		readable, err := domain.CanCallerReadObject(
@@ -563,8 +570,14 @@ func projectFactIndex(
 	allowed, denied []string,
 ) {
 	for entityID, locators := range cat.EntityFactIndex {
+		if meta, ok := cat.EntityRegistry[entityID]; ok && meta.Archived {
+			continue
+		}
 		visible := make([]domain.FactLocator, 0, len(locators))
 		for _, loc := range locators {
+			if cat.Spaces[loc.OriginSpacePath].Archived {
+				continue
+			}
 			if !domain.MatchSearchScope(loc.OriginSpacePath, allowed, denied) {
 				continue
 			}

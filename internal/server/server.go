@@ -34,6 +34,7 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 	coordinator := newEvalCoordinator(client, opts)
 	handlers := newCatalogHandlers(client)
 	spaces := newSpaceHandlers(client)
+	archive := newArchiveHandlers(client)
 	graph := newGraphHandlers(client)
 	graph.coordinator = coordinator
 	events := newEventServer(client, opts.EventPollInterval)
@@ -45,6 +46,10 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 		r.Use(PrincipalMiddleware(opts.Authenticator))
 		r.Get("/catalog", handlers.handleGetCatalog)
 		r.Post("/spaces", handlers.handleCreateSpace)
+		r.Post("/spaces/archive", archive.handleArchiveSpace)
+		r.Post("/entities/archive", archive.handleArchiveEntities)
+		r.Post("/archive-bin/restore", archive.handleRestoreArchived)
+		r.Get("/archive-bin", archive.handleArchiveBin)
 		r.Put("/spaces/mode", handlers.handleSetAgentMode)
 		r.Put("/spaces/vault-fence", handlers.handleSetVaultFence)
 		r.Put("/spaces/grants", handlers.handleGrantPermission)
