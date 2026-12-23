@@ -45,6 +45,11 @@ func fileSHA256(path string) (string, error) {
 
 func ensurePinnedJar(t *testing.T) string {
 	t.Helper()
+	if envJar := strings.TrimSpace(os.Getenv("TLA2TOOLS_JAR")); envJar != "" {
+		if got, err := fileSHA256(envJar); err == nil && got == tlcrunner.PinnedTLA2ToolsSHA256 {
+			return envJar
+		}
+	}
 	root := repoRoot(t)
 	jarPath := filepath.Join(root, "tools", "tla", "tla2tools.jar")
 	if got, err := fileSHA256(jarPath); err == nil && got == tlcrunner.PinnedTLA2ToolsSHA256 {
