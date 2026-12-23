@@ -469,6 +469,8 @@ func TestWikiAPI_Adversarial(t *testing.T) {
 	}{
 		{"unreadable and partially visible pages", wikiPartialVisibility},
 		{"forged or mismatched bindings and retractions", wikiBindingIntegrity},
+		{"bound claims must remain backed by active ledger rows", wikiBoundLedgerIntegrity},
+		{"relation primitives reject scalar roles", wikiRelationScalarRoles},
 		{"proposal filters and redaction", wikiProposalVisibility},
 		{"precommit retry keeps one independent root", wikiRetryRoot},
 		{"transient actor and final commit failures release approval", wikiRetryApproval},
@@ -563,6 +565,81 @@ func wikiBindingIntegrity(t *testing.T) {
 			f.assertUnchanged(t, current, before, links, 0)
 			wikiEqual(t, "peer ledger unchanged", f.ledger(t, "/b"), beforeB)
 		})
+	}
+}
+
+func wikiBoundLedgerIntegrity(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		index int
+	}{
+		{"retired local claim", 0},
+		{"retired relation claim", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newWikiFixture(t)
+			doc := f.publish(t, wikiPage, 0, wikiLocal+"\n"+wikiRel)
+			bound := wikiBindings(t, doc.ContentMarkdown)[tc.index]
+			stage6Retract(t, f.testAPI, "/a", domain.TargetClaim, bound.ClaimID)
+			before, beforeB, links := f.ledger(t, "/a"), f.ledger(t, "/b"), f.links(t)
+			status, raw := f.do(t, http.MethodPut, wikiAPI+wikiPage, adminHeaders(), server.WikiPutReq{
+				BaseVersion: 1, ContentMarkdown: doc.ContentMarkdown + "\nAnother paragraph",
+			})
+			wikiAssert400(t, status, raw)
+			f.assertUnchanged(t, doc, before, links, 0)
+			wikiEqual(t, "peer ledger unchanged", f.ledger(t, "/b"), beforeB)
+		})
+	}
+	t.Run("cross-space relation requires link anchor", func(t *testing.T) {
+		f := newWikiFixture(t)
+		doc := f.publish(t, wikiPage, 0, wikiLocal+"\n"+wikiRel)
+		rel := wikiBindings(t, doc.ContentMarkdown)[1]
+		if rel.LinkID == "" {
+			t.Fatalf("relation was not backfilled with a link anchor: %+v", rel)
+		}
+		before, beforeB, links := f.ledger(t, "/a"), f.ledger(t, "/b"), f.links(t)
+		markdown := strings.Replace(doc.ContentMarkdown, "#lnk:"+rel.LinkID, "", 1)
+		status, raw := f.do(t, http.MethodPut, wikiAPI+wikiPage, adminHeaders(), server.WikiPutReq{
+			BaseVersion: 1, ContentMarkdown: markdown + "\nAnother paragraph",
+		})
+		wikiAssert400(t, status, raw)
+		f.assertUnchanged(t, doc, before, links, 0)
+		wikiEqual(t, "peer ledger unchanged", f.ledger(t, "/b"), beforeB)
+	})
+}
+
+func wikiRelationScalarRoles(t *testing.T) {
+	f := newWikiFixture(t)
+	admin := adminHeaders()
+	v2ApplyMutation(t, f.testAPI, admin, "/", "scalar relation predicates", domain.WriteMutation{Terms: []domain.TermDef{
+		spaceTerm("has_label", domain.TermPredicate, []domain.RoleDef{
+			{Name: "who", EntityKind: "person"}, {Name: "label", EntityKind: "string"},
+		}, false),
+		spaceTerm("label_of", domain.TermPredicate, []domain.RoleDef{
+			{Name: "label", EntityKind: "string"}, {Name: "who", EntityKind: "person"},
+		}, false),
+	}}, http.StatusOK)
+	before, beforeB, links := f.ledger(t, "/a"), f.ledger(t, "/b"), f.links(t)
+	for _, body := range []string{
+		"[[rel:has_label->" + wikiPeer + "]]",
+		"[[rel:label_of->" + wikiPeer + "]]",
+	} {
+		status, raw := f.do(t, http.MethodPut, wikiAPI+wikiPage, admin, server.WikiPutReq{
+			ContentMarkdown: "## Edit\n" + body,
+		})
+		wikiAssert400(t, status, raw)
+		f.assertUnchanged(t, collab.WikiDocument{}, before, links, 0)
+		wikiEqual(t, "peer ledger unchanged", f.ledger(t, "/b"), beforeB)
+	}
+	r := f.put(t, admin, wikiPage, server.WikiPutReq{ContentMarkdown: "## Edit\n[[claim:has_label(self,\"label\")]]"}, http.StatusOK)
+	if r.Document == nil {
+		t.Fatalf("scalar claim was not published: %+v", r)
+	}
+	bound := wikiBindings(t, r.Document.ContentMarkdown)[0]
+	ledger := f.ledger(t, "/a")
+	claim, ok := ledger.Claims[bound.ClaimID]
+	if !ok || claim.Predicate != "has_label" || !slices.Equal(claim.ArgMentionIDs, []string{wikiPage, "label"}) {
+		t.Fatalf("scalar claim missing from ledger: %+v", claim)
 	}
 }
 

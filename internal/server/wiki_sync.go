@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/lonegunmanb/erya/internal/actor/catalog"
@@ -200,6 +201,15 @@ func buildWikiPlan(
 				addDiag(p, "MISMATCHED_BINDING", "claim binding does not match the base primitive")
 				return false
 			}
+			if code, message := wikiValidateBoundClaim(p, entityID, ownerLedger, terms); code != "" {
+				addDiag(p, code, message)
+				return false
+			}
+		}
+		if p.Kind == collab.PrimitiveRelation && p.ClaimID != "" && p.LinkID == "" &&
+			wikiClaimHasCatalogLink(cat, p.ClaimID, ownerSpace) {
+			addDiag(p, "MISSING_LINK_BINDING", "cross-space relation claim binding requires its catalog link anchor")
+			return false
 		}
 		if p.LinkID != "" {
 			base, ok := baseByLink[p.LinkID]
@@ -211,6 +221,10 @@ func buildWikiPlan(
 				addDiag(p, "MISMATCHED_BINDING", "link binding does not match the base primitive")
 				return false
 			}
+			if p.Kind != collab.PrimitiveRelation || p.ClaimID == "" {
+				addDiag(p, "MISMATCHED_LINK", "link binding must be paired with its claim binding")
+				return false
+			}
 			link, exists := cat.PeerLinks[p.LinkID]
 			if !exists {
 				addDiag(p, "UNKNOWN_LINK", "link binding is not present in the catalog")
@@ -218,6 +232,10 @@ func buildWikiPlan(
 			}
 			if link.Predicate != p.Predicate {
 				addDiag(p, "MISMATCHED_LINK", "link predicate does not match the catalog link")
+				return false
+			}
+			if link.EvidenceClaimID != p.ClaimID || link.EvidenceOriginSpace != ownerSpace {
+				addDiag(p, "MISMATCHED_LINK", "link evidence does not match the bound claim")
 				return false
 			}
 			if p.Direction == collab.DirectionIncoming {
@@ -257,8 +275,9 @@ func buildWikiPlan(
 			}
 			selfKind := wikiEntityKind(entityID)
 			targetKind := wikiEntityKind(targetMeta.EntityID)
-			if !wikiRoleAcceptsKind(term.Roles[0].EntityKind, selfKind) || !wikiRoleAcceptsKind(term.Roles[1].EntityKind, targetKind) {
-				addDiag(p, "ROLE_MISMATCH", "relation roles do not accept the entity kinds")
+			if wikiRoleIsScalar(term.Roles[0].EntityKind) || wikiRoleIsScalar(term.Roles[1].EntityKind) ||
+				term.Roles[0].EntityKind != selfKind || term.Roles[1].EntityKind != targetKind {
+				addDiag(p, "ROLE_MISMATCH", "relation roles must be entity roles matching the entity kinds")
 				continue
 			}
 			if errMsg := wikiCheckObservation(ownerLedger, p.ObservationID, acting); errMsg != "" {
@@ -546,6 +565,90 @@ func wikiEntityKind(entityID string) string {
 		return entityID[:idx]
 	}
 	return ""
+}
+
+func wikiValidateBoundClaim(
+	p collab.ParsedPrimitive,
+	entityID string,
+	ledger domain.SpaceLedger,
+	terms map[string]domain.TermDef,
+) (string, string) {
+	claim, ok := ledger.Claims[p.ClaimID]
+	if !ok {
+		return "UNKNOWN_LEDGER_CLAIM", "claim binding is not present in the owner ledger"
+	}
+	if !domain.IsClaimActive(ledger, p.ClaimID, 0) {
+		return "INACTIVE_CLAIM", "claim binding is not active in the owner ledger"
+	}
+	if claim.Predicate != p.Predicate {
+		return "MISMATCHED_BINDING", "claim predicate does not match the owner ledger claim"
+	}
+	expectedPolarity := domain.PolarityPositive
+	if p.Negative {
+		expectedPolarity = domain.PolarityNegative
+	}
+	if claim.Polarity != expectedPolarity {
+		return "MISMATCHED_BINDING", "claim polarity does not match the owner ledger claim"
+	}
+	if claim.ObsID != p.ObservationID {
+		return "MISMATCHED_BINDING", "claim observation does not match the owner ledger claim"
+	}
+	term, hasTerm := terms[p.Predicate]
+	expectedArgs, expectedScalar := wikiExpectedClaimShape(p, entityID, term, hasTerm)
+	if !slices.Equal(claim.ArgMentionIDs, expectedArgs) || !slices.Equal(claim.ScalarArgIndexes, expectedScalar) {
+		return "MISMATCHED_BINDING", "claim arguments do not match the owner ledger claim"
+	}
+	return "", ""
+}
+
+func wikiExpectedClaimShape(
+	p collab.ParsedPrimitive,
+	entityID string,
+	term domain.TermDef,
+	hasTerm bool,
+) ([]string, []int) {
+	var args []string
+	if p.Kind == collab.PrimitiveRelation {
+		args = []string{entityID, p.EntityID}
+		if p.Direction == collab.DirectionIncoming {
+			args = []string{p.EntityID, entityID}
+		}
+	} else {
+		args = make([]string, len(p.Args))
+		for i, arg := range p.Args {
+			if arg.Kind == collab.PrimitiveArgSelf {
+				args[i] = entityID
+			} else {
+				args[i] = arg.Value
+			}
+		}
+	}
+	scalarIndexes := make([]int, 0)
+	if hasTerm {
+		for i, role := range term.Roles {
+			if i >= len(args) {
+				break
+			}
+			if wikiRoleIsScalar(role.EntityKind) && wikiIsScopedMentionID(args[i]) {
+				scalarIndexes = append(scalarIndexes, i)
+			}
+		}
+	}
+	return args, scalarIndexes
+}
+
+func wikiIsScopedMentionID(id string) bool {
+	idx := strings.IndexByte(id, ':')
+	return idx > 0 && idx < len(id)-1 && strings.TrimSpace(id[:idx]) != "" && strings.TrimSpace(id[idx+1:]) != ""
+}
+
+func wikiClaimHasCatalogLink(cat domain.CatalogState, claimID, ownerSpace string) bool {
+	for _, link := range cat.PeerLinks {
+		if link.EvidenceClaimID == claimID && link.EvidenceOriginSpace == ownerSpace {
+			return true
+		}
+	}
+	return false
 }
 
 func wikiRoleIsScalar(kind string) bool {
