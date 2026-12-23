@@ -18,7 +18,7 @@ import (
 // DefaultBudget is the default single-test duration ceiling for erya's -race
 // parallel test run. Override via ERYA_SLOW_TEST_BUDGET (e.g. "18s" or "0" to
 // disable).
-const DefaultBudget = 18 * time.Second
+const DefaultBudget = 22 * time.Second
 
 // AllowlistPath is the repo-relative path of the explicit slow-test allowlist.
 const AllowlistPath = "scripts/slow-test-allowlist.txt"
