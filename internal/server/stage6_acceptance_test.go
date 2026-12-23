@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -146,7 +147,7 @@ func stage6DirectoryLayout(t *testing.T) {
 		paths := slices.Compact(slices.Clone(layout))
 		t.Run(fmt.Sprintf("%d_directories", len(paths)), func(t *testing.T) {
 			api := newStage6API(t, nil)
-			stage6Setup(t, api, paths...)
+			stage6Setup(t, api, append(slices.Clone(paths), "/moved")...)
 			v2ApplyMutation(t, api, admin, "/", "relationships", domain.WriteMutation{Terms: []domain.TermDef{
 				spaceTerm("trail", domain.TermPredicate, []domain.RoleDef{
 					{Name: "from", EntityKind: "person"}, {Name: "to", EntityKind: "person"},
@@ -194,6 +195,34 @@ func stage6DirectoryLayout(t *testing.T) {
 					baseline[i] = facts
 				} else if !maps.EqualFunc(facts, baseline[i], slices.Equal) {
 					t.Fatalf("directory layout changed %d-hop roots: got %v, want %v", hops, facts, baseline[i])
+				}
+			}
+			v2Call(t, api, http.MethodPost, "/api/v1/entities/move", admin, map[string]any{
+				"entity_id": "person:account", "from_space_path": layout[1],
+				"to_space_path": "/moved", "new_visibility": "PUBLIC",
+			}, http.StatusOK)
+			if err := api.cluster.WaitOutboxDrained(4 * time.Second); err != nil {
+				t.Fatal(err)
+			}
+			for i, hops := range []int{1, 2} {
+				result := v2RootsEval(t, api, admin, "/a", []string{"person:jordan"}, map[string]any{"max_hops": hops})
+				snap := stage6Snapshot(t, result)
+				stage6AssertGrounded(t, snap, `flagged("person:account")`, domain.StatusSupported, "obs-person:account")
+				if hops == 1 {
+					if _, ok := v2FactByKey(snap, `flagged("person:firm")`); ok {
+						t.Fatal("firm reached in one hop after move")
+					}
+				} else {
+					stage6AssertGrounded(t, snap, `flagged("person:firm")`, domain.StatusSupported, "obs-person:firm")
+				}
+				facts := v2FactRootsMap(snap)
+				for _, roots := range facts {
+					for j, root := range roots {
+						roots[j] = stage6ObservationID(root)
+					}
+				}
+				if !maps.EqualFunc(facts, baseline[i], slices.Equal) {
+					t.Fatalf("entity move changed %d-hop roots: got %v, want %v", hops, facts, baseline[i])
 				}
 			}
 		})
@@ -916,6 +945,7 @@ func BenchmarkStage6_RootsEval_CostIsolation(b *testing.B) {
 		maxEvalTime   = 5 * time.Second
 	)
 	var baseline stage6CostSample
+	var baselineFirst stage6CostSample
 	for _, count := range []int{100, 5000} {
 		b.Run(fmt.Sprintf("unrelated=%d", count), func(b *testing.B) {
 			api := newStage6API(b, nil)
@@ -969,12 +999,42 @@ func BenchmarkStage6_RootsEval_CostIsolation(b *testing.B) {
 			start := time.Now()
 			raw := eval()
 			check(raw, time.Since(start))
+			// After an ordinary committed write and settled footprint sync, the
+			// first ROOTS eval must stay scope bounded: committed snapshots are
+			// published so the read does not reload and rebuild full state.
+			call(http.MethodPost, "/api/v1/spaces/mutations", map[string]any{
+				"space_path": path, "summary": "post-write unrelated fact",
+				"mutation": v2FactMutation(path, "obs-postwrite", "claim-postwrite",
+					"flagged", domain.PolarityPositive, adminPrincipal, v2Person("person:postwrite", "PostWrite")),
+			}, http.StatusOK)
+			if err := api.cluster.WaitOutboxDrained(4 * time.Second); err != nil {
+				b.Fatal(err)
+			}
+			runtime.GC()
+			var firstBefore, firstAfter runtime.MemStats
+			runtime.ReadMemStats(&firstBefore)
+			firstStart := time.Now()
+			raw = eval()
+			firstElapsed := time.Since(firstStart)
+			runtime.ReadMemStats(&firstAfter)
+			firstMetrics := check(raw, firstElapsed)
+			firstSample := stage6CostSample{
+				rows:       firstMetrics.RowsRead,
+				wireBytes:  firstMetrics.PayloadBytes,
+				allocBytes: firstAfter.TotalAlloc - firstBefore.TotalAlloc,
+				allocs:     firstAfter.Mallocs - firstBefore.Mallocs,
+				median:     firstElapsed,
+			}
 			var durations [sampleCount]time.Duration
 			var sample stage6CostSample
 			for i := range durations {
+				runtime.GC()
+				var before, after runtime.MemStats
+				runtime.ReadMemStats(&before)
 				start := time.Now()
 				raw := eval()
 				durations[i] = time.Since(start)
+				runtime.ReadMemStats(&after)
 				metrics := check(raw, durations[i])
 				if i == 0 {
 					sample.rows = metrics.RowsRead
@@ -982,18 +1042,43 @@ func BenchmarkStage6_RootsEval_CostIsolation(b *testing.B) {
 					b.Fatalf("indexed rows varied on identical requests: %d vs %d", sample.rows, metrics.RowsRead)
 				}
 				sample.wireBytes = max(sample.wireBytes, metrics.PayloadBytes)
+				sample.allocBytes = max(sample.allocBytes, after.TotalAlloc-before.TotalAlloc)
+				sample.allocs = max(sample.allocs, after.Mallocs-before.Mallocs)
 			}
 			slices.Sort(durations[:])
 			sample.median = durations[sampleCount/2]
 			if count == 100 {
 				baseline = sample
+				baselineFirst = firstSample
 			} else {
-				// A median and generous relative bound absorb scheduler jitter.
-				latencyLimit := 8*baseline.median + 5*time.Millisecond
-				if sample.rows != baseline.rows || sample.wireBytes > baseline.wireBytes+wireAllowance || sample.median > latencyLimit {
-					b.Fatalf("unrelated facts grew ROOTS cost: rows %d -> %d, wire bytes %d -> %d (limit %d), median %s -> %s (limit %s)",
+				// Allocation bounds catch per-request copying of unrelated facts while
+				// the median bound catches latency growth even when allocations are small.
+				const (
+					allocByteAllowance  = 64 << 10
+					allocCountAllowance = 128
+				)
+				latencyLimit := 4*baseline.median + 2*time.Millisecond
+				if sample.rows != baseline.rows || sample.wireBytes > baseline.wireBytes+wireAllowance ||
+					sample.allocBytes > baseline.allocBytes+allocByteAllowance ||
+					sample.allocs > baseline.allocs+allocCountAllowance || sample.median > latencyLimit {
+					b.Fatalf("unrelated facts grew ROOTS cost: rows %d -> %d, wire bytes %d -> %d (limit %d), alloc bytes %d -> %d (limit %d), allocs %d -> %d (limit %d), median %s -> %s (limit %s)",
 						baseline.rows, sample.rows, baseline.wireBytes, sample.wireBytes, baseline.wireBytes+wireAllowance,
+						baseline.allocBytes, sample.allocBytes, baseline.allocBytes+allocByteAllowance,
+						baseline.allocs, sample.allocs, baseline.allocs+allocCountAllowance,
 						baseline.median, sample.median, latencyLimit)
+				}
+				firstLatencyLimit := 4*baselineFirst.median + 2*time.Millisecond
+				if firstSample.rows != baselineFirst.rows || firstSample.rows != sample.rows ||
+					firstSample.wireBytes > baselineFirst.wireBytes+wireAllowance ||
+					firstSample.allocBytes > baselineFirst.allocBytes+allocByteAllowance ||
+					firstSample.allocs > baselineFirst.allocs+allocCountAllowance ||
+					firstSample.median > firstLatencyLimit {
+					b.Fatalf("unrelated facts grew first ROOTS cost after committed write: rows %d -> %d (warm %d), wire bytes %d -> %d (limit %d), alloc bytes %d -> %d (limit %d), allocs %d -> %d (limit %d), elapsed %s -> %s (limit %s)",
+						baselineFirst.rows, firstSample.rows, sample.rows,
+						baselineFirst.wireBytes, firstSample.wireBytes, baselineFirst.wireBytes+wireAllowance,
+						baselineFirst.allocBytes, firstSample.allocBytes, baselineFirst.allocBytes+allocByteAllowance,
+						baselineFirst.allocs, firstSample.allocs, baselineFirst.allocs+allocCountAllowance,
+						baselineFirst.median, firstSample.median, firstLatencyLimit)
 				}
 			}
 			b.ReportAllocs()
@@ -1006,12 +1091,72 @@ func BenchmarkStage6_RootsEval_CostIsolation(b *testing.B) {
 			b.ReportMetric(float64(last.ActorWaitMs), "actor-ms/op")
 			b.ReportMetric(float64(last.TotalElapsedMs), "eval-ms/op")
 			b.ReportMetric(float64(sample.median.Nanoseconds()), "sample-median-ns/op")
+			b.ReportMetric(float64(sample.allocBytes), "sample-alloc-B/op")
+			b.ReportMetric(float64(sample.allocs), "sample-allocs/op")
+			b.ReportMetric(float64(firstSample.median.Nanoseconds()), "first-write-ns/op")
+			b.ReportMetric(float64(firstSample.allocBytes), "first-write-alloc-B/op")
+			b.ReportMetric(float64(firstSample.allocs), "first-write-allocs/op")
 		})
 	}
 }
 
 type stage6CostSample struct {
-	rows      int
-	wireBytes int
-	median    time.Duration
+	rows       int
+	wireBytes  int
+	allocBytes uint64
+	allocs     uint64
+	median     time.Duration
+}
+
+func TestStage6_RetiredSymlinkWriteThroughFieldsRejected(t *testing.T) {
+	t.Parallel()
+	api := newStage6API(t, nil)
+	stage6Setup(t, api, "/a", "/b")
+	admin := adminHeaders()
+	mutation := v2FactMutation("/a", "obs-retired", "claim-retired", "flagged",
+		domain.PolarityPositive, adminPrincipal, v2Person("person:retired", "retired"))
+	for _, tc := range []struct {
+		name  string
+		field string
+		value any
+	}{
+		{name: "via_symlink_link_id", field: "via_symlink_link_id", value: "legacy-link"},
+		{name: "expected_symlink_epoch", field: "expected_symlink_epoch", value: uint64(7)},
+		{name: "VIA_SYMLINK_LINK_ID", field: "VIA_SYMLINK_LINK_ID", value: "legacy-link"},
+		{name: "Expected_Symlink_Epoch", field: "Expected_Symlink_Epoch", value: uint64(7)},
+		{name: "Via_Symlink_Link_Id", field: "Via_Symlink_Link_Id", value: "legacy-link"},
+		{name: "EXPECTED_SYMLINK_EPOCH", field: "EXPECTED_SYMLINK_EPOCH", value: uint64(7)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := map[string]any{
+				"space_path": "/a",
+				"summary":    "legacy write-through mutation",
+				"mutation":   mutation,
+				tc.field:     tc.value,
+			}
+			status, raw := stage6Record(t, api.handler, http.MethodPost, "/api/v1/spaces/mutations", admin, body)
+			if status != http.StatusBadRequest {
+				t.Fatalf("status = %d body=%s, want 400", status, raw)
+			}
+			apiErr := stage6Decode[server.APIError](t, raw)
+			if apiErr.Code != "RETIRED_V1_FIELD" {
+				t.Fatalf("error code = %q body=%s, want RETIRED_V1_FIELD", apiErr.Code, raw)
+			}
+		})
+	}
+	for _, path := range []string{"/a", "/b"} {
+		state := mustQuerySpace(t, api, admin, map[string]any{"space_path": path, "kind": "RAW_STATE"}).State
+		if _, ok := state.Ledger.Observations["obs-retired"]; ok {
+			t.Fatalf("%s recorded observation despite retired write-through field", path)
+		}
+		if _, ok := state.Ledger.Claims["claim-retired"]; ok {
+			t.Fatalf("%s recorded claim despite retired write-through field", path)
+		}
+	}
+	v2ApplyFact(t, api, admin, "/a", "obs-direct", "claim-direct", "flagged",
+		domain.PolarityPositive, adminPrincipal, v2Person("person:direct", "direct"))
+	state := mustQuerySpace(t, api, admin, map[string]any{"space_path": "/a", "kind": "RAW_STATE"}).State
+	if _, ok := state.Ledger.Claims["claim-direct"]; !ok {
+		t.Fatal("normal v2 direct mutation no longer commits")
+	}
 }

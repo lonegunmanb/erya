@@ -79,6 +79,36 @@ type FootprintEntry struct {
 	EdgeCount int               `json:"edge_count"`
 }
 
+// NormalizeCatalogFootprints discards persisted v1 projection and hoist
+// footprints so legacy catalog state exposes only valid v2 NATIVE entries.
+func NormalizeCatalogFootprints(c CatalogState) CatalogState {
+	c.EntityFootprints = normalizeFootprintMap(c.EntityFootprints)
+	return c
+}
+
+func normalizeFootprintMap(in map[string][]FootprintEntry) map[string][]FootprintEntry {
+	if len(in) == 0 {
+		return in
+	}
+	out := make(map[string][]FootprintEntry, len(in))
+	for entityID, entries := range in {
+		kept := make([]FootprintEntry, 0, len(entries))
+		for _, entry := range entries {
+			if entry.LinkKind != FootprintNative || entry.SpacePath == "" {
+				continue
+			}
+			kept = append(kept, entry)
+		}
+		if len(kept) == 0 {
+			continue
+		}
+		slices.SortFunc(kept, compareFootprintEntry)
+		kept = slices.Compact(kept)
+		out[entityID] = kept
+	}
+	return out
+}
+
 // RebuildSpaceAdjacency deterministically materializes the entity graph of a space.
 func RebuildSpaceAdjacency(onto EffectiveOntology, state SpaceState) AdjacencyIndex {
 	adj := newAdjacencyIndex()
@@ -328,6 +358,7 @@ func SyncCatalogFootprint(cat CatalogState, state SpaceState) CatalogState {
 		next.EntityFootprints[entityID] = entries
 	}
 	syncCatalogEntityIndex(&next, state, counts)
+	next.evidenceIndex = buildEvidenceEntityIndex(next.EntityFactIndex)
 	next.Generation++
 	return next
 }

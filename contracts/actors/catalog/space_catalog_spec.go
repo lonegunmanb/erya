@@ -80,8 +80,12 @@ type SyncFootprintResp struct {
 }
 
 type GetCatalogReq struct {
-	Caller         *protocol.CallerPrincipal `json:"caller,omitempty"`
-	GenerationOnly bool                      `json:"generation_only,omitempty"`
+	Caller              *protocol.CallerPrincipal `json:"caller,omitempty"`
+	GenerationOnly      bool                      `json:"generation_only,omitempty"`
+	Scoped              bool                      `json:"scoped,omitempty"`
+	EntityIDs           []string                  `json:"entity_ids,omitempty"`
+	EvidenceOriginSpace string                    `json:"evidence_origin_space,omitempty"`
+	EvidenceClaimID     string                    `json:"evidence_claim_id,omitempty"`
 }
 
 type GetCatalogResp struct {
@@ -89,6 +93,7 @@ type GetCatalogResp struct {
 	Generation        uint64              `json:"generation,omitempty"`
 	AllowedPrefixes   []string            `json:"allowed_prefixes,omitempty"`
 	DeniedVaultFences []string            `json:"denied_vault_fences,omitempty"`
+	ScopedEntityIDs   []string            `json:"scoped_entity_ids,omitempty"`
 }
 
 type CatalogCtrl struct {

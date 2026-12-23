@@ -64,6 +64,7 @@ func (l *Logic) DecideApplyMutation(
 	events := mutationEvents(nextState.SpacePath, req, prevSnap, nextSnap, result, needsReeval)
 	nextDom := base.Clone()
 	nextDom.State = nextState
+	nextDom.QueryIndex = domaincore.BuildQueryIndex(nextState)
 	nextDom.LastEvents = events
 	_ = ctrl
 	outcome := applyOutcome(result.Outcome)
@@ -151,6 +152,7 @@ func (l *Logic) DecideReviewPending(
 	events := domaincore.DiffCognitiveEvents(nextState.SpacePath, req.Reviewer, prevSnap, nextSnap, result)
 	nextDom := base.Clone()
 	nextDom.State = nextState
+	nextDom.QueryIndex = domaincore.BuildQueryIndex(nextState)
 	nextDom.LastEvents = events
 	outcome := reviewOutcome(result.Outcome)
 	if outcome == space.ReviewDenied {
@@ -194,6 +196,7 @@ func (l *Logic) DecideRollbackBot(
 	events := rollbackEvents(nextState.SpacePath, req, result, prevSnap, nextSnap)
 	nextDom := base.Clone()
 	nextDom.State = nextState
+	nextDom.QueryIndex = domaincore.BuildQueryIndex(nextState)
 	nextDom.LastEvents = events
 	return nextDom, space.RollbackDone, &space.RollbackBotResp{
 		Accepted: true,
@@ -247,19 +250,35 @@ func (l *Logic) QuerySpace(
 	case space.QueryReplayRule:
 		return queryReplayRule(req, state)
 	case space.QueryEntitySlice:
-		return queryEntitySlice(req, state)
+		return queryEntitySlice(req, state, queryIndexFromDomain(dom.QueryIndex))
 	case space.QueryRevisions:
 		return queryRevisions(req, state)
 	case space.QueryActiveClaims:
-		return queryActiveClaims(req, state)
+		return queryActiveClaims(req, state, queryIndexFromDomain(dom.QueryIndex))
 	default:
 		return nil, fmt.Errorf("space: unknown query kind %q", req.Kind)
 	}
 }
 
-func queryIndexForSlice(state domaincore.SpaceState, allowed map[string]bool) *queryIndex {
+func queryIndexFromDomain(idx *domaincore.QueryIndex) *queryIndex {
+	if idx == nil {
+		return nil
+	}
+	return &queryIndex{
+		sortedClaimIDs:   idx.SortedClaimIDs,
+		activeClaimIDs:   idx.ActiveClaimIDs,
+		canon:            domaincore.MentionResolution{CanonicalByMention: idx.CanonicalByMention},
+		entityClaims:     idx.EntityClaims,
+		activeClaimCount: idx.ActiveClaimCount,
+	}
+}
+
+func queryIndexForSlice(state domaincore.SpaceState, allowed map[string]bool, cached *queryIndex) *queryIndex {
+	if cached != nil {
+		return cached
+	}
 	if allowed == nil {
-		return queryIndexForState(state)
+		return queryIndexForState(state, nil)
 	}
 	if idx := queryIndexFromAdjacency(state); idx != nil {
 		return idx
@@ -271,7 +290,10 @@ func queryIndexForSlice(state domaincore.SpaceState, allowed map[string]bool) *q
 	return idx
 }
 
-func queryIndexForState(state domaincore.SpaceState) *queryIndex {
+func queryIndexForState(state domaincore.SpaceState, cached *queryIndex) *queryIndex {
+	if cached != nil {
+		return cached
+	}
 	if idx := queryIndexFromAdjacency(state); idx != nil {
 		return idx
 	}
@@ -393,7 +415,7 @@ type entitySliceScan struct {
 }
 
 func entitySlicePageLen(s *entitySliceScan) int {
-	return len(s.resp.Claims) + len(s.resp.TombstonedClaims) + len(s.resp.SpaceFacts)
+	return len(s.resp.Claims) + len(s.resp.TombstonedClaims)
 }
 
 func entitySliceScanClaims(s *entitySliceScan, start int) bool {
@@ -450,7 +472,7 @@ func entitySliceFinish(s *entitySliceScan) *space.QuerySpaceResp {
 	return s.resp
 }
 
-func queryEntitySlice(req space.QuerySpaceReq, state domaincore.SpaceState) (*space.QuerySpaceResp, error) {
+func queryEntitySlice(req space.QuerySpaceReq, state domaincore.SpaceState, cached *queryIndex) (*space.QuerySpaceResp, error) {
 	if req.Offset < 0 {
 		return nil, fmt.Errorf("%w: offset must be non-negative", domaincore.ErrInvalidInput)
 	}
@@ -464,7 +486,7 @@ func queryEntitySlice(req space.QuerySpaceReq, state domaincore.SpaceState) (*sp
 	if err != nil {
 		return nil, err
 	}
-	idx := queryIndexForSlice(state, allowed)
+	idx := queryIndexForSlice(state, allowed, cached)
 	entitySet, err := canonicalEntitySet(req.EntityIDs, idx.canon)
 	if err != nil {
 		return nil, err
@@ -661,11 +683,11 @@ func cloneRevisionForQuery(rev domaincore.Revision) domaincore.Revision {
 	return rev
 }
 
-func queryActiveClaims(req space.QuerySpaceReq, state domaincore.SpaceState) (*space.QuerySpaceResp, error) {
+func queryActiveClaims(req space.QuerySpaceReq, state domaincore.SpaceState, cached *queryIndex) (*space.QuerySpaceResp, error) {
 	if req.Offset < 0 || req.Limit <= 0 {
 		return nil, fmt.Errorf("%w: offset must be non-negative and limit must be positive", domaincore.ErrInvalidInput)
 	}
-	idx := queryIndexForState(state)
+	idx := queryIndexForState(state, cached)
 	active := idx.activeClaimIDs
 	total := len(active)
 	start := min(req.Offset, total)

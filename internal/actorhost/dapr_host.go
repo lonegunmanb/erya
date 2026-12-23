@@ -485,7 +485,8 @@ func registerProductionActors(
 ) {
 	scheduler := daprReminderScheduler{provider: provider}
 	svc.RegisterActorImplFactoryContext(func() actor.ServerContext {
-		inner := catalog.NewSpaceCatalogActor(
+		srv := &CatalogActorServer{binding: managedStateBinder{provider: provider, tracker: tracker}}
+		srv.SpaceCatalogActor = catalog.NewSpaceCatalogActor(
 			actorrt.Config[catalog.CatalogCtrl, catalog.CatalogDomain]{
 				ReminderScheduler: scheduler,
 				RelayPublisher:    publisher,
@@ -493,10 +494,11 @@ func registerProductionActors(
 			},
 			&catalogdomain.Logic{BootstrapAdminUserID: adminID},
 		)
-		return newCatalogActorServer(provider, tracker, inner)
+		return srv
 	})
 	svc.RegisterActorImplFactoryContext(func() actor.ServerContext {
-		inner := space.NewSpaceActor(
+		srv := &SpaceActorServer{binding: managedStateBinder{provider: provider, tracker: tracker}}
+		srv.SpaceActor = space.NewSpaceActor(
 			actorrt.Config[space.SpaceCtrl, space.SpaceDomain]{
 				ReminderScheduler: scheduler,
 				RelayPublisher:    publisher,
@@ -504,7 +506,7 @@ func registerProductionActors(
 			},
 			&spacedomain.Logic{},
 		)
-		return newSpaceActorServer(provider, tracker, inner)
+		return srv
 	})
 	svc.RegisterActorImplFactoryContext(func() actor.ServerContext {
 		inner := journal.NewEventJournalActor(
@@ -579,41 +581,214 @@ func installManagedStateManager(provider daprClientProvider, actorType, transpor
 // CatalogActorServer wraps the generated catalog actor with managed state binding.
 type CatalogActorServer struct {
 	*catalog.SpaceCatalogActor
-	binding managedStateBinder
-}
+	binding   managedStateBinder
+	snapshots catalogSnapshotCache
 
-func newCatalogActorServer(provider daprClientProvider, tracker *actorActivationTracker, inner *catalog.SpaceCatalogActor) *CatalogActorServer {
-	return &CatalogActorServer{SpaceCatalogActor: inner, binding: managedStateBinder{provider: provider, tracker: tracker}}
+	migrateMu      sync.Mutex
+	outboxMigrated bool
 }
 
 func (s *CatalogActorServer) SetID(id string) {
 	s.binding.transportID = id
 	s.binding.tracker.track(s.Type(), id)
 	s.SpaceCatalogActor.SetID(decodeActorID(id))
+	s.snapshots.reset()
+	s.resetOutboxMigration()
 }
 
 func (s *CatalogActorServer) SetStateManager(actor.StateManagerContext) {
-	s.SpaceCatalogActor.SetStateManager(installManagedStateManager(s.binding.provider, s.Type(), s.binding.transportID))
+	inner := installManagedStateManager(s.binding.provider, s.Type(), s.binding.transportID)
+	s.SpaceCatalogActor.SetStateManager(newPublishingStateManager[catalog.CatalogCtrl, catalog.CatalogDomain](
+		inner,
+		func(dom catalog.CatalogDomain) {
+			s.snapshots.publish(decodeActorID(s.binding.transportID), dom.State)
+		},
+	))
+	s.snapshots.reset()
+	s.resetOutboxMigration()
+	_ = s.migrateLegacyOutbox(context.Background())
+}
+
+func (s *CatalogActorServer) resetOutboxMigration() {
+	s.migrateMu.Lock()
+	s.outboxMigrated = false
+	s.migrateMu.Unlock()
+}
+
+func (s *CatalogActorServer) migrateLegacyOutbox(ctx context.Context) error {
+	s.migrateMu.Lock()
+	defer s.migrateMu.Unlock()
+	if s.outboxMigrated {
+		return nil
+	}
+	if err := migrateRetiredOutbox(ctx, s.GetStateManager()); err != nil {
+		return err
+	}
+	s.outboxMigrated = true
+	return nil
+}
+
+func (s *CatalogActorServer) ApplyCatalogCommand(ctx context.Context, req catalog.CatalogCommandReq) (*catalog.CatalogCommandResp, error) {
+	if err := s.migrateLegacyOutbox(ctx); err != nil {
+		return nil, err
+	}
+	resp, err := s.SpaceCatalogActor.ApplyCatalogCommand(ctx, req)
+	if err != nil {
+		s.snapshots.invalidate(decodeActorID(s.binding.transportID))
+	}
+	return resp, err
+}
+
+func (s *CatalogActorServer) SyncFootprint(ctx context.Context, req catalog.SyncFootprintReq) (*catalog.SyncFootprintResp, error) {
+	if err := s.migrateLegacyOutbox(ctx); err != nil {
+		return nil, err
+	}
+	resp, err := s.SpaceCatalogActor.SyncFootprint(ctx, req)
+	if err != nil {
+		s.snapshots.invalidate(decodeActorID(s.binding.transportID))
+	}
+	return resp, err
+}
+
+func (s *CatalogActorServer) GetCatalogSnapshot(ctx context.Context, req catalog.GetCatalogReq) (*catalog.GetCatalogResp, error) {
+	if err := s.migrateLegacyOutbox(ctx); err != nil {
+		return nil, err
+	}
+	id := decodeActorID(s.binding.transportID)
+	return s.snapshots.query(id, func() (*catalog.GetCatalogResp, error) {
+		return s.SpaceCatalogActor.GetCatalogSnapshot(ctx, catalog.GetCatalogReq{})
+	}, req)
+}
+
+func (s *CatalogActorServer) AckOutbox(ctx context.Context, req *protocol.AckOutboxReq) (*protocol.AckOutboxResp, error) {
+	if err := s.migrateLegacyOutbox(ctx); err != nil {
+		return nil, err
+	}
+	return s.SpaceCatalogActor.AckOutbox(ctx, req)
+}
+
+func (s *CatalogActorServer) DispatchReminder(ctx context.Context, reminderName string) error {
+	if err := s.migrateLegacyOutbox(ctx); err != nil {
+		return err
+	}
+	return s.SpaceCatalogActor.DispatchReminder(ctx, reminderName)
+}
+
+func (s *CatalogActorServer) ReminderCall(reminderName string, state []byte, dueTime string, period string) {
+	_ = s.migrateLegacyOutbox(context.Background())
+	s.SpaceCatalogActor.ReminderCall(reminderName, state, dueTime, period)
 }
 
 // SpaceActorServer wraps the generated space actor with managed state binding.
 type SpaceActorServer struct {
 	*space.SpaceActor
-	binding managedStateBinder
-}
+	binding   managedStateBinder
+	snapshots spaceSnapshotCache
 
-func newSpaceActorServer(provider daprClientProvider, tracker *actorActivationTracker, inner *space.SpaceActor) *SpaceActorServer {
-	return &SpaceActorServer{SpaceActor: inner, binding: managedStateBinder{provider: provider, tracker: tracker}}
+	migrateMu      sync.Mutex
+	outboxMigrated bool
 }
 
 func (s *SpaceActorServer) SetID(id string) {
 	s.binding.transportID = id
 	s.binding.tracker.track(s.Type(), id)
 	s.SpaceActor.SetID(decodeActorID(id))
+	s.snapshots.reset()
+	s.resetOutboxMigration()
 }
 
 func (s *SpaceActorServer) SetStateManager(actor.StateManagerContext) {
-	s.SpaceActor.SetStateManager(installManagedStateManager(s.binding.provider, s.Type(), s.binding.transportID))
+	inner := installManagedStateManager(s.binding.provider, s.Type(), s.binding.transportID)
+	s.SpaceActor.SetStateManager(newPublishingStateManager[space.SpaceCtrl, space.SpaceDomain](
+		inner,
+		func(dom space.SpaceDomain) {
+			s.snapshots.publish(decodeActorID(s.binding.transportID), dom)
+		},
+	))
+	s.snapshots.reset()
+	s.resetOutboxMigration()
+	_ = s.migrateLegacyOutbox(context.Background())
+}
+
+func (s *SpaceActorServer) resetOutboxMigration() {
+	s.migrateMu.Lock()
+	s.outboxMigrated = false
+	s.migrateMu.Unlock()
+}
+
+func (s *SpaceActorServer) migrateLegacyOutbox(ctx context.Context) error {
+	s.migrateMu.Lock()
+	defer s.migrateMu.Unlock()
+	if s.outboxMigrated {
+		return nil
+	}
+	if err := migrateRetiredOutbox(ctx, s.GetStateManager()); err != nil {
+		return err
+	}
+	s.outboxMigrated = true
+	return nil
+}
+
+func (s *SpaceActorServer) ApplyMutation(ctx context.Context, req space.ApplyMutationReq) (*space.ApplyMutationResp, error) {
+	if err := s.migrateLegacyOutbox(ctx); err != nil {
+		return nil, err
+	}
+	resp, err := s.SpaceActor.ApplyMutation(ctx, req)
+	if err != nil {
+		s.snapshots.invalidate(decodeActorID(s.binding.transportID))
+	}
+	return resp, err
+}
+
+func (s *SpaceActorServer) ReviewPending(ctx context.Context, req space.ReviewPendingReq) (*space.ReviewPendingResp, error) {
+	if err := s.migrateLegacyOutbox(ctx); err != nil {
+		return nil, err
+	}
+	resp, err := s.SpaceActor.ReviewPending(ctx, req)
+	if err != nil {
+		s.snapshots.invalidate(decodeActorID(s.binding.transportID))
+	}
+	return resp, err
+}
+
+func (s *SpaceActorServer) RollbackBotBatch(ctx context.Context, req space.RollbackBotReq) (*space.RollbackBotResp, error) {
+	if err := s.migrateLegacyOutbox(ctx); err != nil {
+		return nil, err
+	}
+	resp, err := s.SpaceActor.RollbackBotBatch(ctx, req)
+	if err != nil {
+		s.snapshots.invalidate(decodeActorID(s.binding.transportID))
+	}
+	return resp, err
+}
+
+func (s *SpaceActorServer) QuerySpace(ctx context.Context, req space.QuerySpaceReq) (*space.QuerySpaceResp, error) {
+	if err := s.migrateLegacyOutbox(ctx); err != nil {
+		return nil, err
+	}
+	id := decodeActorID(s.binding.transportID)
+	return s.snapshots.query(id, func() (*space.QuerySpaceResp, error) {
+		return s.SpaceActor.QuerySpace(ctx, space.QuerySpaceReq{Kind: space.QueryRawState, SpacePath: req.SpacePath})
+	}, req)
+}
+
+func (s *SpaceActorServer) AckOutbox(ctx context.Context, req *protocol.AckOutboxReq) (*protocol.AckOutboxResp, error) {
+	if err := s.migrateLegacyOutbox(ctx); err != nil {
+		return nil, err
+	}
+	return s.SpaceActor.AckOutbox(ctx, req)
+}
+
+func (s *SpaceActorServer) DispatchReminder(ctx context.Context, reminderName string) error {
+	if err := s.migrateLegacyOutbox(ctx); err != nil {
+		return err
+	}
+	return s.SpaceActor.DispatchReminder(ctx, reminderName)
+}
+
+func (s *SpaceActorServer) ReminderCall(reminderName string, state []byte, dueTime string, period string) {
+	_ = s.migrateLegacyOutbox(context.Background())
+	s.SpaceActor.ReminderCall(reminderName, state, dueTime, period)
 }
 
 // JournalActorServer wraps the generated journal actor with managed state binding.

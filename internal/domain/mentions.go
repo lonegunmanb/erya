@@ -43,9 +43,8 @@ func ResolveCanonicalMentions(l SpaceLedger, asOfSeq uint64) MentionResolution {
 	}
 	pairs = mentionSortedUniquePairs(pairs)
 	components := mentionGroupComponents(parent)
-	anchors := mentionCollectAnchors(l, asOfSeq, ids)
 	cannotLinks := mentionCollectCannotLinks(l, linkIDs)
-	return mentionBuildResolution(components, anchors, cannotLinks, pairs)
+	return mentionBuildResolution(components, cannotLinks, pairs)
 }
 
 func collectMentionUniverse(l SpaceLedger, asOfSeq uint64) map[string]bool {
@@ -170,10 +169,6 @@ func mentionCollectCannotLinks(l SpaceLedger, linkIDs []string) []mentionCannotL
 	return links
 }
 
-func mentionCollectAnchors(_ SpaceLedger, _ uint64, _ map[string]bool) map[string]string {
-	return make(map[string]string)
-}
-
 func mentionCompareStringSlices(a, b []string) int {
 	limit := len(a)
 	if len(b) < limit {
@@ -195,17 +190,6 @@ func mentionSortedComponents(components map[string][]string) [][]string {
 	}
 	slices.SortFunc(out, mentionCompareStringSlices)
 	return out
-}
-
-func mentionDistinctAnchors(members []string, anchors map[string]string) []string {
-	distinct := make([]string, 0)
-	for _, member := range members {
-		if anchor, ok := anchors[member]; ok && !evidenceIsBlank(anchor) {
-			distinct = append(distinct, anchor)
-		}
-	}
-	slices.Sort(distinct)
-	return slices.Compact(distinct)
 }
 
 func mentionInternalViolations(members []string, cannotLinks []mentionCannotLink) []string {
@@ -264,7 +248,6 @@ func mentionApplyForcedConflict(
 
 func mentionBuildGroups(
 	components [][]string,
-	anchors map[string]string,
 	forced map[string]bool,
 ) map[string][]string {
 	groups := make(map[string][]string, len(components))
@@ -272,12 +255,7 @@ func mentionBuildGroups(
 		if forced[members[0]] {
 			continue
 		}
-		canonical := members[0]
-		distinct := mentionDistinctAnchors(members, anchors)
-		if len(distinct) == 1 && !forced[distinct[0]] {
-			canonical = distinct[0]
-		}
-		groups[canonical] = append(groups[canonical], members...)
+		groups[members[0]] = append(groups[members[0]], members...)
 	}
 	return groups
 }
@@ -308,7 +286,6 @@ func mentionFindViolatingGroup(
 
 func mentionBuildResolution(
 	components map[string][]string,
-	anchors map[string]string,
 	cannotLinks []mentionCannotLink,
 	pairs [][2]string,
 ) MentionResolution {
@@ -318,19 +295,10 @@ func mentionBuildResolution(
 		PossiblySamePairs:  pairs,
 		Conflicts:          make([]ConflictCluster, 0),
 	}
-	sorted := mentionSortedComponents(components)
-	remaining := make([][]string, 0, len(sorted))
+	remaining := mentionSortedComponents(components)
 	forced := make(map[string]bool)
-	for _, members := range sorted {
-		if len(mentionDistinctAnchors(members, anchors)) > 1 {
-			violated := mentionInternalViolations(members, cannotLinks)
-			mentionApplyForcedConflict(&res, forced, members, violated)
-			continue
-		}
-		remaining = append(remaining, members)
-	}
 	for {
-		groups := mentionBuildGroups(remaining, anchors, forced)
+		groups := mentionBuildGroups(remaining, forced)
 		canonicals := mentionSortedGroupKeys(groups)
 		_, members, violated, found := mentionFindViolatingGroup(groups, canonicals, cannotLinks)
 		if found {

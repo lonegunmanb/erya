@@ -208,7 +208,6 @@ func TestEventsPoll_HappyPath_TableAndJSON(t *testing.T) {
 	admin := userHeaders("user:admin")
 	createSpace(t, env, admin, "/eng", false)
 	seedCLIOntology(t, env)
-	cliImportRoot(t, env, admin, "/eng")
 	writeEventMutation(t, env, "a", "first write")
 	writeEventMutation(t, env, "b", "second write")
 	drainEventsOutbox(t, env)

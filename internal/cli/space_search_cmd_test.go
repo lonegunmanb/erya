@@ -39,12 +39,14 @@ var (
 )
 
 type cliTestEnv struct {
-	cluster    *actorhost.MemCluster
-	httpServer *httptest.Server
-	backend    *search.SQLiteFTS5Backend
-	indexer    *search.Indexer
-	hits       *atomic.Int64
-	recorded   chan search.SearchQuery
+	cluster              *actorhost.MemCluster
+	httpServer           *httptest.Server
+	backend              *search.SQLiteFTS5Backend
+	indexer              *search.Indexer
+	hits                 *atomic.Int64
+	recorded             chan search.SearchQuery
+	createdSpaces        []string
+	autoImportRootOnSeed bool
 }
 
 func (e *cliTestEnv) baseURL() string {
@@ -130,7 +132,7 @@ func newCLIEnvWithHandlerWrap(
 		t.Fatalf("NewMemCluster: %v", err)
 	}
 	opts := server.Options{}
-	env := &cliTestEnv{cluster: cluster}
+	env := &cliTestEnv{cluster: cluster, autoImportRootOnSeed: true}
 	if wrap != nil {
 		backend, err := search.OpenSQLiteFTS5(ctx, ":memory:")
 		if err != nil {
@@ -232,6 +234,7 @@ func createSpace(t *testing.T, env *cliTestEnv, admin map[string]string, path st
 		body["vault_fence"] = true
 	}
 	mustRawHTTP(t, env, http.MethodPost, "/api/v1/spaces", admin, body, http.StatusCreated)
+	env.createdSpaces = append(env.createdSpaces, path)
 }
 
 func setSpaceMode(t *testing.T, env *cliTestEnv, admin map[string]string, path, mode string) {
@@ -298,6 +301,19 @@ func seedCLIOntology(t *testing.T, env *cliTestEnv) {
 		"summary":    "seed ontology",
 		"mutation":   domain.WriteMutation{Terms: cliOntologyTerms("/")},
 	}, http.StatusOK)
+	if !env.autoImportRootOnSeed {
+		return
+	}
+	paths := make([]string, 0, len(env.createdSpaces))
+	for _, path := range env.createdSpaces {
+		if path == "/" {
+			continue
+		}
+		paths = append(paths, path)
+	}
+	if len(paths) > 0 {
+		cliImportRoot(t, env, userHeaders("user:admin"), paths...)
+	}
 }
 
 func cliImportRoot(t *testing.T, env *cliTestEnv, admin map[string]string, paths ...string) {

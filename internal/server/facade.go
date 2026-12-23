@@ -60,6 +60,25 @@ func (c *ActorClient) GetCatalogSnapshot(
 	return &resp, nil
 }
 
+// GetCatalogSnapshotRawMeasured returns the raw catalog actor reply alongside
+// transport metrics captured before local response decoding.
+func (c *ActorClient) GetCatalogSnapshotRawMeasured(
+	ctx context.Context,
+	req catalog.GetCatalogReq,
+) ([]byte, SpaceQueryAccounting, error) {
+	payload, err := json.Marshal(req)
+	if err != nil {
+		return nil, SpaceQueryAccounting{}, fmt.Errorf("server: marshal GetCatalogSnapshot request: %w", err)
+	}
+	start := time.Now()
+	raw, err := c.invoker.InvokeActor(ctx, catalogActorType, catalogActorID, "GetCatalogSnapshot", payload)
+	acct := SpaceQueryAccounting{Wait: time.Since(start), WireBytes: len(payload) + len(raw)}
+	if err != nil {
+		return nil, acct, fmt.Errorf("server: invoke GetCatalogSnapshot: %w", err)
+	}
+	return raw, acct, nil
+}
+
 // PollEvents polls the EventJournalActor with a fresh catalog snapshot.
 func (c *ActorClient) PollEvents(
 	ctx context.Context,

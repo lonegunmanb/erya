@@ -248,9 +248,34 @@ func readJSONObjectBody(w http.ResponseWriter, r *http.Request) ([]byte, map[str
 // decodeLegacyValidatedBody preserves the v1 decoder contract: only top-level
 // null fields are rejected and nested optional fields are left to Go decoding.
 func decodeLegacyValidatedBody(w http.ResponseWriter, r *http.Request, dst any, required []string) error {
+	return decodeLegacyValidatedBodyWithForbidden(w, r, dst, required, nil)
+}
+
+type retiredFieldError struct {
+	field string
+}
+
+func (e retiredFieldError) Error() string {
+	return "field " + e.field + " is retired and no longer supported"
+}
+
+func decodeLegacyValidatedBodyWithForbidden(
+	w http.ResponseWriter,
+	r *http.Request,
+	dst any,
+	required []string,
+	forbidden []string,
+) error {
 	body, fields, err := readJSONObjectBody(w, r)
 	if err != nil {
 		return err
+	}
+	for _, name := range forbidden {
+		for key := range fields {
+			if strings.EqualFold(key, name) {
+				return retiredFieldError{field: name}
+			}
+		}
 	}
 	for name, raw := range fields {
 		if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
@@ -263,6 +288,26 @@ func decodeLegacyValidatedBody(w http.ResponseWriter, r *http.Request, dst any, 
 		}
 	}
 	return json.Unmarshal(body, dst)
+}
+
+func decodeLegacyRejectingFields(
+	w http.ResponseWriter,
+	r *http.Request,
+	dst any,
+	required []string,
+	forbidden ...string,
+) bool {
+	err := decodeLegacyValidatedBodyWithForbidden(w, r, dst, required, forbidden)
+	if err == nil {
+		return true
+	}
+	var retired retiredFieldError
+	if errors.As(err, &retired) {
+		WriteError(w, http.StatusBadRequest, "RETIRED_V1_FIELD", retired.Error())
+		return false
+	}
+	WriteError(w, http.StatusBadRequest, "INVALID_INPUT", "invalid request body")
+	return false
 }
 
 func decodeV2ValidatedBody(w http.ResponseWriter, r *http.Request, dst any, required []string) error {

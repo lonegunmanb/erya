@@ -126,7 +126,6 @@ type QuerySpaceReq struct {
 	MaskAfterSeq            uint64                 `json:"mask_after_seq,omitempty"`
 	EntityIDs               []string               `json:"entity_ids,omitempty"`
 	AllowedClaimIDs         []string               `json:"allowed_claim_ids"`
-	IncludeSpaceFacts       bool                   `json:"include_space_facts,omitempty"`
 	IncludeGroundedFacts    bool                   `json:"include_grounded_facts,omitempty"`
 	IncludeTombstonedClaims bool                   `json:"include_tombstoned_claims,omitempty"`
 	MaxRows                 int                    `json:"max_rows,omitempty"`
@@ -141,7 +140,6 @@ type QuerySpaceResp struct {
 	ReplayReport     *domain.ReplayReport      `json:"replay_report,omitempty"`
 	Claims           []domain.Claim            `json:"claims,omitempty"`
 	TombstonedClaims []string                  `json:"tombstoned_claims,omitempty"`
-	SpaceFacts       []domain.BaselineFact     `json:"space_facts,omitempty"`
 	Revisions        []domain.Revision         `json:"revisions,omitempty"`
 	Epoch            uint64                    `json:"epoch,omitempty"`
 	Ontology         *domain.OntologyLayer     `json:"ontology,omitempty"`

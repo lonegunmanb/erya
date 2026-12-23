@@ -305,6 +305,15 @@ func (l *Logic) QueryCatalogSnapshot(_ catalog.CatalogCtrl, dom catalog.CatalogD
 		return &catalog.GetCatalogResp{Generation: base.State.Generation}, nil
 	}
 	resp := &catalog.GetCatalogResp{Catalog: base.State, Generation: base.State.Generation}
+	if req.Scoped {
+		if req.EvidenceClaimID != "" {
+			resp.Catalog, resp.ScopedEntityIDs = domaincore.ScopedCatalogStateForEvidence(
+				base.State, req.EntityIDs, req.EvidenceOriginSpace, req.EvidenceClaimID,
+			)
+		} else {
+			resp.Catalog, resp.ScopedEntityIDs = domaincore.ScopedCatalogState(base.State, req.EntityIDs)
+		}
+	}
 	if req.Caller != nil {
 		allowed, denied, err := domaincore.AllowedSearchScope(base.State, *req.Caller)
 		if err != nil {

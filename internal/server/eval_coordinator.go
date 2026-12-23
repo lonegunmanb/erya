@@ -334,8 +334,12 @@ func (c *EvalCoordinator) evaluateAttempt(
 	if err := workCtx.Err(); err != nil {
 		return domain.UnionEvalResult{}, false, err
 	}
-	snap, err := runBoundedCatalogSnapshot(workCtx, c.client, catalog.GetCatalogReq{Caller: &principal})
+	catalogReq := scopedCatalogRequest(principal, req, nil)
+	snap, err := runBoundedCatalogSnapshot(workCtx, c.client, catalogReq, cost, budget)
 	if err != nil {
+		if errors.Is(err, errQueryBudgetExhausted) || budget.exceeded() {
+			return c.budgetStopResult(req, state, budget, nil), false, nil
+		}
 		return domain.UnionEvalResult{}, false, err
 	}
 	if err := workCtx.Err(); err != nil {
@@ -344,6 +348,7 @@ func (c *EvalCoordinator) evaluateAttempt(
 	state.cat = snap.Catalog
 	state.reader = c.newReader(workCtx, snap.Catalog, principal, req.ViewerSpacePath, cost)
 	state.reader.budget = budget
+	state.reader.enableScopedCatalog(snap.Generation, snap.ScopedEntityIDs, catalogReq.EntityIDs)
 	scope, err := runBoundedCollection(workCtx, state.reader, snap.Catalog, principal, req)
 	if err != nil {
 		if errors.Is(err, errQueryBudgetExhausted) || budget.exceeded() {
@@ -500,7 +505,7 @@ func (c *EvalCoordinator) consistencyGate(
 	state *evalAttemptState,
 	budget *evalIOBudget,
 ) (domain.UnionEvalResult, bool, bool, error) {
-	status, _, err := c.runBoundedConsistentAfter(workCtx, cat, scope, reader, false)
+	status, _, err := c.runBoundedConsistentAfter(workCtx, cat, scope, reader, false, nil)
 	if err != nil {
 		return domain.UnionEvalResult{}, false, false, err
 	}
@@ -809,33 +814,187 @@ func timeoutManifest(
 }
 
 type evalCatalogOutcome struct {
-	snap *catalog.GetCatalogResp
+	raw  []byte
+	acct SpaceQueryAccounting
 	err  error
 }
 
-// runBoundedCatalogSnapshot bounds the caller wait for catalog read and decode
-// so a large reply near the deadline cannot delay the HTTP response.
+func scopedCatalogRequest(
+	principal protocol.CallerPrincipal,
+	req domain.ScopeRequest,
+	extraIDs []string,
+) catalog.GetCatalogReq {
+	out := catalog.GetCatalogReq{Caller: &principal, Scoped: true}
+	seen := make(map[string]bool)
+	add := func(raw string) {
+		id := strings.TrimSpace(raw)
+		if id == "" || seen[id] {
+			return
+		}
+		seen[id] = true
+		out.EntityIDs = append(out.EntityIDs, id)
+	}
+	if req.Mode == domain.ScopeModeRoots {
+		for _, id := range req.RootEntityIDs {
+			add(id)
+		}
+	}
+	for _, id := range extraIDs {
+		add(id)
+	}
+	sort.Strings(out.EntityIDs)
+	return out
+}
+
+func scopeCatalogEntityIDs(scope domain.CollectedScope, extraIDs []string) []string {
+	seen := make(map[string]bool)
+	out := make([]string, 0, len(scope.SelectedEntities)+len(extraIDs))
+	add := func(raw string) {
+		id := strings.TrimSpace(raw)
+		if id == "" || seen[id] {
+			return
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	for _, id := range scope.Manifest.RootEntityIDs {
+		add(id)
+	}
+	for _, id := range scope.SelectedEntities {
+		add(id)
+	}
+	for _, fact := range append(slices.Clone(scope.Facts), scope.WithdrawnFacts...) {
+		for _, idx := range fact.EntityArgIndexes {
+			if idx >= 0 && idx < len(fact.Args) {
+				add(fact.Args[idx])
+			}
+		}
+	}
+	for _, id := range extraIDs {
+		add(id)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func catalogResponseRows(req catalog.GetCatalogReq, resp *catalog.GetCatalogResp) int {
+	if req.GenerationOnly || resp == nil {
+		return 0
+	}
+	if req.Scoped {
+		return len(resp.ScopedEntityIDs)
+	}
+	return len(resp.Catalog.EntityRegistry)
+}
+
+// runBoundedCatalogSnapshot retrieves, meters and decodes one catalog RPC
+// within the evaluation context, transport budget and row budget.
+func meterCatalogSnapshotRequest(
+	ctx context.Context,
+	req catalog.GetCatalogReq,
+	cost *EvalCostMetrics,
+	budget *evalIOBudget,
+) (int, int64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, 0, err
+	}
+	reqRaw, err := json.Marshal(req)
+	if err != nil {
+		return 0, 0, fmt.Errorf("server: marshal GetCatalogSnapshot request: %w", err)
+	}
+	reqBytes := len(reqRaw)
+	if budget != nil {
+		rows, payload := budget.remaining()
+		minRows := 1
+		if req.GenerationOnly {
+			minRows = 0
+		}
+		if rows < minRows || payload < reqBytes {
+			return 0, 0, errQueryBudgetExhausted
+		}
+	}
+	var rpcID int64
+	if cost != nil {
+		rpcID = cost.beginRPC()
+		cost.add(0, reqBytes, 0)
+	}
+	if budget != nil {
+		budget.consume(0, reqBytes)
+	}
+	return reqBytes, rpcID, nil
+}
+
+func finishCatalogSnapshotResponse(
+	ctx context.Context,
+	out evalCatalogOutcome,
+	req catalog.GetCatalogReq,
+	reqBytes int,
+	rpcID int64,
+	cost *EvalCostMetrics,
+	budget *evalIOBudget,
+) (*catalog.GetCatalogResp, error) {
+	respBytes := out.acct.WireBytes - reqBytes
+	if respBytes < 0 {
+		respBytes = 0
+	}
+	if cost != nil {
+		cost.endRPC(rpcID, 0, respBytes, out.acct.Wait)
+	}
+	if budget != nil {
+		budget.consume(0, respBytes)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if out.err != nil {
+		if budget != nil && budget.exceeded() {
+			return nil, errQueryBudgetExhausted
+		}
+		return nil, out.err
+	}
+	var snap catalog.GetCatalogResp
+	if decodeErr := json.Unmarshal(out.raw, &snap); decodeErr != nil {
+		if budget != nil && budget.exceeded() {
+			return nil, errQueryBudgetExhausted
+		}
+		return nil, fmt.Errorf("server: decode GetCatalogSnapshot response: %w", decodeErr)
+	}
+	rows := catalogResponseRows(req, &snap)
+	if rows > 0 {
+		if cost != nil {
+			cost.add(rows, 0, 0)
+		}
+		if budget != nil {
+			budget.consume(rows, 0)
+		}
+	}
+	if budget != nil && budget.exceeded() {
+		return nil, errQueryBudgetExhausted
+	}
+	return &snap, nil
+}
+
 func runBoundedCatalogSnapshot(
 	ctx context.Context,
 	client *ActorClient,
 	req catalog.GetCatalogReq,
+	cost *EvalCostMetrics,
+	budget *evalIOBudget,
 ) (*catalog.GetCatalogResp, error) {
-	if err := ctx.Err(); err != nil {
+	reqBytes, rpcID, err := meterCatalogSnapshotRequest(ctx, req, cost, budget)
+	if err != nil {
 		return nil, err
 	}
 	done := make(chan evalCatalogOutcome, 1)
 	go func() {
-		snap, err := client.GetCatalogSnapshot(ctx, req)
-		done <- evalCatalogOutcome{snap: snap, err: err}
+		raw, acct, callErr := client.GetCatalogSnapshotRawMeasured(ctx, req)
+		done <- evalCatalogOutcome{raw: raw, acct: acct, err: callErr}
 	}()
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case out := <-done:
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		return out.snap, out.err
+		return finishCatalogSnapshotResponse(ctx, out, req, reqBytes, rpcID, cost, budget)
 	}
 }
 
@@ -854,13 +1013,14 @@ func (c *EvalCoordinator) runBoundedConsistentAfter(
 	scope domain.CollectedScope,
 	reader *actorBoundedGraphReader,
 	fetchFreshOnDrift bool,
+	extraFreshIDs []string,
 ) (consistencyStatus, domain.CatalogState, error) {
 	if err := ctx.Err(); err != nil {
 		return consistencyDrifted, domain.CatalogState{}, err
 	}
 	done := make(chan evalConsistencyOutcome, 1)
 	go func() {
-		status, fresh, err := c.consistentAfter(ctx, initial, scope, reader, fetchFreshOnDrift)
+		status, fresh, err := c.consistentAfter(ctx, initial, scope, reader, fetchFreshOnDrift, extraFreshIDs)
 		done <- evalConsistencyOutcome{status: status, cat: fresh, err: err}
 	}()
 	select {
@@ -874,32 +1034,32 @@ func (c *EvalCoordinator) runBoundedConsistentAfter(
 	}
 }
 
-func (c *EvalCoordinator) consistentAfter(
+func (c *EvalCoordinator) driftWithFreshCatalog(
 	ctx context.Context,
 	initial domain.CatalogState,
 	scope domain.CollectedScope,
 	reader *actorBoundedGraphReader,
-	fetchFreshOnDrift bool,
+	extraFreshIDs []string,
 ) (consistencyStatus, domain.CatalogState, error) {
-	if reader.budget != nil && reader.budget.exceeded() {
-		return consistencyBudgetStop, initial, nil
-	}
 	principal := reader.caller
-	snap, err := c.client.GetCatalogSnapshot(ctx, catalog.GetCatalogReq{Caller: &principal, GenerationOnly: true})
+	ids := scopeCatalogEntityIDs(scope, extraFreshIDs)
+	freshReq := catalog.GetCatalogReq{Caller: &principal, Scoped: true, EntityIDs: ids}
+	fresh, err := runBoundedCatalogSnapshot(ctx, c.client, freshReq, reader.cost, reader.budget)
 	if err != nil {
+		if errors.Is(err, errQueryBudgetExhausted) || (reader.budget != nil && reader.budget.exceeded()) {
+			return consistencyBudgetStop, initial, nil
+		}
 		return consistencyDrifted, domain.CatalogState{}, err
 	}
-	if initial.Generation != snap.Generation {
-		if fetchFreshOnDrift {
-			full, fullErr := c.client.GetCatalogSnapshot(ctx, catalog.GetCatalogReq{Caller: &principal})
-			if fullErr != nil {
-				return consistencyDrifted, domain.CatalogState{}, fullErr
-			}
-			return consistencyDrifted, full.Catalog, nil
-		}
-		return consistencyDrifted, domain.CatalogState{}, nil
-	}
-	freshCat := initial
+	return consistencyDrifted, fresh.Catalog, nil
+}
+
+func verifySpaceEpochsFresh(
+	ctx context.Context,
+	scope domain.CollectedScope,
+	reader *actorBoundedGraphReader,
+	freshCat domain.CatalogState,
+) (consistencyStatus, domain.CatalogState, error) {
 	paths := make([]string, 0, len(scope.Manifest.SpaceEpochs))
 	for path := range scope.Manifest.SpaceEpochs {
 		paths = append(paths, path)
@@ -929,6 +1089,81 @@ func (c *EvalCoordinator) consistentAfter(
 	return consistencyVerified, freshCat, nil
 }
 
+func (c *EvalCoordinator) consistentAfter(
+	ctx context.Context,
+	initial domain.CatalogState,
+	scope domain.CollectedScope,
+	reader *actorBoundedGraphReader,
+	fetchFreshOnDrift bool,
+	extraFreshIDs []string,
+) (consistencyStatus, domain.CatalogState, error) {
+	if reader.budget != nil && reader.budget.exceeded() {
+		return consistencyBudgetStop, initial, nil
+	}
+	principal := reader.caller
+	if reader.catalogHasDrifted() {
+		if !fetchFreshOnDrift {
+			return consistencyDrifted, domain.CatalogState{}, nil
+		}
+		return c.driftWithFreshCatalog(ctx, initial, scope, reader, extraFreshIDs)
+	}
+	snap, err := runBoundedCatalogSnapshot(ctx, c.client, catalog.GetCatalogReq{Caller: &principal, GenerationOnly: true}, reader.cost, reader.budget)
+	if err != nil {
+		if errors.Is(err, errQueryBudgetExhausted) || (reader.budget != nil && reader.budget.exceeded()) {
+			return consistencyBudgetStop, initial, nil
+		}
+		return consistencyDrifted, domain.CatalogState{}, err
+	}
+	if initial.Generation != snap.Generation {
+		if !fetchFreshOnDrift {
+			return consistencyDrifted, domain.CatalogState{}, nil
+		}
+		return c.driftWithFreshCatalog(ctx, initial, scope, reader, extraFreshIDs)
+	}
+	return verifySpaceEpochsFresh(ctx, scope, reader, initial)
+}
+
+func (c *EvalCoordinator) revalidateAttempt(
+	ctx context.Context,
+	principal protocol.CallerPrincipal,
+	currentReq domain.ScopeRequest,
+	prior domain.AsyncEvalResult,
+	cost *EvalCostMetrics,
+	budget *evalIOBudget,
+) (consistencyStatus, domain.CollectedScope, domain.CatalogState, error) {
+	catalogReq := scopedCatalogRequest(principal, currentReq, prior.ReferencedEntityIDs)
+	snap, err := runBoundedCatalogSnapshot(ctx, c.client, catalogReq, cost, budget)
+	if err != nil {
+		if errors.Is(err, errQueryBudgetExhausted) || budget.exceeded() {
+			return consistencyBudgetStop, domain.CollectedScope{}, domain.CatalogState{}, nil
+		}
+		return consistencyDrifted, domain.CollectedScope{}, domain.CatalogState{}, err
+	}
+	reader := c.newReader(ctx, snap.Catalog, principal, currentReq.ViewerSpacePath, cost)
+	reader.budget = budget
+	reader.enableScopedCatalog(snap.Generation, snap.ScopedEntityIDs, catalogReq.EntityIDs)
+	scope, err := runBoundedCollection(ctx, reader, snap.Catalog, principal, currentReq)
+	if err != nil {
+		if errors.Is(err, errQueryBudgetExhausted) || budget.exceeded() {
+			return consistencyBudgetStop, scope, snap.Catalog, nil
+		}
+		return consistencyDrifted, scope, snap.Catalog, err
+	}
+	if budget.exceeded() {
+		return consistencyBudgetStop, scope, snap.Catalog, nil
+	}
+	status, freshCat, err := c.runBoundedConsistentAfter(
+		ctx, snap.Catalog, scope, reader, true, prior.ReferencedEntityIDs,
+	)
+	if err != nil {
+		if errors.Is(err, errQueryBudgetExhausted) || budget.exceeded() {
+			return consistencyBudgetStop, scope, freshCat, nil
+		}
+		return consistencyDrifted, scope, freshCat, err
+	}
+	return status, scope, freshCat, nil
+}
+
 // Revalidate evaluates current scope and applies RevalidateAsyncResult only from
 // a version-consistent snapshot.
 func (c *EvalCoordinator) Revalidate(
@@ -945,24 +1180,11 @@ func (c *EvalCoordinator) Revalidate(
 	var lastManifest domain.SnapshotManifest
 	haveManifest := false
 	for attempt := 0; attempt < 2; attempt++ {
-		snap, err := runBoundedCatalogSnapshot(evalCtx, c.client, catalog.GetCatalogReq{Caller: &principal})
-		if err != nil {
-			return "", err
-		}
-		reader := c.newReader(evalCtx, snap.Catalog, principal, currentReq.ViewerSpacePath, cost)
-		reader.budget = budget
-		scope, err := runBoundedCollection(evalCtx, reader, snap.Catalog, principal, currentReq)
+		status, scope, freshCat, err := c.revalidateAttempt(evalCtx, principal, currentReq, prior, cost, budget)
 		if err != nil {
 			if errors.Is(err, errQueryBudgetExhausted) || budget.exceeded() {
 				return domain.VerdictStaleMustReeval, nil
 			}
-			return "", err
-		}
-		if budget.exceeded() {
-			return domain.VerdictStaleMustReeval, nil
-		}
-		status, freshCat, err := c.runBoundedConsistentAfter(evalCtx, snap.Catalog, scope, reader, true)
-		if err != nil {
 			return "", err
 		}
 		if status == consistencyBudgetStop || budget.exceeded() {
@@ -1030,6 +1252,216 @@ type actorBoundedGraphReader struct {
 	metaMemo                   map[string]spaceMeta
 	includeUnreadablePeerLinks bool
 	afterTransport             func()
+
+	catMu             sync.Mutex
+	scopedCatalog     bool
+	initialGeneration uint64
+	loadedCatalogIDs  map[string]bool
+	loadedEvidence    map[string]bool
+	catalogDrifted    bool
+}
+
+func (r *actorBoundedGraphReader) enableScopedCatalog(
+	generation uint64,
+	scopedIDs, requestedIDs []string,
+) {
+	if r == nil {
+		return
+	}
+	r.catMu.Lock()
+	defer r.catMu.Unlock()
+	r.scopedCatalog = true
+	r.initialGeneration = generation
+	r.loadedCatalogIDs = make(map[string]bool, len(scopedIDs)+len(requestedIDs))
+	r.loadedEvidence = make(map[string]bool)
+	for _, id := range scopedIDs {
+		r.loadedCatalogIDs[id] = true
+	}
+	for _, id := range requestedIDs {
+		r.loadedCatalogIDs[id] = true
+	}
+}
+
+func (r *actorBoundedGraphReader) catalogHasDrifted() bool {
+	if r == nil {
+		return false
+	}
+	r.catMu.Lock()
+	defer r.catMu.Unlock()
+	return r.catalogDrifted
+}
+
+func (r *actorBoundedGraphReader) ensureCatalogEntities(entityIDs []string) error {
+	if r == nil || len(entityIDs) == 0 {
+		return nil
+	}
+	r.catMu.Lock()
+	defer r.catMu.Unlock()
+	if !r.scopedCatalog {
+		return nil
+	}
+	missing := make([]string, 0)
+	seen := make(map[string]bool, len(entityIDs))
+	for _, raw := range entityIDs {
+		id := strings.TrimSpace(raw)
+		if id == "" || seen[id] || r.loadedCatalogIDs[id] {
+			continue
+		}
+		seen[id] = true
+		missing = append(missing, id)
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	sort.Strings(missing)
+	req := catalog.GetCatalogReq{
+		Caller:    &r.caller,
+		Scoped:    true,
+		EntityIDs: missing,
+	}
+	ctx := r.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	resp, err := runBoundedCatalogSnapshot(ctx, r.client, req, r.cost, r.budget)
+	if err != nil {
+		return err
+	}
+	if resp.Generation != r.initialGeneration {
+		r.catalogDrifted = true
+	}
+	mergeCatalogSnapshotMaps(&r.cat, resp.Catalog)
+	for _, id := range missing {
+		r.loadedCatalogIDs[id] = true
+	}
+	for _, id := range resp.ScopedEntityIDs {
+		r.loadedCatalogIDs[id] = true
+	}
+	return nil
+}
+
+// ensureCatalogEvidence loads authorization metadata and fact locators for
+// entities referenced by a peer link's supporting evidence claim. The lookup is
+// keyed by (origin, claim ID) and metered like any other catalog RPC so a link
+// whose evidence names independent entities remains traversable without
+// restoring full catalog copies.
+func (r *actorBoundedGraphReader) ensureCatalogEvidence(origin, claimID string) error {
+	if r == nil || origin == "" || claimID == "" {
+		return nil
+	}
+	r.catMu.Lock()
+	defer r.catMu.Unlock()
+	if !r.scopedCatalog {
+		return nil
+	}
+	key := origin + "\x00" + claimID
+	if r.loadedEvidence[key] {
+		return nil
+	}
+	req := catalog.GetCatalogReq{
+		Caller:              &r.caller,
+		Scoped:              true,
+		EvidenceOriginSpace: origin,
+		EvidenceClaimID:     claimID,
+	}
+	ctx := r.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	resp, err := runBoundedCatalogSnapshot(ctx, r.client, req, r.cost, r.budget)
+	if err != nil {
+		return err
+	}
+	if resp.Generation != r.initialGeneration {
+		r.catalogDrifted = true
+	}
+	mergeCatalogSnapshotMaps(&r.cat, resp.Catalog)
+	if r.loadedEvidence == nil {
+		r.loadedEvidence = make(map[string]bool)
+	}
+	r.loadedEvidence[key] = true
+	// Evidence-only snapshots carry metadata and fact locators but omit
+	// incident PeerLinks, so they must not mark entities as fully catalog
+	// loaded; a later traversal hop still fetches their peer links.
+	return nil
+}
+
+func mergeCatalogSnapshotMaps(dst *domain.CatalogState, src domain.CatalogState) {
+	if dst.Spaces == nil {
+		dst.Spaces = make(map[string]domain.SpaceNode)
+	}
+	if dst.AgentCeilings == nil {
+		dst.AgentCeilings = make(map[string]domain.AgentCeiling)
+	}
+	if dst.EntityRegistry == nil {
+		dst.EntityRegistry = make(map[string]domain.EntityMeta)
+	}
+	if dst.EntityFootprints == nil {
+		dst.EntityFootprints = make(map[string][]domain.FootprintEntry)
+	}
+	if dst.EntityFactIndex == nil {
+		dst.EntityFactIndex = make(map[string][]domain.FactLocator)
+	}
+	if dst.PeerLinks == nil {
+		dst.PeerLinks = make(map[string]domain.PeerLink)
+	}
+	for k, v := range src.Spaces {
+		dst.Spaces[k] = v
+	}
+	for k, v := range src.AgentCeilings {
+		dst.AgentCeilings[k] = v
+	}
+	for k, v := range src.EntityRegistry {
+		dst.EntityRegistry[k] = v
+	}
+	for k, v := range src.EntityFootprints {
+		dst.EntityFootprints[k] = v
+	}
+	for k, v := range src.EntityFactIndex {
+		dst.EntityFactIndex[k] = v
+	}
+	for k, v := range src.PeerLinks {
+		dst.PeerLinks[k] = v
+	}
+	*dst = dst.WithDerivedIndexes()
+}
+
+func locatorGroupEndpointIDs(groups map[string]*locatorGroup) []string {
+	seen := make(map[string]bool)
+	out := make([]string, 0)
+	for _, group := range groups {
+		for _, loc := range group.locators {
+			for _, id := range loc.EntityArgIDs {
+				if id == "" || seen[id] {
+					continue
+				}
+				seen[id] = true
+				out = append(out, id)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func factEntityArgIDs(facts []domain.SignedFactRecord) []string {
+	seen := make(map[string]bool)
+	out := make([]string, 0)
+	for _, fact := range facts {
+		for _, idx := range fact.EntityArgIndexes {
+			if idx < 0 || idx >= len(fact.Args) {
+				continue
+			}
+			id := fact.Args[idx]
+			if id == "" || seen[id] {
+				continue
+			}
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 func (r *actorBoundedGraphReader) runAfterTransport() {
@@ -1284,6 +1716,36 @@ func (r *actorBoundedGraphReader) visibleLocatorGroups(
 // visibleNeighborLocatorGroups keeps only locators that can yield a confirmed
 // edge. Unary and candidate claims cannot produce a neighbor edge, so querying
 // them would only add actor traffic.
+// indexedLocatorEntityIDs returns every entity referenced by the already
+// loaded fact locators for entityIDs so scoped catalog metadata can be fetched
+// before per-locator permission checks run.
+func (r *actorBoundedGraphReader) indexedLocatorEntityIDs(
+	entityIDs []string,
+	neighborsOnly bool,
+) []string {
+	r.catMu.Lock()
+	defer r.catMu.Unlock()
+	seen := make(map[string]bool)
+	out := make([]string, 0)
+	for _, entityID := range entityIDs {
+		for _, loc := range r.cat.EntityFactIndex[entityID] {
+			if neighborsOnly && (len(loc.EntityArgIDs) < 2 ||
+				loc.Predicate == "" || strings.HasPrefix(loc.Predicate, candidatePredicate)) {
+				continue
+			}
+			for _, id := range loc.EntityArgIDs {
+				if id == "" || seen[id] {
+					continue
+				}
+				seen[id] = true
+				out = append(out, id)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 func (r *actorBoundedGraphReader) visibleNeighborLocatorGroups(
 	entityIDs []string,
 ) map[string]*locatorGroup {
@@ -1612,7 +2074,16 @@ func (r *actorBoundedGraphReader) BatchReadEntityFactsBounded(
 		return nil, 0, 0, true, nil
 	}
 	limits = clipped
+	if err := r.ensureCatalogEntities(entityIDs); err != nil {
+		return nil, 0, 0, false, err
+	}
+	if err := r.ensureCatalogEntities(r.indexedLocatorEntityIDs(entityIDs, false)); err != nil {
+		return nil, 0, 0, false, err
+	}
 	groups := r.visibleLocatorGroups(entityIDs)
+	if err := r.ensureCatalogEntities(locatorGroupEndpointIDs(groups)); err != nil {
+		return nil, 0, 0, false, err
+	}
 	acc := &entityFactRead{
 		reader: r,
 		limits: limits,
@@ -1629,6 +2100,9 @@ func (r *actorBoundedGraphReader) BatchReadEntityFactsBounded(
 		if acc.truncated {
 			break
 		}
+	}
+	if err := r.ensureCatalogEntities(factEntityArgIDs(acc.facts)); err != nil {
+		return nil, acc.rows, acc.payload, false, err
 	}
 	return acc.facts, acc.rows, acc.payload, acc.truncated, nil
 }
@@ -1705,7 +2179,10 @@ func (r *actorBoundedGraphReader) BatchReadEntityNeighborsBounded(
 		return nil, 0, 0, true, nil
 	}
 	limits = clipped
-	groups := r.visibleNeighborLocatorGroups(entityIDs)
+	groups, err := r.preloadNeighborEntities(entityIDs)
+	if err != nil {
+		return nil, 0, 0, false, err
+	}
 	edges := make([]domain.EntityNeighborEdge, 0)
 	seen := make(map[string]bool)
 	rows := 0
@@ -1746,6 +2223,9 @@ func (r *actorBoundedGraphReader) BatchReadEntityNeighborsBounded(
 	if budgetExhausted(len(edges), rows, payload, limits) {
 		return edges, rows, payload, truncated, nil
 	}
+	if err := r.ensureCatalogEntities(r.peerEndpointIDs(entityIDs)); err != nil {
+		return nil, rows, payload, false, err
+	}
 	pRows, pPayload, pTrunc, err := r.appendPeerEdgesBounded(
 		&edges, seen, entityIDs, limits, rows, payload,
 	)
@@ -1758,6 +2238,34 @@ func (r *actorBoundedGraphReader) BatchReadEntityNeighborsBounded(
 		truncated = true
 	}
 	return edges, rows, payload, truncated, nil
+}
+
+func (r *actorBoundedGraphReader) preloadNeighborEntities(entityIDs []string) (map[string]*locatorGroup, error) {
+	if err := r.ensureCatalogEntities(entityIDs); err != nil {
+		return nil, err
+	}
+	if err := r.ensureCatalogEntities(r.indexedLocatorEntityIDs(entityIDs, true)); err != nil {
+		return nil, err
+	}
+	groups := r.visibleNeighborLocatorGroups(entityIDs)
+	if err := r.ensureCatalogEntities(locatorGroupEndpointIDs(groups)); err != nil {
+		return nil, err
+	}
+	return groups, nil
+}
+
+func (r *actorBoundedGraphReader) peerEndpointIDs(entityIDs []string) []string {
+	requested := make(map[string]bool, len(entityIDs))
+	for _, id := range entityIDs {
+		requested[id] = true
+	}
+	peerEndpointIDs := make([]string, 0)
+	for _, link := range r.cat.PeerLinks {
+		if requested[link.SourceEntityID] || requested[link.TargetEntityID] {
+			peerEndpointIDs = append(peerEndpointIDs, link.SourceEntityID, link.TargetEntityID)
+		}
+	}
+	return peerEndpointIDs
 }
 
 // BatchReadEntityNeighbors fetches confirmed local edges and active peer links.
@@ -2020,6 +2528,12 @@ func (r *actorBoundedGraphReader) verifyPeerEvidence(
 	if rowsUsed >= limits.MaxRows || payloadUsed >= limits.MaxPayloadBytes {
 		return false, 0, 0, true, nil
 	}
+	if err := r.ensureCatalogEvidence(origin, claimID); err != nil {
+		if errors.Is(err, errQueryBudgetExhausted) || (r.budget != nil && r.budget.exceeded()) {
+			return false, 0, 0, true, nil
+		}
+		return false, 0, 0, false, err
+	}
 	ids := r.evidenceCandidateEntityIDs(origin, claimID)
 	if len(ids) == 0 {
 		return false, 0, 0, false, nil
@@ -2183,6 +2697,10 @@ func (s *spaceFactRead) readClaimPages() error {
 		}
 		s.rows += resp.RowsRead
 		s.payload += acct.WireBytes
+		if err := s.reader.ensureCatalogEntities(factEntityArgIDs(resp.GroundedFacts)); err != nil {
+			return err
+		}
+		s.locators = s.reader.readableLocatorsForOrigin(s.spacePath)
 		var pageTruncated bool
 		s.facts, pageTruncated = s.reader.appendSpaceGroundedFacts(
 			s.facts, resp.GroundedFacts, s.spacePath, s.locators, s.limits,

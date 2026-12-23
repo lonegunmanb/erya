@@ -59,7 +59,10 @@ func (s *spaceServer) handleApplyMutation(w http.ResponseWriter, r *http.Request
 		return
 	}
 	var req spaceMutationRequest
-	if !decodeOrFail(w, r, &req, "space_path", "summary", "mutation") {
+	if !decodeLegacyRejectingFields(
+		w, r, &req, []string{"space_path", "summary", "mutation"},
+		"via_symlink_link_id", "expected_symlink_epoch",
+	) {
 		return
 	}
 	if strings.TrimSpace(req.Summary) == "" {

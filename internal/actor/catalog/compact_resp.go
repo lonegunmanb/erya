@@ -58,6 +58,7 @@ type catalogRespEnvelope struct {
 	AllowedPrefixes   []string `json:"allowed_prefixes,omitempty"`
 	DeniedVaultFences []string `json:"denied_vault_fences,omitempty"`
 	Generation        uint64   `json:"generation,omitempty"`
+	ScopedEntityIDs   []string `json:"scoped_entity_ids,omitempty"`
 }
 
 type catalogRespDecode struct {
@@ -67,6 +68,7 @@ type catalogRespDecode struct {
 	AllowedPrefixes   []string        `json:"allowed_prefixes"`
 	DeniedVaultFences []string        `json:"denied_vault_fences"`
 	Generation        uint64          `json:"generation"`
+	ScopedEntityIDs   []string        `json:"scoped_entity_ids"`
 }
 
 type catalogRespLegacy GetCatalogResp
@@ -127,6 +129,7 @@ func (r GetCatalogResp) MarshalJSON() ([]byte, error) {
 		AllowedPrefixes:   r.AllowedPrefixes,
 		DeniedVaultFences: r.DeniedVaultFences,
 		Generation:        r.Generation,
+		ScopedEntityIDs:   r.ScopedEntityIDs,
 	})
 }
 
@@ -157,6 +160,7 @@ func (r *GetCatalogResp) UnmarshalJSON(data []byte) error {
 		r.AllowedPrefixes = decoded.AllowedPrefixes
 		r.DeniedVaultFences = decoded.DeniedVaultFences
 		r.Generation = decoded.Generation
+		r.ScopedEntityIDs = decoded.ScopedEntityIDs
 		state, err := decodeCatalogPayload(payload)
 		if err != nil {
 			return err

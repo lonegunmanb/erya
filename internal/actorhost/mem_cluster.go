@@ -49,6 +49,13 @@ type MemCluster struct {
 	journals map[string]struct{}
 	spaces   map[string]struct{}
 
+	catalogSnapshots catalogSnapshotCache
+	spaceSnapshots   spaceSnapshotCache
+
+	migratedMu      sync.Mutex
+	catalogMigrated map[string]*catalog.SpaceCatalogActor
+	spaceMigrated   map[string]*space.SpaceActor
+
 	closeOnce sync.Once
 	closeErr  error
 }
@@ -60,10 +67,12 @@ func NewMemCluster(bootstrapAdminUserID string) (*MemCluster, error) {
 		adminID = defaultAdminID
 	}
 	c := &MemCluster{
-		pub:      &lazyMemPublisher{},
-		catalog:  make(map[string]struct{}),
-		journals: make(map[string]struct{}),
-		spaces:   make(map[string]struct{}),
+		pub:             &lazyMemPublisher{},
+		catalog:         make(map[string]struct{}),
+		journals:        make(map[string]struct{}),
+		spaces:          make(map[string]struct{}),
+		catalogMigrated: make(map[string]*catalog.SpaceCatalogActor),
+		spaceMigrated:   make(map[string]*space.SpaceActor),
 	}
 	c.catalogHarness = actorrt.NewMemHarness(func() *catalog.SpaceCatalogActor {
 		return catalog.NewSpaceCatalogActor(actorrt.Config[catalog.CatalogCtrl, catalog.CatalogDomain]{
@@ -98,10 +107,66 @@ func (c *MemCluster) Invoker() relay.ActorInvoker {
 	return c.invoker
 }
 
+func (c *MemCluster) wrapCatalogStateManager(id string, inst *catalog.SpaceCatalogActor) {
+	if _, ok := inst.GetStateManager().(*publishingStateManager[catalog.CatalogCtrl, catalog.CatalogDomain]); ok {
+		return
+	}
+	inst.SetStateManager(newPublishingStateManager[catalog.CatalogCtrl, catalog.CatalogDomain](
+		inst.GetStateManager(),
+		func(dom catalog.CatalogDomain) {
+			c.catalogSnapshots.publish(id, dom.State)
+		},
+	))
+}
+
+func (c *MemCluster) wrapSpaceStateManager(id string, inst *space.SpaceActor) {
+	if _, ok := inst.GetStateManager().(*publishingStateManager[space.SpaceCtrl, space.SpaceDomain]); ok {
+		return
+	}
+	inst.SetStateManager(newPublishingStateManager[space.SpaceCtrl, space.SpaceDomain](
+		inst.GetStateManager(),
+		func(dom space.SpaceDomain) {
+			c.spaceSnapshots.publish(id, dom)
+		},
+	))
+}
+
 // Catalog returns the singleton SpaceCatalogActor instance.
 func (c *MemCluster) Catalog() *catalog.SpaceCatalogActor {
 	c.track(catalogActorType, globalActorID)
-	return c.catalogHarness.GetOrActivate(globalActorID)
+	inst := c.catalogHarness.GetOrActivate(globalActorID)
+	c.wrapCatalogStateManager(globalActorID, inst)
+	_ = c.ensureCatalogOutboxMigrated(context.Background(), globalActorID, inst)
+	// Direct actor access bypasses the routed invoker wrappers, so drop cached
+	// snapshots before handing out the raw actor pointer.
+	c.catalogSnapshots.invalidate(globalActorID)
+	return inst
+}
+
+func (c *MemCluster) ensureCatalogOutboxMigrated(ctx context.Context, id string, inst *catalog.SpaceCatalogActor) error {
+	c.migratedMu.Lock()
+	defer c.migratedMu.Unlock()
+	if c.catalogMigrated[id] == inst {
+		return nil
+	}
+	if err := migrateRetiredOutbox(ctx, c.catalogHarness.StateManager(id)); err != nil {
+		return err
+	}
+	c.catalogMigrated[id] = inst
+	return nil
+}
+
+func (c *MemCluster) ensureSpaceOutboxMigrated(ctx context.Context, id string, inst *space.SpaceActor) error {
+	c.migratedMu.Lock()
+	defer c.migratedMu.Unlock()
+	if c.spaceMigrated[id] == inst {
+		return nil
+	}
+	if err := migrateRetiredOutbox(ctx, c.spaceHarness.StateManager(id)); err != nil {
+		return err
+	}
+	c.spaceMigrated[id] = inst
+	return nil
 }
 
 // Journal returns the singleton EventJournalActor instance.
@@ -114,7 +179,13 @@ func (c *MemCluster) Journal() *journal.EventJournalActor {
 func (c *MemCluster) Space(spacePath string) *space.SpaceActor {
 	id := normalizeSpaceActorID(spacePath)
 	c.track(spaceActorType, id)
-	return c.spaceHarness.GetOrActivate(id)
+	inst := c.spaceHarness.GetOrActivate(id)
+	c.wrapSpaceStateManager(id, inst)
+	_ = c.ensureSpaceOutboxMigrated(context.Background(), id, inst)
+	// Direct actor access bypasses the routed invoker wrappers, so drop cached
+	// snapshots before handing out the raw actor pointer.
+	c.spaceSnapshots.invalidate(id)
+	return inst
 }
 
 // WaitOutboxDrained polls active actor envelopes until every outbox and
@@ -321,7 +392,29 @@ func (r *memRouter) invokeCatalog(ctx context.Context, actorID, method string, p
 	}
 	c.track(catalogActorType, id)
 	inst := c.catalogHarness.GetOrActivate(id)
-	return invokeCatalogMethod(ctx, inst, method, payload)
+	c.wrapCatalogStateManager(id, inst)
+	if err := c.ensureCatalogOutboxMigrated(ctx, id, inst); err != nil {
+		return nil, err
+	}
+	switch method {
+	case "GetCatalogSnapshot":
+		var req catalog.GetCatalogReq
+		if err := decodeRequest(payload, &req); err != nil {
+			return nil, err
+		}
+		resp, err := c.catalogSnapshots.query(id, func() (*catalog.GetCatalogResp, error) {
+			return inst.GetCatalogSnapshot(ctx, catalog.GetCatalogReq{})
+		}, req)
+		return marshalIfNoErr(resp, err)
+	case "ApplyCatalogCommand", "SyncFootprint":
+		raw, err := invokeCatalogMethod(ctx, inst, method, payload)
+		if err != nil {
+			c.catalogSnapshots.invalidate(id)
+		}
+		return raw, err
+	default:
+		return invokeCatalogMethod(ctx, inst, method, payload)
+	}
 }
 
 func invokeCatalogMethod(
@@ -434,7 +527,29 @@ func (r *memRouter) invokeSpace(ctx context.Context, actorID, method string, pay
 	id := normalizeSpaceActorID(actorID)
 	c.track(spaceActorType, id)
 	inst := c.spaceHarness.GetOrActivate(id)
-	return invokeSpaceMethod(ctx, inst, method, payload)
+	c.wrapSpaceStateManager(id, inst)
+	if err := c.ensureSpaceOutboxMigrated(ctx, id, inst); err != nil {
+		return nil, err
+	}
+	switch method {
+	case "QuerySpace":
+		var req space.QuerySpaceReq
+		if err := decodeRequest(payload, &req); err != nil {
+			return nil, err
+		}
+		resp, err := c.spaceSnapshots.query(id, func() (*space.QuerySpaceResp, error) {
+			return inst.QuerySpace(ctx, space.QuerySpaceReq{Kind: space.QueryRawState, SpacePath: req.SpacePath})
+		}, req)
+		return marshalIfNoErr(resp, err)
+	case "ApplyMutation", "ReviewPending", "RollbackBotBatch":
+		raw, err := invokeSpaceMethod(ctx, inst, method, payload)
+		if err != nil {
+			c.spaceSnapshots.invalidate(id)
+		}
+		return raw, err
+	default:
+		return invokeSpaceMethod(ctx, inst, method, payload)
+	}
 }
 
 func invokeSpaceMethod(
