@@ -2,11 +2,14 @@ package cli
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -16,6 +19,7 @@ import (
 
 	daprclient "github.com/dapr/go-sdk/client"
 	"github.com/lonegunmanb/erya/internal/actorhost"
+	"github.com/lonegunmanb/erya/internal/blob"
 	"github.com/lonegunmanb/erya/internal/daprhost"
 	"github.com/lonegunmanb/erya/internal/protocol"
 	"github.com/lonegunmanb/erya/internal/relay"
@@ -55,6 +59,10 @@ const (
 	envServerSearchPoll        = "ERYA_SEARCH_POLL_INTERVAL"
 	envServerDaprdBin          = "ERYA_DAPRD_BIN"
 	envServerSchedulerBin      = "ERYA_SCHEDULER_BIN"
+	envServerTLSCert           = "ERYA_SERVER_TLS_CERT"
+	envServerTLSKey            = "ERYA_SERVER_TLS_KEY"
+	envServerPublicOrigin      = "ERYA_SERVER_PUBLIC_ORIGIN"
+	envServerTrustedProxies    = "ERYA_SERVER_TRUSTED_PROXIES"
 )
 
 var startDaprActorHost = actorhost.StartDaprActorHost
@@ -75,6 +83,10 @@ type serverOptions struct {
 	SearchPollInterval         time.Duration
 	DaprdBin                   string
 	SchedulerBin               string
+	TLSCert                    string
+	TLSKey                     string
+	PublicOrigin               string
+	TrustedProxies             []string
 }
 
 func newServerCmd(rt *Runtime) *cobra.Command {
@@ -111,6 +123,10 @@ func registerServerFlags(cmd *cobra.Command) {
 	flags.Duration("search-poll-interval", serverDefaultSearchPoll, "search indexer poll interval (env ERYA_SEARCH_POLL_INTERVAL)")
 	flags.String("daprd-bin", "", "optional custom daprd binary path (env ERYA_DAPRD_BIN)")
 	flags.String("scheduler-bin", "", "optional custom scheduler binary path (env ERYA_SCHEDULER_BIN)")
+	flags.String("tls-cert", "", "TLS certificate PEM path for serving HTTPS (env ERYA_SERVER_TLS_CERT)")
+	flags.String("tls-key", "", "TLS private key PEM path for serving HTTPS (env ERYA_SERVER_TLS_KEY)")
+	flags.String("public-origin", "", "canonical browser-facing origin, e.g. https://erya.example (env ERYA_SERVER_PUBLIC_ORIGIN)")
+	flags.StringSlice("trusted-proxy", nil, "trusted reverse-proxy IP/CIDR or loopback (repeatable; env ERYA_SERVER_TRUSTED_PROXIES)")
 }
 
 func resolveServerOptions(cmd *cobra.Command, envLookup func(string) string) (serverOptions, error) {
@@ -124,7 +140,15 @@ func resolveServerOptions(cmd *cobra.Command, envLookup func(string) string) (se
 		SearchDB:       resolveString(cmd, envLookup, "search-db", envServerSearchDB, ""),
 		DaprdBin:       resolveString(cmd, envLookup, "daprd-bin", envServerDaprdBin, ""),
 		SchedulerBin:   resolveString(cmd, envLookup, "scheduler-bin", envServerSchedulerBin, ""),
+		TLSCert:        resolveString(cmd, envLookup, "tls-cert", envServerTLSCert, ""),
+		TLSKey:         resolveString(cmd, envLookup, "tls-key", envServerTLSKey, ""),
+		PublicOrigin:   resolveString(cmd, envLookup, "public-origin", envServerPublicOrigin, ""),
 	}
+	trustedProxies, err := resolveServerTrustedProxies(cmd, envLookup)
+	if err != nil {
+		return serverOptions{}, err
+	}
+	opts.TrustedProxies = trustedProxies
 	boolOptions := []struct {
 		flag, env string
 		dst       *bool
@@ -161,6 +185,33 @@ func resolveServerOptions(cmd *cobra.Command, envLookup func(string) string) (se
 		return serverOptions{}, err
 	}
 	return opts, nil
+}
+
+func resolveServerTrustedProxies(cmd *cobra.Command, envLookup func(string) string) ([]string, error) {
+	if flagChanged(cmd, "trusted-proxy") {
+		values, err := cmd.Flags().GetStringSlice("trusted-proxy")
+		if err != nil {
+			return nil, usageError("invalid --trusted-proxy value")
+		}
+		return normalizeTrustedProxies(values), nil
+	}
+	if envLookup != nil {
+		if raw := envLookup(envServerTrustedProxies); strings.TrimSpace(raw) != "" {
+			return normalizeTrustedProxies(strings.Split(raw, ",")), nil
+		}
+	}
+	return nil, nil
+}
+
+func normalizeTrustedProxies(values []string) []string {
+	out := make([]string, 0, len(values))
+	for _, value := range values {
+		trimmed := strings.TrimSpace(value)
+		if trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }
 
 func resolveServerBool(
@@ -234,6 +285,42 @@ func validateServerOptions(opts serverOptions) error {
 	}
 	if !opts.InMemory && strings.TrimSpace(opts.StateDir) == "" {
 		return usageError("state-dir must not be empty")
+	}
+	if err := validateServerTransport(opts); err != nil {
+		return err
+	}
+	return nil
+}
+
+func validateServerTransport(opts serverOptions) error {
+	cert := strings.TrimSpace(opts.TLSCert)
+	key := strings.TrimSpace(opts.TLSKey)
+	if (cert == "") != (key == "") {
+		return usageError("tls-cert and tls-key must be provided together")
+	}
+	if origin := strings.TrimSpace(opts.PublicOrigin); origin != "" {
+		parsed, err := url.Parse(origin)
+		if err != nil || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" ||
+			(parsed.Path != "" && parsed.Path != "/") ||
+			(strings.ToLower(parsed.Scheme) != "http" && strings.ToLower(parsed.Scheme) != "https") ||
+			parsed.Host == "" {
+			return usageError("public-origin must be an absolute http or https origin")
+		}
+	}
+	for _, raw := range opts.TrustedProxies {
+		entry := strings.TrimSpace(raw)
+		if strings.EqualFold(entry, "loopback") {
+			continue
+		}
+		if strings.Contains(entry, "/") {
+			if _, err := netip.ParsePrefix(entry); err != nil {
+				return usageError("trusted-proxy must be an IP, CIDR, or loopback")
+			}
+			continue
+		}
+		if _, err := netip.ParseAddr(entry); err != nil {
+			return usageError("trusted-proxy must be an IP, CIDR, or loopback")
+		}
 	}
 	return nil
 }
@@ -328,9 +415,12 @@ type serverInstance struct {
 	opts          serverOptions
 	secrets       []string
 	httpSrv       *http.Server
+	srv           *server.Server
 	cluster       *actorhost.MemCluster
 	daprHost      *actorhost.DaprActorHost
 	backend       *search.SQLiteFTS5Backend
+	blobStore     blob.BlobStore
+	blobTempDir   string
 	indexerCancel context.CancelFunc
 	indexerDone   chan error
 	streamCtx     context.Context
@@ -345,6 +435,9 @@ func (inst *serverInstance) start(ctx context.Context) error {
 	invoker, err := inst.startActorRuntime(ctx)
 	if err != nil {
 		return inst.wrapError("failed to start actor runtime", err)
+	}
+	if err := inst.openBlobStore(); err != nil {
+		return inst.wrapError("failed to open blob store", err)
 	}
 	backend, err := inst.openSearchBackend(ctx, invoker)
 	if err != nil {
@@ -407,6 +500,28 @@ func (w serverDaprLogWriter) Write(p []byte) (int, error) {
 		w.inst.logf("%s\n", line)
 	}
 	return len(p), nil
+}
+
+func (inst *serverInstance) openBlobStore() error {
+	stateDir := inst.opts.StateDir
+	if inst.opts.InMemory && stateDir == serverDefaultStateDir {
+		tempDir, err := os.MkdirTemp("", "erya-blob-*")
+		if err != nil {
+			return err
+		}
+		inst.blobTempDir = tempDir
+		stateDir = tempDir
+	}
+	store, err := blob.OpenStore(stateDir)
+	if err != nil {
+		if inst.blobTempDir != "" {
+			_ = os.RemoveAll(inst.blobTempDir)
+			inst.blobTempDir = ""
+		}
+		return err
+	}
+	inst.blobStore = store
+	return nil
 }
 
 func (inst *serverInstance) openSearchBackend(
@@ -498,9 +613,35 @@ func (inst *serverInstance) buildHandler(
 	invoker relay.ActorInvoker,
 	backend search.ProjectionBackend,
 ) (http.Handler, error) {
+	stateDir := inst.opts.StateDir
+	if inst.opts.InMemory && stateDir == serverDefaultStateDir {
+		stateDir = inst.blobTempDir
+	}
+	backendID := ""
+	generation := uint64(0)
+	if !inst.opts.InMemory {
+		if inst.opts.Store == "postgresql" {
+			sum := sha256.Sum256([]byte(inst.opts.PostgresDSN))
+			backendID = fmt.Sprintf("postgresql:%x", sum)
+		} else {
+			if abs, err := filepath.Abs(stateDir); err == nil {
+				stateDir = abs
+			}
+			backendID = "sqlite:" + stateDir
+		}
+		generation = backendGenerationForStore(inst.opts.Store, stateDir)
+	}
 	serverOpts := server.Options{
 		EventPollInterval: inst.opts.EventPollInterval,
 		SearchBackend:     backend,
+		BlobStore:         inst.blobStore,
+		PublicOrigin:      inst.opts.PublicOrigin,
+		TrustedProxies:    inst.opts.TrustedProxies,
+		StateDir:          stateDir,
+		BootstrapAdmin:    inst.opts.BootstrapAdmin,
+		BackendID:         backendID,
+		BackendGeneration: generation,
+		EphemeralBackend:  inst.opts.InMemory,
 	}
 	if inst.opts.AuthToken != "" {
 		serverOpts.Authenticator = NewBearerTokenAuthenticator(inst.opts.AuthToken)
@@ -509,6 +650,7 @@ func (inst *serverInstance) buildHandler(
 	if err != nil {
 		return nil, err
 	}
+	inst.srv = srv
 	return inst.wrapEventStreams(srv.Handler()), nil
 }
 
@@ -581,13 +723,22 @@ func (inst *serverInstance) serve(ctx context.Context) error {
 		return inst.wrapError("failed to listen", err)
 	}
 	addr := listener.Addr().String()
-	inst.logf("erya server listening on http://%s\n", addr)
+	scheme := "http"
+	if strings.TrimSpace(inst.opts.TLSCert) != "" {
+		scheme = "https"
+	}
+	inst.logf("erya server listening on %s://%s\n", scheme, addr)
 	if inst.rt.onListening != nil {
 		inst.rt.onListening(addr)
 	}
 	serveErr := make(chan error, 1)
 	go func() {
-		serveResult := inst.httpSrv.Serve(listener)
+		var serveResult error
+		if strings.TrimSpace(inst.opts.TLSCert) != "" {
+			serveResult = inst.httpSrv.ServeTLS(listener, inst.opts.TLSCert, inst.opts.TLSKey)
+		} else {
+			serveResult = inst.httpSrv.Serve(listener)
+		}
 		if errors.Is(serveResult, http.ErrServerClosed) {
 			serveResult = nil
 		}
@@ -625,9 +776,18 @@ func (inst *serverInstance) gracefulShutdown(serveErr <-chan error) error {
 
 func (inst *serverInstance) cleanupResources() {
 	inst.beginEventStreamShutdown()
+	inst.closeServer()
 	inst.stopIndexer()
 	inst.stopActorRuntime()
 	inst.closeBackend()
+	inst.closeBlobStore()
+}
+
+func (inst *serverInstance) closeServer() {
+	if inst.srv != nil {
+		inst.srv.Close()
+		inst.srv = nil
+	}
 }
 
 func (inst *serverInstance) stopIndexer() {
@@ -675,6 +835,21 @@ func (inst *serverInstance) closeBackend() {
 		inst.logf("erya: search backend close error: %s\n", inst.sanitize(err.Error()))
 	}
 	inst.backend = nil
+}
+
+func (inst *serverInstance) closeBlobStore() {
+	if inst.blobStore != nil {
+		if err := inst.blobStore.Close(); err != nil {
+			inst.logf("erya: blob store close error: %s\n", inst.sanitize(err.Error()))
+		}
+		inst.blobStore = nil
+	}
+	if inst.blobTempDir != "" {
+		if err := os.RemoveAll(inst.blobTempDir); err != nil {
+			inst.logf("erya: blob temp cleanup error: %s\n", inst.sanitize(err.Error()))
+		}
+		inst.blobTempDir = ""
+	}
 }
 
 func (inst *serverInstance) wrapError(prefix string, cause error) error {

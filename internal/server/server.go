@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/lonegunmanb/erya/internal/blob"
 	"github.com/lonegunmanb/erya/internal/domain"
 	"github.com/lonegunmanb/erya/internal/relay"
 	"github.com/lonegunmanb/erya/internal/search"
@@ -17,17 +18,46 @@ type Options struct {
 	SearchBackend     search.ProjectionBackend
 	EvalTimeout       time.Duration
 	NibDelegator      domain.NibDelegator
+	BlobStore         blob.BlobStore
+	SessionTTL        time.Duration
+	PublicOrigin      string
+	TrustedProxies    []string
+	// StateDir, when set, names the durable backend directory shared by the
+	// actor store and the compact observation media projection.
+	StateDir string
+	// BootstrapAdmin is the bootstrap administrator identity used to catch up a
+	// durable observation projection from authoritative actor state on startup.
+	BootstrapAdmin string
+	// BackendID identifies the durable actor backend that owns StateDir. A
+	// changed backend ID invalidates any persisted observation projection.
+	BackendID string
+	// BackendGeneration distinguishes a replaced backend that reuses BackendID.
+	BackendGeneration uint64
+	// EphemeralBackend keeps an in-memory actor backend off durable projection.
+	EphemeralBackend bool
 }
 
 // Server hosts the L3 control-plane HTTP API.
 type Server struct {
 	handler     http.Handler
 	coordinator *EvalCoordinator
+	client      *ActorClient
 }
 
 // NewServer builds the HTTP control plane over relay.ActorInvoker.
 func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
-	client, err := NewActorClient(invoker)
+	client, err := newActorClientWithOptions(
+		invoker,
+		opts.StateDir,
+		opts.BootstrapAdmin,
+		opts.BackendID,
+		opts.BackendGeneration,
+		opts.EphemeralBackend,
+	)
+	if err != nil {
+		return nil, err
+	}
+	origins, err := newPublicOriginConfig(opts.PublicOrigin, opts.TrustedProxies)
 	if err != nil {
 		return nil, err
 	}
@@ -37,49 +67,71 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 	archive := newArchiveHandlers(client)
 	graph := newGraphHandlers(client)
 	graph.coordinator = coordinator
-	events := newEventServer(client, opts.EventPollInterval)
+	events := newEventServer(client, opts.EventPollInterval, origins)
 	searchHandlers := newSearchHandlers(client, opts.SearchBackend)
 	v2 := newV2Handlers(client, coordinator)
+	sessions := newSessionManager(opts.SessionTTL)
+	sessionHandlers := newSessionHandlers(sessions, opts.Authenticator, origins)
+	blobHandlers := newBlobHandlers(client, opts.BlobStore)
 	router := chi.NewRouter()
 	router.Get("/healthz", handleHealthz)
 	router.Route("/api/v1", func(r chi.Router) {
-		r.Use(PrincipalMiddleware(opts.Authenticator))
-		r.Get("/catalog", handlers.handleGetCatalog)
-		r.Post("/spaces", handlers.handleCreateSpace)
-		r.Post("/spaces/archive", archive.handleArchiveSpace)
-		r.Post("/entities/archive", archive.handleArchiveEntities)
-		r.Post("/archive-bin/restore", archive.handleRestoreArchived)
-		r.Get("/archive-bin", archive.handleArchiveBin)
-		r.Put("/spaces/mode", handlers.handleSetAgentMode)
-		r.Put("/spaces/vault-fence", handlers.handleSetVaultFence)
-		r.Put("/spaces/grants", handlers.handleGrantPermission)
-		r.Put("/agents/ceilings", handlers.handleSetAgentCeiling)
-		r.Post("/spaces/mutations", spaces.handleApplyMutation)
-		r.Post("/spaces/pending/{pendingID}/review", spaces.handleReviewPending)
-		r.Post("/spaces/rollback-bot", spaces.handleRollbackBot)
-		r.Post("/spaces/query", spaces.handleQuerySpace)
-		r.Post("/entities/preview", graph.handlePreview)
-		r.Get("/events/poll", events.handlePoll)
-		r.Get("/events/stream", events.handleStream)
-		r.Get("/ws", events.handleWebSocket)
-		r.Get("/search", searchHandlers.handleSearch)
-		r.Put("/spaces/visibility", v2.handleSetVisibility)
-		r.Put("/spaces/imports", v2.handleSetImports)
-		r.Post("/links", v2.handleProposePeerLink)
-		r.Post("/links/{linkID}/modify", v2.handleModifyPeerLink)
-		r.Post("/links/{linkID}/review", v2.handleReviewPeerLink)
-		r.Post("/links/{linkID}/revoke", v2.handleRevokePeerLink)
-		r.Post("/entities/move", v2.handleMoveEntity)
-		r.Put("/entities/{entityID}/settings", v2.handleUpdateEntitySettings)
-		r.Post("/eval", v2.handleEval)
-		r.Post("/eval/revalidate", v2.handleRevalidate)
+		r.Group(func(r chi.Router) {
+			r.Use(PrincipalOrReadOnlySessionMiddleware(opts.Authenticator, sessions))
+			r.Get("/ws", events.handleWebSocket)
+			r.Get("/blobs/{blobID}", blobHandlers.handleDownload)
+		})
+		r.Group(func(r chi.Router) {
+			r.Use(PrincipalMiddleware(opts.Authenticator))
+			r.Get("/catalog", handlers.handleGetCatalog)
+			r.Post("/spaces", handlers.handleCreateSpace)
+			r.Post("/spaces/archive", archive.handleArchiveSpace)
+			r.Post("/entities/archive", archive.handleArchiveEntities)
+			r.Post("/archive-bin/restore", archive.handleRestoreArchived)
+			r.Get("/archive-bin", archive.handleArchiveBin)
+			r.Put("/spaces/mode", handlers.handleSetAgentMode)
+			r.Put("/spaces/vault-fence", handlers.handleSetVaultFence)
+			r.Put("/spaces/grants", handlers.handleGrantPermission)
+			r.Put("/agents/ceilings", handlers.handleSetAgentCeiling)
+			r.Post("/spaces/mutations", spaces.handleApplyMutation)
+			r.Post("/spaces/pending/{pendingID}/review", spaces.handleReviewPending)
+			r.Post("/spaces/rollback-bot", spaces.handleRollbackBot)
+			r.Post("/spaces/query", spaces.handleQuerySpace)
+			r.Post("/entities/preview", graph.handlePreview)
+			r.Get("/events/poll", events.handlePoll)
+			r.Get("/events/stream", events.handleStream)
+			r.Get("/search", searchHandlers.handleSearch)
+			r.Put("/spaces/visibility", v2.handleSetVisibility)
+			r.Put("/spaces/imports", v2.handleSetImports)
+			r.Post("/links", v2.handleProposePeerLink)
+			r.Post("/links/{linkID}/modify", v2.handleModifyPeerLink)
+			r.Post("/links/{linkID}/review", v2.handleReviewPeerLink)
+			r.Post("/links/{linkID}/revoke", v2.handleRevokePeerLink)
+			r.Post("/entities/move", v2.handleMoveEntity)
+			r.Put("/entities/{entityID}/settings", v2.handleUpdateEntitySettings)
+			r.Post("/eval", v2.handleEval)
+			r.Post("/eval/revalidate", v2.handleRevalidate)
+			r.Post("/auth/session", sessionHandlers.handleIssue)
+			r.Delete("/auth/session", sessionHandlers.handleDelete)
+			r.Post("/blobs", blobHandlers.handleUpload)
+			r.Get("/blobs/{blobID}/meta", blobHandlers.handleMeta)
+		})
 	})
-	return &Server{handler: router, coordinator: coordinator}, nil
+	return &Server{handler: router, coordinator: coordinator, client: client}, nil
 }
 
 // Handler returns the HTTP handler for the control-plane router.
 func (s *Server) Handler() http.Handler {
 	return s.handler
+}
+
+// Close stops background work owned by the server, such as the durable
+// observation projection catch-up loop.
+func (s *Server) Close() {
+	if s == nil || s.client == nil {
+		return
+	}
+	s.client.Close()
 }
 
 func handleHealthz(w http.ResponseWriter, _ *http.Request) {

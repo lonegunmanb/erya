@@ -45,7 +45,17 @@ func (s *graphServer) handlePreview(w http.ResponseWriter, r *http.Request) {
 		writePreviewError(w, err)
 		return
 	}
+	s.hydrateObservationMedia(resp.Observations)
 	WriteJSON(w, http.StatusOK, resp)
+}
+
+func (s *graphServer) hydrateObservationMedia(observations []domain.GraphObservationNode) {
+	if len(observations) == 0 || s.client == nil || s.client.observations == nil {
+		return
+	}
+	for i := range observations {
+		s.client.observations.hydrateObservationMedia(&observations[i])
+	}
 }
 
 func writePreviewError(w http.ResponseWriter, err error) {

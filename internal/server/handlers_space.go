@@ -442,6 +442,7 @@ func (s *spaceServer) handleReviewPending(w http.ResponseWriter, r *http.Request
 	}
 	pending, hasPending := pendingRevisionState(state, pendingID)
 	if req.Approve && hasPending && resp.Result.Outcome == domain.OutcomeCommitted {
+		s.client.observations.recordCommittedMutation(norm, pending.Mutation, resp.Result.Revision)
 		s.propagateDefaultObjectVisibility(r.Context(), snap.Catalog, norm, principal, pending.Mutation)
 	}
 	WriteJSON(w, http.StatusOK, resp)

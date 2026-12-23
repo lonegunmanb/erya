@@ -50,3 +50,19 @@ type BlobStore interface {
 	Open(ctx context.Context, blobID string) (io.ReadSeekCloser, error)
 	Close() error
 }
+
+// UploadStage is a temporary staging file owned by a BlobStore. Staging under
+// the configured blob storage keeps uploads working when the system temp
+// directory is unavailable or RAM-backed. Discard removes the staging file.
+type UploadStage interface {
+	io.ReadWriteSeeker
+	Discard() error
+}
+
+// UploadStager is implemented by stores that can stage multipart uploads under
+// their own root before committing metadata. CommitUploadStage sniffs and
+// publishes the same staged file without copying it into a second backing file.
+type UploadStager interface {
+	CreateUploadStage() (UploadStage, error)
+	CommitUploadStage(ctx context.Context, stage UploadStage, opts UploadOptions) (BlobMeta, error)
+}

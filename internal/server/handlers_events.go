@@ -1,9 +1,12 @@
 package server
 
 import (
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/coder/websocket"
@@ -15,10 +18,11 @@ import (
 type eventServer struct {
 	client       *ActorClient
 	pollInterval time.Duration
+	origins      publicOriginConfig
 }
 
-func newEventServer(client *ActorClient, pollInterval time.Duration) *eventServer {
-	return &eventServer{client: client, pollInterval: pollInterval}
+func newEventServer(client *ActorClient, pollInterval time.Duration, origins publicOriginConfig) *eventServer {
+	return &eventServer{client: client, pollInterval: pollInterval, origins: origins}
 }
 
 func (s *eventServer) handlePoll(w http.ResponseWriter, r *http.Request) {
@@ -80,6 +84,11 @@ func (s *eventServer) handleStream(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *eventServer) handleWebSocket(w http.ResponseWriter, r *http.Request) {
+	scheme, host, ok := resolveSameOriginWebSocket(r, s.origins)
+	if !ok {
+		WriteError(w, http.StatusForbidden, "FORBIDDEN", "cross-origin websocket rejected")
+		return
+	}
 	principal, ok := principalFromRequest(w, r)
 	if !ok {
 		return
@@ -93,7 +102,19 @@ func (s *eventServer) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		writeEventTransportError(w, err)
 		return
 	}
-	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+	// The websocket library validates Origin against the request Host/TLS. A
+	// trusted TLS-terminating proxy may rewrite Host to the upstream address, so
+	// pass a cloned request carrying the already-validated public authority.
+	acceptReq := r
+	if host != "" && (host != r.Host || (scheme == "https" && r.TLS == nil)) {
+		clone := r.Clone(r.Context())
+		clone.Host = host
+		if scheme == "https" && clone.TLS == nil {
+			clone.TLS = &tls.ConnectionState{}
+		}
+		acceptReq = clone
+	}
+	conn, err := websocket.Accept(w, acceptReq, nil)
 	if err != nil {
 		return
 	}
@@ -107,6 +128,30 @@ func (s *eventServer) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		return conn.Write(wsCtx, websocket.MessageText, payload)
 	}
 	_ = StreamEvents(wsCtx, s.client, principal, aligned, s.pollInterval, emit)
+}
+
+func resolveSameOriginWebSocket(r *http.Request, origins publicOriginConfig) (string, string, bool) {
+	scheme, host, err := origins.resolve(r)
+	if err != nil {
+		return "", "", false
+	}
+	originHeaders := r.Header.Values("Origin")
+	if len(originHeaders) == 0 {
+		return scheme, host, true
+	}
+	if len(originHeaders) != 1 {
+		return "", "", false
+	}
+	raw := strings.TrimSpace(originHeaders[0])
+	if raw == "" || strings.EqualFold(raw, "null") {
+		return "", "", false
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return "", "", false
+	}
+	ok := strings.EqualFold(parsed.Scheme, scheme) && strings.EqualFold(parsed.Host, host)
+	return scheme, host, ok
 }
 
 func parseStreamParamsOrFail(w http.ResponseWriter, r *http.Request) (StreamParams, bool) {

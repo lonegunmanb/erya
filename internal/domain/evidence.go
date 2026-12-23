@@ -2,6 +2,7 @@ package domain
 
 import (
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -201,7 +202,39 @@ func validateObservationPayload(obs Observation) error {
 			return fmt.Errorf("%w: blank cited observation ID", ErrInvalidObservation)
 		}
 	}
+	if obs.ExternalURL != "" {
+		if err := validateObservationExternalURL(obs.ExternalURL); err != nil {
+			return fmt.Errorf("%w: %w", ErrInvalidObservation, err)
+		}
+	}
+	if obs.MediaCategory != "" && !validMediaCategory(obs.MediaCategory) {
+		return fmt.Errorf("%w: unsupported media category %q", ErrInvalidObservation, obs.MediaCategory)
+	}
 	return validateEvidenceAuthor(obs.Author, ErrInvalidObservation)
+}
+
+func validateObservationExternalURL(raw string) error {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("invalid external_url: %w", err)
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return fmt.Errorf("external_url scheme %q is not allowed", parsed.Scheme)
+	}
+	if parsed.Host == "" {
+		return fmt.Errorf("external_url host is required")
+	}
+	return nil
+}
+
+func validMediaCategory(category string) bool {
+	switch category {
+	case MediaDocument, MediaAudio, MediaVideo, MediaImage, MediaLink:
+		return true
+	default:
+		return false
+	}
 }
 
 func validateMentionPayload(onto EffectiveOntology, mention ScopedMention) error {
