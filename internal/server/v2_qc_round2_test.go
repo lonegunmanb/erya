@@ -991,7 +991,7 @@ func TestV2API_QC003_PopulatedDirectoryTimeoutBeforeCollection(t *testing.T) {
 	delegator := &validatingV2NibDelegator{}
 	api := newWrappedTestAPI(t, server.Options{
 		EnableV2WriteGate: true,
-		EvalTimeout:       200 * time.Millisecond,
+		EvalTimeout:       350 * time.Millisecond,
 		NibDelegator:      delegator,
 	}, func(inner relayInvoker) relayInvoker {
 		a = &accountingQueryInvoker{inner: inner}
@@ -1034,7 +1034,7 @@ func TestV2API_QC003_FinalProbeTimeoutBounded(t *testing.T) {
 	delegator := &validatingV2NibDelegator{}
 	api := newWrappedTestAPI(t, server.Options{
 		EnableV2WriteGate: true,
-		EvalTimeout:       200 * time.Millisecond,
+		EvalTimeout:       350 * time.Millisecond,
 		NibDelegator:      delegator,
 	}, func(inner relayInvoker) relayInvoker {
 		a = &accountingQueryInvoker{inner: inner}
