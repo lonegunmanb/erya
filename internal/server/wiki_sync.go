@@ -92,8 +92,9 @@ type wikiPlan struct {
 	Layers             []domain.OntologyLayer
 }
 
-var wikiSystemPrincipal = protocol.CallerPrincipal{Kind: protocol.PrincipalSystem, IdentityID: "system"}
+var wikiSystemPrincipal = protocol.CallerPrincipal{Kind: protocol.PrincipalSystem, IdentityID: "system:wiki"}
 
+//nolint:funlen,gocognit // Preflight validates every wiki primitive form in one ordered pass.
 func buildWikiPlan(
 	ctx context.Context,
 	client *ActorClient,
@@ -574,6 +575,7 @@ func wikiCheckObservation(ledger domain.SpaceLedger, obsID string, acting protoc
 	return ""
 }
 
+//nolint:funlen,gocognit // Execution applies ordered idempotent ledger and catalog mutations.
 func executeWikiPlan(
 	ctx context.Context,
 	client *ActorClient,
