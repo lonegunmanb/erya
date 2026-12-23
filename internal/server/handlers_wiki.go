@@ -21,9 +21,10 @@ import (
 )
 
 type wikiHandlers struct {
-	client *ActorClient
-	store  collab.Store
-	locks  sync.Map
+	client          *ActorClient
+	store           collab.Store
+	locks           sync.Map
+	abandonedLeases sync.Map
 }
 
 func newWikiHandlers(client *ActorClient, store collab.Store) *wikiHandlers {
@@ -652,14 +653,57 @@ func (h *wikiHandlers) handleListProposals(w http.ResponseWriter, r *http.Reques
 	WriteJSON(w, http.StatusOK, WikiProposalsResp{Proposals: out})
 }
 
-func releaseProposalApproval(store collab.Store, lease collab.ProposalApprovalLease) *wikiError {
-	releaseCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+const (
+	proposalReleaseAttempts = 3
+	proposalReleaseTimeout  = 5 * time.Second
+)
+
+// releaseProposalApproval retries transient store failures with a bounded
+// context detached from the request so a canceled review can still roll back.
+func releaseProposalApproval(store collab.Store, lease collab.ProposalApprovalLease) error {
+	releaseCtx, cancel := context.WithTimeout(context.Background(), proposalReleaseTimeout)
 	defer cancel()
-	if err := store.ReleaseProposalApproval(releaseCtx, lease); err != nil &&
-		!errors.Is(err, collab.ErrProposalNotPending) {
-		return internalWikiError()
+	backoff := 10 * time.Millisecond
+	var lastErr error
+	for attempt := range proposalReleaseAttempts {
+		err := store.ReleaseProposalApproval(releaseCtx, lease)
+		if err == nil || errors.Is(err, collab.ErrProposalNotPending) {
+			return nil
+		}
+		lastErr = err
+		if attempt == proposalReleaseAttempts-1 {
+			break
+		}
+		timer := time.NewTimer(backoff)
+		select {
+		case <-timer.C:
+		case <-releaseCtx.Done():
+			timer.Stop()
+			return lastErr
+		}
+		backoff *= 2
 	}
-	return nil
+	return lastErr
+}
+
+// recoverAbandonedApproval releases a previously failed cleanup lease using its
+// original token. ReleaseProposalApproval is token-fenced, so this can never
+// reset a committed approval or a newer lease.
+func (h *wikiHandlers) recoverAbandonedApproval(proposalID string) (bool, *wikiError) {
+	value, ok := h.abandonedLeases.Load(proposalID)
+	if !ok {
+		return false, nil
+	}
+	lease, ok := value.(collab.ProposalApprovalLease)
+	if !ok {
+		h.abandonedLeases.Delete(proposalID)
+		return false, nil
+	}
+	if err := releaseProposalApproval(h.store, lease); err != nil {
+		return false, internalWikiError()
+	}
+	h.abandonedLeases.Delete(proposalID)
+	return true, nil
 }
 
 func (h *wikiHandlers) handleReviewProposal(w http.ResponseWriter, r *http.Request) {
@@ -686,12 +730,29 @@ func (h *wikiHandlers) handleReviewProposal(w http.ResponseWriter, r *http.Reque
 		writeInternalError(w)
 		return
 	}
-	if proposal.Status != collab.ProposalPending {
-		WriteError(w, http.StatusConflict, ErrCodeProposalNotPending, "proposal is not pending")
-		return
-	}
 	snap, meta, ok := h.authorizeWikiReview(w, ctx, principal, proposal, req.Approve)
 	if !ok {
+		return
+	}
+	if req.Approve && proposal.Status == collab.ProposalApproving {
+		if _, abandoned := h.abandonedLeases.Load(proposalID); abandoned {
+			if _, werr := h.recoverAbandonedApproval(proposalID); werr != nil {
+				writeWikiFailure(w, werr)
+				return
+			}
+			proposal, err = h.store.GetWikiProposal(ctx, proposalID)
+			if errors.Is(err, collab.ErrNotFound) {
+				WriteError(w, http.StatusNotFound, "NOT_FOUND", "proposal not found")
+				return
+			}
+			if err != nil {
+				writeInternalError(w)
+				return
+			}
+		}
+	}
+	if proposal.Status != collab.ProposalPending {
+		WriteError(w, http.StatusConflict, ErrCodeProposalNotPending, "proposal is not pending")
 		return
 	}
 	if !req.Approve {
@@ -814,9 +875,11 @@ func (h *wikiHandlers) executeApprovedProposal(
 
 func (h *wikiHandlers) failApprovedProposal(w http.ResponseWriter, lease collab.ProposalApprovalLease, cause *wikiError) {
 	if releaseErr := releaseProposalApproval(h.store, lease); releaseErr != nil {
-		writeWikiFailure(w, releaseErr)
+		h.abandonedLeases.Store(lease.ProposalID, lease)
+		writeWikiFailure(w, internalWikiError())
 		return
 	}
+	h.abandonedLeases.Delete(lease.ProposalID)
 	writeWikiFailure(w, cause)
 }
 

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/lonegunmanb/erya/internal/actor/catalog"
@@ -677,31 +678,59 @@ func wikiReplayConflictError() *wikiError {
 	return &wikiError{Status: http.StatusConflict, Code: "CONFLICT", Message: "conflicting wiki replay payload"}
 }
 
+func wikiFallbackExcerptVersion(excerpt string) (uint64, bool) {
+	rest, ok := strings.CutPrefix(excerpt, "Wiki edit v")
+	if !ok {
+		return 0, false
+	}
+	versionPart, _, ok := strings.Cut(rest, " by ")
+	if !ok || versionPart == "" {
+		return 0, false
+	}
+	version, err := strconv.ParseUint(versionPart, 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return version, true
+}
+
+// wikiObservationPayloadEqual compares semantic observation fields. The
+// fallback wiki excerpt and author may differ across reviewers completing the
+// same unchanged proposal, so only the excerpt version must match.
 func wikiObservationPayloadEqual(existing, planned domain.Observation) bool {
-	return existing.ID == planned.ID && existing.SpacePath == planned.SpacePath &&
-		existing.SourceID == planned.SourceID && existing.SourceKind == planned.SourceKind &&
-		slices.Equal(existing.CitesObsIDs, planned.CitesObsIDs) && existing.Excerpt == planned.Excerpt &&
-		existing.Author == planned.Author && existing.Title == planned.Title &&
-		existing.BlobID == planned.BlobID && existing.ExternalURL == planned.ExternalURL &&
-		existing.MediaCategory == planned.MediaCategory &&
-		slices.Equal(existing.Timestamps, planned.Timestamps)
+	if existing.ID != planned.ID || existing.SpacePath != planned.SpacePath ||
+		existing.SourceID != planned.SourceID || existing.SourceKind != planned.SourceKind ||
+		!slices.Equal(existing.CitesObsIDs, planned.CitesObsIDs) ||
+		existing.Title != planned.Title || existing.BlobID != planned.BlobID ||
+		existing.ExternalURL != planned.ExternalURL ||
+		existing.MediaCategory != planned.MediaCategory ||
+		!slices.Equal(existing.Timestamps, planned.Timestamps) {
+		return false
+	}
+	if existing.Excerpt == planned.Excerpt && existing.Author == planned.Author {
+		return true
+	}
+	existingVersion, existingOK := wikiFallbackExcerptVersion(existing.Excerpt)
+	plannedVersion, plannedOK := wikiFallbackExcerptVersion(planned.Excerpt)
+	return existingOK && plannedOK && existingVersion == plannedVersion
 }
 
 func wikiClaimPayloadEqual(existing, planned domain.Claim) bool {
 	return existing.ID == planned.ID && existing.ObsID == planned.ObsID &&
 		existing.Predicate == planned.Predicate &&
 		slices.Equal(existing.ArgMentionIDs, planned.ArgMentionIDs) &&
-		existing.Polarity == planned.Polarity && existing.Author == planned.Author
+		existing.Polarity == planned.Polarity
 }
 
 func wikiTombstonePayloadEqual(existing, planned domain.Tombstone) bool {
 	return existing.ID == planned.ID && existing.TargetKind == planned.TargetKind &&
 		existing.TargetID == planned.TargetID && existing.Reason == planned.Reason &&
-		existing.Author == planned.Author && existing.ArchiveBatchID == planned.ArchiveBatchID
+		existing.ArchiveBatchID == planned.ArchiveBatchID
 }
 
 func wikiPeerLinkMatchesPropose(link domain.PeerLink, req domain.ProposePeerLinkReq) bool {
-	return link.LinkID == req.LinkID && link.SourceSpacePath == req.SourceSpacePath &&
+	return link.LinkID == req.LinkID && link.Status == domain.PeerLinkActive &&
+		link.SourceSpacePath == req.SourceSpacePath &&
 		link.SourceEntityID == req.SourceEntityID && link.TargetSpacePath == req.TargetSpacePath &&
 		link.TargetEntityID == req.TargetEntityID && link.Predicate == req.Predicate &&
 		link.EvidenceOriginSpace == req.EvidenceOriginSpace && link.EvidenceClaimID == req.EvidenceClaimID
@@ -723,7 +752,7 @@ func executeWikiPlan(
 	filtered := domain.WriteMutation{}
 	for _, obs := range plan.Mutation.Observations {
 		if existing, exists := ledger.Observations[obs.ID]; exists {
-			if !wikiObservationPayloadEqual(existing, obs) {
+			if !wikiObservationPayloadEqual(existing, obs) || !domain.IsObservationActive(ledger, obs.ID, 0) {
 				return wikiReplayConflictError()
 			}
 			continue
@@ -732,7 +761,7 @@ func executeWikiPlan(
 	}
 	for _, claim := range plan.Mutation.Claims {
 		if existing, exists := ledger.Claims[claim.ID]; exists {
-			if !wikiClaimPayloadEqual(existing, claim) {
+			if !wikiClaimPayloadEqual(existing, claim) || !domain.IsClaimActive(ledger, claim.ID, 0) {
 				return wikiReplayConflictError()
 			}
 			continue
@@ -741,14 +770,15 @@ func executeWikiPlan(
 	}
 	for _, tomb := range plan.Mutation.Tombstones {
 		if existing, exists := ledger.Tombstones[tomb.ID]; exists {
-			if !wikiTombstonePayloadEqual(existing, tomb) {
+			if !wikiTombstonePayloadEqual(existing, tomb) || !domain.IsTombstoneEffective(ledger, tomb.ID, 0) {
 				return wikiReplayConflictError()
 			}
 			continue
 		}
 		duplicateTarget := false
 		for _, existing := range ledger.Tombstones {
-			if existing.TargetKind == tomb.TargetKind && existing.TargetID == tomb.TargetID {
+			if existing.TargetKind == tomb.TargetKind && existing.TargetID == tomb.TargetID &&
+				domain.IsTombstoneEffective(ledger, existing.ID, 0) {
 				duplicateTarget = true
 				break
 			}
