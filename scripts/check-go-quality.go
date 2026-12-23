@@ -137,7 +137,7 @@ func run(opts options) error {
 }
 
 func ensurePinnedTLA2ToolsJar() error {
-	jarPath := filepath.Join("tools", "tla", "tla2tools.jar")
+	jarPath := tla2tools.ResolveJarPath(filepath.Join("tools", "tla", "tla2tools.jar"))
 	if err := tla2tools.Ensure(context.Background(), jarPath, os.Stderr); err != nil {
 		return fmt.Errorf("ensure pinned tla2tools.jar: %w", err)
 	}

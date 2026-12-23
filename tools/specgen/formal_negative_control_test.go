@@ -11,11 +11,12 @@ import (
 
 	"github.com/lonegunmanb/erya/internal/tlcrunner"
 	"github.com/lonegunmanb/erya/tools/specgen"
+	"github.com/lonegunmanb/erya/tools/tla2tools"
 )
 
 func formalJarPath(t *testing.T) string {
 	t.Helper()
-	jar := filepath.Join("..", "tla", "tla2tools.jar")
+	jar := tla2tools.ResolveJarPath(filepath.Join("..", "tla", "tla2tools.jar"))
 	if _, err := os.Stat(jar); err != nil {
 		t.Fatalf("pinned tla2tools.jar missing at %s: %v", jar, err)
 	}

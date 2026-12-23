@@ -13,6 +13,7 @@ import (
 
 	"github.com/lonegunmanb/erya/internal/tlcrunner"
 	"github.com/lonegunmanb/erya/tools/specgen"
+	"github.com/lonegunmanb/erya/tools/tla2tools"
 )
 
 const (
@@ -133,7 +134,7 @@ func parseFlags(args []string, stderr io.Writer) (cliFlags, int) {
 	check := fs.Bool("check", false, "verify generated files are up to date without writing")
 	verify := fs.Bool("verify", false, "run TLC verification over generated TLA+ files")
 	lockFile := fs.String("lock-file", defaultLockFile, "path to proofs.lock.json cache")
-	jarPath := fs.String("jar", defaultJarPath, "path to pinned tla2tools.jar")
+	jarPath := fs.String("jar", tla2tools.ResolveJarPath(defaultJarPath), "path to pinned tla2tools.jar")
 	force := fs.Bool("force", false, "force TLC re-verification ignoring lock cache")
 	if err := fs.Parse(args); err != nil {
 		return cliFlags{}, 2

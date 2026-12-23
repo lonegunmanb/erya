@@ -27,6 +27,11 @@ const (
 	// URLEnvVar optionally overrides the download URL for mirrors or tests.
 	// The pinned SHA-256 is always enforced regardless of the URL source.
 	URLEnvVar = "ERYA_TLA2TOOLS_URL"
+	// PathEnvVar optionally points to a pre-baked pinned tla2tools.jar (for
+	// example `/usr/local/share/tla/tla2tools.jar` in a sandbox image). When
+	// set and SHA-256 verified, ResolveJarPath returns it so callers never need
+	// to write into a read-only checkout.
+	PathEnvVar = "TLA2TOOLS_JAR"
 
 	downloadTimeout = 2 * time.Minute
 	tempPattern     = "tla2tools-*.tmp"
@@ -38,6 +43,15 @@ const (
 	// to the request by locatorGetter immediately before HttpGetter runs.
 	metadataSource = "https://erya-tla2tools.invalid/tla2tools.jar"
 )
+
+// ResolveJarPath returns the TLA2TOOLS_JAR environment override when set (for
+// example a pre-baked read-only jar in a sandbox image), otherwise fallback.
+func ResolveJarPath(fallback string) string {
+	if env := strings.TrimSpace(os.Getenv(PathEnvVar)); env != "" {
+		return env
+	}
+	return fallback
+}
 
 // Ensure ensures jarPath exists and matches PinnedSHA256, downloading from
 // ERYA_TLA2TOOLS_URL (or PinnedURL) via go-getter when the jar is absent or

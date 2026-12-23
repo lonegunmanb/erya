@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lonegunmanb/erya/tools/specgen"
+	"github.com/lonegunmanb/erya/tools/tla2tools"
 )
 
 func tlaTestLoadFixture(t *testing.T) *specgen.ActorSpecIR {
@@ -219,7 +220,7 @@ func TestGenerateTLA_StagedRequestFieldIsPersistedState(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "WorkerTicket.tla"), tlaBytes, 0o644); err != nil {
 		t.Fatalf("write staged tla: %v", err)
 	}
-	jar, err := filepath.Abs(filepath.Join("..", "tla", "tla2tools.jar"))
+	jar, err := filepath.Abs(tla2tools.ResolveJarPath(filepath.Join("..", "tla", "tla2tools.jar")))
 	if err != nil {
 		t.Fatalf("resolve tla2tools.jar: %v", err)
 	}
@@ -436,7 +437,7 @@ func sanyCheckModel(t *testing.T, name string, tlaBytes []byte) {
 	if err := os.WriteFile(filepath.Join(dir, name), tlaBytes, 0o644); err != nil {
 		t.Fatalf("write %s: %v", name, err)
 	}
-	jar, err := filepath.Abs(filepath.Join("..", "tla", "tla2tools.jar"))
+	jar, err := filepath.Abs(tla2tools.ResolveJarPath(filepath.Join("..", "tla", "tla2tools.jar")))
 	if err != nil {
 		t.Fatalf("resolve tla2tools.jar: %v", err)
 	}

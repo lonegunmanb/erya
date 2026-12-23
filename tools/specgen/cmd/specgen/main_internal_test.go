@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/lonegunmanb/erya/internal/tlcrunner"
+	"github.com/lonegunmanb/erya/tools/tla2tools"
 )
 
 func TestRun_FreshOutputCreationModesHonorUmask(t *testing.T) {
@@ -216,7 +217,7 @@ func TestRun_VerifyCacheHitAvoidsSharedSpecStaging(t *testing.T) {
 	if code := run([]string{"--spec", specPath, "--tla-out", tlaOut}, &first); code != 0 {
 		t.Fatalf("generate TLA failed (%d): %s", code, first.String())
 	}
-	jarPath, err := filepath.Abs(filepath.Join("..", "..", "..", "..", "tools", "tla", "tla2tools.jar"))
+	jarPath, err := filepath.Abs(tla2tools.ResolveJarPath(filepath.Join("..", "..", "..", "..", "tools", "tla", "tla2tools.jar")))
 	if err != nil {
 		t.Fatalf("resolve pinned jar path: %v", err)
 	}

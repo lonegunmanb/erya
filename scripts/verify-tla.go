@@ -62,7 +62,7 @@ func run(force bool) error {
 		return err
 	}
 
-	jarPath := filepath.Join(root, "tools", "tla", "tla2tools.jar")
+	jarPath := tla2tools.ResolveJarPath(filepath.Join(root, "tools", "tla", "tla2tools.jar"))
 	if err := tla2tools.Ensure(context.Background(), jarPath, os.Stdout); err != nil {
 		return fmt.Errorf("ensure tla2tools.jar: %w", err)
 	}
