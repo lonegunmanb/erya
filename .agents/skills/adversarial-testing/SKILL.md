@@ -59,6 +59,7 @@ When authoring tests up front (especially in `*_tests` Test-Author workers), sys
    - Slice tests at state-commit and async-projection handoffs (e.g. after `SpaceActor` write before/after `SpaceCatalogActor` projection settles, after PR approval commit, and with an unrelated concurrent catalog write interleaved during wait) instead of only testing monolithic happy paths.
 4. **Exploratory 3-Layer Model (Focus on Feature Interactions)**:
    - After single-feature checks, explicitly include **3–5 high-risk feature-interaction pairs** (e.g. `default_object_visibility × PR approval commit`, `entity move × search/catalog privacy`, `--max-hops 0 × imports`, `--dry-run × rollback-bot`).
+   - **Existing-Entrypoint & Upgrade/Rollback Impact Scan**: Whenever introducing a new lifecycle state (e.g. `Archived`, `Paused`), retiring a feature, or changing persisted formats, enumerate ALL existing write/query entrypoints in the same package/layer (e.g. `CreateSpace`, `MoveEntity`, `ProposePeerLink`, `SyncFootprint`, `scope_collector`) and add explicit tests for (a) each existing entrypoint encountering the new state, and (b) persisted pre-upgrade records / outbox items / rollback compatibility.
    - Prefer `httptest.ResponseRecorder` for HTTP contract tests, reserve real TCP `httptest.NewServer` / SQLite for streaming/search/E2E seams, and never re-invoke exported `Test*` functions inside `t.Run` (use unexported helpers).
 
 ## Pre-Complete 60-Second Self-QC Checklist
