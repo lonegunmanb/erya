@@ -1,0 +1,875 @@
+package server_test
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/url"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/lonegunmanb/erya/internal/actor/space"
+	"github.com/lonegunmanb/erya/internal/actorhost"
+	"github.com/lonegunmanb/erya/internal/collab"
+	"github.com/lonegunmanb/erya/internal/domain"
+	"github.com/lonegunmanb/erya/internal/protocol"
+	"github.com/lonegunmanb/erya/internal/server"
+)
+
+const (
+	wikiPage   = "person:wiki-page"
+	wikiPeer   = "person:wiki-peer"
+	wikiOther  = "person:wiki-other"
+	wikiLocal  = "[[claim:flagged(self)]]"
+	wikiRel    = "[[rel:partners->" + wikiPeer + "]]"
+	wikiAPI    = "/api/v1/wiki/"
+	wikiDrafts = "/api/v1/drafts"
+)
+
+var (
+	wikiEditor      = headersFor(protocol.PrincipalUser, "user:alice")
+	errWikiInjected = errors.New("injected wiki write failure")
+)
+
+type wikiStoreFaults struct {
+	collab.Store
+	failPut, failCommit atomic.Bool
+	beforeCommit        func(context.Context)
+}
+
+func (s *wikiStoreFaults) PutWikiDocument(ctx context.Context, base uint64, doc collab.WikiDocument) (collab.WikiDocument, error) {
+	if s.failPut.Swap(false) {
+		return collab.WikiDocument{}, errWikiInjected
+	}
+	return s.Store.PutWikiDocument(ctx, base, doc)
+}
+
+func (s *wikiStoreFaults) CommitProposalApproval(ctx context.Context, lease collab.ProposalApprovalLease, doc collab.WikiDocument, reviewer protocol.CallerPrincipal, comment string) (collab.WikiDocument, collab.WikiProposal, error) {
+	if s.beforeCommit != nil {
+		s.beforeCommit(ctx)
+	}
+	if s.failCommit.Swap(false) {
+		return collab.WikiDocument{}, collab.WikiProposal{}, errWikiInjected
+	}
+	return s.Store.CommitProposalApproval(ctx, lease, doc, reviewer, comment)
+}
+
+type wikiActorFaults struct {
+	relayInvoker
+	fail    atomic.Bool
+	onFault func(context.Context)
+}
+
+func (a *wikiActorFaults) InvokeActor(ctx context.Context, actorType, id, method string, body []byte) ([]byte, error) {
+	if actorType == "SpaceActor" && method == "ApplyMutation" && a.fail.Swap(false) {
+		if a.onFault != nil {
+			a.onFault(ctx)
+		}
+		return nil, errWikiInjected
+	}
+	return a.relayInvoker.InvokeActor(ctx, actorType, id, method, body)
+}
+
+type wikiFixture struct {
+	*testAPI
+	store *wikiStoreFaults
+	actor *wikiActorFaults
+}
+
+// Slice 041 has yet to add the collab store to server.Options. Discover the
+// field by its contract type so this suite can compile and reach the real
+// router today. Replace with a typed Options literal when the field lands.
+func wikiServerOptions(store collab.Store) server.Options {
+	var opts server.Options
+	v := reflect.ValueOf(&opts).Elem()
+	for i := range v.NumField() {
+		field := v.Field(i)
+		if field.CanSet() && field.Type() == reflect.TypeFor[collab.Store]() {
+			field.Set(reflect.ValueOf(store))
+			break
+		}
+	}
+	return opts
+}
+
+func newWikiFixture(t *testing.T) *wikiFixture {
+	t.Helper()
+	store, err := collab.OpenSQLiteStore(t.Context(), ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	cluster, err := actorhost.NewMemCluster("user:admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := cluster.WaitOutboxDrained(testOutboxDrainTimeout); err != nil {
+			t.Error(err)
+		}
+		if err := cluster.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	f := &wikiFixture{store: &wikiStoreFaults{Store: store}, actor: &wikiActorFaults{relayInvoker: cluster.Invoker()}}
+	srv, err := server.NewServer(f.actor, wikiServerOptions(f.store))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.testAPI = &testAPI{cluster: cluster, handler: srv.Handler()}
+	stage6Setup(t, f.testAPI, "/a", "/b", "/vault")
+	admin := adminHeaders()
+	roles := []domain.RoleDef{{Name: "from", EntityKind: "person"}, {Name: "to", EntityKind: "person"}}
+	v2ApplyMutation(t, f.testAPI, admin, "/", "wiki relation predicates", domain.WriteMutation{Terms: []domain.TermDef{
+		spaceTerm("partners", domain.TermPredicate, roles, false),
+		spaceTerm("controlled_by", domain.TermPredicate, roles, false),
+	}}, http.StatusOK)
+	grantTestPermission(t, f.testAPI, admin, "/a", "user:alice", 3)
+	grantTestPermission(t, f.testAPI, admin, "/b", "user:alice", 1)
+	grantTestPermission(t, f.testAPI, admin, "/vault", "user:admin", 7)
+	setTestVaultFence(t, f.testAPI, admin, "/vault", true)
+	for _, entry := range []struct{ path, id, label string }{
+		{"/a", wikiPage, "page"}, {"/b", wikiPeer, "peer"}, {"/b", wikiOther, "other"},
+	} {
+		stage6Flag(t, f.testAPI, entry.path, entry.label, entry.id, domain.PolarityPositive)
+		v2Call(t, f.testAPI, http.MethodPut, "/api/v1/entities/"+entry.id+"/settings", admin,
+			map[string]any{"space_path": entry.path, "visibility": "PUBLIC", "auto_accept_links": true}, http.StatusOK)
+	}
+	return f
+}
+
+func (f *wikiFixture) spaceState(t *testing.T, path string) *domain.SpaceState {
+	t.Helper()
+	r, err := f.cluster.Space(path).QuerySpace(t.Context(), space.QuerySpaceReq{SpacePath: path, Kind: space.QueryRawState})
+	if err != nil || r == nil || r.State == nil {
+		t.Fatalf("read ledger %s: response=%+v error=%v", path, r, err)
+	}
+	return r.State
+}
+
+func (f *wikiFixture) ledger(t *testing.T, path string) domain.SpaceLedger {
+	t.Helper()
+	return f.spaceState(t, path).Ledger
+}
+
+func (f *wikiFixture) links(t *testing.T) map[string]domain.PeerLink {
+	t.Helper()
+	snapshot, _ := fetchCatalog(t, f.testAPI, adminHeaders())
+	return snapshot.Catalog.PeerLinks
+}
+
+func (f *wikiFixture) move(t *testing.T, entity, from, to, visibility string) {
+	t.Helper()
+	v2Call(t, f.testAPI, http.MethodPost, "/api/v1/entities/move", adminHeaders(), map[string]any{
+		"entity_id": entity, "from_space_path": from, "to_space_path": to, "new_visibility": visibility,
+	}, http.StatusOK)
+	waitEventsOutboxDrained(t, f.testAPI)
+}
+
+func (f *wikiFixture) mode(t *testing.T, mode domain.AgentMode) {
+	t.Helper()
+	admin := adminHeaders()
+	grantTestPermission(t, f.testAPI, admin, "/a", spaceTestAgentID, 3)
+	mustAPICommand(t, f.testAPI, http.MethodPut, "/api/v1/agents/ceilings", admin,
+		map[string]any{"agent_id": spaceTestAgentID, "max_perm": 3, "allowed_prefixes": []string{"/a"}}, http.StatusOK)
+	mustAPICommand(t, f.testAPI, http.MethodPut, "/api/v1/spaces/mode", admin,
+		map[string]any{"space_path": "/a", "explicit_mode": mode}, http.StatusOK)
+}
+
+func (f *wikiFixture) put(t *testing.T, caller map[string]string, entity string, req server.WikiPutReq, want int) server.WikiPutResp {
+	t.Helper()
+	return stage6Decode[server.WikiPutResp](t, v2Call(t, f.testAPI, http.MethodPut, wikiAPI+url.PathEscape(entity), caller, req, want))
+}
+
+func (f *wikiFixture) publish(t *testing.T, entity string, base uint64, markdown string) collab.WikiDocument {
+	t.Helper()
+	r := f.put(t, adminHeaders(), entity, server.WikiPutReq{BaseVersion: base, ContentMarkdown: markdown, Summary: "Owner edit"}, http.StatusOK)
+	if r.Document == nil || r.Proposal != nil || r.Document.Version != base+1 || r.Document.EntityID != entity {
+		t.Fatalf("direct publish response: %+v", r)
+	}
+	return *r.Document
+}
+
+func (f *wikiFixture) submit(t *testing.T, req server.WikiPutReq) collab.WikiProposal {
+	t.Helper()
+	r := f.put(t, wikiEditor, wikiPage, req, http.StatusAccepted)
+	if r.Document != nil || r.Proposal == nil || r.Proposal.ProposalID == "" || r.Proposal.Status != collab.ProposalPending || r.Proposal.BaseVersion != req.BaseVersion {
+		t.Fatalf("pending proposal response: %+v", r)
+	}
+	return *r.Proposal
+}
+
+func wikiReviewPath(p collab.WikiProposal) string {
+	return wikiAPI + "proposals/" + url.PathEscape(p.ProposalID) + "/review"
+}
+
+func wikiDraftPath(entity string) string {
+	return wikiDrafts + "?" + url.Values{"entity_id": {entity}}.Encode()
+}
+
+func wikiBindings(t *testing.T, markdown string) []collab.ParsedPrimitive {
+	t.Helper()
+	got, diagnostics := collab.ParseWikiMarkdown(markdown, nil)
+	if len(diagnostics) != 0 {
+		t.Fatalf("stored markdown does not parse: %+v (%s)", diagnostics, markdown)
+	}
+	return got
+}
+
+func wikiEqual[T any](t *testing.T, label string, got, want T) {
+	t.Helper()
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("%s: got %+v, want %+v", label, got, want)
+	}
+}
+
+func TestWikiAPI_OwnerPublishBackfillHydrationAndMovePreservation(t *testing.T) {
+	t.Skip("pending implementation in next worker")
+	f := newWikiFixture(t)
+	admin := adminHeaders()
+	const confidential = "Unpublished editorial context: 证据草稿"
+	md := "## Evidence\n" + confidential + "\n" + wikiRel + "\n[[!rel:partners->" + wikiOther + "]]\n" + wikiLocal
+	start := f.ledger(t, "/a")
+	doc := f.publish(t, wikiPage, 0, md)
+	bindings := wikiBindings(t, doc.ContentMarkdown)
+	if len(bindings) != 3 {
+		t.Fatalf("want three backfilled primitives: %+v", bindings)
+	}
+	obsID := "obs-wiki-" + wikiPage + "-v1"
+	ledger := f.ledger(t, "/a")
+	wikiEqual(t, "number of new observations", len(ledger.Observations)-len(start.Observations), 1)
+	wikiEqual(t, "number of new claims", len(ledger.Claims)-len(start.Claims), 3)
+	obs := ledger.Observations[obsID]
+	wikiEqual(t, "fallback kind", obs.SourceKind, domain.SourceFirsthandWitness)
+	wikiEqual(t, "fallback source", obs.SourceID, "wiki:"+wikiPage+":v1")
+	wikiEqual(t, "fallback safe excerpt", obs.Excerpt, "Wiki edit v1 by user:admin")
+	links := f.links(t)
+	wikiEqual(t, "exactly one positive cross-space link", len(links), 1)
+	for i, p := range bindings {
+		if !strings.HasPrefix(p.ClaimID, "clm-wiki-"+wikiPage+"-v1-") || p.ObservationID != obsID {
+			t.Fatalf("primitive %d lacks deterministic anchors: %+v", i, p)
+		}
+		claim := ledger.Claims[p.ClaimID]
+		polarity := domain.PolarityPositive
+		if i == 1 {
+			polarity = domain.PolarityNegative
+		}
+		wikiEqual(t, "claim polarity", claim.Polarity, polarity)
+		wikiEqual(t, "claim predicate", claim.Predicate, p.Predicate)
+		wikiEqual(t, "claim shared evidence", claim.ObsID, obsID)
+		if i == 0 {
+			if !strings.HasPrefix(p.LinkID, "lnk-wiki-"+wikiPage+"-v1-") {
+				t.Fatalf("missing deterministic link anchor: %+v", p)
+			}
+			link := links[p.LinkID]
+			wikiEqual(t, "link support", link.EvidenceClaimID, p.ClaimID)
+			wikiEqual(t, "link endpoints", [2]string{link.SourceEntityID, link.TargetEntityID}, [2]string{wikiPage, wikiPeer})
+			wikiEqual(t, "link status", link.Status, domain.PeerLinkActive)
+		} else {
+			wikiEqual(t, "negative or local assertion has no link", p.LinkID, "")
+		}
+	}
+	draftReq := server.DraftPutReq{ContentMarkdown: "## Private working copy\nunfinished [[rel:", Summary: "draft summary"}
+	draft := stage6Decode[collab.UserDraft](t, v2Call(t, f.testAPI, http.MethodPut, wikiDraftPath(wikiPage), admin, draftReq, http.StatusOK))
+	wikiEqual(t, "saved draft body", draft.ContentMarkdown, draftReq.ContentMarkdown)
+	wikiEqual(t, "saved draft identity", [2]string{draft.OwnerUserID, draft.EntityID}, [2]string{"user:admin", wikiPage})
+	readPath := wikiAPI + wikiPage + "?version=1"
+	read := func() server.WikiReadResp {
+		t.Helper()
+		return stage6Decode[server.WikiReadResp](t, v2Call(t, f.testAPI, http.MethodGet, readPath, admin, nil, http.StatusOK))
+	}
+	got := read()
+	if got.EntityID != wikiPage || got.Version != 1 || got.OwnerSpacePath != "/a" || !got.HasUserDraft || got.HasRedactedContent || got.ContentMarkdown != doc.ContentMarkdown {
+		t.Fatalf("hydrated document: %+v", got)
+	}
+	if len(got.Headings) != 1 || got.Headings[0].Text != "Evidence" || got.Headings[0].Level != 2 || got.Headings[0].ID == "" {
+		t.Fatalf("headings: %+v", got.Headings)
+	}
+	if got.Entities[wikiPeer].SpacePath != "/b" || got.Entities[wikiPeer].Name == "" || len(got.Claims) != 3 || len(got.Links) != 1 || len(got.Observations) != 1 || got.Observations[obsID].Timestamps == nil {
+		t.Fatalf("hydration missing map entries: %+v", got)
+	}
+	wikiEqual(t, "hydrated negative polarity", got.Claims[bindings[1].ClaimID].Polarity, domain.PolarityNegative)
+	wikiEqual(t, "hydrated link status", got.Links[bindings[0].LinkID].Status, domain.PeerLinkActive)
+	v2 := f.publish(t, wikiPage, 1, doc.ContentMarkdown+"\nSecond revision")
+	wikiEqual(t, "pinned version before move", read().ContentMarkdown, doc.ContentMarkdown)
+	f.move(t, wikiPage, "/a", "/b", "PUBLIC")
+	moved := read()
+	if moved.OwnerSpacePath != "/b" || !moved.HasUserDraft || moved.ContentMarkdown != doc.ContentMarkdown || moved.Version != 1 {
+		t.Fatalf("historical wiki after move: %+v", moved)
+	}
+	latest := stage6Decode[server.WikiReadResp](t, v2Call(t, f.testAPI, http.MethodGet, wikiAPI+wikiPage, admin, nil, http.StatusOK))
+	wikiEqual(t, "latest body after move", latest.ContentMarkdown, v2.ContentMarkdown)
+	wikiEqual(t, "draft after move", stage6Decode[collab.UserDraft](t, v2Call(t, f.testAPI, http.MethodGet, wikiDraftPath(wikiPage), admin, nil, http.StatusOK)), draft)
+}
+
+func (f *wikiFixture) approve(t *testing.T, p collab.WikiProposal) server.WikiReviewResp {
+	t.Helper()
+	const comment = "Evidence checked"
+	r := stage6Decode[server.WikiReviewResp](t, v2Call(t, f.testAPI, http.MethodPost, wikiReviewPath(p), adminHeaders(), server.WikiReviewReq{Approve: true, Comment: comment}, http.StatusOK))
+	if r.Document == nil || r.Document.Version != p.BaseVersion+1 || r.Proposal.Status != collab.ProposalApproved || r.Proposal.ProposalID != p.ProposalID {
+		t.Fatalf("approval result: %+v", r)
+	}
+	wikiEqual(t, "reviewer", r.Proposal.ReviewedBy, &adminPrincipal)
+	wikiEqual(t, "review comment", r.Proposal.ReviewComment, comment)
+	stored, err := f.store.GetWikiProposal(t.Context(), p.ProposalID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wikiEqual(t, "committed proposal status", stored.Status, collab.ProposalApproved)
+	latest, err := f.store.GetWikiDocument(t.Context(), p.EntityID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wikiEqual(t, "committed document", latest.ContentMarkdown, r.Document.ContentMarkdown)
+	wikiEqual(t, "committed version", latest.Version, r.Document.Version)
+	return r
+}
+
+func TestWikiAPI_NonOwnerProposalApproveAndRetractLinks(t *testing.T) {
+	t.Skip("pending implementation in next worker")
+	f := newWikiFixture(t)
+	first := f.publish(t, wikiPage, 0, wikiRel)
+	old := wikiBindings(t, first.ContentMarkdown)[0]
+	before, links := f.ledger(t, "/a"), f.links(t)
+	reason := "Original relationship was superseded"
+	p := f.submit(t, server.WikiPutReq{BaseVersion: 1, ContentMarkdown: "[[rel:partners->" + wikiOther + "]]", Summary: "Replace relationship",
+		RetractLinks: []collab.RetractLinkSpec{{Kind: collab.RetractPeerLink, LinkID: old.LinkID, Reason: reason}},
+	})
+	wikiEqual(t, "submitter", p.AuthorPrincipal.IdentityID, "user:alice")
+	wikiEqual(t, "one pending addition", len(p.PendingLedgerAdds), 1)
+	f.assertUnchanged(t, first, before, links, 1)
+	r := f.approve(t, p)
+	bound := wikiBindings(t, r.Document.ContentMarkdown)[0]
+	revisions := f.spaceState(t, "/a").Revisions
+	if !slices.ContainsFunc(revisions, func(rev domain.Revision) bool {
+		return slices.Contains(rev.AddedClaimIDs, bound.ClaimID) && rev.Author.IdentityID == "user:admin" && strings.Contains(rev.Summary, "user:alice")
+	}) {
+		t.Fatalf("new support claim %q has no reviewer-authored revision recording the submitter", bound.ClaimID)
+	}
+	newLinks := f.links(t)
+	wikiEqual(t, "new link target", newLinks[bound.LinkID].TargetEntityID, wikiOther)
+	wikiEqual(t, "new link backing claim", newLinks[bound.LinkID].EvidenceClaimID, bound.ClaimID)
+	wikiEqual(t, "old link revoked", newLinks[old.LinkID].Status, domain.PeerLinkRevoked)
+	ledger := f.ledger(t, "/a")
+	if !domain.IsClaimActive(ledger, bound.ClaimID, 0) || domain.IsClaimActive(ledger, old.ClaimID, 0) {
+		t.Fatalf("approval failed to activate new support or retract old support: %+v", ledger.Claims)
+	}
+	for _, tomb := range ledger.Tombstones {
+		if tomb.TargetID == old.ClaimID && tomb.TargetKind == domain.TargetClaim && tomb.Reason == reason && tomb.Author.IdentityID == "user:admin" {
+			return
+		}
+	}
+	t.Fatalf("missing reviewer-authored tombstone for %s: %+v", old.ClaimID, ledger.Tombstones)
+}
+
+func (f *wikiFixture) assertUnchanged(t *testing.T, doc collab.WikiDocument, ledger domain.SpaceLedger, links map[string]domain.PeerLink, proposals int) {
+	t.Helper()
+	wikiEqual(t, "owner ledger unchanged", f.ledger(t, "/a"), ledger)
+	wikiEqual(t, "peer links unchanged", f.links(t), links)
+	current, err := f.store.GetWikiDocument(t.Context(), wikiPage, 0)
+	if doc.Version == 0 {
+		if !errors.Is(err, collab.ErrNotFound) {
+			t.Fatalf("expected no committed document, got %+v, %v", current, err)
+		}
+	} else {
+		if err != nil {
+			t.Fatal(err)
+		}
+		wikiEqual(t, "latest version unchanged", current.Version, doc.Version)
+		wikiEqual(t, "latest body unchanged", current.ContentMarkdown, doc.ContentMarkdown)
+	}
+	rows, err := f.store.ListWikiProposals(t.Context(), collab.WikiProposalFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wikiEqual(t, "proposal count", len(rows), proposals)
+}
+
+func wikiAssert400(t *testing.T, status int, raw []byte) {
+	t.Helper()
+	assertAPIError(t, status, http.StatusBadRequest, server.ErrCodeInvalidWikiSyntax, raw)
+	e := stage6Decode[struct {
+		Details server.WikiValidationDetails `json:"details"`
+	}](t, raw)
+	if len(e.Details.Errors) == 0 {
+		t.Fatalf("missing diagnostics: %s", raw)
+	}
+	for _, d := range e.Details.Errors {
+		if d.Line < 1 || d.Col < 1 || strings.TrimSpace(d.Code) == "" || strings.TrimSpace(d.Message) == "" {
+			t.Fatalf("incomplete diagnostic: %+v", d)
+		}
+	}
+}
+
+func TestWikiAPI_InvalidSyntaxAgentMissingObsOrDeadObs_Returns400DetailsErrors(t *testing.T) {
+	t.Skip("pending implementation in next worker")
+	f := newWikiFixture(t)
+	f.mode(t, domain.AgentModeAutopilot)
+	v2ApplyMutation(t, f.testAPI, adminHeaders(), "/a", "seed evidence to retire", domain.WriteMutation{Observations: []domain.Observation{spaceTestObservation("obs-retired", "/a", "retired source", adminPrincipal)}}, http.StatusOK)
+	stage6Retract(t, f.testAPI, "/a", domain.TargetObservation, "obs-retired")
+	v2ApplyMutation(t, f.testAPI, adminHeaders(), "/b", "unimported predicate", domain.WriteMutation{Terms: []domain.TermDef{
+		{Name: "unimported", Kind: domain.TermPredicate, Roles: []domain.RoleDef{{Name: "who", EntityKind: "person"}}, Lifecycle: domain.LifecycleActive, OriginSpace: "/b"},
+	}}, http.StatusOK)
+	agent := agentHeaders("batch-wiki-validation")
+	before, beforeB, links := f.ledger(t, "/a"), f.ledger(t, "/b"), f.links(t)
+	for _, tc := range []struct {
+		name, body string
+		principal  map[string]string
+	}{
+		{"malformed", "[[rel:partners=>" + wikiPeer + "]]", adminHeaders()},
+		{"unknown predicate", "[[claim:does_not_exist(self)]]", adminHeaders()},
+		{"unimported predicate", "[[claim:unimported(self)]]", adminHeaders()},
+		{"missing evidence binding", wikiLocal, agent},
+		{"unknown evidence ID", "[[claim:flagged(self)@obs:obs-never-created]]", agent},
+		{"retired evidence", "[[claim:flagged(self)@obs:obs-retired]]", agent},
+		{"out of space evidence", "[[claim:flagged(self)@obs:obs-peer]]", agent},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			status, raw := f.do(t, http.MethodPut, wikiAPI+wikiPage, tc.principal, server.WikiPutReq{ContentMarkdown: "## Edit\n" + tc.body})
+			wikiAssert400(t, status, raw)
+			f.assertUnchanged(t, collab.WikiDocument{}, before, links, 0)
+			wikiEqual(t, "other ledger unchanged", f.ledger(t, "/b"), beforeB)
+		})
+	}
+}
+
+func TestWikiAPI_StaleVersionOrReverseLinkWithoutSourceWrite_Returns409Or403(t *testing.T) {
+	t.Skip("pending implementation in next worker")
+	f := newWikiFixture(t)
+	first := f.publish(t, wikiPage, 0, "## Current version")
+	before, beforeB, links := f.ledger(t, "/a"), f.ledger(t, "/b"), f.links(t)
+	for _, tc := range []struct {
+		name   string
+		caller map[string]string
+		req    server.WikiPutReq
+		status int
+		code   string
+	}{
+		{"stale", adminHeaders(), server.WikiPutReq{BaseVersion: 0, ContentMarkdown: wikiLocal}, http.StatusConflict, server.ErrCodeStaleWikiVersion},
+		{"reverse link without source write", wikiEditor, server.WikiPutReq{BaseVersion: 1, ContentMarkdown: "[[rel:partners<-" + wikiPeer + "]]"}, http.StatusForbidden, "PERMISSION_DENIED"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			status, raw := f.do(t, http.MethodPut, wikiAPI+wikiPage, tc.caller, tc.req)
+			assertAPIError(t, status, tc.status, tc.code, raw)
+			f.assertUnchanged(t, first, before, links, 0)
+			wikiEqual(t, "source ledger unchanged", f.ledger(t, "/b"), beforeB)
+		})
+	}
+}
+
+func TestWikiAPI_Adversarial(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		run  func(*testing.T)
+	}{
+		{"unreadable and partially visible pages", wikiPartialVisibility},
+		{"forged or mismatched bindings and retractions", wikiBindingIntegrity},
+		{"proposal filters and redaction", wikiProposalVisibility},
+		{"precommit retry keeps one independent root", wikiRetryRoot},
+		{"transient actor and final commit failures release approval", wikiRetryApproval},
+		{"competing reviews cannot commit twice", wikiCompetingReview},
+		{"review revalidates move and version", wikiReviewRevalidation},
+		{"CE-03 draft disappears after private move", wikiDraftVisibility},
+		{"agent mode gates active evidence writes", wikiAgentModes},
+		{"human cannot approve own proposal", wikiSelfApproval},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Skip("pending implementation in next worker")
+			tc.run(t)
+		})
+	}
+}
+
+func wikiPartialVisibility(t *testing.T) {
+	f := newWikiFixture(t)
+	f.publish(t, wikiPeer, 0, "## Unshared field notes")
+	initial := f.publish(t, wikiPage, 0, wikiRel+"\n"+wikiLocal)
+	local := wikiBindings(t, initial.ContentMarkdown)[1]
+	pagePath := wikiAPI + wikiPage
+	full := stage6Decode[server.WikiReadResp](t, v2Call(t, f.testAPI, http.MethodGet, pagePath, wikiEditor, nil, http.StatusOK))
+	if full.HasRedactedContent || full.Entities[wikiPeer].SpacePath != "/b" {
+		t.Fatalf("fixture never exposed the peer: %+v", full)
+	}
+	v2Call(t, f.testAPI, http.MethodGet, wikiAPI+wikiPeer, wikiEditor, nil, http.StatusOK)
+	f.move(t, wikiPeer, "/b", "/vault", "PRIVATE")
+	raw := v2Call(t, f.testAPI, http.MethodGet, wikiAPI+wikiPeer, wikiEditor, nil, http.StatusNotFound)
+	stage6NoLeak(t, raw, "Unshared field notes", "/vault")
+	raw = v2Call(t, f.testAPI, http.MethodGet, pagePath, wikiEditor, nil, http.StatusOK)
+	stage6NoLeak(t, raw, wikiPeer, "/vault")
+	view := stage6Decode[server.WikiReadResp](t, raw)
+	if !view.HasRedactedContent || view.Version != 1 || view.Claims[local.ClaimID].Predicate != "flagged" || !strings.Contains(view.ContentMarkdown, local.ClaimID) {
+		t.Fatalf("expected redaction with visible local claim: %+v", view)
+	}
+	before, links := f.ledger(t, "/a"), f.links(t)
+	status, raw := f.do(t, http.MethodPut, pagePath, wikiEditor, server.WikiPutReq{BaseVersion: 1, ContentMarkdown: view.ContentMarkdown})
+	assertAPIError(t, status, http.StatusForbidden, server.ErrCodePartialVisibilityEditForbidden, raw)
+	stage6NoLeak(t, raw, wikiPeer, "/vault")
+	f.assertUnchanged(t, initial, before, links, 0)
+}
+
+func wikiBindingIntegrity(t *testing.T) {
+	f := newWikiFixture(t)
+	previous := f.publish(t, wikiPage, 0, wikiRel)
+	old := wikiBindings(t, previous.ContentMarkdown)[0]
+	current := f.publish(t, wikiPage, 1, wikiLocal+"\n"+strings.Replace(wikiRel, wikiPeer, wikiOther, 1))
+	bound := wikiBindings(t, current.ContentMarkdown)
+	local, rel := bound[0], bound[1]
+	const sibling = "person:wiki-sibling"
+	stage6Flag(t, f.testAPI, "/a", "sibling", sibling, domain.PolarityPositive)
+	foreign := wikiBindings(t, f.publish(t, sibling, 0, wikiRel).ContentMarkdown)[0]
+	before, beforeB, links := f.ledger(t, "/a"), f.ledger(t, "/b"), f.links(t)
+	for _, tc := range []struct{ name, markdown string }{
+		{"forged opaque", "[[opaque:anon-1|hidden]]"},
+		{"unknown claim anchor", strings.Replace(current.ContentMarkdown, local.ClaimID, "unknown-claim", 1)},
+		{"unknown link anchor", strings.Replace(current.ContentMarkdown, rel.LinkID, "unknown-link", 1)},
+		{"foreign claim anchor", strings.Replace(current.ContentMarkdown, rel.ClaimID, foreign.ClaimID, 1)},
+		{"foreign link anchor", strings.Replace(current.ContentMarkdown, rel.LinkID, foreign.LinkID, 1)},
+		{"tampered predicate", strings.Replace(current.ContentMarkdown, "partners", "controlled_by", 1)},
+		{"tampered direction", strings.Replace(current.ContentMarkdown, "->", "<-", 1)},
+		{"tampered peer", strings.Replace(current.ContentMarkdown, wikiOther, wikiPeer, 1)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			status, raw := f.do(t, http.MethodPut, wikiAPI+wikiPage, adminHeaders(), server.WikiPutReq{BaseVersion: 2, ContentMarkdown: tc.markdown})
+			assertAPIError(t, status, http.StatusBadRequest, server.ErrCodeInvalidWikiSyntax, raw)
+			f.assertUnchanged(t, current, before, links, 0)
+			wikiEqual(t, "peer ledger unchanged", f.ledger(t, "/b"), beforeB)
+		})
+	}
+	for _, tc := range []struct {
+		name     string
+		spec     collab.RetractLinkSpec
+		retained bool
+	}{
+		{"foreign claim", collab.RetractLinkSpec{Kind: collab.RetractClaim, ClaimID: foreign.ClaimID, Reason: "remove"}, false},
+		{"foreign link", collab.RetractLinkSpec{Kind: collab.RetractPeerLink, LinkID: foreign.LinkID, Reason: "remove"}, false},
+		{"claim absent from base", collab.RetractLinkSpec{Kind: collab.RetractClaim, ClaimID: old.ClaimID, Reason: "remove"}, false},
+		{"link absent from base", collab.RetractLinkSpec{Kind: collab.RetractPeerLink, LinkID: old.LinkID, Reason: "remove"}, false},
+		{"retained claim", collab.RetractLinkSpec{Kind: collab.RetractClaim, ClaimID: local.ClaimID, Reason: "remove"}, true},
+		{"retained link", collab.RetractLinkSpec{Kind: collab.RetractPeerLink, LinkID: rel.LinkID, Reason: "remove"}, true},
+		{"whitespace reason", collab.RetractLinkSpec{Kind: collab.RetractPeerLink, LinkID: rel.LinkID, Reason: "  "}, false},
+	} {
+		t.Run("retract "+tc.name, func(t *testing.T) {
+			markdown := "## Replacement"
+			if tc.retained {
+				markdown = current.ContentMarkdown
+			}
+			req := server.WikiPutReq{BaseVersion: 2, ContentMarkdown: markdown, RetractLinks: []collab.RetractLinkSpec{tc.spec}}
+			status, raw := f.do(t, http.MethodPut, wikiAPI+wikiPage, wikiEditor, req)
+			assertAPIError(t, status, http.StatusBadRequest, server.ErrCodeInvalidWikiSyntax, raw)
+			f.assertUnchanged(t, current, before, links, 0)
+			wikiEqual(t, "peer ledger unchanged", f.ledger(t, "/b"), beforeB)
+		})
+	}
+}
+
+func wikiProposalVisibility(t *testing.T) {
+	f := newWikiFixture(t)
+	first := f.publish(t, wikiPage, 0, wikiRel)
+	old := wikiBindings(t, first.ContentMarkdown)[0]
+	const hiddenReason = "retire confidential fieldwork attribution"
+	p := f.submit(t, server.WikiPutReq{BaseVersion: 1, ContentMarkdown: "## Public proposal\n[[!rel:partners->" + wikiPeer + "]]\n" + wikiLocal,
+		RetractLinks: []collab.RetractLinkSpec{{Kind: collab.RetractPeerLink, LinkID: old.LinkID, Reason: hiddenReason}},
+	})
+	for _, row := range []collab.WikiProposal{
+		{ProposalID: "already-rejected", EntityID: wikiPage, Status: collab.ProposalRejected},
+		{ProposalID: "other-page", EntityID: wikiOther, Status: collab.ProposalPending},
+	} {
+		row.AuthorPrincipal = p.AuthorPrincipal
+		row.ProposedMarkdown = "Filter control row"
+		created, err := f.store.CreateWikiProposal(t.Context(), row)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if row.Status == collab.ProposalRejected && created.Status != row.Status {
+			if _, err := f.store.RejectWikiProposal(t.Context(), created.ProposalID, adminPrincipal, "filter control"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	listPath := wikiAPI + "proposals?" + url.Values{"entity_id": {wikiPage}, "space": {"/a"}, "status": {"PENDING"}}.Encode()
+	raw := v2Call(t, f.testAPI, http.MethodGet, listPath, adminHeaders(), nil, http.StatusOK)
+	full := stage6Decode[server.WikiProposalsResp](t, raw).Proposals
+	if len(full) != 1 || full[0].ProposalID != p.ProposalID || len(full[0].PendingLedgerAdds) != 2 || len(full[0].RetractLinks) != 1 || !strings.Contains(full[0].ProposedMarkdown, wikiPeer) {
+		t.Fatalf("unredacted filtered response: %s", raw)
+	}
+	for _, query := range []url.Values{
+		{"space": {"/a"}, "status": {"PENDING"}},
+		{"entity_id": {wikiPage}, "status": {"PENDING"}},
+		{"entity_id": {wikiPage}, "status": {"REJECTED"}},
+	} {
+		rows := stage6Decode[server.WikiProposalsResp](t, v2Call(t, f.testAPI, http.MethodGet, wikiAPI+"proposals?"+query.Encode(), adminHeaders(), nil, http.StatusOK)).Proposals
+		want := p.ProposalID
+		if query.Get("status") == "REJECTED" {
+			want = "already-rejected"
+		}
+		if len(rows) != 1 || rows[0].ProposalID != want {
+			t.Fatalf("filter %s = %+v, want %s only", query.Encode(), rows, want)
+		}
+	}
+	f.move(t, wikiPeer, "/b", "/vault", "PRIVATE")
+	raw = v2Call(t, f.testAPI, http.MethodGet, listPath, wikiEditor, nil, http.StatusOK)
+	stage6NoLeak(t, raw, wikiPeer, old.ClaimID, hiddenReason, "/vault")
+	rows := stage6Decode[server.WikiProposalsResp](t, raw).Proposals
+	if len(rows) != 1 || rows[0].ProposalID != p.ProposalID || !strings.Contains(rows[0].ProposedMarkdown, "Public proposal") || !slices.ContainsFunc(rows[0].PendingLedgerAdds, func(a collab.PendingLedgerAddSpec) bool { return a.Predicate == "flagged" }) {
+		t.Fatalf("redacted proposal lost readable content: %s", raw)
+	}
+	outsider := headersFor(protocol.PrincipalUser, "user:wiki-outsider")
+	status, raw := f.do(t, http.MethodGet, listPath, outsider, nil)
+	if status != http.StatusForbidden && status != http.StatusNotFound && (status != http.StatusOK || len(stage6Decode[server.WikiProposalsResp](t, raw).Proposals) != 0) {
+		t.Fatalf("unreadable proposal list: %d %s", status, raw)
+	}
+	stage6NoLeak(t, raw, p.ProposalID, "Public proposal", wikiPeer, hiddenReason)
+}
+
+func wikiRetryRoot(t *testing.T) {
+	f := newWikiFixture(t)
+	req := server.WikiPutReq{ContentMarkdown: wikiRel, Summary: "Retry the same edit"}
+	baseline := f.ledger(t, "/a")
+	f.store.failPut.Store(true)
+	v2Call(t, f.testAPI, http.MethodPut, wikiAPI+wikiPage, adminHeaders(), req, http.StatusInternalServerError)
+	if f.store.failPut.Load() {
+		t.Fatal("request never reached document commit")
+	}
+	if doc, err := f.store.GetWikiDocument(t.Context(), wikiPage, 0); !errors.Is(err, collab.ErrNotFound) {
+		t.Fatalf("failed commit left document %+v: %v", doc, err)
+	}
+	failedLedger, failedLinks := f.ledger(t, "/a"), f.links(t)
+	wikiEqual(t, "ledger completed before failed commit", len(failedLedger.Claims)-len(baseline.Claims), 1)
+	wikiEqual(t, "catalog completed before failed commit", len(failedLinks), 1)
+	r := f.put(t, adminHeaders(), wikiPage, req, http.StatusOK)
+	if r.Document == nil || r.Document.Version != 1 {
+		t.Fatalf("retry did not commit v1: %+v", r)
+	}
+	p := wikiBindings(t, r.Document.ContentMarkdown)[0]
+	after := f.ledger(t, "/a")
+	wikiEqual(t, "replay introduced no extra ledger rows", after, failedLedger)
+	wikiEqual(t, "replay reused link ID", f.links(t), failedLinks)
+	if !domain.IsClaimActive(after, p.ClaimID, 0) || after.Claims[p.ClaimID].ObsID != p.ObservationID {
+		t.Fatalf("committed binding is not backed by an active claim: %+v", p)
+	}
+	wikiEqual(t, "exactly one independent root", domain.ResolveIndependentRoots(after, after.Claims[p.ClaimID].ObsID, 0), []string{"obs-wiki-" + wikiPage + "-v1"})
+}
+
+func (f *wikiFixture) proposalStatus(t *testing.T, p collab.WikiProposal, want collab.ProposalStatus) {
+	t.Helper()
+	got, err := f.store.GetWikiProposal(t.Context(), p.ProposalID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wikiEqual(t, "persisted proposal status", got.Status, want)
+}
+
+func wikiRetryApproval(t *testing.T) {
+	for _, which := range []string{"actor", "commit"} {
+		t.Run(which, func(t *testing.T) {
+			f := newWikiFixture(t)
+			doc := f.publish(t, wikiPage, 0, "## Initial")
+			p := f.submit(t, server.WikiPutReq{BaseVersion: 1, ContentMarkdown: wikiLocal})
+			before, links := f.ledger(t, "/a"), f.links(t)
+			assertLease := func(ctx context.Context) {
+				leased, err := f.store.GetWikiProposal(ctx, p.ProposalID)
+				if err != nil || leased.Status != collab.ProposalApproving {
+					t.Errorf("wanted an active approval lease at %s seam: %+v, %v", which, leased, err)
+				}
+			}
+			fault := &f.actor.fail
+			f.actor.onFault = assertLease
+			if which == "commit" {
+				f.store.beforeCommit = assertLease
+				fault = &f.store.failCommit
+			}
+			fault.Store(true)
+			v2Call(t, f.testAPI, http.MethodPost, wikiReviewPath(p), adminHeaders(), server.WikiReviewReq{Approve: true, Comment: "Retry this approval"}, http.StatusInternalServerError)
+			if fault.Load() {
+				t.Fatalf("approval never reached the %s fault", which)
+			}
+			f.proposalStatus(t, p, collab.ProposalPending)
+			afterFault := f.ledger(t, "/a")
+			if which == "actor" {
+				wikiEqual(t, "failed actor mutation", afterFault, before)
+			}
+			f.assertUnchanged(t, doc, afterFault, links, 1)
+			f.approve(t, p)
+			if which == "commit" {
+				wikiEqual(t, "approval retry reused ledger rows", f.ledger(t, "/a"), afterFault)
+			}
+		})
+	}
+}
+
+func wikiCompetingReview(t *testing.T) {
+	f := newWikiFixture(t)
+	f.publish(t, wikiPage, 0, "## Initial")
+	p := f.submit(t, server.WikiPutReq{BaseVersion: 1, ContentMarkdown: wikiLocal})
+	grantTestPermission(t, f.testAPI, adminHeaders(), "/a", "user:carol", 7)
+	held, commit := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(commit) })
+	defer release()
+	var firstCommit atomic.Bool
+	f.store.beforeCommit = func(context.Context) {
+		if firstCommit.CompareAndSwap(false, true) {
+			close(held)
+			<-commit
+		}
+	}
+	review := func(reviewer map[string]string, result chan<- int) {
+		status, _ := stage6Record(t, f.handler, http.MethodPost, wikiReviewPath(p), reviewer, server.WikiReviewReq{Approve: true, Comment: "Concurrent decision"})
+		result <- status
+	}
+	first, second := make(chan int, 1), make(chan int, 1)
+	timeout := time.After(10 * time.Second)
+	go review(adminHeaders(), first)
+	select {
+	case <-held:
+	case status := <-first:
+		t.Fatalf("first review returned %d without reaching commit", status)
+	case <-timeout:
+		t.Fatal("first review did not reach commit")
+	}
+	f.proposalStatus(t, p, collab.ProposalApproving)
+	go review(headersFor(protocol.PrincipalUser, "user:carol"), second)
+	// The second response must arrive while the first approval still holds its lease.
+	select {
+	case status := <-second:
+		if status < 400 || status >= 500 {
+			t.Errorf("second review returned %d while the lease was held; want a client rejection", status)
+		}
+	case <-timeout:
+		t.Fatal("second review did not return while the first held the lease")
+	}
+	release()
+	select {
+	case status := <-first:
+		wikiEqual(t, "first review status", status, http.StatusOK)
+	case <-timeout:
+		t.Fatal("first review did not return after allowing commit")
+	}
+	f.proposalStatus(t, p, collab.ProposalApproved)
+	doc, err := f.store.GetWikiDocument(t.Context(), wikiPage, 0)
+	if err != nil || doc.Version != 2 {
+		t.Fatalf("competing reviews committed %+v: %v", doc, err)
+	}
+}
+
+func wikiReviewRevalidation(t *testing.T) {
+	for _, scenario := range []string{"move to a different owner", "base version advances"} {
+		t.Run(scenario, func(t *testing.T) {
+			f := newWikiFixture(t)
+			latest := f.publish(t, wikiPage, 0, "## Initial")
+			p := f.submit(t, server.WikiPutReq{BaseVersion: 1, ContentMarkdown: wikiLocal})
+			reviewer := adminHeaders()
+			moved := scenario == "move to a different owner"
+			if moved {
+				grantTestPermission(t, f.testAPI, adminHeaders(), "/a", "user:carol", 7)
+				reviewer = headersFor(protocol.PrincipalUser, "user:carol")
+				f.move(t, wikiPage, "/a", "/vault", "PRIVATE")
+			} else {
+				latest = f.publish(t, wikiPage, 1, "## Independently published version")
+			}
+			before, beforeVault, links := f.ledger(t, "/a"), f.ledger(t, "/vault"), f.links(t)
+			status, raw := f.do(t, http.MethodPost, wikiReviewPath(p), reviewer, server.WikiReviewReq{Approve: true, Comment: "Revalidate"})
+			if moved {
+				if status != http.StatusForbidden && status != http.StatusNotFound {
+					t.Fatalf("previous governor can still review moved page: %d %s", status, raw)
+				}
+				stage6NoLeak(t, raw, "/vault")
+			} else {
+				assertAPIError(t, status, http.StatusConflict, server.ErrCodeStaleWikiVersion, raw)
+			}
+			f.proposalStatus(t, p, collab.ProposalPending)
+			f.assertUnchanged(t, latest, before, links, 1)
+			wikiEqual(t, "destination ledger unchanged", f.ledger(t, "/vault"), beforeVault)
+		})
+	}
+}
+
+func wikiDraftVisibility(t *testing.T) {
+	f := newWikiFixture(t)
+	admin := adminHeaders()
+	const privateDraft, adminDraft = "private editor working copy", "administrator working copy"
+	for _, row := range []struct {
+		caller map[string]string
+		text   string
+	}{{wikiEditor, privateDraft}, {admin, adminDraft}} {
+		v2Call(t, f.testAPI, http.MethodPut, wikiDraftPath(wikiPage), row.caller, server.DraftPutReq{ContentMarkdown: row.text}, http.StatusOK)
+	}
+	r := stage6Decode[server.DraftsResp](t, v2Call(t, f.testAPI, http.MethodGet, wikiDrafts, wikiEditor, nil, http.StatusOK))
+	if len(r.Drafts) != 1 || r.Drafts[0].EntityID != wikiPage || r.Drafts[0].OwnerUserID != "user:alice" || r.Drafts[0].ContentMarkdown != privateDraft {
+		t.Fatalf("draft list ignored principal ownership: %+v", r)
+	}
+	f.move(t, wikiPage, "/a", "/vault", "PRIVATE")
+	raw := v2Call(t, f.testAPI, http.MethodGet, wikiDrafts, wikiEditor, nil, http.StatusOK)
+	stage6NoLeak(t, raw, wikiPage, privateDraft, adminDraft)
+	wikiEqual(t, "moved draft hidden from list", len(stage6Decode[server.DraftsResp](t, raw).Drafts), 0)
+	raw = v2Call(t, f.testAPI, http.MethodGet, wikiDraftPath(wikiPage), wikiEditor, nil, http.StatusNotFound)
+	stage6NoLeak(t, raw, privateDraft, adminDraft, "/vault")
+	stored, err := f.store.GetUserDraft(t.Context(), "user:alice", wikiPage)
+	if err != nil || stored.ContentMarkdown != privateDraft {
+		t.Fatalf("move destroyed the hidden draft: %+v, %v", stored, err)
+	}
+	r = stage6Decode[server.DraftsResp](t, v2Call(t, f.testAPI, http.MethodGet, wikiDrafts, admin, nil, http.StatusOK))
+	if len(r.Drafts) != 1 || r.Drafts[0].ContentMarkdown != adminDraft {
+		t.Fatalf("administrator's readable draft lost: %+v", r)
+	}
+}
+
+func wikiAgentModes(t *testing.T) {
+	for _, tc := range []struct {
+		mode   domain.AgentMode
+		status int
+	}{
+		{domain.AgentModeReadOnly, http.StatusForbidden}, {domain.AgentModeAutopilot, http.StatusOK}, {domain.AgentModeReviewRequired, http.StatusAccepted},
+	} {
+		t.Run(string(tc.mode), func(t *testing.T) {
+			f := newWikiFixture(t)
+			f.mode(t, tc.mode)
+			before, links := f.ledger(t, "/a"), f.links(t)
+			req := server.WikiPutReq{ContentMarkdown: "[[claim:flagged(self)@obs:obs-page]]", Summary: "Agent with active evidence"}
+			status, raw := f.do(t, http.MethodPut, wikiAPI+wikiPage, agentHeaders("batch-wiki-mode"), req)
+			if status != tc.status {
+				t.Fatalf("agent Wiki put: %d %s, want %d", status, raw, tc.status)
+			}
+			switch tc.mode {
+			case domain.AgentModeReadOnly:
+				assertAPIError(t, status, tc.status, "AGENT_MODE_READ_ONLY", raw)
+				f.assertUnchanged(t, collab.WikiDocument{}, before, links, 0)
+			case domain.AgentModeReviewRequired:
+				r := stage6Decode[server.WikiPutResp](t, raw)
+				if r.Document != nil || r.Proposal == nil || r.Proposal.Status != collab.ProposalPending || r.Proposal.AuthorPrincipal.Kind != protocol.PrincipalAgent {
+					t.Fatalf("agent proposal unexpected: %s", raw)
+				}
+				f.assertUnchanged(t, collab.WikiDocument{}, before, links, 1)
+			case domain.AgentModeAutopilot:
+				r := stage6Decode[server.WikiPutResp](t, raw)
+				if r.Proposal != nil || r.Document == nil || r.Document.Version != 1 || r.Document.AuthorPrincipal.Kind != protocol.PrincipalAgent {
+					t.Fatalf("agent publish unexpected: %s", raw)
+				}
+				p := wikiBindings(t, r.Document.ContentMarkdown)[0]
+				after := f.ledger(t, "/a")
+				wikiEqual(t, "explicit evidence stays bound", after.Claims[p.ClaimID].ObsID, "obs-page")
+				wikiEqual(t, "agent created no fallback observation", after.Observations, before.Observations)
+			}
+		})
+	}
+}
+
+func wikiSelfApproval(t *testing.T) {
+	f := newWikiFixture(t)
+	doc := f.publish(t, wikiPage, 0, "## Initial")
+	p := f.submit(t, server.WikiPutReq{BaseVersion: 1, ContentMarkdown: wikiLocal})
+	grantTestPermission(t, f.testAPI, adminHeaders(), "/a", "user:alice", 7)
+	before, links := f.ledger(t, "/a"), f.links(t)
+	v2Call(t, f.testAPI, http.MethodPost, wikiReviewPath(p), wikiEditor, server.WikiReviewReq{Approve: true, Comment: "Approve my proposal"}, http.StatusForbidden)
+	f.proposalStatus(t, p, collab.ProposalPending)
+	f.assertUnchanged(t, doc, before, links, 1)
+	f.approve(t, p)
+}
