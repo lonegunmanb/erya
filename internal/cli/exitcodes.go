@@ -8,12 +8,13 @@ import (
 
 // Deterministic Unix exit codes shared by every erya CLI command.
 const (
-	ExitOK       = 0
-	ExitGeneral  = 1
-	ExitUsage    = 2
-	ExitAuth     = 3
-	ExitNotFound = 4
-	ExitConflict = 5
+	ExitOK         = 0
+	ExitGeneral    = 1
+	ExitUsage      = 2
+	ExitAuth       = 3
+	ExitNotFound   = 4
+	ExitConflict   = 5
+	ExitIncomplete = 6
 )
 
 // CLIError carries a deterministic exit code, optional stable API error code,
