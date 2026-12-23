@@ -115,6 +115,10 @@ func PreviewEntityGraph(
 	if req.EntityID == "" || strings.TrimSpace(req.EntityID) == "" {
 		return GraphPreviewResp{}, fmt.Errorf("%w: blank entity_id", ErrEntityNotFound)
 	}
+	if meta, ok := cat.EntityRegistry[req.EntityID]; ok &&
+		(meta.Archived || !archiveSpaceVisible(cat, meta.OwnerSpacePath)) {
+		return GraphPreviewResp{}, ErrEntityNotFound
+	}
 	visibleFootprints, restrictedCount := splitEntityFootprints(cat, principal, cat.EntityFootprints[req.EntityID])
 	if len(visibleFootprints) == 0 {
 		return GraphPreviewResp{}, ErrEntityNotFound
@@ -147,6 +151,9 @@ func splitEntityFootprints(
 	visible := make([]FootprintEntry, 0, len(entries))
 	restricted := 0
 	for _, entry := range entries {
+		if !archiveSpaceVisible(cat, entry.SpacePath) {
+			continue
+		}
 		perm, err := EffectivePermissions(cat, principal, entry.SpacePath)
 		if err == nil && perm.Has(PermRead) {
 			visible = append(visible, entry)
@@ -192,7 +199,10 @@ func recommendHoist(cat CatalogState, visibleSpaces []string, restrictedCount in
 
 func countAffectedSiblings(cat CatalogState, lca string, visibleSpaces []string) int {
 	count := 0
-	for spacePath := range cat.Spaces {
+	for spacePath, node := range cat.Spaces {
+		if node.Archived || !archiveSpaceVisible(cat, spacePath) {
+			continue
+		}
 		if IsStrictAncestor(lca, spacePath) && !slices.Contains(visibleSpaces, spacePath) {
 			count++
 		}
@@ -259,6 +269,10 @@ func newGraphBuilder(
 func graphBuilderReadablePath(b *graphBuilder, path string) bool {
 	if readable, ok := b.readCache[path]; ok {
 		return readable
+	}
+	if !archiveSpaceVisible(b.cat, path) {
+		b.readCache[path] = false
+		return false
 	}
 	perm, err := EffectivePermissions(b.cat, b.principal, path)
 	readable := err == nil && perm.Has(PermRead)
@@ -414,8 +428,14 @@ func graphBuilderNeighborEdges(b *graphBuilder, entityID string) []GraphEdge {
 		if _, ok := b.states[path]; !ok {
 			continue
 		}
+		if !archiveSpaceVisible(b.cat, path) {
+			continue
+		}
 		adj := graphBuilderEnsureAdjacency(b, path)
 		for _, edge := range adj.NeighborsByEntity[entityID] {
+			if !entityActiveInCatalog(b.cat, edge.ToEntity) || !entityActiveInCatalog(b.cat, entityID) {
+				continue
+			}
 			graphBuilderAddDiscovered(b, edge.ToEntity, path)
 			edges = append(edges, GraphEdge{
 				SpacePath: path, FromEntity: entityID, ToEntity: edge.ToEntity,
@@ -445,7 +465,7 @@ func graphBuilderVisibleSpaces(b *graphBuilder, entityID string) []string {
 		spaces = append(spaces, b.rootSpaces...)
 	}
 	for path := range b.discovered[entityID] {
-		if graphBuilderReadablePath(b, path) {
+		if graphBuilderReadablePath(b, path) && archiveSpaceVisible(b.cat, path) {
 			spaces = append(spaces, path)
 		}
 	}
@@ -642,6 +662,9 @@ func PreviewEntityGraphV2(
 	if _, ok := cat.Spaces[viewer]; !ok {
 		return GraphPreviewResp{}, spaceNotFound(viewer)
 	}
+	if !archiveSpaceVisible(cat, viewer) {
+		return GraphPreviewResp{}, fmt.Errorf("%w: viewer space %q is archived", ErrPermissionDenied, viewer)
+	}
 	perm, err := EffectivePermissions(cat, caller, viewer)
 	if err != nil {
 		return GraphPreviewResp{}, err
@@ -771,7 +794,7 @@ func previewRootFootprints(
 	}
 	if meta, ok := cat.EntityRegistry[rootID]; ok {
 		readable, err := CanCallerReadObject(cat, caller, viewer, meta.OwnerSpacePath, meta.Visibility)
-		if err == nil && readable {
+		if err == nil && readable && !meta.Archived && archiveSpaceVisible(cat, meta.OwnerSpacePath) {
 			visible = []FootprintEntry{{SpacePath: meta.OwnerSpacePath, LinkKind: FootprintNative}}
 		}
 	}
@@ -908,13 +931,21 @@ func addPreviewNeighborEdge(
 	if neighbor == "" {
 		return nil
 	}
+	if edge.OriginSpacePath != "" && !archiveSpaceVisible(st.cat, edge.OriginSpacePath) {
+		return nil
+	}
 	readable, err := entityReadableForCaller(st.cat, st.caller, st.viewer, neighbor)
 	if err != nil {
 		return err
 	}
 	link := previewPeerLink(st.cat, edge.PeerLinkID)
+	if link != nil && !st.req.IncludeNonActiveLinks &&
+		(link.Status == PeerLinkRevoked || !entityActiveInCatalog(st.cat, link.SourceEntityID) ||
+			!entityActiveInCatalog(st.cat, link.TargetEntityID)) {
+		return nil
+	}
 	if !readable {
-		if link == nil {
+		if link == nil || link.Status == PeerLinkRevoked {
 			return nil
 		}
 		handle := "opaque:" + link.LinkID
@@ -950,12 +981,15 @@ func previewVisibleSpaces(cat CatalogState, caller protocol.CallerPrincipal, ent
 		if _, ok := cat.Spaces[fp.SpacePath]; !ok {
 			continue
 		}
+		if !archiveSpaceVisible(cat, fp.SpacePath) {
+			continue
+		}
 		perm, err := EffectivePermissions(cat, caller, fp.SpacePath)
 		if err == nil && perm.Has(PermRead) && !slices.Contains(spaces, fp.SpacePath) {
 			spaces = append(spaces, fp.SpacePath)
 		}
 	}
-	if meta, ok := cat.EntityRegistry[entityID]; ok {
+	if meta, ok := cat.EntityRegistry[entityID]; ok && !meta.Archived && archiveSpaceVisible(cat, meta.OwnerSpacePath) {
 		if perm, err := EffectivePermissions(cat, caller, meta.OwnerSpacePath); err == nil &&
 			perm.Has(PermRead) && !slices.Contains(spaces, meta.OwnerSpacePath) {
 			spaces = append(spaces, meta.OwnerSpacePath)
@@ -1126,6 +1160,10 @@ func appendPreviewNonActiveLinks(st *previewV2State) {
 		}
 		link, ok := st.cat.PeerLinks[linkID]
 		if !ok || link.Status == PeerLinkActive || previewLinkOtherEndpoint(link, st.rootID) == "" {
+			continue
+		}
+		if !entityActiveInCatalog(st.cat, link.SourceEntityID) ||
+			!entityActiveInCatalog(st.cat, link.TargetEntityID) {
 			continue
 		}
 		if addPreviewProjectedLink(st, link) {

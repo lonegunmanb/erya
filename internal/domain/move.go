@@ -138,9 +138,16 @@ func validateMoveEntity(
 	if !ok || meta.OwnerSpacePath != req.FromSpacePath {
 		return EntityMeta{}, fmt.Errorf("%w: entity %q is not in %q", ErrEntityNotFound, req.EntityID, req.FromSpacePath)
 	}
+	if meta.Archived {
+		return EntityMeta{}, fmt.Errorf("%w: entity %q is archived", ErrInvalidInput, req.EntityID)
+	}
 	for _, path := range []string{req.FromSpacePath, req.ToSpacePath} {
-		if _, ok := cat.Spaces[path]; !ok {
+		node, ok := cat.Spaces[path]
+		if !ok {
 			return EntityMeta{}, spaceNotFound(path)
+		}
+		if node.Archived || !archiveSpaceVisible(cat, path) {
+			return EntityMeta{}, fmt.Errorf("%w: space %q is archived", ErrInvalidInput, path)
 		}
 	}
 	if err := authorizeGovernance(cat, actor, req.FromSpacePath); err != nil {

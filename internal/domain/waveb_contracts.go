@@ -81,6 +81,21 @@ type ArchivedCatalogItem struct {
 // ArchiveTombstoneID returns the deterministic ID for a claim archived in a
 // batch. Batch IDs must be distinct and must not extend another ID followed by a
 // hyphen, so each batch has an unambiguous tombstone prefix.
+const ArchiveTombstonePrefix = "tb-archive-"
+
 func ArchiveTombstoneID(batchID, claimID string) string {
-	return "tb-archive-" + batchID + "-" + claimID
+	return ArchiveTombstonePrefix + batchID + "-" + claimID
+}
+
+// IsArchiveTombstone reports whether a tombstone carries valid archive
+// provenance. Legacy or manual records that merely reuse the prefix return
+// false and remain ordinary withdrawals.
+func IsArchiveTombstone(tombstone Tombstone) bool {
+	if evidenceIsBlank(tombstone.ArchiveBatchID) || evidenceIsBlank(tombstone.TargetID) {
+		return false
+	}
+	if tombstone.TargetKind != TargetClaim {
+		return false
+	}
+	return tombstone.ID == ArchiveTombstoneID(tombstone.ArchiveBatchID, tombstone.TargetID)
 }

@@ -91,7 +91,7 @@ func peerReviewSideValid(side PeerReviewSide) bool {
 
 func targetEntityAutoAccepts(cat CatalogState, entityID string) bool {
 	meta, ok := cat.EntityRegistry[entityID]
-	return ok && meta.AutoAcceptLinks
+	return ok && meta.AutoAcceptLinks && !meta.Archived && archiveSpaceVisible(cat, meta.OwnerSpacePath)
 }
 
 func ProposePeerLink(
@@ -159,8 +159,11 @@ func validateProposePeerLink(
 		if _, ok := cat.Spaces[path]; !ok {
 			return spaceNotFound(path)
 		}
+		if !archiveSpaceVisible(cat, path) {
+			return fmt.Errorf("%w: space %q is archived", ErrInvalidInput, path)
+		}
 	}
-	if _, ok := cat.Spaces[req.TargetSpacePath]; !ok {
+	if node, ok := cat.Spaces[req.TargetSpacePath]; !ok || node.Archived || !archiveSpaceVisible(cat, req.TargetSpacePath) {
 		return peerTargetUnavailable()
 	}
 	if _, exists := cat.PeerLinks[req.LinkID]; exists {
@@ -177,7 +180,7 @@ func validateProposePeerLink(
 		return err
 	}
 	targetMeta, targetOK := cat.EntityRegistry[req.TargetEntityID]
-	if !targetOK || targetMeta.OwnerSpacePath != req.TargetSpacePath {
+	if !targetOK || targetMeta.OwnerSpacePath != req.TargetSpacePath || targetMeta.Archived {
 		return peerTargetUnavailable()
 	}
 	readable, err := CanCallerReadObject(cat, actor, req.SourceSpacePath, req.TargetSpacePath, targetMeta.Visibility)
@@ -195,9 +198,25 @@ func peerTargetUnavailable() error {
 }
 
 func validatePeerEndpoint(cat CatalogState, entityID, spacePath string) error {
+	if !archiveSpaceVisible(cat, spacePath) {
+		return fmt.Errorf("%w: entity %q in archived space %q", ErrEntityNotFound, entityID, spacePath)
+	}
 	meta, ok := cat.EntityRegistry[entityID]
-	if !ok || meta.OwnerSpacePath != spacePath {
+	if !ok || meta.OwnerSpacePath != spacePath || meta.Archived {
 		return fmt.Errorf("%w: entity %q in %q", ErrEntityNotFound, entityID, spacePath)
+	}
+	return nil
+}
+
+func validatePeerLinkEndpointsActive(cat CatalogState, link PeerLink) error {
+	if err := validatePeerEndpoint(cat, link.SourceEntityID, link.SourceSpacePath); err != nil {
+		return err
+	}
+	if err := validatePeerEndpoint(cat, link.TargetEntityID, link.TargetSpacePath); err != nil {
+		return peerTargetUnavailable()
+	}
+	if !archiveSpaceVisible(cat, link.EvidenceOriginSpace) {
+		return fmt.Errorf("%w: evidence origin space %q is archived", ErrInvalidInput, link.EvidenceOriginSpace)
 	}
 	return nil
 }
@@ -258,8 +277,14 @@ func ModifyPeerLink(
 	if link.Status == PeerLinkRevoked {
 		return cat, PeerLink{}, fmt.Errorf("%w: revoked link cannot be modified", ErrInvalidInput)
 	}
+	if err := validatePeerLinkEndpointsActive(cat, link); err != nil {
+		return cat, PeerLink{}, err
+	}
 	if _, ok := cat.Spaces[normalized.EvidenceOriginSpace]; !ok {
 		return cat, PeerLink{}, spaceNotFound(normalized.EvidenceOriginSpace)
+	}
+	if !archiveSpaceVisible(cat, normalized.EvidenceOriginSpace) {
+		return cat, PeerLink{}, fmt.Errorf("%w: evidence origin space %q is archived", ErrInvalidInput, normalized.EvidenceOriginSpace)
 	}
 	perm, err := EffectivePermissions(cat, actor, link.SourceSpacePath)
 	if err != nil {
@@ -340,6 +365,11 @@ func ReviewPeerLink(
 	if link.Status == PeerLinkRevoked || link.Status == PeerLinkRejected {
 		return cat, PeerLink{}, fmt.Errorf("%w: link %q is %s", ErrInvalidInput, link.LinkID, link.Status)
 	}
+	if req.Approve {
+		if err := validatePeerLinkEndpointsActive(cat, link); err != nil {
+			return cat, PeerLink{}, err
+		}
+	}
 	var updated PeerLink
 	var err error
 	if req.Side == PeerReviewSource {
@@ -389,6 +419,9 @@ func reviewPeerLinkSourceSide(
 		link.Status = PeerLinkRejected
 		return link, nil
 	}
+	if err := validatePeerLinkEndpointsActive(cat, link); err != nil {
+		return PeerLink{}, err
+	}
 	applySourceOwnerDecision(cat, &link, actor.IdentityID)
 	return link, nil
 }
@@ -410,6 +443,9 @@ func reviewPeerLinkTargetSide(
 	if !req.Approve {
 		link.Status = PeerLinkRejected
 		return link, nil
+	}
+	if err := validatePeerLinkEndpointsActive(cat, link); err != nil {
+		return PeerLink{}, err
 	}
 	link.Status = PeerLinkActive
 	link.AutoAccepted = false

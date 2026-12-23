@@ -86,12 +86,13 @@ const (
 )
 
 type Tombstone struct {
-	ID         string                   `json:"id"`
-	TargetKind TombstoneTargetKind      `json:"target_kind"`
-	TargetID   string                   `json:"target_id"`
-	Reason     string                   `json:"reason"`
-	Seq        uint64                   `json:"seq"`
-	Author     protocol.CallerPrincipal `json:"author"`
+	ID             string                   `json:"id"`
+	TargetKind     TombstoneTargetKind      `json:"target_kind"`
+	TargetID       string                   `json:"target_id"`
+	Reason         string                   `json:"reason"`
+	Seq            uint64                   `json:"seq"`
+	Author         protocol.CallerPrincipal `json:"author"`
+	ArchiveBatchID string                   `json:"archive_batch_id,omitempty"`
 }
 
 func findOntologyTerm(onto EffectiveOntology, name string) (TermDef, bool) {
@@ -300,10 +301,36 @@ func validateMentionLinkPayload(link MentionLink) error {
 	return validateEvidenceAuthor(link.Author, ErrInvalidMentionLink)
 }
 
-func validateTombstonePayload(tombstone Tombstone) error {
+func validateTombstoneFields(tombstone Tombstone) error {
 	if evidenceIsBlank(tombstone.ID) || evidenceIsBlank(tombstone.TargetID) || evidenceIsBlank(tombstone.Reason) ||
 		!evidenceValidTombstoneTargetKind(tombstone.TargetKind) {
 		return fmt.Errorf("%w: missing or malformed field", ErrInvalidTombstone)
 	}
 	return validateEvidenceAuthor(tombstone.Author, ErrInvalidTombstone)
+}
+
+// validateTombstonePayload validates a manual withdrawal. The archive
+// tombstone namespace is reserved and must never be written through the
+// ordinary manual path.
+func validateTombstonePayload(tombstone Tombstone) error {
+	if err := validateTombstoneFields(tombstone); err != nil {
+		return err
+	}
+	if tombstone.ArchiveBatchID != "" || strings.HasPrefix(strings.TrimSpace(tombstone.ID), ArchiveTombstonePrefix) {
+		return fmt.Errorf("%w: archive tombstone namespace is reserved", ErrInvalidTombstone)
+	}
+	return nil
+}
+
+// validateArchiveTombstonePayload validates provenance for archive-generated
+// tombstones so prefix alone can never mark a pre-existing manual withdrawal
+// as restorable archive evidence.
+func validateArchiveTombstonePayload(tombstone Tombstone) error {
+	if err := validateTombstoneFields(tombstone); err != nil {
+		return err
+	}
+	if !IsArchiveTombstone(tombstone) {
+		return fmt.Errorf("%w: invalid archive tombstone provenance", ErrInvalidTombstone)
+	}
+	return nil
 }

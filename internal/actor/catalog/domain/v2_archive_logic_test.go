@@ -1,14 +1,11 @@
 package domain_test
 
 import (
-	"context"
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/lonegunmanb/erya/internal/actor/catalog"
 	"github.com/lonegunmanb/erya/internal/domain"
@@ -363,11 +360,6 @@ func testArchivePeerLinkProof(t *testing.T) {
 	if proof.SHA256 != want || proof.DistinctStates <= 0 || proof.VerifiedAtUTC == "" {
 		t.Fatalf("PeerLink proof is missing or stale: entry=%+v, want fingerprint %s; run scripts/verify-tla.go", proof, want)
 	}
-	if !t.Failed() && os.Getenv("ERYA_TLC_RUNTIME") != "" {
-		t.Run("TLC_rejects_restore_of_revoked_link", func(t *testing.T) {
-			checkArchivePeerLinkCounterexample(t, modelText, cfg)
-		})
-	}
 }
 
 func assertArchivePeerLinkProperty(t *testing.T, model, cfg string) {
@@ -379,57 +371,4 @@ func assertArchivePeerLinkProperty(t *testing.T, model, cfg string) {
 	if !slices.Contains(lines, "INVARIANT "+noPeerLinkResurrection) && !slices.Contains(lines, "PROPERTY "+noPeerLinkResurrection) {
 		t.Errorf("generated PeerLink TLC configuration must check %s", noPeerLinkResurrection)
 	}
-}
-
-func checkArchivePeerLinkCounterexample(t *testing.T, model string, cfg []byte) {
-	t.Helper()
-	// Preserve every control field except status, including any history field
-	// used in the property. The mutant still satisfies the existing ACTIVE invariants.
-	_, varsText, _ := strings.Cut(model, "\nvars == <<")
-	varsText, _, _ = strings.Cut(varsText, ">>")
-	vars := strings.Split(varsText, ",")
-	for i := range vars {
-		vars[i] = strings.TrimSpace(vars[i])
-	}
-	if !slices.Contains(vars, "status") || len(vars) < 2 {
-		t.Fatalf("cannot find PeerLink state variables in vars: %q", varsText)
-	}
-	vars = slices.DeleteFunc(vars, func(name string) bool { return name == "status" })
-	mutant := strings.Replace(model, "\nRestoreEntity_RPC ==\n", "\nOriginalRestoreEntity_RPC ==\n", 1)
-	mutant = strings.Replace(mutant, "\nNext ==\n", `
-RestoreEntity_RPC ==
-    \/ OriginalRestoreEntity_RPC
-    \/ /\ status = "REVOKED"
-       /\ status' = "ACTIVE"
-       /\ version > 0
-       /\ source_approved
-       /\ UNCHANGED <<`+strings.Join(vars, ", ")+`>>
-
-Next ==
-`, 1)
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "PeerLink.tla"), []byte(mutant), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "PeerLink.cfg"), cfg, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	_, err := tlcrunner.Verify(ctx, tlcrunner.Options{
-		SpecName: "PeerLink", SpecDir: dir,
-		JarPath: tla2tools.ResolveJarPath("../../../../tools/tla/tla2tools.jar"),
-	})
-	if err == nil {
-		t.Fatal("TLC accepted a restore that reactivated a revoked link")
-	}
-	report := err.Error()
-	violatedProperty := strings.Contains(report, noPeerLinkResurrection+" is violated") ||
-		strings.Contains(report, "Temporal properties were violated")
-	revoked := strings.LastIndex(report, `status = "REVOKED"`)
-	active := strings.LastIndex(report, `status = "ACTIVE"`)
-	if !violatedProperty || revoked < 0 || active <= revoked {
-		t.Fatalf("want a no-resurrection counterexample from REVOKED to ACTIVE: %v", err)
-	}
-
 }

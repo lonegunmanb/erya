@@ -257,6 +257,9 @@ func normalizeScopeRequest(
 	if _, ok := cat.Spaces[viewer]; !ok {
 		return ScopeRequest{}, EvalBudget{}, 0, spaceNotFound(viewer)
 	}
+	if !archiveSpaceVisible(cat, viewer) {
+		return ScopeRequest{}, EvalBudget{}, 0, fmt.Errorf("%w: viewer space %q is archived", ErrPermissionDenied, viewer)
+	}
 	perm, err := EffectivePermissions(cat, caller, viewer)
 	if err != nil {
 		return ScopeRequest{}, EvalBudget{}, 0, err
@@ -364,11 +367,20 @@ func entityReadableForCaller(
 	if strings.TrimSpace(entityID) == "" {
 		return false, nil
 	}
+	if !archiveSpaceVisible(cat, viewerSpace) {
+		return false, nil
+	}
 	if meta, ok := cat.EntityRegistry[entityID]; ok {
+		if meta.Archived || !archiveSpaceVisible(cat, meta.OwnerSpacePath) {
+			return false, nil
+		}
 		return CanCallerReadObject(cat, caller, viewerSpace, meta.OwnerSpacePath, meta.Visibility)
 	}
 	for _, entry := range cat.EntityFootprints[entityID] {
 		if _, ok := cat.Spaces[entry.SpacePath]; !ok {
+			continue
+		}
+		if !archiveSpaceVisible(cat, entry.SpacePath) {
 			continue
 		}
 		perm, err := EffectivePermissions(cat, caller, entry.SpacePath)
@@ -420,6 +432,9 @@ func recordScopeRuleVersions(col *scopeCollector) {
 }
 
 func readScopeOntologyLayer(col *scopeCollector, spacePath, caseID string) (uint64, OntologyLayer, bool, bool, error) {
+	if !archiveSpaceVisible(col.cat, spacePath) {
+		return 0, NewOntologyLayer(), false, false, nil
+	}
 	if col.usage.Truncated {
 		return 0, NewOntologyLayer(), false, false, nil
 	}
@@ -488,6 +503,9 @@ func readOneScopeImport(
 	}
 	if _, ok := col.cat.Spaces[target]; !ok {
 		return PackageImport{}, OntologyLayer{}, false, spaceNotFound(target)
+	}
+	if !archiveSpaceVisible(col.cat, target) {
+		return imp, NewOntologyLayer(), false, nil
 	}
 	if imp.Mode == "" {
 		imp.Mode = ImportOntologyAndRules
@@ -650,6 +668,12 @@ func scopeEdgeConfirmed(cat CatalogState, from string, edge EntityNeighborEdge) 
 	if edge.PeerLinkID == "" && edge.ClaimID == "" {
 		return false
 	}
+	if edge.OriginSpacePath != "" && !archiveSpaceVisible(cat, edge.OriginSpacePath) {
+		return false
+	}
+	if !entityActiveInCatalog(cat, from) || !entityActiveInCatalog(cat, neighbor) {
+		return false
+	}
 	endpoints := uniqueSortedStrings([]string{from, neighbor})
 	if edge.PeerLinkID != "" {
 		link, ok := cat.PeerLinks[edge.PeerLinkID]
@@ -669,6 +693,24 @@ func scopeEdgeConfirmed(cat CatalogState, from string, edge EntityNeighborEdge) 
 		return false
 	}
 	return true
+}
+
+// entityActiveInCatalog reports whether an entity is not archived and remains
+// attached to at least one active directory in the current catalog.
+func entityActiveInCatalog(cat CatalogState, entityID string) bool {
+	if meta, ok := cat.EntityRegistry[entityID]; ok {
+		return !meta.Archived && archiveSpaceVisible(cat, meta.OwnerSpacePath)
+	}
+	entries := cat.EntityFootprints[entityID]
+	if len(entries) == 0 {
+		return true
+	}
+	for _, entry := range entries {
+		if archiveSpaceVisible(cat, entry.SpacePath) {
+			return true
+		}
+	}
+	return false
 }
 
 func addSelectedScopeEntity(col *scopeCollector, entityID string) bool {
@@ -1455,7 +1497,15 @@ func scopeFactLinkConfirmedWithSource(
 	if fact.Predicate == possiblySamePredicate || sourcePredicate == possiblySamePredicate {
 		return false
 	}
+	if fact.OriginSpacePath != "" && !archiveSpaceVisible(cat, fact.OriginSpacePath) {
+		return false
+	}
 	entityIDs := uniqueStrings(signedFactEntityIDs(fact))
+	for _, entityID := range entityIDs {
+		if !entityActiveInCatalog(cat, entityID) {
+			return false
+		}
+	}
 	if fact.PeerLinkID != "" {
 		link, ok := cat.PeerLinks[fact.PeerLinkID]
 		if !ok || link.Status != PeerLinkActive || link.Predicate != sourcePredicate {

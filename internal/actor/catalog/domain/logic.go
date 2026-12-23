@@ -161,16 +161,25 @@ func applyArchiveCatalogCommand(base catalog.CatalogDomain, req catalog.CatalogC
 		if err != nil {
 			return base, "", domaincore.CognitiveEvent{}, nil, err
 		}
-		path := req.SpacePath
+		path := ""
 		if req.RestoreArchivedReq.Kind == domaincore.ArchiveKindSpace {
 			path = req.RestoreArchivedReq.ID
-		} else if req.RestoreArchivedReq.ToSpacePath != "" {
+		} else if meta, ok := state.EntityRegistry[req.RestoreArchivedReq.ID]; ok {
+			path = meta.OwnerSpacePath
+		}
+		if path == "" && len(result.ClaimScopes) > 0 {
+			path = result.ClaimScopes[0].SpacePath
+		}
+		if path == "" {
 			path = req.RestoreArchivedReq.ToSpacePath
+		}
+		if path == "" {
+			path = req.SpacePath
 		}
 		if path == "" {
 			path = "/"
 		}
-		path = eventPath(path, "")
+		path = eventPath(path, "/")
 		ev := configEvent(req, path, "restore archived "+string(req.RestoreArchivedReq.Kind))
 		ev.TargetID = req.RestoreArchivedReq.ID
 		return commandCommitted(base, state), catalog.CmdCommitted, ev, &result, nil

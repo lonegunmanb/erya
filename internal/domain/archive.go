@@ -35,6 +35,107 @@ func archiveAncestorChain(path string) []string {
 	return chain
 }
 
+// archiveRememberSpace retains a displaced archived space record so path reuse
+// never destroys the original archive row, ACL, or batch metadata.
+func archiveRememberSpace(next *CatalogState, node SpaceNode) {
+	if !node.Archived {
+		return
+	}
+	for i := range next.ArchivedSpaces {
+		if next.ArchivedSpaces[i].Path == node.Path &&
+			next.ArchivedSpaces[i].ArchiveBatchID == node.ArchiveBatchID {
+			next.ArchivedSpaces[i] = node.Clone()
+			return
+		}
+	}
+	next.ArchivedSpaces = append(next.ArchivedSpaces, node.Clone())
+}
+
+func archiveFindArchivedSpace(cat CatalogState, path, batchID string) (SpaceNode, bool) {
+	if node, ok := cat.Spaces[path]; ok && node.Archived &&
+		(batchID == "" || node.ArchiveBatchID == batchID) {
+		return node, true
+	}
+	var found SpaceNode
+	matched := false
+	for _, node := range cat.ArchivedSpaces {
+		if node.Path != path || !node.Archived {
+			continue
+		}
+		if batchID != "" && node.ArchiveBatchID != batchID {
+			continue
+		}
+		if !matched || node.ArchivedAtSeq >= found.ArchivedAtSeq {
+			found = node
+			matched = true
+		}
+	}
+	if matched {
+		return found, true
+	}
+	return SpaceNode{}, false
+}
+
+// archiveGovernanceCatalog overlays the archived record and any displaced
+// ancestors onto a copy of the catalog so permission checks use the original
+// archived governance context rather than an active path replacement.
+func archiveGovernanceCatalog(cat CatalogState, node SpaceNode, batchID string) CatalogState {
+	ctx := cat.Clone()
+	for _, archived := range cat.ArchivedSpaces {
+		if !archived.Archived {
+			continue
+		}
+		if archived.Path == node.Path || (batchID != "" && archived.ArchiveBatchID == batchID) {
+			ctx.Spaces[archived.Path] = archiveClearNode(archived)
+		}
+	}
+	if _, ok := ctx.Spaces[node.Path]; ok {
+		ctx.Spaces[node.Path] = archiveClearNode(node)
+	}
+	return ctx
+}
+
+func archiveRequireArchivedNodeGovernance(
+	cat CatalogState,
+	actor protocol.CallerPrincipal,
+	path, batchID string,
+) error {
+	if node, ok := archiveFindArchivedSpace(cat, path, batchID); ok {
+		ctx := archiveGovernanceCatalog(cat, node, node.ArchiveBatchID)
+		return authorizeGovernance(ctx, actor, path)
+	}
+	return authorizeGovernance(cat, actor, path)
+}
+
+func archiveCallerGovernsArchivedSpace(cat CatalogState, caller protocol.CallerPrincipal, node SpaceNode) bool {
+	ctx := archiveGovernanceCatalog(cat, node, node.ArchiveBatchID)
+	perm, err := EffectivePermissions(ctx, caller, node.Path)
+	return err == nil && perm.Has(PermGovern)
+}
+
+func archiveCallerGovernsEntity(cat CatalogState, caller protocol.CallerPrincipal, meta EntityMeta) bool {
+	if node, ok := archiveFindArchivedSpace(cat, meta.OwnerSpacePath, meta.ArchiveBatchID); ok {
+		return archiveCallerGovernsArchivedSpace(cat, caller, node)
+	}
+	perm, err := EffectivePermissions(cat, caller, meta.OwnerSpacePath)
+	return err == nil && perm.Has(PermGovern)
+}
+
+func archiveRequireActiveSpaceGovernance(
+	cat CatalogState,
+	actor protocol.CallerPrincipal,
+	path string,
+) error {
+	node, ok := cat.Spaces[path]
+	if !ok {
+		return spaceNotFound(path)
+	}
+	if node.Archived || !archiveSpaceVisible(cat, path) {
+		return fmt.Errorf("%w: space %q is archived", ErrInvalidInput, path)
+	}
+	return authorizeGovernance(cat, actor, path)
+}
+
 func archiveRequireHuman(actor protocol.CallerPrincipal) error {
 	if err := actor.Validate(); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidInput, err)
@@ -80,7 +181,8 @@ func archiveClearEntity(meta EntityMeta) EntityMeta {
 
 func archiveRevokeIncidentLinks(
 	next *CatalogState,
-	affected map[string]bool,
+	affectedEntities map[string]bool,
+	affectedSpaces map[string]bool,
 	actor protocol.CallerPrincipal,
 	reason string,
 ) []string {
@@ -89,17 +191,20 @@ func archiveRevokeIncidentLinks(
 		if link.Status == PeerLinkRevoked {
 			continue
 		}
-		sourceAffected := affected[link.SourceEntityID]
-		targetAffected := affected[link.TargetEntityID]
-		if !sourceAffected && !targetAffected {
+		sourceAffected := affectedEntities[link.SourceEntityID] || affectedSpaces[link.SourceSpacePath]
+		targetAffected := affectedEntities[link.TargetEntityID] || affectedSpaces[link.TargetSpacePath]
+		evidenceAffected := affectedSpaces[link.EvidenceOriginSpace]
+		if !sourceAffected && !targetAffected && !evidenceAffected {
 			continue
 		}
 		link.Status = PeerLinkRevoked
 		switch {
 		case sourceAffected:
 			link.RevokedBySpace = link.SourceSpacePath
-		default:
+		case targetAffected:
 			link.RevokedBySpace = link.TargetSpacePath
+		default:
+			link.RevokedBySpace = link.EvidenceOriginSpace
 		}
 		link.RevokedByActor = actor.IdentityID
 		link.RevokeReason = reason
@@ -196,13 +301,17 @@ func ArchiveSpace(cat CatalogState, actor protocol.CallerPrincipal, req ArchiveS
 		meta.ArchiveMode = ArchiveModeCascade
 		next.EntityRegistry[entityID] = meta
 	}
+	affectedSpaceSet := make(map[string]bool, len(affectedPaths))
+	for _, path := range affectedPaths {
+		affectedSpaceSet[path] = true
+	}
 	result = ArchiveMutationResult{
 		ArchiveBatchID:     batchID,
 		AffectedSpacePaths: affectedPaths,
 		AffectedEntityIDs:  affectedEntityIDs,
 		ClaimScopes:        scopes,
 	}
-	result.RevokedLinkIDs = archiveRevokeIncidentLinks(&next, affectedEntitySet, actor, strings.TrimSpace(req.Reason))
+	result.RevokedLinkIDs = archiveRevokeIncidentLinks(&next, affectedEntitySet, affectedSpaceSet, actor, strings.TrimSpace(req.Reason))
 	next.Generation++
 	return next, result, nil
 }
@@ -264,9 +373,8 @@ func ArchiveEntities(cat CatalogState, actor protocol.CallerPrincipal, req Archi
 	}
 	ids := make([]string, 0, len(req.EntityIDs))
 	seen := make(map[string]bool, len(req.EntityIDs))
-	for _, rawID := range req.EntityIDs {
-		entityID := strings.TrimSpace(rawID)
-		if entityID == "" {
+	for _, entityID := range req.EntityIDs {
+		if strings.TrimSpace(entityID) == "" {
 			return cat, result, fmt.Errorf("%w: entity id is required", ErrInvalidInput)
 		}
 		if seen[entityID] {
@@ -315,7 +423,7 @@ func ArchiveEntities(cat CatalogState, actor protocol.CallerPrincipal, req Archi
 			EntityIDs:      slices.Clone(ids),
 		}},
 	}
-	result.RevokedLinkIDs = archiveRevokeIncidentLinks(&next, affected, actor, strings.TrimSpace(req.Reason))
+	result.RevokedLinkIDs = archiveRevokeIncidentLinks(&next, affected, nil, actor, strings.TrimSpace(req.Reason))
 	next.Generation++
 	return next, result, nil
 }
@@ -339,8 +447,8 @@ func RestoreArchived(cat CatalogState, actor protocol.CallerPrincipal, req Resto
 
 func restoreArchivedEntity(cat CatalogState, actor protocol.CallerPrincipal, req RestoreArchivedReq) (CatalogState, ArchiveMutationResult, error) {
 	var result ArchiveMutationResult
-	entityID := strings.TrimSpace(req.ID)
-	if entityID == "" {
+	entityID := req.ID
+	if strings.TrimSpace(entityID) == "" {
 		return cat, result, fmt.Errorf("%w: restore entity id is required", ErrInvalidInput)
 	}
 	meta, ok := cat.EntityRegistry[entityID]
@@ -359,8 +467,15 @@ func restoreArchivedEntity(cat CatalogState, actor protocol.CallerPrincipal, req
 		return cat, result, err
 	}
 	redirect := destination != originalPath
+	if !redirect {
+		if active, exists := cat.Spaces[originalPath]; exists && !active.Archived {
+			if _, displaced := archiveFindArchivedSpace(cat, originalPath, meta.ArchiveBatchID); displaced {
+				return cat, result, fmt.Errorf("%w: archived owner of entity %q was replaced at %q", ErrPathConflict, entityID, originalPath)
+			}
+		}
+	}
 	next := cat.Clone()
-	restoredPaths, err := restoreEntitySpaces(cat, actor, &next, originalPath, destination, redirect, req.WithParents)
+	restoredPaths, err := restoreEntitySpaces(cat, actor, &next, originalPath, destination, redirect, req.WithParents, meta.ArchiveBatchID)
 	if err != nil {
 		return cat, result, err
 	}
@@ -401,6 +516,7 @@ func restoreEntitySpaces(
 	next *CatalogState,
 	originalPath, destination string,
 	redirect, withParents bool,
+	batchID string,
 ) ([]string, error) {
 	if withParents {
 		archivedChain, activeParent, err := archiveArchivedChain(cat, originalPath)
@@ -410,12 +526,18 @@ func restoreEntitySpaces(
 		if redirect && !archiveSpaceVisible(cat, destination) {
 			return nil, fmt.Errorf("%w: restore destination %q is not active", ErrInvalidInput, destination)
 		}
-		required := append(slices.Clone(archivedChain), activeParent)
-		if redirect {
-			required = append(required, destination)
+		for _, path := range archivedChain {
+			if err := archiveRequireArchivedNodeGovernance(cat, actor, path, batchID); err != nil {
+				return nil, err
+			}
 		}
-		if err := archiveRequireAllGovernance(cat, actor, required); err != nil {
+		if err := archiveRequireActiveSpaceGovernance(cat, actor, activeParent); err != nil {
 			return nil, err
+		}
+		if redirect {
+			if err := archiveRequireActiveSpaceGovernance(cat, actor, destination); err != nil {
+				return nil, err
+			}
 		}
 		for _, path := range archivedChain {
 			next.Spaces[path] = archiveClearNode(next.Spaces[path])
@@ -428,7 +550,10 @@ func restoreEntitySpaces(
 		if !archiveSpaceVisible(cat, destination) {
 			return nil, fmt.Errorf("%w: restore destination %q is not active", ErrInvalidInput, destination)
 		}
-		if err := archiveRequireAllGovernance(cat, actor, []string{originalPath, destination}); err != nil {
+		if err := archiveRequireArchivedNodeGovernance(cat, actor, originalPath, batchID); err != nil {
+			return nil, err
+		}
+		if err := archiveRequireActiveSpaceGovernance(cat, actor, destination); err != nil {
 			return nil, err
 		}
 		return []string{}, nil
@@ -436,7 +561,7 @@ func restoreEntitySpaces(
 	if !archiveSpaceVisible(cat, destination) {
 		return nil, fmt.Errorf("%w: restore target %q is archived or missing", ErrInvalidInput, destination)
 	}
-	if err := archiveRequireGovernance(cat, actor, destination); err != nil {
+	if err := archiveRequireActiveSpaceGovernance(cat, actor, destination); err != nil {
 		return nil, err
 	}
 	return []string{}, nil
@@ -444,50 +569,19 @@ func restoreEntitySpaces(
 
 func restoreArchivedSpace(cat CatalogState, actor protocol.CallerPrincipal, req RestoreArchivedReq) (CatalogState, ArchiveMutationResult, error) {
 	var result ArchiveMutationResult
-	rawPath := strings.TrimSpace(req.ID)
-	if rawPath == "" {
-		return cat, result, fmt.Errorf("%w: restore space path is required", ErrInvalidInput)
-	}
-	path, err := NormalizeSpacePath(rawPath)
+	path, node, err := archiveSpaceRestoreTarget(cat, req)
 	if err != nil {
-		return cat, result, fmt.Errorf("%w: %w", ErrInvalidInput, err)
-	}
-	if path == "/" {
-		return cat, result, fmt.Errorf("%w: root space cannot be archived", ErrRootCannotArchive)
-	}
-	node, ok := cat.Spaces[path]
-	if !ok {
-		return cat, result, spaceNotFound(path)
-	}
-	if !node.Archived {
-		return cat, result, fmt.Errorf("%w: active space %q occupies the restore path", ErrPathConflict, path)
+		return cat, result, err
 	}
 	next := cat.Clone()
 	var restoredPaths []string
 	if req.WithParents {
-		archivedChain, activeParent, err := archiveArchivedChain(cat, path)
-		if err != nil {
-			return cat, result, err
-		}
-		required := append(slices.Clone(archivedChain), activeParent)
-		if err := archiveRequireAllGovernance(cat, actor, required); err != nil {
-			return cat, result, err
-		}
-		for _, restored := range archivedChain {
-			next.Spaces[restored] = archiveClearNode(next.Spaces[restored])
-		}
-		restoredPaths = slices.Clone(archivedChain)
-		slices.Sort(restoredPaths)
+		restoredPaths, err = archiveRestoreSpaceWithParents(cat, &next, actor, path, node)
 	} else {
-		parent := directParentPath(path)
-		if !archiveSpaceVisible(cat, parent) {
-			return cat, result, fmt.Errorf("%w: parent space %q is archived or missing", ErrInvalidInput, parent)
-		}
-		if err := archiveRequireGovernance(cat, actor, path); err != nil {
-			return cat, result, err
-		}
-		next.Spaces[path] = archiveClearNode(next.Spaces[path])
-		restoredPaths = []string{path}
+		restoredPaths, err = archiveRestoreSpaceInPlace(cat, &next, actor, path, node)
+	}
+	if err != nil {
+		return cat, result, err
 	}
 	next.Generation++
 	return next, ArchiveMutationResult{
@@ -496,6 +590,94 @@ func restoreArchivedSpace(cat CatalogState, actor protocol.CallerPrincipal, req 
 		AffectedEntityIDs:  []string{},
 		RevokedLinkIDs:     []string{},
 	}, nil
+}
+
+func archiveSpaceRestoreTarget(cat CatalogState, req RestoreArchivedReq) (string, SpaceNode, error) {
+	if strings.TrimSpace(req.ToSpacePath) != "" {
+		return "", SpaceNode{}, fmt.Errorf("%w: space restore does not support destination redirect", ErrInvalidInput)
+	}
+	rawPath := strings.TrimSpace(req.ID)
+	if rawPath == "" {
+		return "", SpaceNode{}, fmt.Errorf("%w: restore space path is required", ErrInvalidInput)
+	}
+	path, err := NormalizeSpacePath(rawPath)
+	if err != nil {
+		return "", SpaceNode{}, fmt.Errorf("%w: %w", ErrInvalidInput, err)
+	}
+	if path == "/" {
+		return "", SpaceNode{}, fmt.Errorf("%w: root space cannot be archived", ErrRootCannotArchive)
+	}
+	if active, ok := cat.Spaces[path]; ok && !active.Archived {
+		return "", SpaceNode{}, fmt.Errorf("%w: active space %q occupies the restore path", ErrPathConflict, path)
+	}
+	node, ok := archiveFindArchivedSpace(cat, path, "")
+	if !ok {
+		return "", SpaceNode{}, spaceNotFound(path)
+	}
+	return path, node, nil
+}
+
+func archiveRestoreSpaceWithParents(cat CatalogState, next *CatalogState, actor protocol.CallerPrincipal, path string, node SpaceNode) ([]string, error) {
+	lookup := cat
+	if _, exists := cat.Spaces[path]; !exists {
+		lookup = cat.Clone()
+		lookup.Spaces[path] = node
+	}
+	archivedChain, activeParent, err := archiveArchivedChain(lookup, path)
+	if err != nil {
+		return nil, err
+	}
+	for _, restored := range archivedChain {
+		if err := archiveRequireArchivedNodeGovernance(cat, actor, restored, node.ArchiveBatchID); err != nil {
+			return nil, err
+		}
+	}
+	if err := archiveRequireActiveSpaceGovernance(cat, actor, activeParent); err != nil {
+		return nil, err
+	}
+	for _, restored := range archivedChain {
+		if current, exists := next.Spaces[restored]; exists {
+			next.Spaces[restored] = archiveClearNode(current)
+			continue
+		}
+		if restored == path {
+			next.Spaces[path] = archiveClearNode(node)
+		}
+	}
+	if _, exists := cat.Spaces[path]; !exists {
+		next.ArchivedSpaces = archiveRemoveDisplacedSpace(next.ArchivedSpaces, path, node.ArchiveBatchID)
+	}
+	restoredPaths := slices.Clone(archivedChain)
+	slices.Sort(restoredPaths)
+	return restoredPaths, nil
+}
+
+func archiveRestoreSpaceInPlace(cat CatalogState, next *CatalogState, actor protocol.CallerPrincipal, path string, node SpaceNode) ([]string, error) {
+	parent := directParentPath(path)
+	if !archiveSpaceVisible(cat, parent) {
+		return nil, fmt.Errorf("%w: parent space %q is archived or missing", ErrInvalidInput, parent)
+	}
+	if err := archiveRequireArchivedNodeGovernance(cat, actor, path, node.ArchiveBatchID); err != nil {
+		return nil, err
+	}
+	if _, inMap := cat.Spaces[path]; inMap {
+		next.Spaces[path] = archiveClearNode(next.Spaces[path])
+	} else {
+		next.Spaces[path] = archiveClearNode(node)
+		next.ArchivedSpaces = archiveRemoveDisplacedSpace(next.ArchivedSpaces, path, node.ArchiveBatchID)
+	}
+	return []string{path}, nil
+}
+
+func archiveRemoveDisplacedSpace(list []SpaceNode, path, batchID string) []SpaceNode {
+	kept := make([]SpaceNode, 0, len(list))
+	for _, node := range list {
+		if node.Path == path && (batchID == "" || node.ArchiveBatchID == batchID) {
+			continue
+		}
+		kept = append(kept, node)
+	}
+	return kept
 }
 
 // archiveArchivedChain walks from path upward and returns the sorted archived
@@ -520,6 +702,9 @@ func archiveArchivedChain(cat CatalogState, path string) ([]string, string, erro
 	if activeParent == "" {
 		return nil, "", fmt.Errorf("%w: no active parent space above %q", ErrInvalidInput, path)
 	}
+	if !archiveSpaceVisible(cat, activeParent) {
+		return nil, "", fmt.Errorf("%w: cannot restore %q under a hidden archived ancestor", ErrInvalidInput, path)
+	}
 	slices.Sort(archived)
 	return archived, activeParent, nil
 }
@@ -538,42 +723,12 @@ func QueryArchivedCatalogItems(cat CatalogState, caller protocol.CallerPrincipal
 	default:
 		return nil, fmt.Errorf("%w: unsupported archive listing kind %q", ErrInvalidInput, kind)
 	}
-	governs := func(spacePath string) bool {
-		perm, err := EffectivePermissions(cat, caller, spacePath)
-		return err == nil && perm.Has(PermGovern)
-	}
 	rows := make([]ArchivedCatalogItem, 0)
 	if kind == ArchiveKindAll || kind == ArchiveKindSpace {
-		for path, node := range cat.Spaces {
-			if !node.Archived || !governs(path) {
-				continue
-			}
-			rows = append(rows, ArchivedCatalogItem{
-				Kind:           ArchiveKindSpace,
-				ID:             path,
-				SpacePath:      path,
-				ArchivedAtSeq:  node.ArchivedAtSeq,
-				ArchivedBy:     node.ArchivedBy,
-				ArchiveBatchID: node.ArchiveBatchID,
-				ArchiveMode:    node.ArchiveMode,
-			})
-		}
+		rows = append(rows, archiveSpaceCatalogItems(cat, caller)...)
 	}
 	if kind == ArchiveKindAll || kind == ArchiveKindEntity {
-		for entityID, meta := range cat.EntityRegistry {
-			if !meta.Archived || !governs(meta.OwnerSpacePath) {
-				continue
-			}
-			rows = append(rows, ArchivedCatalogItem{
-				Kind:           ArchiveKindEntity,
-				ID:             entityID,
-				SpacePath:      meta.OwnerSpacePath,
-				ArchivedAtSeq:  meta.ArchivedAtSeq,
-				ArchivedBy:     meta.ArchivedBy,
-				ArchiveBatchID: meta.ArchiveBatchID,
-				ArchiveMode:    meta.ArchiveMode,
-			})
-		}
+		rows = append(rows, archiveEntityCatalogItems(cat, caller)...)
 	}
 	slices.SortFunc(rows, func(a, b ArchivedCatalogItem) int {
 		if a.Kind != b.Kind {
@@ -585,4 +740,58 @@ func QueryArchivedCatalogItems(cat CatalogState, caller protocol.CallerPrincipal
 		return strings.Compare(a.ID, b.ID)
 	})
 	return rows, nil
+}
+
+func archiveSpaceCatalogItems(cat CatalogState, caller protocol.CallerPrincipal) []ArchivedCatalogItem {
+	spaceRows := make([]SpaceNode, 0)
+	for _, node := range cat.Spaces {
+		if node.Archived {
+			spaceRows = append(spaceRows, node)
+		}
+	}
+	spaceRows = append(spaceRows, cat.ArchivedSpaces...)
+	seen := make(map[string]bool, len(spaceRows))
+	rows := make([]ArchivedCatalogItem, 0)
+	for _, node := range spaceRows {
+		if !node.Archived {
+			continue
+		}
+		key := node.Path + "\x00" + node.ArchiveBatchID
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		if !archiveCallerGovernsArchivedSpace(cat, caller, node) {
+			continue
+		}
+		rows = append(rows, ArchivedCatalogItem{
+			Kind:           ArchiveKindSpace,
+			ID:             node.Path,
+			SpacePath:      node.Path,
+			ArchivedAtSeq:  node.ArchivedAtSeq,
+			ArchivedBy:     node.ArchivedBy,
+			ArchiveBatchID: node.ArchiveBatchID,
+			ArchiveMode:    node.ArchiveMode,
+		})
+	}
+	return rows
+}
+
+func archiveEntityCatalogItems(cat CatalogState, caller protocol.CallerPrincipal) []ArchivedCatalogItem {
+	rows := make([]ArchivedCatalogItem, 0)
+	for entityID, meta := range cat.EntityRegistry {
+		if !meta.Archived || !archiveCallerGovernsEntity(cat, caller, meta) {
+			continue
+		}
+		rows = append(rows, ArchivedCatalogItem{
+			Kind:           ArchiveKindEntity,
+			ID:             entityID,
+			SpacePath:      meta.OwnerSpacePath,
+			ArchivedAtSeq:  meta.ArchivedAtSeq,
+			ArchivedBy:     meta.ArchivedBy,
+			ArchiveBatchID: meta.ArchiveBatchID,
+			ArchiveMode:    meta.ArchiveMode,
+		})
+	}
+	return rows
 }
