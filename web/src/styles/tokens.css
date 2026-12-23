@@ -1,0 +1,37 @@
+:root {
+  /* Deep Midnight Navy surfaces */
+  --erya-bg-void: #0f1722;
+  --erya-bg-surface: #151e2c;
+  --erya-bg-elevated: #1b2638;
+  --erya-bg-inset: #121a26;
+  --erya-border-subtle: #222f42;
+  --erya-border-strong: #2f3f57;
+  --erya-reticle-corner: #5a6f8c;
+
+  /* Text hierarchy */
+  --erya-text-primary: #c2ccd9;
+  --erya-text-secondary: #8c9bae;
+  --erya-text-muted: #8394a9;
+
+  /* Semantic signal accents */
+  --erya-signal-crimson: #9e3e42;
+  --erya-signal-crimson-tint: rgba(158, 62, 66, 0.1);
+  --erya-signal-amber: #9a7838;
+  --erya-signal-amber-tint: rgba(154, 120, 56, 0.1);
+  --erya-signal-sage: #427562;
+  --erya-signal-sage-tint: rgba(66, 117, 98, 0.1);
+  --erya-signal-ice: #4d7396;
+  --erya-signal-ice-tint: rgba(77, 115, 150, 0.1);
+  --erya-neutral-slate: #64748b;
+  --erya-neutral-ash: #5c697a;
+
+  /* Typography */
+  --erya-font-display: 'Chakra Petch', 'Space Grotesk', 'Noto Sans SC', system-ui, sans-serif;
+  --erya-font-body: 'IBM Plex Sans', 'Noto Sans SC', system-ui, sans-serif;
+  --erya-font-mono: 'JetBrains Mono', 'IBM Plex Mono', 'Noto Sans SC', ui-monospace, monospace;
+
+  /* Layout */
+  --erya-hud-height: 44px;
+  --erya-drawer-collapsed: 34px;
+  --erya-drawer-expanded: 176px;
+}

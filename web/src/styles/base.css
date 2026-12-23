@@ -1,0 +1,146 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  border-radius: 0;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--erya-bg-void);
+  color: var(--erya-text-primary);
+  font-family: var(--erya-font-body);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+a {
+  color: inherit;
+}
+
+::selection {
+  background: rgba(77, 115, 150, 0.35);
+  color: var(--erya-text-primary);
+}
+
+:focus-visible {
+  outline: 1px solid var(--erya-signal-ice);
+  outline-offset: 1px;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.erya-reticle {
+  border: 1px solid var(--erya-border-strong);
+  background-color: var(--erya-bg-surface);
+  background-image:
+    linear-gradient(var(--erya-reticle-corner), var(--erya-reticle-corner)),
+    linear-gradient(var(--erya-reticle-corner), var(--erya-reticle-corner)),
+    linear-gradient(var(--erya-reticle-corner), var(--erya-reticle-corner)),
+    linear-gradient(var(--erya-reticle-corner), var(--erya-reticle-corner)),
+    linear-gradient(var(--erya-reticle-corner), var(--erya-reticle-corner)),
+    linear-gradient(var(--erya-reticle-corner), var(--erya-reticle-corner)),
+    linear-gradient(var(--erya-reticle-corner), var(--erya-reticle-corner)),
+    linear-gradient(var(--erya-reticle-corner), var(--erya-reticle-corner));
+  background-size:
+    10px 1px,
+    1px 10px,
+    10px 1px,
+    1px 10px,
+    10px 1px,
+    1px 10px,
+    10px 1px,
+    1px 10px;
+  background-position:
+    top left,
+    top left,
+    top right,
+    top right,
+    bottom left,
+    bottom left,
+    bottom right,
+    bottom right;
+  background-repeat: no-repeat;
+}
+
+.erya-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  min-height: 100vh;
+  background: var(--erya-bg-void);
+  overflow: hidden;
+}
+
+.erya-shell__workspace {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+@keyframes erya-samaritan-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@keyframes erya-telemetry-tick {
+  0% {
+    opacity: 0.2;
+  }
+  50% {
+    opacity: 0.8;
+  }
+  100% {
+    opacity: 0.2;
+  }
+}
+
+@keyframes erya-panel-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}

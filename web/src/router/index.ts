@@ -1,0 +1,60 @@
+import { createRouter, createWebHistory, type RouteRecordRaw, type RouterHistory } from 'vue-router'
+import WorkspacePlaceholder from '../views/WorkspacePlaceholder.vue'
+
+export const routes: RouteRecordRaw[] = [
+  {
+    path: '/',
+    redirect: '/wiki',
+  },
+  {
+    path: '/wiki/:entityId?',
+    name: 'wiki',
+    component: WorkspacePlaceholder,
+    meta: {
+      title: '词条百科',
+      description: '浏览词条、实体及其来源证据的网络。',
+      shape: 'entity',
+    },
+  },
+  {
+    path: '/inbox',
+    name: 'inbox',
+    component: WorkspacePlaceholder,
+    meta: {
+      title: '审查与待办',
+      description: '处理待审修订、冲突与治理待办。',
+      shape: 'case',
+    },
+  },
+  {
+    path: '/graph',
+    name: 'graph',
+    component: WorkspacePlaceholder,
+    meta: {
+      title: '关联图谱',
+      description: '探索实体关系与跨目录引用。',
+      shape: 'agent',
+    },
+  },
+  {
+    path: '/spaces',
+    name: 'spaces',
+    component: WorkspacePlaceholder,
+    meta: {
+      title: '目录管理',
+      description: '管理空间树、权限与协作配置。',
+      shape: 'package',
+    },
+  },
+  {
+    path: '/:pathMatch(.*)*',
+    redirect: '/wiki',
+  },
+]
+
+export function createEryaRouter(history: RouterHistory = createWebHistory()) {
+  return createRouter({
+    history,
+    routes,
+  })
+}

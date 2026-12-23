@@ -1,0 +1,13 @@
+export type ShapeName =
+  | 'entity'
+  | 'opaque'
+  | 'claim'
+  | 'observation'
+  | 'mention'
+  | 'package'
+  | 'case'
+  | 'agent'
+  | 'user'
+  | 'change-request'
+  | 'term'
+  | 'rule'

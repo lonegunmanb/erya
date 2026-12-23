@@ -2,6 +2,7 @@ package server
 
 import (
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -9,6 +10,7 @@ import (
 	"github.com/lonegunmanb/erya/internal/domain"
 	"github.com/lonegunmanb/erya/internal/relay"
 	"github.com/lonegunmanb/erya/internal/search"
+	"github.com/lonegunmanb/erya/internal/webui"
 )
 
 // Options configures the REST control-plane server.
@@ -74,6 +76,7 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 	sessionHandlers := newSessionHandlers(sessions, opts.Authenticator, origins)
 	blobHandlers := newBlobHandlers(client, opts.BlobStore)
 	router := chi.NewRouter()
+	configureWebUI(router)
 	router.Get("/healthz", handleHealthz)
 	router.Route("/api/v1", func(r chi.Router) {
 		r.Group(func(r chi.Router) {
@@ -118,6 +121,62 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 		})
 	})
 	return &Server{handler: router, coordinator: coordinator, client: client}, nil
+}
+
+func configureWebUI(router chi.Router) {
+	webHandler := webui.Handler()
+	router.NotFound(func(w http.ResponseWriter, r *http.Request) {
+		if webui.IsReservedPath(r.URL.Path) {
+			writeWebUIGuardError(w, http.StatusNotFound, "NOT_FOUND", "not found")
+			return
+		}
+		webHandler.ServeHTTP(w, r)
+	})
+	router.MethodNotAllowed(func(w http.ResponseWriter, r *http.Request) {
+		if webui.IsReservedPath(r.URL.Path) {
+			routePath := r.URL.RawPath
+			if routePath == "" {
+				routePath = r.URL.Path
+			}
+			if allowed := allowedMethodsForPath(router, routePath); len(allowed) > 0 {
+				w.Header().Set("Allow", strings.Join(allowed, ", "))
+			}
+			writeWebUIGuardError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "method not allowed")
+			return
+		}
+		webHandler.ServeHTTP(w, r)
+	})
+}
+
+func allowedMethodsForPath(router chi.Router, routePath string) []string {
+	probeMethods := []string{
+		http.MethodGet,
+		http.MethodHead,
+		http.MethodPost,
+		http.MethodPut,
+		http.MethodPatch,
+		http.MethodDelete,
+		http.MethodOptions,
+		http.MethodConnect,
+		http.MethodTrace,
+		"QUERY",
+	}
+	allowed := make([]string, 0, len(probeMethods))
+	for _, method := range probeMethods {
+		rctx := chi.NewRouteContext()
+		if router.Match(rctx, method, routePath) {
+			allowed = append(allowed, method)
+		}
+	}
+	return allowed
+}
+
+func writeWebUIGuardError(w http.ResponseWriter, status int, code, message string) {
+	header := w.Header()
+	header.Set("X-Content-Type-Options", "nosniff")
+	header.Set("X-Frame-Options", "DENY")
+	header.Set("Referrer-Policy", "no-referrer")
+	WriteError(w, status, code, message)
 }
 
 // Handler returns the HTTP handler for the control-plane router.
