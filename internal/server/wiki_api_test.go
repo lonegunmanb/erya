@@ -33,14 +33,23 @@ const (
 )
 
 var (
-	wikiEditor      = headersFor(protocol.PrincipalUser, "user:alice")
-	errWikiInjected = errors.New("injected wiki write failure")
+	wikiEditor         = headersFor(protocol.PrincipalUser, "user:alice")
+	errWikiInjected    = errors.New("injected wiki write failure")
+	errWikiReleaseBusy = errors.New("injected transient wiki release failure")
 )
 
 type wikiStoreFaults struct {
 	collab.Store
 	failPut, failCommit atomic.Bool
+	releaseFailures     atomic.Int32
 	beforeCommit        func(context.Context)
+}
+
+func (s *wikiStoreFaults) ReleaseProposalApproval(ctx context.Context, lease collab.ProposalApprovalLease) error {
+	if s.releaseFailures.Add(-1) >= 0 {
+		return errWikiReleaseBusy
+	}
+	return s.Store.ReleaseProposalApproval(ctx, lease)
 }
 
 func (s *wikiStoreFaults) PutWikiDocument(ctx context.Context, base uint64, doc collab.WikiDocument) (collab.WikiDocument, error) {
@@ -62,11 +71,17 @@ func (s *wikiStoreFaults) CommitProposalApproval(ctx context.Context, lease coll
 
 type wikiActorFaults struct {
 	relayInvoker
-	fail    atomic.Bool
-	onFault func(context.Context)
+	fail          atomic.Bool
+	onFault       func(context.Context)
+	failQueryPath atomic.Value
 }
 
 func (a *wikiActorFaults) InvokeActor(ctx context.Context, actorType, id, method string, body []byte) ([]byte, error) {
+	if actorType == "SpaceActor" && method == "QuerySpace" {
+		if path, _ := a.failQueryPath.Load().(string); path != "" && id == path {
+			return nil, errWikiInjected
+		}
+	}
 	if actorType == "SpaceActor" && method == "ApplyMutation" && a.fail.Swap(false) {
 		if a.onFault != nil {
 			a.onFault(ctx)
@@ -475,7 +490,12 @@ func TestWikiAPI_Adversarial(t *testing.T) {
 		{"relation primitives reject scalar roles", wikiRelationScalarRoles},
 		{"incoming relations compare roles in arrow order", wikiIncomingMixedKinds},
 		{"replay rejects incompatible deterministic payloads", wikiReplayPayloadMismatch},
+		{"replay after ledger retraction does not publish stale anchors", wikiReplayAfterLedgerRetraction},
+		{"replay honors countermanded tombstones", wikiReplayCountermandedTombstone},
 		{"approval cancellation releases lease", wikiApprovalCancellationRelease},
+		{"approval release failure stays recoverable", wikiApprovalReleaseFailure},
+		{"approval handoff completes failed commit replay", wikiApprovalReviewerHandoff},
+		{"hydration skips unrelated readable spaces", wikiHydrationSkipsUnrelatedSpace},
 		{"proposal filters and redaction", wikiProposalVisibility},
 		{"precommit retry keeps one independent root", wikiRetryRoot},
 		{"transient actor and final commit failures release approval", wikiRetryApproval},
@@ -726,6 +746,80 @@ func wikiReplayPayloadMismatch(t *testing.T) {
 	wikiEqual(t, "exact replay reused link rows", f.links(t), failedLinks)
 }
 
+func wikiReplayAfterLedgerRetraction(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		kind   domain.TombstoneTargetKind
+		target string
+	}{
+		{"retired claim", domain.TargetClaim, "clm-wiki-" + wikiPage + "-v1-0"},
+		{"retired observation", domain.TargetObservation, "obs-wiki-" + wikiPage + "-v1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newWikiFixture(t)
+			req := server.WikiPutReq{ContentMarkdown: wikiRel, Summary: "First failed attempt"}
+			f.store.failPut.Store(true)
+			v2Call(t, f.testAPI, http.MethodPut, wikiAPI+wikiPage, adminHeaders(), req, http.StatusInternalServerError)
+			if f.store.failPut.Load() {
+				t.Fatal("request never reached document commit")
+			}
+			failedLedger := f.ledger(t, "/a")
+			if tc.kind == domain.TargetClaim {
+				if _, ok := failedLedger.Claims[tc.target]; !ok {
+					t.Fatalf("failed attempt did not record claim %s: %+v", tc.target, failedLedger.Claims)
+				}
+			}
+			if tc.kind == domain.TargetObservation {
+				if _, ok := failedLedger.Observations[tc.target]; !ok {
+					t.Fatalf("failed attempt did not record observation %s: %+v", tc.target, failedLedger.Observations)
+				}
+			}
+			beforeB := f.ledger(t, "/b")
+			stage6Retract(t, f.testAPI, "/a", tc.kind, tc.target)
+			changed, changedLinks := f.ledger(t, "/a"), f.links(t)
+			if tc.kind == domain.TargetClaim && domain.IsClaimActive(changed, tc.target, 0) {
+				t.Fatalf("fixture failed to retire claim %s", tc.target)
+			}
+			if tc.kind == domain.TargetObservation && domain.IsObservationActive(changed, tc.target, 0) {
+				t.Fatalf("fixture failed to retire observation %s", tc.target)
+			}
+			status, raw := f.do(t, http.MethodPut, wikiAPI+wikiPage, adminHeaders(), req)
+			assertAPIError(t, status, http.StatusConflict, "CONFLICT", raw)
+			f.assertUnchanged(t, collab.WikiDocument{}, changed, changedLinks, 0)
+			wikiEqual(t, "peer ledger unchanged", f.ledger(t, "/b"), beforeB)
+		})
+	}
+}
+
+func wikiReplayCountermandedTombstone(t *testing.T) {
+	f := newWikiFixture(t)
+	doc := f.publish(t, wikiPage, 0, wikiRel)
+	old := wikiBindings(t, doc.ContentMarkdown)[0]
+	if old.ClaimID == "" || old.LinkID == "" {
+		t.Fatalf("fixture relation missing composite anchors: %+v", old)
+	}
+	stage6Retract(t, f.testAPI, "/a", domain.TargetClaim, old.ClaimID)
+	if domain.IsClaimActive(f.ledger(t, "/a"), old.ClaimID, 0) {
+		t.Fatal("governance retraction did not retire the claim")
+	}
+	stage6Retract(t, f.testAPI, "/a", domain.TargetTombstone, "tomb-"+old.ClaimID)
+	if !domain.IsClaimActive(f.ledger(t, "/a"), old.ClaimID, 0) {
+		t.Fatal("countermanding the tombstone did not reactivate the claim")
+	}
+	r := f.put(t, adminHeaders(), wikiPage, server.WikiPutReq{
+		BaseVersion:     1,
+		ContentMarkdown: "## Updated\n" + wikiLocal,
+		RetractLinks:    []collab.RetractLinkSpec{{Kind: collab.RetractPeerLink, LinkID: old.LinkID, Reason: "retire old link"}},
+	}, http.StatusOK)
+	if r.Document == nil || r.Document.Version != 2 {
+		t.Fatalf("planned retraction did not publish: %+v", r)
+	}
+	after := f.ledger(t, "/a")
+	if domain.IsClaimActive(after, old.ClaimID, 0) {
+		t.Fatalf("countermanded tombstone suppressed the planned retraction: %+v", after.Tombstones)
+	}
+}
+
 func wikiApprovalCancellationRelease(t *testing.T) {
 	for _, seam := range []string{"actor", "commit"} {
 		t.Run(seam, func(t *testing.T) {
@@ -754,6 +848,100 @@ func wikiApprovalCancellationRelease(t *testing.T) {
 			f.proposalStatus(t, p, collab.ProposalPending)
 			f.approve(t, p)
 		})
+	}
+}
+
+func wikiApprovalReleaseFailure(t *testing.T) {
+	f := newWikiFixture(t)
+	f.publish(t, wikiPage, 0, "## Initial")
+	p := f.submit(t, server.WikiPutReq{BaseVersion: 1, ContentMarkdown: wikiLocal})
+	// The first cleanup exhausts all retries and the first recovery attempt
+	// still sees the simulated writer lock.
+	f.store.releaseFailures.Store(4)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f.store.beforeCommit = func(context.Context) { cancel() }
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, wikiReviewPath(p),
+		strings.NewReader(`{"approve":true,"comment":"Canceled review"}`))
+	req.Header.Set("Content-Type", "application/json")
+	for key, value := range adminHeaders() {
+		req.Header.Set(key, value)
+	}
+	rec := httptest.NewRecorder()
+	f.handler.ServeHTTP(rec, req)
+	f.store.beforeCommit = nil
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("review with unreleased lease = %d %s, want 500", rec.Code, rec.Body.String())
+	}
+	f.proposalStatus(t, p, collab.ProposalApproving)
+	if left := f.store.releaseFailures.Load(); left != 1 {
+		t.Fatalf("first cleanup did not exhaust retries: %d failures left", left)
+	}
+	f.approve(t, p)
+	if left := f.store.releaseFailures.Load(); left >= 0 {
+		t.Fatalf("recovery did not observe the transient release failure clearing: %d left", left)
+	}
+}
+
+func wikiApprovalReviewerHandoff(t *testing.T) {
+	f := newWikiFixture(t)
+	f.publish(t, wikiPage, 0, "## Initial")
+	p := f.submit(t, server.WikiPutReq{BaseVersion: 1, ContentMarkdown: wikiLocal})
+	grantTestPermission(t, f.testAPI, adminHeaders(), "/a", "user:carol", 7)
+	f.store.failCommit.Store(true)
+	v2Call(t, f.testAPI, http.MethodPost, wikiReviewPath(p), adminHeaders(),
+		server.WikiReviewReq{Approve: true, Comment: "First governor"}, http.StatusInternalServerError)
+	if f.store.failCommit.Load() {
+		t.Fatal("first review never reached document commit")
+	}
+	f.proposalStatus(t, p, collab.ProposalPending)
+	failedLedger, failedLinks := f.ledger(t, "/a"), f.links(t)
+	obsID := "obs-wiki-" + wikiPage + "-v2"
+	obs, ok := failedLedger.Observations[obsID]
+	if !ok || obs.Author.IdentityID != "user:admin" {
+		t.Fatalf("first actor write not attributed to first reviewer: %+v", failedLedger.Observations)
+	}
+	carol := headersFor(protocol.PrincipalUser, "user:carol")
+	raw := v2Call(t, f.testAPI, http.MethodPost, wikiReviewPath(p), carol,
+		server.WikiReviewReq{Approve: true, Comment: "Handoff approval"}, http.StatusOK)
+	r := stage6Decode[server.WikiReviewResp](t, raw)
+	if r.Document == nil || r.Document.Version != 2 || r.Document.AuthorPrincipal.IdentityID != "user:carol" {
+		t.Fatalf("handoff document unexpected: %+v", r.Document)
+	}
+	if r.Proposal.Status != collab.ProposalApproved || r.Proposal.ReviewedBy == nil ||
+		r.Proposal.ReviewedBy.IdentityID != "user:carol" || r.Proposal.ReviewComment != "Handoff approval" {
+		t.Fatalf("handoff review attribution unexpected: %+v", r.Proposal)
+	}
+	f.proposalStatus(t, p, collab.ProposalApproved)
+	wikiEqual(t, "handoff introduced no duplicate rows", f.ledger(t, "/a"), failedLedger)
+	wikiEqual(t, "handoff kept link rows", f.links(t), failedLinks)
+	if got := f.ledger(t, "/a").Observations[obsID].Author.IdentityID; got != "user:admin" {
+		t.Fatalf("handoff rewrote actor row author: %q", got)
+	}
+	firstDoc, err := f.store.GetWikiDocument(t.Context(), wikiPage, 1)
+	if err != nil || firstDoc.ContentMarkdown != "## Initial" {
+		t.Fatalf("handoff altered base document: %+v, %v", firstDoc, err)
+	}
+	secondDoc, err := f.store.GetWikiDocument(t.Context(), wikiPage, 2)
+	if err != nil || secondDoc.AuthorPrincipal.IdentityID != "user:carol" {
+		t.Fatalf("handoff document not committed once: %+v, %v", secondDoc, err)
+	}
+	if _, err := f.store.GetWikiDocument(t.Context(), wikiPage, 3); !errors.Is(err, collab.ErrNotFound) {
+		t.Fatalf("handoff appended an extra document version: %v", err)
+	}
+}
+
+func wikiHydrationSkipsUnrelatedSpace(t *testing.T) {
+	f := newWikiFixture(t)
+	f.publish(t, wikiPage, 0, wikiLocal)
+	defer f.actor.failQueryPath.Store("")
+	f.actor.failQueryPath.Store("/a")
+	v2Call(t, f.testAPI, http.MethodGet, wikiAPI+wikiPage, adminHeaders(), nil, http.StatusInternalServerError)
+	f.actor.failQueryPath.Store("/b")
+	raw := v2Call(t, f.testAPI, http.MethodGet, wikiAPI+wikiPage, adminHeaders(), nil, http.StatusOK)
+	view := stage6Decode[server.WikiReadResp](t, raw)
+	if view.Version != 1 || !strings.Contains(view.ContentMarkdown, "flagged") {
+		t.Fatalf("unrelated space outage affected hydration: %+v", view)
 	}
 }
 

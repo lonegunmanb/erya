@@ -97,8 +97,46 @@ type wikiReadView struct {
 	ledgers     map[string]domain.SpaceLedger
 }
 
-func (h *wikiHandlers) loadView(ctx context.Context, cat domain.CatalogState, principal protocol.CallerPrincipal) (*wikiReadView, *wikiError) {
-	view := &wikiReadView{
+type wikiViewRefs struct {
+	spaces       map[string]struct{}
+	claims       map[string]struct{}
+	observations map[string]struct{}
+}
+
+func newWikiViewRefs() wikiViewRefs {
+	return wikiViewRefs{
+		spaces:       map[string]struct{}{},
+		claims:       map[string]struct{}{},
+		observations: map[string]struct{}{},
+	}
+}
+
+func (r wikiViewRefs) addEntity(cat domain.CatalogState, entityID string) {
+	if meta, ok := wikiLiveMeta(cat, entityID); ok && meta.OwnerSpacePath != "" {
+		r.spaces[meta.OwnerSpacePath] = struct{}{}
+	}
+}
+
+func (r wikiViewRefs) addMarkdown(cat domain.CatalogState, markdown string) {
+	parsed, _ := collab.ParseWikiMarkdown(markdown, nil)
+	for _, p := range parsed {
+		r.addEntity(cat, p.EntityID)
+		if p.ClaimID != "" {
+			r.claims[p.ClaimID] = struct{}{}
+		}
+		if p.ObservationID != "" {
+			r.observations[p.ObservationID] = struct{}{}
+		}
+		for _, arg := range p.Args {
+			if arg.Kind == collab.PrimitiveArgEntity {
+				r.addEntity(cat, arg.Value)
+			}
+		}
+	}
+}
+
+func newWikiReadView(cat domain.CatalogState, principal protocol.CallerPrincipal) *wikiReadView {
+	return &wikiReadView{
 		cat:         cat,
 		principal:   principal,
 		obs:         map[string]domain.Observation{},
@@ -107,37 +145,92 @@ func (h *wikiHandlers) loadView(ctx context.Context, cat domain.CatalogState, pr
 		mentions:    map[string]domain.ScopedMention{},
 		ledgers:     map[string]domain.SpaceLedger{},
 	}
-	paths := make([]string, 0, len(cat.Spaces))
-	for path := range cat.Spaces {
-		paths = append(paths, path)
+}
+
+func (v *wikiReadView) addLedger(path string, ledger domain.SpaceLedger) {
+	v.ledgers[path] = ledger
+	for id, obs := range ledger.Observations {
+		if _, exists := v.obs[id]; !exists {
+			v.obs[id] = obs
+		}
 	}
-	sort.Strings(paths)
-	for _, path := range paths {
+	for id, claim := range ledger.Claims {
+		if _, exists := v.claims[id]; !exists {
+			v.claims[id] = claim
+			v.claimSpaces[id] = path
+		}
+	}
+	for id, mention := range ledger.Mentions {
+		if _, exists := v.mentions[id]; !exists {
+			v.mentions[id] = mention
+		}
+	}
+}
+
+func (v *wikiReadView) needsMore(refs wikiViewRefs) bool {
+	for id := range refs.claims {
+		if _, ok := v.claims[id]; !ok {
+			return true
+		}
+	}
+	for id := range refs.observations {
+		if _, ok := v.obs[id]; !ok {
+			return true
+		}
+	}
+	return false
+}
+
+// loadView reads only spaces referenced by the page first, then falls back to
+// scanning remaining readable spaces only while a referenced claim or
+// observation is still unresolved.
+func (h *wikiHandlers) loadView(
+	ctx context.Context,
+	cat domain.CatalogState,
+	principal protocol.CallerPrincipal,
+	refs wikiViewRefs,
+) (*wikiReadView, *wikiError) {
+	view := newWikiReadView(cat, principal)
+	readable := make([]string, 0, len(cat.Spaces))
+	readableSet := make(map[string]bool, len(cat.Spaces))
+	for path := range cat.Spaces {
 		perm, err := domain.EffectivePermissions(cat, principal, path)
 		if err != nil || !perm.Has(domain.PermRead) {
 			continue
 		}
+		readable = append(readable, path)
+		readableSet[path] = true
+	}
+	sort.Strings(readable)
+	targets := make([]string, 0, len(refs.spaces))
+	for path := range refs.spaces {
+		if readableSet[path] {
+			targets = append(targets, path)
+		}
+	}
+	sort.Strings(targets)
+	loaded := make(map[string]bool, len(targets))
+	for _, path := range targets {
 		state, err := h.client.rawState(ctx, path)
 		if err != nil || state == nil {
 			return nil, internalWikiError()
 		}
-		view.ledgers[path] = state.Ledger
-		for id, obs := range state.Ledger.Observations {
-			if _, exists := view.obs[id]; !exists {
-				view.obs[id] = obs
-			}
+		view.addLedger(path, state.Ledger)
+		loaded[path] = true
+	}
+	if !view.needsMore(refs) {
+		return view, nil
+	}
+	for _, path := range readable {
+		if loaded[path] || !view.needsMore(refs) {
+			continue
 		}
-		for id, claim := range state.Ledger.Claims {
-			if _, exists := view.claims[id]; !exists {
-				view.claims[id] = claim
-				view.claimSpaces[id] = path
-			}
+		state, err := h.client.rawState(ctx, path)
+		if err != nil || state == nil {
+			continue
 		}
-		for id, mention := range state.Ledger.Mentions {
-			if _, exists := view.mentions[id]; !exists {
-				view.mentions[id] = mention
-			}
-		}
+		view.addLedger(path, state.Ledger)
+		loaded[path] = true
 	}
 	return view, nil
 }
@@ -357,7 +450,10 @@ func (h *wikiHandlers) handleGetWiki(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w)
 		return
 	}
-	view, werr := h.loadView(ctx, snap.Catalog, principal)
+	refs := newWikiViewRefs()
+	refs.addEntity(snap.Catalog, entityID)
+	refs.addMarkdown(snap.Catalog, doc.ContentMarkdown)
+	view, werr := h.loadView(ctx, snap.Catalog, principal, refs)
 	if werr != nil {
 		writeWikiFailure(w, werr)
 		return
@@ -431,7 +527,12 @@ func (h *wikiHandlers) handlePutWiki(w http.ResponseWriter, r *http.Request) {
 	if exists {
 		latestVersion = latest.Version
 	}
-	view, werr := h.loadView(ctx, snap.Catalog, principal)
+	refs := newWikiViewRefs()
+	refs.addEntity(snap.Catalog, entityID)
+	if exists {
+		refs.addMarkdown(snap.Catalog, latest.ContentMarkdown)
+	}
+	view, werr := h.loadView(ctx, snap.Catalog, principal, refs)
 	if werr != nil {
 		writeWikiFailure(w, werr)
 		return
@@ -623,25 +724,63 @@ func (h *wikiHandlers) handleListProposals(w http.ResponseWriter, r *http.Reques
 	case entityID != "":
 		filter.EntityIDs = []string{entityID}
 	case space != "":
-		ids := make([]string, 0)
-		for id, meta := range snap.Catalog.EntityRegistry {
-			if meta.OwnerSpacePath == space {
-				ids = append(ids, id)
-			}
-		}
-		sort.Strings(ids)
-		filter.EntityIDs = ids
+		filter.EntityIDs = proposalEntityIDs(snap.Catalog, space)
 	}
 	rows, err := h.store.ListWikiProposals(ctx, filter)
 	if err != nil && !errors.Is(err, collab.ErrNotFound) {
 		writeInternalError(w)
 		return
 	}
-	view, werr := h.loadView(ctx, snap.Catalog, principal)
+	view, werr := h.loadView(ctx, snap.Catalog, principal, collectProposalViewRefs(snap.Catalog, rows))
 	if werr != nil {
 		writeWikiFailure(w, werr)
 		return
 	}
+	WriteJSON(w, http.StatusOK, WikiProposalsResp{Proposals: h.visibleWikiProposals(view, rows)})
+}
+
+func proposalEntityIDs(cat domain.CatalogState, space string) []string {
+	ids := make([]string, 0)
+	for id, meta := range cat.EntityRegistry {
+		if meta.OwnerSpacePath == space {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	return ids
+}
+
+func collectProposalViewRefs(cat domain.CatalogState, rows []collab.WikiProposal) wikiViewRefs {
+	refs := newWikiViewRefs()
+	for _, row := range rows {
+		refs.addEntity(cat, row.EntityID)
+		refs.addMarkdown(cat, row.ProposedMarkdown)
+		for _, spec := range row.PendingLedgerAdds {
+			refs.addEntity(cat, spec.EntityID)
+			if spec.ObservationID != "" {
+				refs.observations[spec.ObservationID] = struct{}{}
+			}
+			for _, arg := range spec.Args {
+				if arg.Kind == collab.PrimitiveArgEntity {
+					refs.addEntity(cat, arg.Value)
+				}
+			}
+		}
+		for _, spec := range row.RetractLinks {
+			if spec.Kind == collab.RetractClaim && spec.ClaimID != "" {
+				refs.claims[spec.ClaimID] = struct{}{}
+			}
+			if spec.Kind == collab.RetractPeerLink {
+				if link, ok := cat.PeerLinks[spec.LinkID]; ok && link.EvidenceClaimID != "" {
+					refs.claims[link.EvidenceClaimID] = struct{}{}
+				}
+			}
+		}
+	}
+	return refs
+}
+
+func (h *wikiHandlers) visibleWikiProposals(view *wikiReadView, rows []collab.WikiProposal) []collab.WikiProposal {
 	out := make([]collab.WikiProposal, 0, len(rows))
 	for _, row := range rows {
 		visible, ok := h.filterProposal(view, row)
@@ -650,7 +789,7 @@ func (h *wikiHandlers) handleListProposals(w http.ResponseWriter, r *http.Reques
 		}
 		out = append(out, visible)
 	}
-	WriteJSON(w, http.StatusOK, WikiProposalsResp{Proposals: out})
+	return out
 }
 
 const (
@@ -759,29 +898,45 @@ func (h *wikiHandlers) handleReviewProposal(w http.ResponseWriter, r *http.Reque
 		h.rejectWikiProposal(w, ctx, principal, proposalID, req.Comment)
 		return
 	}
+	plan, ok := h.prepareReviewPlan(w, ctx, snap, meta, principal, proposal)
+	if !ok {
+		return
+	}
+	h.executeApprovedProposal(w, ctx, principal, proposal, plan, req.Comment)
+}
+
+func (h *wikiHandlers) prepareReviewPlan(
+	w http.ResponseWriter,
+	ctx context.Context,
+	snap *catalog.GetCatalogResp,
+	meta domain.EntityMeta,
+	principal protocol.CallerPrincipal,
+	proposal collab.WikiProposal,
+) (*wikiPlan, bool) {
 	latest, exists, werr := h.latestDocument(ctx, proposal.EntityID)
 	if werr != nil {
 		writeWikiFailure(w, werr)
-		return
+		return nil, false
 	}
-	var latestVersion uint64
-	if exists {
-		latestVersion = latest.Version
-	}
-	if latestVersion != proposal.BaseVersion {
+	if (exists && latest.Version != proposal.BaseVersion) || (!exists && proposal.BaseVersion != 0) {
 		WriteError(w, http.StatusConflict, ErrCodeStaleWikiVersion, "stale wiki version")
-		return
+		return nil, false
 	}
-	view, werr := h.loadView(ctx, snap.Catalog, principal)
+	refs := newWikiViewRefs()
+	refs.addEntity(snap.Catalog, proposal.EntityID)
+	if exists {
+		refs.addMarkdown(snap.Catalog, latest.ContentMarkdown)
+	}
+	view, werr := h.loadView(ctx, snap.Catalog, principal, refs)
 	if werr != nil {
 		writeWikiFailure(w, werr)
-		return
+		return nil, false
 	}
 	if exists {
 		_, changed := collab.RedactWikiMarkdown(latest.ContentMarkdown, collab.RedactionContext{EntityID: proposal.EntityID, Policy: view})
 		if changed {
 			WriteError(w, http.StatusForbidden, ErrCodePartialVisibilityEditForbidden, "partial visibility edit forbidden")
-			return
+			return nil, false
 		}
 	}
 	var baseDoc *collab.WikiDocument
@@ -792,9 +947,9 @@ func (h *wikiHandlers) handleReviewProposal(w http.ResponseWriter, r *http.Reque
 	plan, werr := buildWikiPlan(ctx, h.client, snap, meta, principal, proposal.ProposedMarkdown, proposal.RetractLinks, proposal.BaseVersion, baseDoc)
 	if werr != nil {
 		writeWikiFailure(w, werr)
-		return
+		return nil, false
 	}
-	h.executeApprovedProposal(w, ctx, principal, proposal, plan, req.Comment)
+	return plan, true
 }
 
 func (h *wikiHandlers) authorizeWikiReview(
