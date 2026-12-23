@@ -73,22 +73,11 @@ func (d *CatalogDomain) UnmarshalJSON(data []byte) error {
 	catalogDomainJSONCacheMu.Lock()
 	entry := catalogDomainJSONCache[key]
 	if entry != nil && bytes.Equal(entry.raw, data) {
-		snapshot := CatalogDomain{State: entry.domain.State}
-		if entry.domain.LastEvent != nil {
-			ev := *entry.domain.LastEvent
-			ev.RootObsIDs = slices.Clone(entry.domain.LastEvent.RootObsIDs)
-			snapshot.LastEvent = &ev
-		}
-		if len(entry.domain.OutboxHistory) > 0 {
-			snapshot.OutboxHistory = make([]CatalogOutboxPayload, len(entry.domain.OutboxHistory))
-			for i := range entry.domain.OutboxHistory {
-				snapshot.OutboxHistory[i] = entry.domain.OutboxHistory[i].Clone()
-			}
-		}
+		snapshot := entry.domain.Clone()
 		raw := entry.raw
 		catalogDomainJSONCacheMu.Unlock()
+		snapshot.jsonCacheRaw = raw
 		*d = snapshot
-		d.jsonCacheRaw = raw
 		return nil
 	}
 	catalogDomainJSONCacheMu.Unlock()
@@ -107,10 +96,11 @@ func (d *CatalogDomain) UnmarshalJSON(data []byte) error {
 		}
 		catalogDomainJSONCacheRing = append(catalogDomainJSONCacheRing, key)
 	}
-	catalogDomainJSONCache[key] = &catalogDomainJSONCacheEntry{raw: raw, domain: out}
+	catalogDomainJSONCache[key] = &catalogDomainJSONCacheEntry{raw: raw, domain: out.Clone()}
 	catalogDomainJSONCacheMu.Unlock()
-	out.jsonCacheRaw = raw
-	*d = out
+	returned := out.Clone()
+	returned.jsonCacheRaw = raw
+	*d = returned
 	return nil
 }
 
