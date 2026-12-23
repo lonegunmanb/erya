@@ -23,6 +23,9 @@ const (
 	CmdRevokePeerLink       CatalogCmdKind = "REVOKE_PEER_LINK"
 	CmdMoveEntity           CatalogCmdKind = "MOVE_ENTITY"
 	CmdUpdateEntitySettings CatalogCmdKind = "UPDATE_ENTITY_SETTINGS"
+	CmdArchiveSpace         CatalogCmdKind = "ARCHIVE_SPACE"
+	CmdArchiveEntities      CatalogCmdKind = "ARCHIVE_ENTITIES"
+	CmdRestoreArchived      CatalogCmdKind = "RESTORE_ARCHIVED"
 )
 
 type CmdOutcome string
@@ -76,13 +79,17 @@ type CatalogCommandReq struct {
 	RevokePeerLinkReq       *domain.RevokePeerLinkReq       `json:"revoke_peer_link_req,omitempty"`
 	MoveEntityReq           *domain.MoveEntityReq           `json:"move_entity_req,omitempty"`
 	EntitySettingsReq       *domain.UpdateEntitySettingsReq `json:"entity_settings_req,omitempty"`
+	ArchiveSpaceReq         *domain.ArchiveSpaceReq         `json:"archive_space_req,omitempty"`
+	ArchiveEntitiesReq      *domain.ArchiveEntitiesReq      `json:"archive_entities_req,omitempty"`
+	RestoreArchivedReq      *domain.RestoreArchivedReq      `json:"restore_archived_req,omitempty"`
 }
 
 type CatalogCommandResp struct {
-	Accepted  bool                   `json:"accepted"`
-	ErrorCode string                 `json:"error_code,omitempty"`
-	Epoch     uint64                 `json:"epoch"`
-	Event     *domain.CognitiveEvent `json:"event,omitempty"`
+	Accepted  bool                          `json:"accepted"`
+	ErrorCode string                        `json:"error_code,omitempty"`
+	Epoch     uint64                        `json:"epoch"`
+	Event     *domain.CognitiveEvent        `json:"event,omitempty"`
+	Result    *domain.ArchiveMutationResult `json:"result,omitempty"`
 }
 
 type SyncFootprintReq struct {

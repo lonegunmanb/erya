@@ -65,7 +65,6 @@ func archiveDept(t *testing.T, cat domain.CatalogState, owner protocol.CallerPri
 
 func TestArchiveDomain_CascadeArchiveAndTwoRestorePaths(t *testing.T) {
 	t.Parallel()
-	skipArchiveDomainPending(t)
 	for _, tc := range []struct {
 		name, destination string
 		withParents       bool
@@ -186,7 +185,6 @@ func assertArchiveClaimScopesExact(t *testing.T, result domain.ArchiveMutationRe
 
 func TestArchiveDomain_RootCannotArchiveOrConfirmMismatch(t *testing.T) {
 	t.Parallel()
-	skipArchiveDomainPending(t)
 	for _, tc := range []struct {
 		name string
 		req  domain.ArchiveSpaceReq
@@ -210,7 +208,6 @@ func TestArchiveDomain_RootCannotArchiveOrConfirmMismatch(t *testing.T) {
 
 func TestArchiveDomain_RestorePathConflict(t *testing.T) {
 	t.Parallel()
-	skipArchiveDomainPending(t)
 	cat, owner := archiveFixture(t)
 	archived, _ := archiveDept(t, cat, owner)
 	mode := domain.AgentModeAutopilot
@@ -229,38 +226,28 @@ func TestArchiveDomain_RestorePathConflict(t *testing.T) {
 func TestArchiveDomain_Adversarial(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name    string
-		pending bool
-		run     func(*testing.T)
+		name string
+		run  func(*testing.T)
 	}{
-		{"archive_requires_governance_on_target_and_active_descendants", true, testArchiveCascadeGovernance},
-		{"cascade_keeps_previously_archived_fenced_descendant", true, testArchiveCascadeSkipsArchivedDescendant},
-		{"restore_with_parents_checks_every_archived_ancestor_and_active_parent", true, testArchiveRestoreParentsGovernance},
-		{"restore_with_parents_stops_at_requested_entity_and_required_ancestors", true, testArchiveRestoreParentsScope},
-		{"restore_redirect_checks_both_endpoints", true, testArchiveRedirectGovernance},
-		{"agent_cannot_archive_or_restore", true, testArchiveAgent},
-		{"archived_space_cannot_leak_through_active_views", true, testArchivedSpaceHidden},
-		{"archived_evidence_cannot_authorize_opaque_reference", true, testArchivedEvidenceHidden},
-		{"archive_listing_requires_governance_on_each_row", true, testArchiveListingGovernance},
-		{"direct_entity_archive_and_original_path_restore_keep_link_revoked", true, testArchiveDirectRoundTrip},
-		{"direct_archive_and_original_path_restore_require_governance", true, testArchiveDirectGovernance},
-		{"orphan_restore_is_rejected", true, testArchiveOrphanRestore},
-		{"mixed_owner_batch_is_atomic", true, testArchiveMixedOwnerBatch},
-		{"archive_tombstone_prefix_isolation", false, testArchiveTombstonePrefix},
+		{"archive_requires_governance_on_target_and_active_descendants", testArchiveCascadeGovernance},
+		{"cascade_keeps_previously_archived_fenced_descendant", testArchiveCascadeSkipsArchivedDescendant},
+		{"restore_with_parents_checks_every_archived_ancestor_and_active_parent", testArchiveRestoreParentsGovernance},
+		{"restore_with_parents_stops_at_requested_entity_and_required_ancestors", testArchiveRestoreParentsScope},
+		{"restore_redirect_checks_both_endpoints", testArchiveRedirectGovernance},
+		{"agent_cannot_archive_or_restore", testArchiveAgent},
+		{"archived_space_cannot_leak_through_active_views", testArchivedSpaceHidden},
+		{"archived_evidence_cannot_authorize_opaque_reference", testArchivedEvidenceHidden},
+		{"archive_listing_requires_governance_on_each_row", testArchiveListingGovernance},
+		{"direct_entity_archive_and_original_path_restore_keep_link_revoked", testArchiveDirectRoundTrip},
+		{"direct_archive_and_original_path_restore_require_governance", testArchiveDirectGovernance},
+		{"orphan_restore_is_rejected", testArchiveOrphanRestore},
+		{"mixed_owner_batch_is_atomic", testArchiveMixedOwnerBatch},
+		{"archive_tombstone_prefix_isolation", testArchiveTombstonePrefix},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if tc.pending {
-				skipArchiveDomainPending(t)
-			}
 			tc.run(t)
 		})
 	}
-}
-
-// Remove this marker once the archive mutations and active-view filters land.
-func skipArchiveDomainPending(t *testing.T) {
-	t.Helper()
-	t.Skip("pending implementation in next worker")
 }
 
 func testArchiveCascadeGovernance(t *testing.T) {

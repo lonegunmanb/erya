@@ -111,7 +111,7 @@ func CreateSpace(
 	if explicitMode != nil && !explicitMode.Valid() {
 		return cat, fmt.Errorf("%w: %q", ErrInvalidAgentMode, *explicitMode)
 	}
-	if _, exists := cat.Spaces[norm]; exists {
+	if existing, exists := cat.Spaces[norm]; exists && !existing.Archived {
 		return cat, fmt.Errorf("%w: %q", ErrSpaceAlreadyExists, norm)
 	}
 	if norm == "/" {
@@ -354,7 +354,7 @@ func readableSpaces(
 		if err != nil {
 			return nil, err
 		}
-		readable[path] = perm.Has(PermRead)
+		readable[path] = perm.Has(PermRead) && archiveSpaceVisible(cat, path)
 	}
 	return readable, nil
 }

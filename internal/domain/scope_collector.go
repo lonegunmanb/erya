@@ -2108,6 +2108,11 @@ type catalogSpaceDigest struct {
 	PackageVisibility       Visibility            `json:"package_visibility,omitempty"`
 	DefaultObjectVisibility Visibility            `json:"default_object_visibility,omitempty"`
 	Imports                 []catalogImportDigest `json:"imports"`
+	Archived                bool                  `json:"archived,omitempty"`
+	ArchivedAtSeq           uint64                `json:"archived_at_seq,omitempty"`
+	ArchivedBy              string                `json:"archived_by,omitempty"`
+	ArchiveBatchID          string                `json:"archive_batch_id,omitempty"`
+	ArchiveMode             string                `json:"archive_mode,omitempty"`
 }
 
 type catalogGrantDigest struct {
@@ -2142,6 +2147,11 @@ type catalogEntityDigest struct {
 	OwnerSpacePath  string     `json:"owner_space_path"`
 	Visibility      Visibility `json:"visibility,omitempty"`
 	AutoAcceptLinks bool       `json:"auto_accept_links"`
+	Archived        bool       `json:"archived,omitempty"`
+	ArchivedAtSeq   uint64     `json:"archived_at_seq,omitempty"`
+	ArchivedBy      string     `json:"archived_by,omitempty"`
+	ArchiveBatchID  string     `json:"archive_batch_id,omitempty"`
+	ArchiveMode     string     `json:"archive_mode,omitempty"`
 }
 
 type catalogPeerLinkDigest struct {
@@ -2212,6 +2222,11 @@ func buildCatalogSpaces(spaces map[string]SpaceNode, touched map[string]bool) []
 			PackageVisibility:       node.PackageVisibility,
 			DefaultObjectVisibility: node.DefaultObjectVisibility,
 			Imports:                 buildCatalogImports(node.Imports),
+			Archived:                node.Archived,
+			ArchivedAtSeq:           node.ArchivedAtSeq,
+			ArchivedBy:              node.ArchivedBy,
+			ArchiveBatchID:          node.ArchiveBatchID,
+			ArchiveMode:             node.ArchiveMode,
 		})
 	}
 	return out

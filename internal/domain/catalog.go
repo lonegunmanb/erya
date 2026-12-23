@@ -62,6 +62,11 @@ func (n SpaceNode) Clone() SpaceNode {
 		PackageVisibility:       n.PackageVisibility,
 		DefaultObjectVisibility: n.DefaultObjectVisibility,
 		Imports:                 clonePackageImports(n.Imports),
+		Archived:                n.Archived,
+		ArchivedAtSeq:           n.ArchivedAtSeq,
+		ArchivedBy:              n.ArchivedBy,
+		ArchiveBatchID:          n.ArchiveBatchID,
+		ArchiveMode:             n.ArchiveMode,
 	}
 }
 

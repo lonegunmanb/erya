@@ -64,7 +64,6 @@ func restoreActorReq(t *testing.T, caller protocol.CallerPrincipal, path string,
 
 func TestCatalogActor_ArchiveAndRestore_TLAVerified(t *testing.T) {
 	t.Parallel()
-	skipCatalogArchivePending(t)
 	t.Run("commits_survive_reactivation_and_link_stays_revoked", testCatalogArchiveRoundTrip)
 	t.Run("peer_link_archive_restore_transitions_have_current_proof", testArchivePeerLinkProof)
 }
@@ -245,7 +244,6 @@ func assertActorArchivedEntity(t *testing.T, cat domain.CatalogState, id string,
 
 func TestCatalogActor_ArchiveErrorCodes(t *testing.T) {
 	t.Parallel()
-	skipCatalogArchivePending(t)
 	for _, tc := range []struct {
 		name, code string
 		prepare    func(*testing.T, *catalogFixture) catalog.CatalogCommandReq
@@ -297,7 +295,6 @@ func TestCatalogActor_ArchiveErrorCodes(t *testing.T) {
 
 func TestCatalogActor_ArchiveMissingPayloads(t *testing.T) {
 	t.Parallel()
-	skipCatalogArchivePending(t)
 	fix := newCatalogFixture(t)
 	admin := catalogAdmin()
 	v2RequireAccepted(t, fix, catalog.CatalogCommandReq{Kind: catalog.CmdCreateSpace, Actor: admin, SpacePath: "/src"})
@@ -435,10 +432,4 @@ Next ==
 		t.Fatalf("want a no-resurrection counterexample from REVOKED to ACTIVE: %v", err)
 	}
 
-}
-
-// Remove this marker once the actor commands and PeerLink proof land.
-func skipCatalogArchivePending(t *testing.T) {
-	t.Helper()
-	t.Skip("pending implementation in next worker")
 }

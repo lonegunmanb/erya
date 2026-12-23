@@ -17,10 +17,10 @@
     },
     "PeerLink": {
       "spec_name": "PeerLink",
-      "sha256": "2229d2205c69ba0870a2898fd47191c4e38416f3afd651297b735cb2dce11016",
-      "states_generated": 499,
+      "sha256": "35e3fedc908595f1ee4f42a72d3a6f7b4a1eaebcef544ee7649a8d043ede5493",
+      "states_generated": 521,
       "distinct_states": 11,
-      "verified_at_utc": "2026-12-22T21:30:32Z"
+      "verified_at_utc": "2026-12-23T17:30:01Z"
     },
     "Space": {
       "spec_name": "Space",
@@ -31,10 +31,10 @@
     },
     "SpaceCatalog": {
       "spec_name": "SpaceCatalog",
-      "sha256": "93910e8a27b6a874d40389a3dbe848382e3c07c2299f2287417d0241af9a5a4d",
+      "sha256": "832fcde86cafd6e546628a4b6717cb55da76e0634f0981eb99046df682ba4f83",
       "states_generated": 152,
       "distinct_states": 28,
-      "verified_at_utc": "2026-12-23T12:53:47Z"
+      "verified_at_utc": "2026-12-23T17:30:01Z"
     },
     "WorkerTicket": {
       "spec_name": "WorkerTicket",
