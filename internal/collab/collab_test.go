@@ -182,7 +182,6 @@ func TestGrammar_ParseAllFourPrimitivesAndBackfill(t *testing.T) {
 	for _, tc := range loadCorpus(t).Parsing {
 		t.Run(tc.Name, func(t *testing.T) {
 			t.Parallel()
-			t.Skip("pending implementation in next worker")
 			parsed := assertParsed(t, tc)
 			if tc.Backfill == nil {
 				return
@@ -228,7 +227,6 @@ func TestGrammar_SyntaxErrorsReportExactLineCol(t *testing.T) {
 	for _, tc := range loadCorpus(t).Invalid {
 		t.Run(tc.Name, func(t *testing.T) {
 			t.Parallel()
-			t.Skip("pending implementation in next worker")
 			_, diagnostics := collab.ParseWikiMarkdown(tc.Markdown, withArities(tc.Arities))
 			if len(diagnostics) != 1 {
 				t.Fatalf("got %d diagnostics, want one: %+v", len(diagnostics), diagnostics)
@@ -249,7 +247,6 @@ func TestGrammar_CommonMarkFencesAndEscapesSkipped(t *testing.T) {
 	for _, tc := range loadCorpus(t).CommonMark {
 		t.Run(tc.Name, func(t *testing.T) {
 			t.Parallel()
-			t.Skip("pending implementation in next worker")
 			assertParsed(t, tc)
 		})
 	}
@@ -268,7 +265,6 @@ func TestCollabCore_Adversarial(t *testing.T) {
 	for _, tc := range loadCorpus(t).Redaction {
 		t.Run(tc.Name, func(t *testing.T) {
 			t.Parallel()
-			t.Skip("pending implementation in next worker")
 			ctx := collab.RedactionContext{EntityID: tc.EntityID}
 			if !tc.NilPolicy {
 				ctx.Policy = fixturePolicy{entities: tc.ReadableEntities, observations: tc.ReadableObservations, links: tc.VisibleActiveLinks}
@@ -353,7 +349,6 @@ func TestStore_ProposalsLeaseAndDraftIsolation(t *testing.T) {
 	for _, stage := range stages {
 		t.Run(stage.name, func(t *testing.T) {
 			t.Parallel()
-			t.Skip("pending implementation in next worker")
 			path := filepath.Join(t.TempDir(), "collab.sqlite")
 			stage.run(t, path)
 		})
