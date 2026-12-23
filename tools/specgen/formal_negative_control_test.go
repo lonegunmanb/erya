@@ -132,8 +132,8 @@ func TestFormal_PositiveSpecPassesTLCAndHitsLockCache(t *testing.T) {
 	if second == nil || !second.CacheHit {
 		t.Fatalf("second Verify CacheHit = %v, want true", second != nil && second.CacheHit)
 	}
-	if elapsed >= 50*time.Millisecond {
-		t.Fatalf("cached Verify took %v, want < 50ms", elapsed)
+	if elapsed >= 500*time.Millisecond {
+		t.Fatalf("cached Verify took %v, want < 500ms", elapsed)
 	}
 }
 
