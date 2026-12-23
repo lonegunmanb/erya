@@ -45,6 +45,7 @@ import (
 	"time"
 
 	"github.com/lonegunmanb/erya/tools/formallock"
+	"github.com/lonegunmanb/erya/tools/slowtest"
 	"github.com/lonegunmanb/erya/tools/tla2tools"
 )
 
@@ -830,13 +831,71 @@ func orderPackagesForTest(pkgs []string) []string {
 	return ordered
 }
 
+func loadSlowTestAllowlist() ([]slowtest.AllowlistEntry, error) {
+	raw, err := os.ReadFile(filepath.FromSlash(slowtest.AllowlistPath))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("read %s: %w", slowtest.AllowlistPath, err)
+	}
+	return slowtest.ParseAllowlist(string(raw))
+}
+
+func runGoTestWithBudget(stdout, stderr io.Writer, env []string, args []string, printTop bool) error {
+	budget, err := slowtest.ResolveBudget(os.Getenv("ERYA_SLOW_TEST_BUDGET"), slowtest.DefaultBudget)
+	if err != nil {
+		return err
+	}
+	allowlist, err := loadSlowTestAllowlist()
+	if err != nil {
+		return err
+	}
+
+	jsonArgs := make([]string, 0, len(args)+1)
+	jsonArgs = append(jsonArgs, args[0], "-json")
+	jsonArgs = append(jsonArgs, args[1:]...)
+
+	cmd := exec.Command("go", jsonArgs...)
+	cmd.Env = env
+	var jsonBuf, stderrBuf bytes.Buffer
+	cmd.Stdout = &jsonBuf
+	cmd.Stderr = &stderrBuf
+	runErr := cmd.Run()
+
+	summary, parseErr := slowtest.ParseGoTestJSON(&jsonBuf, readModulePath())
+	if runErr != nil {
+		if stderrBuf.Len() > 0 {
+			_, _ = stderr.Write(stderrBuf.Bytes())
+		}
+		if summary.FailureOutput != "" {
+			_, _ = io.WriteString(stdout, summary.FailureOutput)
+		}
+		return fmt.Errorf("go %s: %w", strings.Join(args, " "), runErr)
+	}
+	if parseErr != nil {
+		return parseErr
+	}
+
+	report := slowtest.Check(summary.Timings, budget, allowlist)
+	if printTop {
+		if top := report.FormatTop(5); top != "" {
+			_, _ = io.WriteString(stderr, top)
+		}
+	}
+	if !report.OK() {
+		return fmt.Errorf("%s", report.Error())
+	}
+	return nil
+}
+
 func buildTestChecks(env []string, opts options, pkgs []string) []parallelCheck {
 	useRace, testEnv := raceDetectorSupported(env)
 	if !useRace {
 		fmt.Fprintln(os.Stderr, "check-go-quality: C compiler not found (or CGO_ENABLED=0); running full go test suite without -race")
 	}
 
-	makeSuite := func(name string, extraArgs ...string) parallelCheck {
+	makeSuite := func(name string, enforceBudget, printTop bool, extraArgs ...string) parallelCheck {
 		return parallelCheck{
 			name: name,
 			run: func(stdout, stderr io.Writer) error {
@@ -845,6 +904,9 @@ func buildTestChecks(env []string, opts options, pkgs []string) []parallelCheck 
 					args = append(args, "-race")
 				}
 				args = append(args, extraArgs...)
+				if enforceBudget {
+					return runGoTestWithBudget(stdout, stderr, testEnv, args, printTop)
+				}
 				cmd := exec.Command("go", args...)
 				cmd.Env = testEnv
 				cmd.Stdout = stdout
@@ -857,14 +919,14 @@ func buildTestChecks(env []string, opts options, pkgs []string) []parallelCheck 
 		}
 	}
 
-	checks := []parallelCheck{makeSuite("go test ./...", orderPackagesForTest(pkgs)...)}
+	checks := []parallelCheck{makeSuite("go test ./...", true, true, orderPackagesForTest(pkgs)...)}
 
 	if _, err := os.Stat(filepath.Join("internal", "actorrt", "trace_tla.go")); err == nil {
-		checks = append(checks, makeSuite("go test -tags=with_tla", "-tags=with_tla", "./internal/actorrt/..."))
+		checks = append(checks, makeSuite("go test -tags=with_tla", true, false, "-tags=with_tla", "./internal/actorrt/..."))
 	}
 
 	if opts.withIntegration && repoHasBuildTag("integration") {
-		checks = append(checks, makeSuite("go test -tags=integration", "-tags=integration", "./..."))
+		checks = append(checks, makeSuite("go test -tags=integration", false, false, "-tags=integration", "./..."))
 	}
 	return checks
 }

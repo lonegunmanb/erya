@@ -1,0 +1,7 @@
+# Explicit allowlist for single tests exceeding the default slow-test duration
+# budget in scripts/check-go-quality.go (ERYA_SLOW_TEST_BUDGET, default 18s).
+#
+# Only genuinely heavy external-process/build tests belong here.
+# Format: <pkg-rel-path> <TestName> # reason
+internal/actor/space/domain TestSpaceActor_QueryEntitySlice_ContinuationBeyondScanCapAndTombstonePrefix # heavy tombstone/scan-cap traversal under -race
+tools/specgen TestGenGo_Adversarial # multi-subtest codegen + go/packages AST compilation under -race
