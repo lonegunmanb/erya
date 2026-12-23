@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -105,11 +107,28 @@ func OpenSQLiteStore(ctx context.Context, dbPath string) (Store, error) {
 }
 
 func sqliteCollabDSN(dbPath string) string {
-	sep := "?"
-	if strings.Contains(dbPath, "?") {
-		sep = "&"
+	const pragmas = "_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_txlock=immediate"
+	if dbPath == ":memory:" {
+		return "file::memory:?" + pragmas
 	}
-	return dbPath + sep + "_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_txlock=immediate"
+	abs, err := filepath.Abs(dbPath)
+	if err != nil {
+		abs = dbPath
+	}
+	return sqliteFileURI(abs) + "?" + pragmas
+}
+
+func sqliteFileURI(filePath string) string {
+	normalized := filepath.ToSlash(filePath)
+	if len(normalized) >= 2 && isASCIIAlpha(normalized[0]) && normalized[1] == ':' {
+		normalized = "/" + normalized
+	}
+	u := &url.URL{Scheme: "file", Path: normalized}
+	return u.String()
+}
+
+func isASCIIAlpha(b byte) bool {
+	return (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z')
 }
 
 func initCollabSchema(ctx context.Context, db *sql.DB) error {
@@ -132,8 +151,10 @@ func normalizeTime(t time.Time) time.Time {
 	return t.UTC()
 }
 
+const storedTimeLayout = "2006-01-02T15:04:05.000000000Z"
+
 func formatTime(t time.Time) string {
-	return t.UTC().Format(time.RFC3339Nano)
+	return t.UTC().Format(storedTimeLayout)
 }
 
 func parseTime(raw string) (time.Time, error) {
@@ -716,17 +737,26 @@ func (s *sqliteStore) validateCommentParent(ctx context.Context, comment ReviewC
 		}
 		return fmt.Errorf("collab: read parent comment: %w", err)
 	}
-	if CommentTargetKind(kind) != comment.TargetKind || targetID != comment.TargetID || spacePath != comment.SpacePath {
+	if CommentTargetKind(kind) != comment.TargetKind || targetID != comment.TargetID {
+		return ErrNotFound
+	}
+	if comment.TargetKind != CommentTargetWikiProposal && spacePath != comment.SpacePath {
 		return ErrNotFound
 	}
 	return nil
 }
 
+const reviewCommentTargetFilter = `target_kind = ? AND target_id = ? AND (? = 'WIKI_PROPOSAL' OR space_path = ?)`
+
+func reviewCommentTargetArgs(target CommentTarget) []any {
+	kind := string(target.Kind)
+	return []any{kind, target.ID, kind, target.SpacePath}
+}
+
 func (s *sqliteStore) ListReviewComments(ctx context.Context, target CommentTarget) ([]ReviewComment, error) {
 	rows, err := s.db.QueryContext(ctx, reviewCommentSelectColumns+`
-		WHERE target_kind = ? AND target_id = ? AND space_path = ?
-		ORDER BY created_at ASC, comment_id ASC`,
-		string(target.Kind), target.ID, target.SpacePath)
+		WHERE `+reviewCommentTargetFilter+`
+		ORDER BY created_at ASC, comment_id ASC`, reviewCommentTargetArgs(target)...)
 	if err != nil {
 		return nil, fmt.Errorf("collab: list review comments: %w", err)
 	}
@@ -792,9 +822,15 @@ func (s *sqliteStore) SetReviewCommentResolved(
 		}
 		resolvedByArg = raw
 	}
-	res, err := s.db.ExecContext(ctx, `UPDATE review_comments SET resolved = ?, resolved_by = ?
-		WHERE comment_id = ? AND target_kind = ? AND target_id = ? AND space_path = ?`,
-		resolvedArg, resolvedByArg, commentID, string(target.Kind), target.ID, target.SpacePath)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return ReviewComment{}, fmt.Errorf("collab: begin resolve review comment: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	targetArgs := reviewCommentTargetArgs(target)
+	updateArgs := append([]any{resolvedArg, resolvedByArg, commentID}, targetArgs...)
+	res, err := tx.ExecContext(ctx, `UPDATE review_comments SET resolved = ?, resolved_by = ?
+		WHERE comment_id = ? AND `+reviewCommentTargetFilter, updateArgs...)
 	if err != nil {
 		return ReviewComment{}, fmt.Errorf("collab: resolve review comment: %w", err)
 	}
@@ -805,9 +841,9 @@ func (s *sqliteStore) SetReviewCommentResolved(
 	if affected != 1 {
 		return ReviewComment{}, ErrNotFound
 	}
-	row := s.db.QueryRowContext(ctx, reviewCommentSelectColumns+`
-		WHERE comment_id = ? AND target_kind = ? AND target_id = ? AND space_path = ?`,
-		commentID, string(target.Kind), target.ID, target.SpacePath)
+	selectArgs := append([]any{commentID}, targetArgs...)
+	row := tx.QueryRowContext(ctx, reviewCommentSelectColumns+`
+		WHERE comment_id = ? AND `+reviewCommentTargetFilter, selectArgs...)
 	comment, err := scanReviewComment(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ReviewComment{}, ErrNotFound
@@ -815,14 +851,16 @@ func (s *sqliteStore) SetReviewCommentResolved(
 	if err != nil {
 		return ReviewComment{}, err
 	}
+	if err := tx.Commit(); err != nil {
+		return ReviewComment{}, fmt.Errorf("collab: commit resolve review comment: %w", err)
+	}
 	return comment, nil
 }
 
 func (s *sqliteStore) CountUnresolvedReviewComments(ctx context.Context, target CommentTarget) (int, error) {
 	var count int
 	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM review_comments
-		WHERE target_kind = ? AND target_id = ? AND space_path = ? AND resolved = 0`,
-		string(target.Kind), target.ID, target.SpacePath).Scan(&count)
+		WHERE `+reviewCommentTargetFilter+` AND resolved = 0`, reviewCommentTargetArgs(target)...).Scan(&count)
 	if err != nil {
 		return 0, fmt.Errorf("collab: count unresolved review comments: %w", err)
 	}
