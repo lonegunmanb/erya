@@ -38,9 +38,6 @@ func (l *Logic) DecideApplyMutation(
 	if err != nil {
 		return dom, space.MutRejected, rejectedMutationResp(err), nil
 	}
-	if writeThroughFenceRejected(base, req) {
-		return dom, space.MutRejected, rejectedMutationResp(domaincore.ErrStaleSymlinkEpoch), nil
-	}
 	diffMax := req.WriteDiffMaxFacts
 	if diffMax <= 0 {
 		diffMax = defaultWriteDiffMaxFacts
@@ -68,15 +65,8 @@ func (l *Logic) DecideApplyMutation(
 	nextDom := base.Clone()
 	nextDom.State = nextState
 	nextDom.LastEvents = events
+	_ = ctrl
 	outcome := applyOutcome(result.Outcome)
-	if committed {
-		if stageProjection(
-			req.Catalog, req.AncestorOntologies, req.NotifyViaSpace, req.NotifyLinkID,
-			ctrl, &nextDom, nextState,
-		) {
-			outcome = space.MutCommittedWithProj
-		}
-	}
 	if needsReeval {
 		result.NeedsReeval = true
 	}
@@ -89,25 +79,9 @@ func (l *Logic) DecideApplyMutation(
 }
 
 func applyMutationWithGate(req space.ApplyMutationReq, state domaincore.SpaceState, diffMax int) (domaincore.SpaceState, domaincore.ApplyResult, error) {
-	origin := domaincore.PendingOrigin{
-		FromSpace:        req.FromSpace,
-		NotifyViaSpace:   req.NotifyViaSpace,
-		NotifyLinkID:     req.NotifyLinkID,
-		HoistOpID:        req.HoistOpID,
-		HoistOldHostPath: req.HoistOldHostPath,
-		HoistNewHostPath: req.HoistNewHostPath,
-		HoistOldEntityID: req.HoistOldEntityID,
-		HoistNewAnchorID: req.HoistNewAnchorID,
-	}
-	if req.UseV2WriteGate {
-		return domaincore.ApplySpaceMutationV2WithOrigin(
-			req.Catalog, req.AncestorOntologies, state, req.Principal,
-			req.ViaSymlink, req.Summary, req.Mutation, diffMax, origin,
-		)
-	}
-	return domaincore.ApplySpaceMutationWithOrigin(
+	return domaincore.ApplySpaceMutationV2(
 		req.Catalog, req.AncestorOntologies, state, req.Principal,
-		req.ViaSymlink, req.Summary, req.Mutation, origin,
+		"", req.Summary, req.Mutation, diffMax,
 	)
 }
 
@@ -182,30 +156,12 @@ func (l *Logic) DecideReviewPending(
 	if outcome == space.ReviewDenied {
 		return dom, outcome, &space.ReviewPendingResp{Accepted: false}, nil
 	}
-	if outcome == space.ReviewApproved {
-		pending, ok := findPendingRevision(base.State.PendingQueue, req.PendingID)
-		if ok && pending.NotifyViaSpace == req.NotifyViaSpace && pending.NotifyLinkID == req.NotifyLinkID &&
-			stageProjection(
-				req.Catalog, req.AncestorOntologies, req.NotifyViaSpace, req.NotifyLinkID,
-				ctrl, &nextDom, nextState,
-			) {
-			outcome = space.ReviewApprovedWithProj
-		}
-	}
+	_ = ctrl
 	return nextDom, outcome, &space.ReviewPendingResp{
 		Accepted: true,
 		Result:   result,
 		Events:   events,
 	}, nil
-}
-
-func findPendingRevision(queue []domaincore.PendingRevision, pendingID string) (domaincore.PendingRevision, bool) {
-	for _, pending := range queue {
-		if pending.ID == pendingID {
-			return pending, true
-		}
-	}
-	return domaincore.PendingRevision{}, false
 }
 
 func (l *Logic) DecideRollbackBot(
@@ -246,62 +202,6 @@ func (l *Logic) DecideRollbackBot(
 	}, nil
 }
 
-func (l *Logic) DecideReceiveProjection(
-	ctrl space.SpaceCtrl,
-	dom space.SpaceDomain,
-	req space.ReceiveProjReq,
-) (space.SpaceDomain, space.ReceiveProjOutcome, *space.ReceiveProjResp, error) {
-	_ = ctrl
-	if req.LinkID == "" {
-		return dom, space.ProjStale, &space.ReceiveProjResp{Accepted: false}, nil
-	}
-	base, err := initializeSpace(dom, req.SpacePath)
-	if err != nil {
-		return dom, space.ProjStale, nil, err
-	}
-	lastEpoch := base.LinkEpochs[req.LinkID]
-	if req.Epoch > 0 && req.Epoch < lastEpoch {
-		return dom, space.ProjStale, &space.ReceiveProjResp{Accepted: false, StaleEpoch: true}, nil
-	}
-	if !req.Unlinked {
-		if _, tombstoned := base.UnlinkedLinks[req.LinkID]; tombstoned {
-			return dom, space.ProjStale, &space.ReceiveProjResp{Accepted: false, StaleEpoch: true}, nil
-		}
-	}
-	nextState := base.State
-	if req.Unlinked {
-		nextState = nextState.Clone()
-		delete(nextState.SymlinkProjections, req.LinkID)
-		nextState.Adjacency = domaincore.AdjacencyIndex{}
-	} else {
-		nextState = domaincore.ApplySymlinkProjection(nextState, req.LinkID, req.Facts)
-	}
-	reconciled, flagged, err := reconcileProjection(req.AncestorOntologies, nextState)
-	if err != nil {
-		return dom, space.ProjStale, nil, err
-	}
-	nextDom := base.Clone()
-	nextDom.State = reconciled
-	if req.Unlinked {
-		if nextDom.UnlinkedLinks == nil {
-			nextDom.UnlinkedLinks = make(map[string]uint64)
-		}
-		if req.Epoch > nextDom.UnlinkedLinks[req.LinkID] {
-			nextDom.UnlinkedLinks[req.LinkID] = req.Epoch
-		}
-	}
-	if req.Epoch > lastEpoch {
-		if nextDom.LinkEpochs == nil {
-			nextDom.LinkEpochs = make(map[string]uint64)
-		}
-		nextDom.LinkEpochs[req.LinkID] = req.Epoch
-	}
-	return nextDom, space.ProjApplied, &space.ReceiveProjResp{
-		Accepted:          true,
-		FlaggedReceiptIDs: flagged,
-	}, nil
-}
-
 func (l *Logic) QuerySpace(
 	ctrl space.SpaceCtrl,
 	dom space.SpaceDomain,
@@ -323,7 +223,7 @@ func (l *Logic) QuerySpace(
 	case space.QueryEvalSnapshot:
 		onto := effectiveOntology(req.AncestorOntologies, state, req.CaseID)
 		snap, err := domaincore.EvaluateSpace(
-			onto, domaincore.EffectiveBaselineFacts(state), state.Ledger, req.EvalOpts,
+			onto, nil, state.Ledger, req.EvalOpts,
 		)
 		if err != nil {
 			return nil, err
@@ -462,7 +362,6 @@ type entitySliceScan struct {
 	idx        *queryIndex
 	activity   domaincore.LedgerActivityIndex
 	entitySet  map[string]bool
-	onto       domaincore.EffectiveOntology
 	resp       *space.QuerySpaceResp
 	candidates []string
 	claimCount int
@@ -504,60 +403,6 @@ func entitySliceScanClaims(s *entitySliceScan, start int) bool {
 		} else {
 			s.resp.TombstonedClaims = append(s.resp.TombstonedClaims, claimID)
 		}
-	}
-	return true
-}
-
-func entitySliceVisitFactAt(s *entitySliceScan, fact domaincore.BaselineFact, pos int) bool {
-	if s.rowsRead >= maxQueryScanRows {
-		s.hasMore = true
-		s.nextOffset = pos
-		return false
-	}
-	s.rowsRead++
-	if !baselineFactTouchesEntities(fact, s.onto, s.idx.canon, s.entitySet) {
-		return true
-	}
-	if entitySlicePageLen(s) >= s.req.MaxRows {
-		s.hasMore = true
-		s.nextOffset = pos
-		return false
-	}
-	s.matched++
-	s.resp.SpaceFacts = append(s.resp.SpaceFacts, cloneBaselineFact(fact))
-	return true
-}
-
-func entitySliceScanFacts(s *entitySliceScan, skip int) bool {
-	if !s.req.IncludeSpaceFacts {
-		return true
-	}
-	ordinal := skip
-	if skip < len(s.state.InheritedBaseline) {
-		for _, fact := range s.state.InheritedBaseline[skip:] {
-			if !entitySliceVisitFactAt(s, fact, s.claimCount+ordinal) {
-				return false
-			}
-			ordinal++
-		}
-		skip = 0
-	} else {
-		skip -= len(s.state.InheritedBaseline)
-	}
-	for _, key := range slices.Sorted(maps.Keys(s.state.SymlinkProjections)) {
-		facts := s.state.SymlinkProjections[key]
-		if skip >= len(facts) {
-			skip -= len(facts)
-			ordinal += len(facts)
-			continue
-		}
-		for _, fact := range facts[skip:] {
-			if !entitySliceVisitFactAt(s, fact, s.claimCount+ordinal) {
-				return false
-			}
-			ordinal++
-		}
-		skip = 0
 	}
 	return true
 }
@@ -605,19 +450,12 @@ func queryEntitySlice(req space.QuerySpaceReq, state domaincore.SpaceState) (*sp
 		idx:        idx,
 		activity:   domaincore.NewLedgerActivityIndex(state.Ledger, 0),
 		entitySet:  entitySet,
-		onto:       queryBaselineOntology(req.AncestorOntologies, state, req.CaseID),
 		resp:       &space.QuerySpaceResp{},
 		candidates: candidates,
 		claimCount: len(candidates),
 	}
 	claimStart := min(req.Offset, scan.claimCount)
-	factStart := 0
-	if req.Offset > scan.claimCount {
-		factStart = req.Offset - scan.claimCount
-	}
-	if entitySliceScanClaims(scan, claimStart) {
-		entitySliceScanFacts(scan, factStart)
-	}
+	entitySliceScanClaims(scan, claimStart)
 	return entitySliceFinish(scan), nil
 }
 
@@ -642,56 +480,10 @@ func claimTouchesEntities(claim domaincore.Claim, canon domaincore.MentionResolu
 	return false
 }
 
-func baselineFactTouchesEntities(
-	fact domaincore.BaselineFact,
-	onto domaincore.EffectiveOntology,
-	canon domaincore.MentionResolution,
-	entitySet map[string]bool,
-) bool {
-	for _, idx := range domaincore.BaselineFactEntityRoleIndexes(fact, onto) {
-		if idx < 0 || idx >= len(fact.Args) {
-			continue
-		}
-		if entitySet[canonicalMention(canon, fact.Args[idx])] {
-			return true
-		}
-	}
-	return false
-}
-
-func queryBaselineOntology(
-	ancestors []domaincore.OntologyLayer,
-	state domaincore.SpaceState,
-	caseID string,
-) domaincore.EffectiveOntology {
-	onto := effectiveOntology(ancestors, state, caseID)
-	for i := len(state.Revisions) - 1; i >= 0; i-- {
-		revOnto := state.Revisions[i].EffectiveOntology
-		if revOnto == nil {
-			continue
-		}
-		for name, term := range revOnto.Terms {
-			if _, ok := onto.Terms[name]; !ok {
-				onto.Terms[name] = term
-			}
-		}
-		break
-	}
-	return onto
-}
-
 func cloneClaim(claim domaincore.Claim) domaincore.Claim {
 	claim.ArgMentionIDs = slices.Clone(claim.ArgMentionIDs)
 	claim.ScalarArgIndexes = slices.Clone(claim.ScalarArgIndexes)
 	return claim
-}
-
-func cloneBaselineFact(fact domaincore.BaselineFact) domaincore.BaselineFact {
-	fact.Args = slices.Clone(fact.Args)
-	fact.RootObsIDs = slices.Clone(fact.RootObsIDs)
-	fact.EntityRoleIndexes = slices.Clone(fact.EntityRoleIndexes)
-	fact.EntityRoleKinds = slices.Clone(fact.EntityRoleKinds)
-	return fact
 }
 
 func queryRevisions(req space.QuerySpaceReq, state domaincore.SpaceState) (*space.QuerySpaceResp, error) {
@@ -769,7 +561,7 @@ func queryReplayRule(req space.QuerySpaceReq, state domaincore.SpaceState) (*spa
 	}
 	onto := effectiveOntology(req.AncestorOntologies, state, req.CaseID)
 	report, _, err := domaincore.ReplayCandidateRule(
-		onto, domaincore.EffectiveBaselineFacts(state), state.Ledger,
+		onto, nil, state.Ledger,
 		*req.CandidateRule, req.MaskAfterSeq,
 	)
 	if err != nil {
@@ -813,92 +605,7 @@ func snapshotState(
 	opts domaincore.EvalOptions,
 ) (domaincore.EvalSnapshot, error) {
 	onto := effectiveOntology(ancestors, state, caseID)
-	return domaincore.EvaluateSpace(onto, domaincore.EffectiveBaselineFacts(state), state.Ledger, opts)
-}
-
-func stageProjection(
-	cat domaincore.CatalogState,
-	ancestors []domaincore.OntologyLayer,
-	notifyViaSpace, notifyLinkID string,
-	ctrl space.SpaceCtrl,
-	nextDom *space.SpaceDomain,
-	state domaincore.SpaceState,
-) bool {
-	if notifyViaSpace == "" || notifyLinkID == "" {
-		return false
-	}
-	link, ok := cat.Symlinks[notifyLinkID]
-	if !ok || !link.Active || link.ApprovedByUser == "" {
-		removePendingProjection(nextDom, notifyViaSpace, notifyLinkID)
-		return false
-	}
-	hostOnto := effectiveOntology(ancestors, state, "")
-	facts, err := domaincore.BuildSymlinkProjection(hostOnto, state, link)
-	if err != nil {
-		removePendingProjection(nextDom, notifyViaSpace, notifyLinkID)
-		return false
-	}
-	if nextDom.PendingProjections == nil {
-		nextDom.PendingProjections = make(map[string]map[string]space.PendingProjPayload)
-	}
-	byLink := nextDom.PendingProjections[notifyViaSpace]
-	if byLink == nil {
-		byLink = make(map[string]space.PendingProjPayload)
-		nextDom.PendingProjections[notifyViaSpace] = byLink
-	}
-	byLink[link.LinkID] = space.PendingProjPayload{
-		LinkID: link.LinkID,
-		Epoch:  link.Epoch,
-		Facts:  facts,
-	}
-	if nextDom.DispatchedProjections != nil {
-		if byVia := nextDom.DispatchedProjections[notifyViaSpace]; byVia != nil {
-			delete(byVia, link.LinkID)
-			if len(byVia) == 0 {
-				delete(nextDom.DispatchedProjections, notifyViaSpace)
-			}
-		}
-	}
-	queued := 0
-	for _, via := range ctrl.ProjectionQueue {
-		if via == notifyViaSpace {
-			queued++
-		}
-	}
-	return queued < len(byLink)
-}
-
-func removePendingProjection(nextDom *space.SpaceDomain, via, linkID string) {
-	byLink := nextDom.PendingProjections[via]
-	if byLink == nil {
-		return
-	}
-	delete(byLink, linkID)
-	if len(byLink) == 0 {
-		delete(nextDom.PendingProjections, via)
-	}
-}
-
-func reconcileProjection(
-	ancestors []domaincore.OntologyLayer,
-	state domaincore.SpaceState,
-) (domaincore.SpaceState, []string, error) {
-	onto := effectiveOntology(ancestors, state, "")
-	snap, err := domaincore.EvaluateSpace(
-		onto, domaincore.EffectiveBaselineFacts(state), state.Ledger, domaincore.EvalOptions{},
-	)
-	if err != nil {
-		return state, nil, err
-	}
-	inquiries, receipts, flagged, _, _ := domaincore.ReconcileInquiriesAndReceipts(
-		state.Ledger, snap, state.Inquiries, state.Receipts,
-	)
-	slices.Sort(flagged)
-	next := state.Clone()
-	next.Inquiries = inquiries
-	next.Receipts = receipts
-	next.Adjacency = domaincore.RebuildSpaceAdjacency(onto, next)
-	return next, flagged, nil
+	return domaincore.EvaluateSpace(onto, nil, state.Ledger, opts)
 }
 
 func rollbackEvents(
@@ -1002,16 +709,12 @@ func mapDomainErrCode(err error) string {
 		return "REVISION_NOT_FOUND"
 	case errors.Is(err, domaincore.ErrInvalidSpacePath):
 		return "INVALID_SPACE_PATH"
-	case errors.Is(err, domaincore.ErrStaleSymlinkEpoch):
-		return "STALE_EPOCH"
 	case errors.Is(err, domaincore.ErrAgentModeReadOnly):
 		return "AGENT_MODE_READ_ONLY"
 	case errors.Is(err, domaincore.ErrReviewCommentEmpty):
 		return "REVIEW_COMMENT_REQUIRED"
 	case errors.Is(err, domaincore.ErrEmptyMutation):
 		return "EMPTY_MUTATION"
-	case errors.Is(err, domaincore.ErrInvalidSymlink), errors.Is(err, domaincore.ErrSymlinkReadOnly):
-		return "INVALID_SYMLINK"
 	default:
 		return "INVALID_INPUT"
 	}

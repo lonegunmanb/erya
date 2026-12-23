@@ -83,7 +83,6 @@ func NewMemCluster(bootstrapAdminUserID string) (*MemCluster, error) {
 			ReminderScheduler: c.spaceHarness.Reminders(),
 			RelayPublisher:    c.pub,
 			TransformOutgoing: SpaceOutboxTransformer,
-			BeforeSave:        assignSpaceProjectionLink,
 		}, &spacedomain.Logic{})
 	})
 	router := &memRouter{cluster: c}
@@ -218,15 +217,12 @@ func (c *MemCluster) stateHasPending(ctx context.Context, sm *actorrt.MemStateMa
 		return false
 	}
 	var raw struct {
-		Outbox  []json.RawMessage `json:"outbox"`
-		Control struct {
-			ProjectionQueue []string `json:"ProjectionQueue"`
-		} `json:"control"`
+		Outbox []json.RawMessage `json:"outbox"`
 	}
 	if err := sm.Get(ctx, actorrt.KeyActorEnvelope, &raw); err != nil {
 		return false
 	}
-	return len(raw.Outbox) > 0 || len(raw.Control.ProjectionQueue) > 0
+	return len(raw.Outbox) > 0
 }
 
 func (c *MemCluster) drainTimeoutError(cause error) error {
@@ -356,20 +352,6 @@ func invokeCatalogMethod(
 		}
 		resp, err := inst.GetCatalogSnapshot(ctx, req)
 		return marshalIfNoErr(resp, err)
-	case "BeginCoordination":
-		var req catalog.BeginCoordReq
-		if err := decodeRequest(payload, &req); err != nil {
-			return nil, err
-		}
-		resp, err := inst.BeginCoordination(ctx, req)
-		return marshalIfNoErr(resp, err)
-	case "FinishCoordination":
-		var req catalog.FinishCoordReq
-		if err := decodeRequest(payload, &req); err != nil {
-			return nil, err
-		}
-		resp, err := inst.FinishCoordination(ctx, req)
-		return marshalIfNoErr(resp, err)
 	case "AckOutbox":
 		var req protocol.AckOutboxReq
 		if err := decodeRequest(payload, &req); err != nil {
@@ -482,20 +464,6 @@ func invokeSpaceMethod(
 			return nil, err
 		}
 		resp, err := inst.RollbackBotBatch(ctx, req)
-		return marshalIfNoErr(resp, err)
-	case "DispatchProjection":
-		var req space.DispatchProjReq
-		if err := decodeRequest(payload, &req); err != nil {
-			return nil, err
-		}
-		resp, err := inst.DispatchProjection(ctx, req)
-		return marshalIfNoErr(resp, err)
-	case "ReceiveProjection":
-		var req space.ReceiveProjReq
-		if err := decodeRequest(payload, &req); err != nil {
-			return nil, err
-		}
-		resp, err := inst.ReceiveProjection(ctx, req)
 		return marshalIfNoErr(resp, err)
 	case "QuerySpace":
 		var req space.QuerySpaceReq

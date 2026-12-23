@@ -501,7 +501,6 @@ func registerProductionActors(
 				ReminderScheduler: scheduler,
 				RelayPublisher:    publisher,
 				TransformOutgoing: SpaceOutboxTransformer,
-				BeforeSave:        assignSpaceProjectionLink,
 			},
 			&spacedomain.Logic{},
 		)
