@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -67,7 +68,7 @@ func newWikiGetCmd(rt *Runtime) *cobra.Command {
 
 func newWikiPutCmd(rt *Runtime) *cobra.Command {
 	var baseVersion uint64
-	var summary, file string
+	var summary, file, retractLinksJSON string
 	cmd := &cobra.Command{
 		Use:   "put <entity-id>",
 		Short: "Create or update an entity wiki document",
@@ -84,7 +85,13 @@ func newWikiPutCmd(rt *Runtime) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			req := server.WikiPutReq{BaseVersion: baseVersion, ContentMarkdown: markdown, Summary: summary}
+			var retractLinks []collab.RetractLinkSpec
+			if strings.TrimSpace(retractLinksJSON) != "" {
+				if err := json.Unmarshal([]byte(retractLinksJSON), &retractLinks); err != nil {
+					return usageError("invalid --retract-links JSON: %s", err.Error())
+				}
+			}
+			req := server.WikiPutReq{BaseVersion: baseVersion, ContentMarkdown: markdown, Summary: summary, RetractLinks: retractLinks}
 			client, err := rt.Client()
 			if err != nil {
 				return err
@@ -101,6 +108,7 @@ func newWikiPutCmd(rt *Runtime) *cobra.Command {
 	flags.Uint64Var(&baseVersion, "base-version", 0, "current wiki document version (required)")
 	flags.StringVar(&summary, "summary", "", "edit summary")
 	flags.StringVar(&file, "file", "", "path to Markdown content, or - for stdin (required)")
+	flags.StringVar(&retractLinksJSON, "retract-links", "", "JSON array of retract_links specs")
 	return cmd
 }
 

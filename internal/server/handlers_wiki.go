@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -651,7 +652,16 @@ func (h *wikiHandlers) handleListProposals(w http.ResponseWriter, r *http.Reques
 	WriteJSON(w, http.StatusOK, WikiProposalsResp{Proposals: out})
 }
 
-//nolint:funlen // Review follows the ordered lease, preflight, execute, and commit phases.
+func releaseProposalApproval(store collab.Store, lease collab.ProposalApprovalLease) *wikiError {
+	releaseCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := store.ReleaseProposalApproval(releaseCtx, lease); err != nil &&
+		!errors.Is(err, collab.ErrProposalNotPending) {
+		return internalWikiError()
+	}
+	return nil
+}
+
 func (h *wikiHandlers) handleReviewProposal(w http.ResponseWriter, r *http.Request) {
 	principal, ok := principalFromRequest(w, r)
 	if !ok {
@@ -680,32 +690,12 @@ func (h *wikiHandlers) handleReviewProposal(w http.ResponseWriter, r *http.Reque
 		WriteError(w, http.StatusConflict, ErrCodeProposalNotPending, "proposal is not pending")
 		return
 	}
-	snap, werr := h.snapshot(ctx, principal)
-	if werr != nil {
-		writeWikiFailure(w, werr)
-		return
-	}
-	meta, readable := wikiReadableMeta(snap.Catalog, principal, proposal.EntityID)
-	if !readable {
-		WriteError(w, http.StatusForbidden, ErrCodePermissionDenied, "permission denied")
-		return
-	}
-	perm, err := domain.EffectivePermissions(snap.Catalog, principal, meta.OwnerSpacePath)
-	if err != nil || principal.Kind != protocol.PrincipalUser || !perm.Has(domain.PermGovern) {
-		WriteError(w, http.StatusForbidden, ErrCodePermissionDenied, "permission denied")
-		return
-	}
-	if req.Approve && principal.Kind == proposal.AuthorPrincipal.Kind && principal.IdentityID == proposal.AuthorPrincipal.IdentityID {
-		WriteError(w, http.StatusForbidden, ErrCodePermissionDenied, "permission denied")
+	snap, meta, ok := h.authorizeWikiReview(w, ctx, principal, proposal, req.Approve)
+	if !ok {
 		return
 	}
 	if !req.Approve {
-		rejected, rerr := h.store.RejectWikiProposal(ctx, proposalID, principal, req.Comment)
-		if rerr != nil {
-			writeWikiFailure(w, wikiStoreError(rerr, "proposal not found"))
-			return
-		}
-		WriteJSON(w, http.StatusOK, WikiReviewResp{Proposal: rejected})
+		h.rejectWikiProposal(w, ctx, principal, proposalID, req.Comment)
 		return
 	}
 	latest, exists, werr := h.latestDocument(ctx, proposal.EntityID)
@@ -743,15 +733,68 @@ func (h *wikiHandlers) handleReviewProposal(w http.ResponseWriter, r *http.Reque
 		writeWikiFailure(w, werr)
 		return
 	}
-	acquired, lease, err := h.store.AcquireProposalApproval(ctx, proposalID)
+	h.executeApprovedProposal(w, ctx, principal, proposal, plan, req.Comment)
+}
+
+func (h *wikiHandlers) authorizeWikiReview(
+	w http.ResponseWriter,
+	ctx context.Context,
+	principal protocol.CallerPrincipal,
+	proposal collab.WikiProposal,
+	approve bool,
+) (*catalog.GetCatalogResp, domain.EntityMeta, bool) {
+	snap, werr := h.snapshot(ctx, principal)
+	if werr != nil {
+		writeWikiFailure(w, werr)
+		return nil, domain.EntityMeta{}, false
+	}
+	meta, readable := wikiReadableMeta(snap.Catalog, principal, proposal.EntityID)
+	if !readable {
+		WriteError(w, http.StatusForbidden, ErrCodePermissionDenied, "permission denied")
+		return nil, domain.EntityMeta{}, false
+	}
+	perm, err := domain.EffectivePermissions(snap.Catalog, principal, meta.OwnerSpacePath)
+	if err != nil || principal.Kind != protocol.PrincipalUser || !perm.Has(domain.PermGovern) {
+		WriteError(w, http.StatusForbidden, ErrCodePermissionDenied, "permission denied")
+		return nil, domain.EntityMeta{}, false
+	}
+	if approve && principal.Kind == proposal.AuthorPrincipal.Kind && principal.IdentityID == proposal.AuthorPrincipal.IdentityID {
+		WriteError(w, http.StatusForbidden, ErrCodePermissionDenied, "permission denied")
+		return nil, domain.EntityMeta{}, false
+	}
+	return snap, meta, true
+}
+
+func (h *wikiHandlers) rejectWikiProposal(
+	w http.ResponseWriter,
+	ctx context.Context,
+	principal protocol.CallerPrincipal,
+	proposalID, comment string,
+) {
+	rejected, err := h.store.RejectWikiProposal(ctx, proposalID, principal, comment)
+	if err != nil {
+		writeWikiFailure(w, wikiStoreError(err, "proposal not found"))
+		return
+	}
+	WriteJSON(w, http.StatusOK, WikiReviewResp{Proposal: rejected})
+}
+
+func (h *wikiHandlers) executeApprovedProposal(
+	w http.ResponseWriter,
+	ctx context.Context,
+	principal protocol.CallerPrincipal,
+	proposal collab.WikiProposal,
+	plan *wikiPlan,
+	comment string,
+) {
+	acquired, lease, err := h.store.AcquireProposalApproval(ctx, proposal.ProposalID)
 	if err != nil {
 		writeWikiFailure(w, wikiStoreError(err, "proposal not found"))
 		return
 	}
 	summary := fmt.Sprintf("Approve wiki proposal %s submitted by %s", acquired.ProposalID, acquired.AuthorPrincipal.IdentityID)
 	if werr := executeWikiPlan(ctx, h.client, principal, plan, summary); werr != nil {
-		_ = h.store.ReleaseProposalApproval(ctx, lease)
-		writeWikiFailure(w, werr)
+		h.failApprovedProposal(w, lease, werr)
 		return
 	}
 	doc := collab.WikiDocument{
@@ -761,13 +804,20 @@ func (h *wikiHandlers) handleReviewProposal(w http.ResponseWriter, r *http.Reque
 		AuthorPrincipal: principal,
 		Summary:         summary,
 	}
-	storedDoc, committed, err := h.store.CommitProposalApproval(ctx, lease, doc, principal, req.Comment)
+	storedDoc, committed, err := h.store.CommitProposalApproval(ctx, lease, doc, principal, comment)
 	if err != nil {
-		_ = h.store.ReleaseProposalApproval(ctx, lease)
-		writeWikiFailure(w, wikiStoreError(err, "proposal not found"))
+		h.failApprovedProposal(w, lease, wikiStoreError(err, "proposal not found"))
 		return
 	}
 	WriteJSON(w, http.StatusOK, WikiReviewResp{Proposal: committed, Document: &storedDoc})
+}
+
+func (h *wikiHandlers) failApprovedProposal(w http.ResponseWriter, lease collab.ProposalApprovalLease, cause *wikiError) {
+	if releaseErr := releaseProposalApproval(h.store, lease); releaseErr != nil {
+		writeWikiFailure(w, releaseErr)
+		return
+	}
+	writeWikiFailure(w, cause)
 }
 
 func (h *wikiHandlers) handlePutDraft(w http.ResponseWriter, r *http.Request) {

@@ -138,6 +138,9 @@ func TestWikiCLI_Commands(t *testing.T) {
 	author := protocol.CallerPrincipal{Kind: protocol.PrincipalUser, IdentityID: wikiCLIAuthor}
 	owner := protocol.CallerPrincipal{Kind: protocol.PrincipalUser, IdentityID: wikiCLIOwner}
 	pending := collab.WikiProposal{ProposalID: pid, EntityID: wikiCLIEntity, BaseVersion: 3, ProposedMarkdown: markdown, AuthorPrincipal: author, Status: collab.ProposalPending, Summary: summary}
+	retract := collab.RetractLinkSpec{Kind: collab.RetractPeerLink, LinkID: "lnk-1", Reason: "superseded"}
+	pendingRetract := pending
+	pendingRetract.ProposalID, pendingRetract.RetractLinks = "proposal-wiki-retract", []collab.RetractLinkSpec{retract}
 	approved := pending
 	approved.Status, approved.ReviewedBy, approved.ReviewComment = collab.ProposalApproved, &owner, reviewComment
 	doc := collab.WikiDocument{EntityID: wikiCLIEntity, Version: 4, ContentMarkdown: markdown, AuthorPrincipal: owner, Summary: summary}
@@ -148,6 +151,8 @@ func TestWikiCLI_Commands(t *testing.T) {
 	for _, step := range []wikiCLIStep{
 		{name: "put queues contributor proposal", args: []string{"wiki", "put", wikiCLIEntity, "--base-version", "3", "--summary", summary, "--file", "-"}, identity: wikiCLIAuthor, stdin: markdown,
 			request: wikiCLIRequest{method: http.MethodPut, path: path, body: server.WikiPutReq{BaseVersion: 3, ContentMarkdown: markdown, Summary: summary}}, code: http.StatusAccepted, response: server.WikiPutResp{Proposal: &pending}},
+		{name: "put forwards structured retractions", args: []string{"wiki", "put", wikiCLIEntity, "--base-version", "3", "--summary", summary, "--file", "-", "--retract-links", `[{"kind":"peer_link","link_id":"lnk-1","reason":"superseded"}]`}, identity: wikiCLIAuthor, stdin: markdown,
+			request: wikiCLIRequest{method: http.MethodPut, path: path, body: server.WikiPutReq{BaseVersion: 3, ContentMarkdown: markdown, Summary: summary, RetractLinks: []collab.RetractLinkSpec{retract}}}, code: http.StatusAccepted, response: server.WikiPutResp{Proposal: &pendingRetract}},
 		{name: "proposals finds queued edit", args: []string{"wiki", "proposals", "--entity-id", wikiCLIEntity, "--space", "/notes", "--status", "PENDING"}, identity: wikiCLIOwner,
 			request: wikiCLIRequest{method: http.MethodGet, path: proposalsPath, query: url.Values{"entity_id": {wikiCLIEntity}, "space": {"/notes"}, "status": {"PENDING"}}}, code: http.StatusOK, response: server.WikiProposalsResp{Proposals: []collab.WikiProposal{pending}}},
 		{name: "review approves queued edit", args: []string{"wiki", "review", pid, "--approve", "--comment", reviewComment}, identity: wikiCLIOwner,

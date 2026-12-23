@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"reflect"
 	"slices"
@@ -470,7 +471,11 @@ func TestWikiAPI_Adversarial(t *testing.T) {
 		{"unreadable and partially visible pages", wikiPartialVisibility},
 		{"forged or mismatched bindings and retractions", wikiBindingIntegrity},
 		{"bound claims must remain backed by active ledger rows", wikiBoundLedgerIntegrity},
+		{"local claim survives separate catalog link", wikiLocalClaimRetainedAfterSeparateLink},
 		{"relation primitives reject scalar roles", wikiRelationScalarRoles},
+		{"incoming relations compare roles in arrow order", wikiIncomingMixedKinds},
+		{"replay rejects incompatible deterministic payloads", wikiReplayPayloadMismatch},
+		{"approval cancellation releases lease", wikiApprovalCancellationRelease},
 		{"proposal filters and redaction", wikiProposalVisibility},
 		{"precommit retry keeps one independent root", wikiRetryRoot},
 		{"transient actor and final commit failures release approval", wikiRetryApproval},
@@ -606,6 +611,150 @@ func wikiBoundLedgerIntegrity(t *testing.T) {
 		f.assertUnchanged(t, doc, before, links, 0)
 		wikiEqual(t, "peer ledger unchanged", f.ledger(t, "/b"), beforeB)
 	})
+	t.Run("unchanged composite relation remains editable", func(t *testing.T) {
+		f := newWikiFixture(t)
+		doc := f.publish(t, wikiPage, 0, wikiRel)
+		rel := wikiBindings(t, doc.ContentMarkdown)[0]
+		if rel.ClaimID == "" || rel.LinkID == "" {
+			t.Fatalf("relation did not receive a composite anchor: %+v", rel)
+		}
+		r := f.put(t, adminHeaders(), wikiPage, server.WikiPutReq{
+			BaseVersion: 1, ContentMarkdown: doc.ContentMarkdown + "\nAnother paragraph",
+		}, http.StatusOK)
+		if r.Document == nil || r.Document.Version != 2 {
+			t.Fatalf("valid composite relation edit was rejected: %+v", r)
+		}
+		got := wikiBindings(t, r.Document.ContentMarkdown)[0]
+		if got.ClaimID != rel.ClaimID || got.LinkID != rel.LinkID {
+			t.Fatalf("composite anchors changed: got=%+v want=%+v", got, rel)
+		}
+	})
+	t.Run("composite anchor omission after catalog evidence change", func(t *testing.T) {
+		f := newWikiFixture(t)
+		doc := f.publish(t, wikiPage, 0, wikiRel)
+		rel := wikiBindings(t, doc.ContentMarkdown)[0]
+		if rel.LinkID == "" {
+			t.Fatalf("relation was not backfilled with a link anchor: %+v", rel)
+		}
+		v2Call(t, f.testAPI, http.MethodPost, "/api/v1/links/"+url.PathEscape(rel.LinkID)+"/modify", adminHeaders(), map[string]any{
+			"link_id": rel.LinkID, "predicate": "partners",
+			"evidence_origin_space": "/a", "evidence_claim_id": "claim-page",
+		}, http.StatusOK)
+		markdown := strings.Replace(doc.ContentMarkdown, "#lnk:"+rel.LinkID, "", 1)
+		before, beforeB, links := f.ledger(t, "/a"), f.ledger(t, "/b"), f.links(t)
+		status, raw := f.do(t, http.MethodPut, wikiAPI+wikiPage, adminHeaders(), server.WikiPutReq{
+			BaseVersion: 1, ContentMarkdown: markdown + "\nAnother paragraph",
+		})
+		wikiAssert400(t, status, raw)
+		f.assertUnchanged(t, doc, before, links, 0)
+		wikiEqual(t, "peer ledger unchanged", f.ledger(t, "/b"), beforeB)
+	})
+}
+
+func wikiLocalClaimRetainedAfterSeparateLink(t *testing.T) {
+	f := newWikiFixture(t)
+	f.move(t, wikiPeer, "/b", "/a", "PUBLIC")
+	doc := f.publish(t, wikiPage, 0, wikiRel)
+	rel := wikiBindings(t, doc.ContentMarkdown)[0]
+	if rel.ClaimID == "" || rel.LinkID != "" || strings.Contains(doc.ContentMarkdown, "#lnk:") {
+		t.Fatalf("expected a local relation with only a claim anchor: %+v markdown=%s", rel, doc.ContentMarkdown)
+	}
+	f.move(t, wikiPeer, "/a", "/b", "PUBLIC")
+	admin := adminHeaders()
+	v2Call(t, f.testAPI, http.MethodPost, "/api/v1/links", admin, map[string]any{
+		"link_id": "lnk-separate", "source_space_path": "/a", "source_entity_id": wikiPage,
+		"target_space_path": "/b", "target_entity_id": wikiPeer,
+		"predicate": "partners", "evidence_origin_space": "/a", "evidence_claim_id": rel.ClaimID,
+	}, http.StatusCreated)
+	links := f.links(t)
+	link, ok := links["lnk-separate"]
+	if !ok || link.EvidenceClaimID != rel.ClaimID || link.EvidenceOriginSpace != "/a" {
+		t.Fatalf("separate link was not backed by the local claim: %+v", link)
+	}
+	r := f.put(t, admin, wikiPage, server.WikiPutReq{
+		BaseVersion: 1, ContentMarkdown: doc.ContentMarkdown + "\nAnother paragraph",
+	}, http.StatusOK)
+	if r.Document == nil || r.Document.Version != 2 {
+		t.Fatalf("prose edit did not publish while preserving the local claim: %+v", r)
+	}
+	bindings := wikiBindings(t, r.Document.ContentMarkdown)
+	if len(bindings) != 1 || bindings[0].ClaimID != rel.ClaimID || bindings[0].LinkID != "" {
+		t.Fatalf("edit rewrote the local claim anchor: %+v", bindings)
+	}
+	ledger := f.ledger(t, "/a")
+	if !domain.IsClaimActive(ledger, rel.ClaimID, 0) {
+		t.Fatalf("preserved claim is not active: %+v", ledger.Claims[rel.ClaimID])
+	}
+}
+
+func wikiReplayPayloadMismatch(t *testing.T) {
+	f := newWikiFixture(t)
+	req := server.WikiPutReq{ContentMarkdown: wikiRel, Summary: "First failed attempt"}
+	changed := server.WikiPutReq{
+		ContentMarkdown: "[[rel:partners->" + wikiOther + "]]",
+		Summary:         "Retry with a different target",
+	}
+	beforeB := f.ledger(t, "/b")
+	f.store.failPut.Store(true)
+	v2Call(t, f.testAPI, http.MethodPut, wikiAPI+wikiPage, adminHeaders(), req, http.StatusInternalServerError)
+	if f.store.failPut.Load() {
+		t.Fatal("request never reached document commit")
+	}
+	failedLedger, failedLinks := f.ledger(t, "/a"), f.links(t)
+	claimID := "clm-wiki-" + wikiPage + "-v1-0"
+	linkID := "lnk-wiki-" + wikiPage + "-v1-0"
+	claim, ok := failedLedger.Claims[claimID]
+	if !ok || !slices.Equal(claim.ArgMentionIDs, []string{wikiPage, wikiPeer}) {
+		t.Fatalf("failed attempt did not record the original target claim: %+v", claim)
+	}
+	if failedLinks[linkID].TargetEntityID != wikiPeer {
+		t.Fatalf("failed attempt did not record the original target link: %+v", failedLinks[linkID])
+	}
+	status, raw := f.do(t, http.MethodPut, wikiAPI+wikiPage, adminHeaders(), changed)
+	assertAPIError(t, status, http.StatusConflict, "CONFLICT", raw)
+	f.assertUnchanged(t, collab.WikiDocument{}, failedLedger, failedLinks, 0)
+	wikiEqual(t, "peer ledger unchanged after conflict", f.ledger(t, "/b"), beforeB)
+	r := f.put(t, adminHeaders(), wikiPage, req, http.StatusOK)
+	if r.Document == nil || r.Document.Version != 1 {
+		t.Fatalf("exact replay did not commit v1: %+v", r)
+	}
+	bound := wikiBindings(t, r.Document.ContentMarkdown)[0]
+	if bound.ClaimID != claimID || bound.LinkID != linkID {
+		t.Fatalf("exact replay changed deterministic IDs: %+v", bound)
+	}
+	wikiEqual(t, "exact replay introduced no extra ledger rows", f.ledger(t, "/a"), failedLedger)
+	wikiEqual(t, "exact replay reused link rows", f.links(t), failedLinks)
+}
+
+func wikiApprovalCancellationRelease(t *testing.T) {
+	for _, seam := range []string{"actor", "commit"} {
+		t.Run(seam, func(t *testing.T) {
+			f := newWikiFixture(t)
+			f.publish(t, wikiPage, 0, "## Initial")
+			p := f.submit(t, server.WikiPutReq{BaseVersion: 1, ContentMarkdown: wikiLocal})
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if seam == "actor" {
+				f.actor.fail.Store(true)
+				f.actor.onFault = func(context.Context) { cancel() }
+			} else {
+				f.store.beforeCommit = func(context.Context) { cancel() }
+			}
+			req := httptest.NewRequestWithContext(ctx, http.MethodPost, wikiReviewPath(p),
+				strings.NewReader(`{"approve":true,"comment":"Canceled review"}`))
+			req.Header.Set("Content-Type", "application/json")
+			for key, value := range adminHeaders() {
+				req.Header.Set(key, value)
+			}
+			rec := httptest.NewRecorder()
+			f.handler.ServeHTTP(rec, req)
+			f.actor.onFault = nil
+			f.actor.fail.Store(false)
+			f.store.beforeCommit = nil
+			f.proposalStatus(t, p, collab.ProposalPending)
+			f.approve(t, p)
+		})
+	}
 }
 
 func wikiRelationScalarRoles(t *testing.T) {
@@ -640,6 +789,33 @@ func wikiRelationScalarRoles(t *testing.T) {
 	claim, ok := ledger.Claims[bound.ClaimID]
 	if !ok || claim.Predicate != "has_label" || !slices.Equal(claim.ArgMentionIDs, []string{wikiPage, "label"}) {
 		t.Fatalf("scalar claim missing from ledger: %+v", claim)
+	}
+}
+
+func wikiIncomingMixedKinds(t *testing.T) {
+	f := newWikiFixture(t)
+	admin := adminHeaders()
+	const projectID = "project:report"
+	v2ApplyMutation(t, f.testAPI, admin, "/", "mixed kind relation predicate", domain.WriteMutation{Terms: []domain.TermDef{
+		spaceTerm("project", domain.TermEntityKind, nil, false),
+		spaceTerm("project_flag", domain.TermPredicate, []domain.RoleDef{
+			{Name: "who", EntityKind: "project"},
+		}, false),
+		spaceTerm("references", domain.TermPredicate, []domain.RoleDef{
+			{Name: "from", EntityKind: "project"}, {Name: "to", EntityKind: "person"},
+		}, false),
+	}}, http.StatusOK)
+	v2ApplyFact(t, f.testAPI, admin, "/b", "obs-project", "claim-project", "project_flag",
+		domain.PolarityPositive, adminPrincipal, v2Arg{ID: projectID, Kind: "project", Surface: "report"})
+	stage6Public(t, f.testAPI, "/b", projectID)
+	r := f.put(t, admin, wikiPage, server.WikiPutReq{ContentMarkdown: "## Edit\n[[rel:references<-" + projectID + "]]"}, http.StatusOK)
+	if r.Document == nil {
+		t.Fatalf("mixed-kind incoming relation was not published: %+v", r)
+	}
+	bound := wikiBindings(t, r.Document.ContentMarkdown)[0]
+	link, ok := f.links(t)[bound.LinkID]
+	if !ok || link.SourceEntityID != projectID || link.TargetEntityID != wikiPage || link.Predicate != "references" {
+		t.Fatalf("incoming mixed-kind link = %+v, ok=%v", link, ok)
 	}
 }
 

@@ -206,9 +206,9 @@ func buildWikiPlan(
 				return false
 			}
 		}
-		if p.Kind == collab.PrimitiveRelation && p.ClaimID != "" && p.LinkID == "" &&
-			wikiClaimHasCatalogLink(cat, p.ClaimID, ownerSpace) {
-			addDiag(p, "MISSING_LINK_BINDING", "cross-space relation claim binding requires its catalog link anchor")
+		if base, ok := baseByClaim[p.ClaimID]; ok && base.Kind == collab.PrimitiveRelation &&
+			base.LinkID != "" && p.LinkID != base.LinkID {
+			addDiag(p, "MISSING_LINK_BINDING", "relation claim binding requires its original catalog link anchor")
 			return false
 		}
 		if p.LinkID != "" {
@@ -275,8 +275,12 @@ func buildWikiPlan(
 			}
 			selfKind := wikiEntityKind(entityID)
 			targetKind := wikiEntityKind(targetMeta.EntityID)
+			sourceKind, destKind := selfKind, targetKind
+			if p.Direction == collab.DirectionIncoming {
+				sourceKind, destKind = targetKind, selfKind
+			}
 			if wikiRoleIsScalar(term.Roles[0].EntityKind) || wikiRoleIsScalar(term.Roles[1].EntityKind) ||
-				term.Roles[0].EntityKind != selfKind || term.Roles[1].EntityKind != targetKind {
+				term.Roles[0].EntityKind != sourceKind || term.Roles[1].EntityKind != destKind {
 				addDiag(p, "ROLE_MISMATCH", "relation roles must be entity roles matching the entity kinds")
 				continue
 			}
@@ -642,15 +646,6 @@ func wikiIsScopedMentionID(id string) bool {
 	return idx > 0 && idx < len(id)-1 && strings.TrimSpace(id[:idx]) != "" && strings.TrimSpace(id[idx+1:]) != ""
 }
 
-func wikiClaimHasCatalogLink(cat domain.CatalogState, claimID, ownerSpace string) bool {
-	for _, link := range cat.PeerLinks {
-		if link.EvidenceClaimID == claimID && link.EvidenceOriginSpace == ownerSpace {
-			return true
-		}
-	}
-	return false
-}
-
 func wikiRoleIsScalar(kind string) bool {
 	return kind == "" || kind == "string"
 }
@@ -678,6 +673,40 @@ func wikiCheckObservation(ledger domain.SpaceLedger, obsID string, acting protoc
 	return ""
 }
 
+func wikiReplayConflictError() *wikiError {
+	return &wikiError{Status: http.StatusConflict, Code: "CONFLICT", Message: "conflicting wiki replay payload"}
+}
+
+func wikiObservationPayloadEqual(existing, planned domain.Observation) bool {
+	return existing.ID == planned.ID && existing.SpacePath == planned.SpacePath &&
+		existing.SourceID == planned.SourceID && existing.SourceKind == planned.SourceKind &&
+		slices.Equal(existing.CitesObsIDs, planned.CitesObsIDs) && existing.Excerpt == planned.Excerpt &&
+		existing.Author == planned.Author && existing.Title == planned.Title &&
+		existing.BlobID == planned.BlobID && existing.ExternalURL == planned.ExternalURL &&
+		existing.MediaCategory == planned.MediaCategory &&
+		slices.Equal(existing.Timestamps, planned.Timestamps)
+}
+
+func wikiClaimPayloadEqual(existing, planned domain.Claim) bool {
+	return existing.ID == planned.ID && existing.ObsID == planned.ObsID &&
+		existing.Predicate == planned.Predicate &&
+		slices.Equal(existing.ArgMentionIDs, planned.ArgMentionIDs) &&
+		existing.Polarity == planned.Polarity && existing.Author == planned.Author
+}
+
+func wikiTombstonePayloadEqual(existing, planned domain.Tombstone) bool {
+	return existing.ID == planned.ID && existing.TargetKind == planned.TargetKind &&
+		existing.TargetID == planned.TargetID && existing.Reason == planned.Reason &&
+		existing.Author == planned.Author && existing.ArchiveBatchID == planned.ArchiveBatchID
+}
+
+func wikiPeerLinkMatchesPropose(link domain.PeerLink, req domain.ProposePeerLinkReq) bool {
+	return link.LinkID == req.LinkID && link.SourceSpacePath == req.SourceSpacePath &&
+		link.SourceEntityID == req.SourceEntityID && link.TargetSpacePath == req.TargetSpacePath &&
+		link.TargetEntityID == req.TargetEntityID && link.Predicate == req.Predicate &&
+		link.EvidenceOriginSpace == req.EvidenceOriginSpace && link.EvidenceClaimID == req.EvidenceClaimID
+}
+
 //nolint:funlen,gocognit // Execution applies ordered idempotent ledger and catalog mutations.
 func executeWikiPlan(
 	ctx context.Context,
@@ -693,28 +722,54 @@ func executeWikiPlan(
 	ledger := state.Ledger
 	filtered := domain.WriteMutation{}
 	for _, obs := range plan.Mutation.Observations {
-		if _, exists := ledger.Observations[obs.ID]; !exists {
-			filtered.Observations = append(filtered.Observations, obs)
-		}
-	}
-	for _, claim := range plan.Mutation.Claims {
-		if _, exists := ledger.Claims[claim.ID]; !exists {
-			filtered.Claims = append(filtered.Claims, claim)
-		}
-	}
-	for _, tomb := range plan.Mutation.Tombstones {
-		if _, exists := ledger.Tombstones[tomb.ID]; exists {
+		if existing, exists := ledger.Observations[obs.ID]; exists {
+			if !wikiObservationPayloadEqual(existing, obs) {
+				return wikiReplayConflictError()
+			}
 			continue
 		}
-		exists := false
+		filtered.Observations = append(filtered.Observations, obs)
+	}
+	for _, claim := range plan.Mutation.Claims {
+		if existing, exists := ledger.Claims[claim.ID]; exists {
+			if !wikiClaimPayloadEqual(existing, claim) {
+				return wikiReplayConflictError()
+			}
+			continue
+		}
+		filtered.Claims = append(filtered.Claims, claim)
+	}
+	for _, tomb := range plan.Mutation.Tombstones {
+		if existing, exists := ledger.Tombstones[tomb.ID]; exists {
+			if !wikiTombstonePayloadEqual(existing, tomb) {
+				return wikiReplayConflictError()
+			}
+			continue
+		}
+		duplicateTarget := false
 		for _, existing := range ledger.Tombstones {
 			if existing.TargetKind == tomb.TargetKind && existing.TargetID == tomb.TargetID {
-				exists = true
+				duplicateTarget = true
 				break
 			}
 		}
-		if !exists {
+		if !duplicateTarget {
 			filtered.Tombstones = append(filtered.Tombstones, tomb)
+		}
+	}
+	if len(plan.Proposes) > 0 {
+		snap, snapErr := client.GetCatalogSnapshot(ctx, catalog.GetCatalogReq{Caller: &acting})
+		if snapErr != nil {
+			return internalWikiError()
+		}
+		for _, op := range plan.Proposes {
+			if op.Req == nil {
+				continue
+			}
+			if existing, exists := snap.Catalog.PeerLinks[op.Req.LinkID]; exists &&
+				!wikiPeerLinkMatchesPropose(existing, *op.Req) {
+				return wikiReplayConflictError()
+			}
 		}
 	}
 	if !filtered.IsEmpty() {
@@ -773,7 +828,10 @@ func executeWikiPlan(
 		if snapErr != nil {
 			return internalWikiError()
 		}
-		if _, exists := snap.Catalog.PeerLinks[op.Req.LinkID]; exists {
+		if existing, exists := snap.Catalog.PeerLinks[op.Req.LinkID]; exists {
+			if !wikiPeerLinkMatchesPropose(existing, *op.Req) {
+				return wikiReplayConflictError()
+			}
 			continue
 		}
 		resp, cmdErr := client.ApplyCatalogCommand(ctx, catalog.CatalogCommandReq{
