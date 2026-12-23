@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/lonegunmanb/erya/internal/collab"
 	"github.com/lonegunmanb/erya/internal/domain"
 	"github.com/lonegunmanb/erya/internal/relay"
 	"github.com/lonegunmanb/erya/internal/search"
@@ -17,6 +18,7 @@ type Options struct {
 	SearchBackend     search.ProjectionBackend
 	EvalTimeout       time.Duration
 	NibDelegator      domain.NibDelegator
+	CollabStore       collab.Store
 }
 
 // Server hosts the L3 control-plane HTTP API.
@@ -39,6 +41,7 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 	events := newEventServer(client, opts.EventPollInterval)
 	searchHandlers := newSearchHandlers(client, opts.SearchBackend)
 	v2 := newV2Handlers(client, coordinator)
+	wiki := newWikiHandlers(client, opts.CollabStore)
 	router := chi.NewRouter()
 	router.Get("/healthz", handleHealthz)
 	router.Route("/api/v1", func(r chi.Router) {
@@ -68,6 +71,13 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 		r.Put("/entities/{entityID}/settings", v2.handleUpdateEntitySettings)
 		r.Post("/eval", v2.handleEval)
 		r.Post("/eval/revalidate", v2.handleRevalidate)
+		r.Get("/wiki/proposals", wiki.handleListProposals)
+		r.Post("/wiki/proposals/{proposalID}/review", wiki.handleReviewProposal)
+		r.Get("/wiki/{entityID}", wiki.handleGetWiki)
+		r.Put("/wiki/{entityID}", wiki.handlePutWiki)
+		r.Get("/drafts", wiki.handleGetDrafts)
+		r.Put("/drafts", wiki.handlePutDraft)
+		r.Delete("/drafts", wiki.handleDeleteDraft)
 	})
 	return &Server{handler: router, coordinator: coordinator}, nil
 }

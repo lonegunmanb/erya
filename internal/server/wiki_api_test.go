@@ -233,7 +233,6 @@ func wikiEqual[T any](t *testing.T, label string, got, want T) {
 }
 
 func TestWikiAPI_OwnerPublishBackfillHydrationAndMovePreservation(t *testing.T) {
-	t.Skip("pending implementation in next worker")
 	f := newWikiFixture(t)
 	admin := adminHeaders()
 	const confidential = "Unpublished editorial context: 证据草稿"
@@ -335,7 +334,6 @@ func (f *wikiFixture) approve(t *testing.T, p collab.WikiProposal) server.WikiRe
 }
 
 func TestWikiAPI_NonOwnerProposalApproveAndRetractLinks(t *testing.T) {
-	t.Skip("pending implementation in next worker")
 	f := newWikiFixture(t)
 	first := f.publish(t, wikiPage, 0, wikiRel)
 	old := wikiBindings(t, first.ContentMarkdown)[0]
@@ -411,7 +409,6 @@ func wikiAssert400(t *testing.T, status int, raw []byte) {
 }
 
 func TestWikiAPI_InvalidSyntaxAgentMissingObsOrDeadObs_Returns400DetailsErrors(t *testing.T) {
-	t.Skip("pending implementation in next worker")
 	f := newWikiFixture(t)
 	f.mode(t, domain.AgentModeAutopilot)
 	v2ApplyMutation(t, f.testAPI, adminHeaders(), "/a", "seed evidence to retire", domain.WriteMutation{Observations: []domain.Observation{spaceTestObservation("obs-retired", "/a", "retired source", adminPrincipal)}}, http.StatusOK)
@@ -443,7 +440,6 @@ func TestWikiAPI_InvalidSyntaxAgentMissingObsOrDeadObs_Returns400DetailsErrors(t
 }
 
 func TestWikiAPI_StaleVersionOrReverseLinkWithoutSourceWrite_Returns409Or403(t *testing.T) {
-	t.Skip("pending implementation in next worker")
 	f := newWikiFixture(t)
 	first := f.publish(t, wikiPage, 0, "## Current version")
 	before, beforeB, links := f.ledger(t, "/a"), f.ledger(t, "/b"), f.links(t)
@@ -483,7 +479,6 @@ func TestWikiAPI_Adversarial(t *testing.T) {
 		{"human cannot approve own proposal", wikiSelfApproval},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Skip("pending implementation in next worker")
 			tc.run(t)
 		})
 	}

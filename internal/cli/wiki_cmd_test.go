@@ -156,7 +156,6 @@ func TestWikiCLI_Commands(t *testing.T) {
 			request: wikiCLIRequest{method: http.MethodGet, path: path, query: url.Values{"version": {"4"}}}, code: http.StatusOK, response: read},
 	} {
 		t.Run(step.name, func(t *testing.T) {
-			t.Skip("pending implementation in next worker")
 			runWikiCLIStep(t, step)
 		})
 	}
@@ -176,7 +175,6 @@ func TestDraftCLI_Commands(t *testing.T) {
 			request: wikiCLIRequest{method: http.MethodDelete, path: wikiCLIDraftsPath, query: id}, code: http.StatusNoContent},
 	} {
 		t.Run(step.name, func(t *testing.T) {
-			t.Skip("pending implementation in next worker")
 			runWikiCLIStep(t, step)
 		})
 	}
