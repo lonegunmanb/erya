@@ -25,7 +25,6 @@ func (p CatalogOutboxPayload) Clone() CatalogOutboxPayload {
 type CatalogDomain struct {
 	State         domain.CatalogState    `json:"state"`
 	LastEvent     *domain.CognitiveEvent `json:"last_event,omitempty"`
-	LastUnlinked  *domain.SymlinkDef     `json:"last_unlinked,omitempty"`
 	OutboxHistory []CatalogOutboxPayload `json:"outbox_history,omitempty"`
 }
 
@@ -35,11 +34,6 @@ func (d CatalogDomain) Clone() CatalogDomain {
 		ev := *d.LastEvent
 		ev.RootObsIDs = slices.Clone(d.LastEvent.RootObsIDs)
 		out.LastEvent = &ev
-	}
-	if d.LastUnlinked != nil {
-		link := *d.LastUnlinked
-		link.AllowedPredicates = slices.Clone(d.LastUnlinked.AllowedPredicates)
-		out.LastUnlinked = &link
 	}
 	if len(d.OutboxHistory) > 0 {
 		out.OutboxHistory = make([]CatalogOutboxPayload, len(d.OutboxHistory))

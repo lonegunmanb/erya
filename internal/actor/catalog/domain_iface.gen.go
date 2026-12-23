@@ -7,13 +7,6 @@ import (
 	"github.com/lonegunmanb/erya/internal/protocol"
 )
 
-type CoordPhase string
-
-const (
-	CoordIdle         CoordPhase = "IDLE"
-	CoordCoordinating CoordPhase = "COORDINATING"
-)
-
 type CatalogCmdKind string
 
 const (
@@ -22,8 +15,6 @@ const (
 	CmdSetVaultFence        CatalogCmdKind = "SET_VAULT_FENCE"
 	CmdGrantPermission      CatalogCmdKind = "GRANT_PERMISSION"
 	CmdSetAgentCeiling      CatalogCmdKind = "SET_AGENT_CEILING"
-	CmdRegisterSymlink      CatalogCmdKind = "REGISTER_SYMLINK"
-	CmdUnlinkSymlink        CatalogCmdKind = "UNLINK_SYMLINK"
 	CmdSetVisibility        CatalogCmdKind = "SET_VISIBILITY"
 	CmdSetImports           CatalogCmdKind = "SET_IMPORTS"
 	CmdProposePeerLink      CatalogCmdKind = "PROPOSE_PEER_LINK"
@@ -37,9 +28,8 @@ const (
 type CmdOutcome string
 
 const (
-	CmdCommitted       CmdOutcome = "COMMITTED"
-	CmdCommittedUnlink CmdOutcome = "COMMITTED_UNLINK"
-	CmdRejected        CmdOutcome = "REJECTED"
+	CmdCommitted CmdOutcome = "COMMITTED"
+	CmdRejected  CmdOutcome = "REJECTED"
 )
 
 type FootprintOutcome string
@@ -48,31 +38,13 @@ const (
 	FootprintUpdated FootprintOutcome = "UPDATED"
 )
 
-type CoordBeginOutcome string
-
-const (
-	CoordStarted CoordBeginOutcome = "STARTED"
-	CoordBusy    CoordBeginOutcome = "BUSY"
-)
-
-type CoordFinishOutcome string
-
-const (
-	CoordCommitted CoordFinishOutcome = "COMMITTED"
-	CoordAborted   CoordFinishOutcome = "ABORTED"
-)
-
 type CatalogCtrl struct {
-	Phase      CoordPhase
-	InFlightOp string
-	Epoch      uint64
+	Epoch uint64
 }
 
 func defaultCatalogCtrl() CatalogCtrl {
 	return CatalogCtrl{
-		Phase:      "IDLE",
-		InFlightOp: "none",
-		Epoch:      1,
+		Epoch: 1,
 	}
 }
 
@@ -88,15 +60,12 @@ func cloneCatalogCtrl(in CatalogCtrl) CatalogCtrl {
 type CatalogCommandReq struct {
 	Kind         CatalogCmdKind           `json:"kind"`
 	Actor        protocol.CallerPrincipal `json:"actor"`
-	SpacePath    string                   `json:"space_path"`               //tla:set_of=Spaces
-	ViaSpacePath string                   `json:"via_space_path,omitempty"` //tla:set_of=Spaces
+	SpacePath    string                   `json:"space_path"` //tla:set_of=Spaces
 	ExplicitMode *domain.AgentMode        `json:"explicit_mode,omitempty"`
 	VaultFence   bool                     `json:"vault_fence,omitempty"`
 	SubjectID    string                   `json:"subject_id,omitempty"`
 	PermMask     domain.PermissionMask    `json:"perm_mask,omitempty"`
 	Ceiling      *domain.AgentCeiling     `json:"ceiling,omitempty"`
-	Symlink      *domain.SymlinkDef       `json:"symlink,omitempty"`
-	LinkID       string                   `json:"link_id,omitempty"`
 
 	PackageVisibility       domain.Visibility               `json:"package_visibility,omitempty"`
 	DefaultObjectVisibility domain.Visibility               `json:"default_object_visibility,omitempty"`
@@ -125,45 +94,14 @@ type SyncFootprintResp struct {
 	Accepted bool `json:"accepted"`
 }
 
-type BeginCoordReq struct {
-	OpID      string                   `json:"op_id"` //tla:set_of=Ops
-	Actor     protocol.CallerPrincipal `json:"actor"`
-	SpacePath string                   `json:"space_path"` //tla:set_of=Spaces
-}
-
-type BeginCoordResp struct {
-	Started bool   `json:"started"`
-	OpID    string `json:"op_id,omitempty"`
-	Epoch   uint64 `json:"epoch"`
-}
-
-type FinishCoordReq struct {
-	OpID        string `json:"op_id"` //tla:set_of=Ops
-	Abort       bool   `json:"abort,omitempty"`
-	OldHostPath string `json:"old_host_path,omitempty"`
-	NewHostPath string `json:"new_host_path,omitempty"`
-	OldEntityID string `json:"old_entity_id,omitempty"`
-	NewAnchorID string `json:"new_anchor_id,omitempty"`
-}
-
-type FinishCoordResp struct {
-	Finished bool   `json:"finished"`
-	Aborted  bool   `json:"aborted,omitempty"`
-	Epoch    uint64 `json:"epoch"`
-}
-
 type GetCatalogReq struct {
-	Caller         *protocol.CallerPrincipal `json:"caller,omitempty"`
-	CheckViaSpace  string                    `json:"check_via_space,omitempty"`
-	CheckLinkID    string                    `json:"check_link_id,omitempty"`
-	CheckLinkEpoch uint64                    `json:"check_link_epoch,omitempty"`
+	Caller *protocol.CallerPrincipal `json:"caller,omitempty"`
 }
 
 type GetCatalogResp struct {
-	Catalog            domain.CatalogState `json:"catalog"`
-	AllowedPrefixes    []string            `json:"allowed_prefixes,omitempty"`
-	DeniedVaultFences  []string            `json:"denied_vault_fences,omitempty"`
-	WriteThroughTarget *domain.SymlinkDef  `json:"write_through_target,omitempty"`
+	Catalog           domain.CatalogState `json:"catalog"`
+	AllowedPrefixes   []string            `json:"allowed_prefixes,omitempty"`
+	DeniedVaultFences []string            `json:"denied_vault_fences,omitempty"`
 }
 
 func defaultCatalogDomain() CatalogDomain {
@@ -174,7 +112,5 @@ func defaultCatalogDomain() CatalogDomain {
 type CatalogDomainLogic interface {
 	DecideCatalogCommand(ctrl CatalogCtrl, dom CatalogDomain, req CatalogCommandReq) (CatalogDomain, CmdOutcome, *CatalogCommandResp, error)
 	DecideSyncFootprint(ctrl CatalogCtrl, dom CatalogDomain, req SyncFootprintReq) (CatalogDomain, FootprintOutcome, *SyncFootprintResp, error)
-	DecideBeginCoordination(ctrl CatalogCtrl, dom CatalogDomain, req BeginCoordReq) (CatalogDomain, CoordBeginOutcome, *BeginCoordResp, error)
-	DecideFinishCoordination(ctrl CatalogCtrl, dom CatalogDomain, req FinishCoordReq) (CatalogDomain, CoordFinishOutcome, *FinishCoordResp, error)
 	QueryCatalogSnapshot(ctrl CatalogCtrl, dom CatalogDomain, req GetCatalogReq) (*GetCatalogResp, error)
 }

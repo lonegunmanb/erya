@@ -70,7 +70,16 @@ func ApplySpaceMutation(
 	summary string,
 	mut WriteMutation,
 ) (SpaceState, ApplyResult, error) {
-	return ApplySpaceMutationV2(cat, ancestorOntologies, state, principal, viaSymlink, summary, mut, 0)
+	next, res, err := ApplySpaceMutationV2(cat, ancestorOntologies, state, principal, viaSymlink, summary, mut, 0)
+	if err != nil {
+		return next, res, err
+	}
+	if res.Outcome == OutcomeQueuedForReview {
+		if _, _, verr := commitMutationOntoState(ancestorOntologies, state, principal, summary, cloneWriteMutation(mut), nil); verr != nil {
+			return state, ApplyResult{}, verr
+		}
+	}
+	return next, res, nil
 }
 
 func EvaluateV2WriteGate(
@@ -271,9 +280,6 @@ func enqueuePendingRevision(
 	summary string,
 	mut WriteMutation,
 ) (SpaceState, ApplyResult, error) {
-	if _, _, err := commitMutationOntoState(ancestors, state, principal, summary, cloneWriteMutation(mut), nil); err != nil {
-		return state, ApplyResult{}, err
-	}
 	next := state.Clone()
 	pendingNum := next.NextPendingID
 	if pendingNum == 0 {

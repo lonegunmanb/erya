@@ -3,8 +3,6 @@
 package space
 
 import (
-	"slices"
-
 	"github.com/lonegunmanb/erya/internal/domain"
 	"github.com/lonegunmanb/erya/internal/protocol"
 )
@@ -12,19 +10,17 @@ import (
 type MutOutcome string
 
 const (
-	MutCommitted         MutOutcome = "COMMITTED"
-	MutCommittedWithProj MutOutcome = "COMMITTED_WITH_PROJ"
-	MutQueuedForReview   MutOutcome = "QUEUED_FOR_REVIEW"
-	MutRejected          MutOutcome = "REJECTED"
+	MutCommitted       MutOutcome = "COMMITTED"
+	MutQueuedForReview MutOutcome = "QUEUED_FOR_REVIEW"
+	MutRejected        MutOutcome = "REJECTED"
 )
 
 type ReviewOutcome string
 
 const (
-	ReviewApproved         ReviewOutcome = "APPROVED"
-	ReviewApprovedWithProj ReviewOutcome = "APPROVED_WITH_PROJ"
-	ReviewRejected         ReviewOutcome = "REJECTED"
-	ReviewDenied           ReviewOutcome = "DENIED"
+	ReviewApproved ReviewOutcome = "APPROVED"
+	ReviewRejected ReviewOutcome = "REJECTED"
+	ReviewDenied   ReviewOutcome = "DENIED"
 )
 
 type RollbackOutcome string
@@ -33,13 +29,6 @@ const (
 	RollbackDone   RollbackOutcome = "ROLLED_BACK"
 	RollbackNoOp   RollbackOutcome = "NO_OP"
 	RollbackDenied RollbackOutcome = "DENIED"
-)
-
-type ReceiveProjOutcome string
-
-const (
-	ProjApplied ReceiveProjOutcome = "APPLIED"
-	ProjStale   ReceiveProjOutcome = "STALE"
 )
 
 type QueryKind string
@@ -55,8 +44,7 @@ const (
 )
 
 type SpaceCtrl struct {
-	RevisionEpoch   uint64
-	ProjectionQueue []string
+	RevisionEpoch uint64
 }
 
 func defaultSpaceCtrl() SpaceCtrl {
@@ -71,7 +59,6 @@ func repairSpaceCtrl(c *SpaceCtrl) {
 
 func cloneSpaceCtrl(in SpaceCtrl) SpaceCtrl {
 	out := in
-	out.ProjectionQueue = slices.Clone(in.ProjectionQueue)
 	return out
 }
 
@@ -80,18 +67,6 @@ type ApplyMutationReq struct {
 	Catalog            domain.CatalogState      `json:"catalog"`
 	AncestorOntologies []domain.OntologyLayer   `json:"ancestor_ontologies,omitempty"`
 	Principal          protocol.CallerPrincipal `json:"principal"`
-	ViaSymlink         string                   `json:"via_symlink,omitempty"`
-	NotifyViaSpace     string                   `json:"notify_via_space,omitempty"` //tla:set_of=ViaSpaces
-	NotifyLinkID       string                   `json:"notify_link_id,omitempty"`
-	FromSpace          string                   `json:"from_space,omitempty"`
-	HoistOpID          string                   `json:"hoist_op_id,omitempty"`
-	HoistOldHostPath   string                   `json:"hoist_old_host_path,omitempty"`
-	HoistNewHostPath   string                   `json:"hoist_new_host_path,omitempty"`
-	HoistOldEntityID   string                   `json:"hoist_old_entity_id,omitempty"`
-	HoistNewAnchorID   string                   `json:"hoist_new_anchor_id,omitempty"`
-	ViaSymlinkLinkID   string                   `json:"via_symlink_link_id,omitempty"`
-	ExpectedLinkEpoch  uint64                   `json:"expected_link_epoch,omitempty"`
-	UseV2WriteGate     bool                     `json:"use_v2_write_gate,omitempty"`
 	WriteDiffMaxFacts  int                      `json:"write_diff_max_facts,omitempty"`
 	Summary            string                   `json:"summary"`
 	Mutation           domain.WriteMutation     `json:"mutation"`
@@ -113,8 +88,6 @@ type ReviewPendingReq struct {
 	PendingID          string                   `json:"pending_id"`
 	Approve            bool                     `json:"approve"`
 	Comment            string                   `json:"comment"`
-	NotifyViaSpace     string                   `json:"notify_via_space,omitempty"` //tla:set_of=ViaSpaces
-	NotifyLinkID       string                   `json:"notify_link_id,omitempty"`
 }
 
 type ReviewPendingResp struct {
@@ -137,27 +110,6 @@ type RollbackBotResp struct {
 	ErrorCode string                   `json:"error_code,omitempty"`
 	Result    domain.BotRollbackResult `json:"result"`
 	Events    []domain.CognitiveEvent  `json:"events,omitempty"`
-}
-
-type DispatchProjReq struct{}
-
-type DispatchProjResp struct {
-	Dispatched bool `json:"dispatched"`
-}
-
-type ReceiveProjReq struct {
-	SpacePath          string                 `json:"space_path"`
-	AncestorOntologies []domain.OntologyLayer `json:"ancestor_ontologies,omitempty"`
-	LinkID             string                 `json:"link_id"`
-	Epoch              uint64                 `json:"epoch"`
-	Unlinked           bool                   `json:"unlinked,omitempty"`
-	Facts              []domain.BaselineFact  `json:"facts,omitempty"`
-}
-
-type ReceiveProjResp struct {
-	Accepted          bool     `json:"accepted"`
-	StaleEpoch        bool     `json:"stale_epoch,omitempty"`
-	FlaggedReceiptIDs []string `json:"flagged_receipt_ids,omitempty"`
 }
 
 type QuerySpaceReq struct {
@@ -203,6 +155,5 @@ type SpaceDomainLogic interface {
 	DecideApplyMutation(ctrl SpaceCtrl, dom SpaceDomain, req ApplyMutationReq) (SpaceDomain, MutOutcome, *ApplyMutationResp, error)
 	DecideReviewPending(ctrl SpaceCtrl, dom SpaceDomain, req ReviewPendingReq) (SpaceDomain, ReviewOutcome, *ReviewPendingResp, error)
 	DecideRollbackBot(ctrl SpaceCtrl, dom SpaceDomain, req RollbackBotReq) (SpaceDomain, RollbackOutcome, *RollbackBotResp, error)
-	DecideReceiveProjection(ctrl SpaceCtrl, dom SpaceDomain, req ReceiveProjReq) (SpaceDomain, ReceiveProjOutcome, *ReceiveProjResp, error)
 	QuerySpace(ctrl SpaceCtrl, dom SpaceDomain, req QuerySpaceReq) (*QuerySpaceResp, error)
 }
