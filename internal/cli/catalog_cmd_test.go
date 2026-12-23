@@ -165,129 +165,6 @@ func TestCatalogAndSpace_Lifecycle_HappyPath(t *testing.T) {
 	}
 }
 
-func TestSymlink_CreateAndRemove_HappyPath(t *testing.T) {
-	clearCatalogEnv(t)
-	ts := newCatalogControlPlane(t)
-	admin := func(args ...string) runResult {
-		return mustCatalogOK(t, catalogUserArgs(ts.URL, "user:admin", args...))
-	}
-	admin("space", "create", "/team-a")
-	admin("space", "create", "/team-b")
-
-	createRes := admin(
-		"symlink", "create",
-		"--id", "link-1",
-		"--via", "/team-b",
-		"--host", "/team-a",
-		"--entity", "ent-1",
-		"--mode", "RW",
-	)
-	if !strings.Contains(createRes.stdout, "link-1") ||
-		!strings.Contains(createRes.stdout, "accepted=true") {
-		t.Fatalf("symlink create stdout = %q", createRes.stdout)
-	}
-	afterCreate := decodeCatalogOutput(t, admin("catalog", "get", "--json"))
-	link, ok := afterCreate.Catalog.Symlinks["link-1"]
-	if !ok || !link.Active || link.Mode != domain.SymlinkRW ||
-		link.HostSpacePath != "/team-a" || link.ViaSpacePath != "/team-b" ||
-		link.EntityID != "ent-1" {
-		t.Fatalf("link-1 after create = %+v ok=%v", link, ok)
-	}
-
-	rmRes := admin("symlink", "rm", "link-1")
-	if !strings.Contains(rmRes.stdout, "link-1") {
-		t.Fatalf("symlink rm stdout = %q, want link id", rmRes.stdout)
-	}
-	afterRemove := decodeCatalogOutput(t, admin("catalog", "get", "--json"))
-	link, ok = afterRemove.Catalog.Symlinks["link-1"]
-	if !ok || link.Active || link.Epoch != 2 {
-		t.Fatalf("link-1 after remove = %+v ok=%v, want inactive epoch 2", link, ok)
-	}
-}
-
-func TestSymlink_MultilineIdentifier_EscapesTextFraming(t *testing.T) {
-	clearCatalogEnv(t)
-	ts := newCatalogControlPlane(t)
-	admin := func(args ...string) runResult {
-		return mustCatalogOK(t, catalogUserArgs(ts.URL, "user:admin", args...))
-	}
-	admin("space", "create", "/team-a")
-	admin("space", "create", "/team-b")
-	const (
-		linkID = "line1\nline2\tcol\\x\r"
-		entity = "ent\n1\tX"
-	)
-	const (
-		escapedID     = `line1\nline2\tcol\\x\r`
-		escapedEntity = `ent\n1\tX`
-	)
-	createRes := admin(
-		"symlink", "create", "--id", linkID, "--via", "/team-b",
-		"--host", "/team-a", "--entity", entity, "--mode", "RO",
-	)
-	if strings.Count(createRes.stdout, "\n") != 1 || !strings.Contains(createRes.stdout, escapedID) {
-		t.Fatalf("symlink create stdout = %q, want one escaped line", createRes.stdout)
-	}
-
-	listRes := admin("catalog", "get")
-	if strings.Contains(listRes.stdout, linkID) || strings.Contains(listRes.stdout, entity) {
-		t.Fatalf("catalog text leaked raw delimiters: %q", listRes.stdout)
-	}
-	if !strings.Contains(listRes.stdout, escapedID) || !strings.Contains(listRes.stdout, escapedEntity) {
-		t.Fatalf("catalog text = %q, want escaped link and entity", listRes.stdout)
-	}
-	decoded := decodeCatalogOutput(t, admin("catalog", "get", "--json"))
-	wantLines := (1 + len(decoded.Catalog.Spaces)) + 1 + (1 + len(decoded.Catalog.Symlinks))
-	if got := len(strings.Split(strings.TrimSuffix(listRes.stdout, "\n"), "\n")); got != wantLines {
-		t.Fatalf("catalog text lines = %d, want %d: %q", got, wantLines, listRes.stdout)
-	}
-	link, ok := decoded.Catalog.Symlinks[linkID]
-	if !ok || link.EntityID != entity {
-		t.Fatalf("json catalog link = %+v ok=%v, want raw identifiers", link, ok)
-	}
-
-	rmRes := admin("symlink", "rm", linkID)
-	if strings.Count(rmRes.stdout, "\n") != 1 || !strings.Contains(rmRes.stdout, escapedID) {
-		t.Fatalf("symlink rm stdout = %q, want one escaped line", rmRes.stdout)
-	}
-}
-
-func TestSymlink_EscapedIdentifierRoundTrip(t *testing.T) {
-	clearCatalogEnv(t)
-	ts := newCatalogControlPlane(t)
-	admin := func(args ...string) runResult {
-		return mustCatalogOK(t, catalogUserArgs(ts.URL, "user:admin", args...))
-	}
-	admin("space", "create", "/sales")
-	admin("space", "create", "/eng")
-	links := []struct{ id, host, entity string }{
-		{id: "sales/quarterly", host: "/sales", entity: "person:q1"},
-		{id: "sales%2Fquarterly", host: "/eng", entity: "person:q2"},
-	}
-	for _, link := range links {
-		admin(
-			"symlink", "create", "--id", link.id, "--via", "/general",
-			"--host", link.host, "--entity", link.entity, "--mode", "RO",
-		)
-	}
-	for i, link := range links {
-		admin("symlink", "rm", link.id)
-		catalog := decodeCatalogOutput(t, admin("catalog", "get", "--json"))
-		for j, other := range links {
-			got := catalog.Catalog.Symlinks[other.id]
-			wantActive := j > i
-			wantEpoch := uint64(1)
-			if j <= i {
-				wantEpoch = 2
-			}
-			if got.Active != wantActive || got.Epoch != wantEpoch {
-				t.Fatalf("after rm %q link %q = %+v, want active=%t epoch=%d",
-					link.id, other.id, got, wantActive, wantEpoch)
-			}
-		}
-	}
-}
-
 func TestSpaceCreate_DuplicateSpace_ReturnsExitConflict(t *testing.T) {
 	clearCatalogEnv(t)
 	ts := newCatalogControlPlane(t)
@@ -354,13 +231,6 @@ func TestPermMaskAndMode_InvalidValues_ReturnExitUsage(t *testing.T) {
 			args: []string{"space", "mode", "/eng", "--mode", "GOD_MODE"},
 		},
 		{
-			name: "symlink_invalid_mode",
-			args: []string{
-				"symlink", "create", "--id", "l1", "--via", "/team-b",
-				"--host", "/team-a", "--entity", "ent-1", "--mode", "INVALID",
-			},
-		},
-		{
 			name: "agent_ceiling_bad_perm",
 			args: []string{
 				"agent", "ceiling", "set", "agent:bot-1",
@@ -376,16 +246,6 @@ func TestPermMaskAndMode_InvalidValues_ReturnExitUsage(t *testing.T) {
 	}
 	if hits.Load() != 0 {
 		t.Fatalf("invalid local arguments sent %d HTTP requests, want 0", hits.Load())
-	}
-}
-
-func TestSymlinkRm_NotFound_ReturnsExitNotFound(t *testing.T) {
-	clearCatalogEnv(t)
-	ts := newCatalogControlPlane(t)
-	res := runCLI(t, catalogUserArgs(ts.URL, "user:admin", "symlink", "rm", "link-missing"))
-	assertCatalogFailure(t, res, ExitNotFound)
-	if !strings.Contains(res.stderr, "NOT_FOUND") {
-		t.Fatalf("stderr = %q, want NOT_FOUND", res.stderr)
 	}
 }
 
@@ -406,8 +266,6 @@ func TestCatalogCLI_Adversarial(t *testing.T) {
 	}{
 		{name: "bot_governance_escalation_refused", run: testCatalogAdversarialBotGovernance},
 		{name: "vault_fence_hidden_from_unauthorized_user", run: testCatalogAdversarialVaultFence},
-		{name: "symlink_rm_path_traversal_escaped", run: testCatalogAdversarialSymlinkPathTraversal},
-		{name: "symlink_ancestor_descendant_rejected", run: testCatalogAdversarialSymlinkAncestor},
 		{name: "space_path_traversal_rejected", run: testCatalogAdversarialSpacePath},
 		{name: "null_field_not_emitted_on_inherit", run: testCatalogAdversarialInheritBody},
 	}
@@ -439,7 +297,7 @@ func TestCommandGroups_UnknownSubcommand_ReturnsExitUsage(t *testing.T) {
 			args:       []string{"agent", "ceiling", "st", "agent:reviewer"},
 			wantStderr: []string{"unknown command", "st", "erya agent ceiling"},
 		},
-		{name: "symlink_unknown", args: []string{"symlink", "creat"}},
+		{name: "link_unknown", args: []string{"link", "bogus"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -472,8 +330,8 @@ func TestCommandGroups_NoArgsAndHelp_PreserveHelp(t *testing.T) {
 		{name: "agent_help", args: []string{"agent", "--help"}},
 		{name: "agent_ceiling_no_args", args: []string{"agent", "ceiling"}},
 		{name: "agent_ceiling_help", args: []string{"agent", "ceiling", "--help"}},
-		{name: "symlink_no_args", args: []string{"symlink"}},
-		{name: "symlink_help", args: []string{"symlink", "--help"}},
+		{name: "link_no_args", args: []string{"link"}},
+		{name: "link_help", args: []string{"link", "--help"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -497,11 +355,6 @@ func testCatalogAdversarialBotGovernance(t *testing.T) {
 		return mustCatalogOK(t, catalogUserArgs(ts.URL, "user:admin", args...))
 	}
 	admin("space", "create", "/eng")
-	admin(
-		"symlink", "create",
-		"--id", "link-1", "--via", "/general", "--host", "/eng",
-		"--entity", "ent-1", "--mode", "RO",
-	)
 	admin("agent", "ceiling", "set", "agent:bot-1", "--max-perm", "READ", "--prefix", "/")
 	before := admin("catalog", "get", "--json")
 
@@ -523,14 +376,6 @@ func testCatalogAdversarialBotGovernance(t *testing.T) {
 				"--max-perm", "READ,WRITE", "--prefix", "/eng",
 			},
 		},
-		{
-			name: "symlink_create",
-			args: []string{
-				"symlink", "create", "--id", "bot-link", "--via", "/general",
-				"--host", "/eng", "--entity", "ent-1", "--mode", "RO",
-			},
-		},
-		{name: "symlink_rm", args: []string{"symlink", "rm", "link-1"}},
 	}
 	for _, attempt := range attempts {
 		t.Run(attempt.name, func(t *testing.T) {
@@ -542,14 +387,6 @@ func testCatalogAdversarialBotGovernance(t *testing.T) {
 				t.Fatalf("stderr = %q, want GOVERNANCE_HUMAN_ONLY", res.stderr)
 			}
 		})
-	}
-	missingLink := runCLI(t, catalogAgentArgs(
-		ts.URL, "agent:bot-1", "user:admin", "symlink", "rm", "missing-link",
-	))
-	assertCatalogFailure(t, missingLink, ExitNotFound)
-	if !strings.Contains(missingLink.stderr, "NOT_FOUND") ||
-		strings.Contains(missingLink.stderr, "GOVERNANCE_HUMAN_ONLY") {
-		t.Fatalf("missing link stderr = %q, want masked NOT_FOUND", missingLink.stderr)
 	}
 	after := admin("catalog", "get", "--json")
 	if after.stdout != before.stdout {
@@ -588,38 +425,6 @@ func testCatalogAdversarialVaultFence(t *testing.T) {
 	}
 	if strings.Contains(bobMode.stderr, "/vault") {
 		t.Fatalf("bob vault mode stderr leaked space path: %q", bobMode.stderr)
-	}
-}
-
-func testCatalogAdversarialSymlinkPathTraversal(t *testing.T) {
-	ts := newCatalogControlPlane(t)
-	for _, linkID := range []string{"../spaces", "a/b?evil=1#frag"} {
-		res := runCLI(t, catalogUserArgs(ts.URL, "user:admin", "symlink", "rm", linkID))
-		assertCatalogFailure(t, res, ExitNotFound)
-		if !strings.Contains(res.stderr, "NOT_FOUND") {
-			t.Fatalf("link %q stderr = %q, want NOT_FOUND", linkID, res.stderr)
-		}
-	}
-}
-
-func testCatalogAdversarialSymlinkAncestor(t *testing.T) {
-	ts := newCatalogControlPlane(t)
-	admin := func(args ...string) runResult {
-		return mustCatalogOK(t, catalogUserArgs(ts.URL, "user:admin", args...))
-	}
-	admin("space", "create", "/eng")
-	admin("space", "create", "/eng/sub")
-
-	res := runCLI(t, catalogUserArgs(
-		ts.URL, "user:admin", "symlink", "create",
-		"--id", "link-bad", "--via", "/eng", "--host", "/eng/sub",
-		"--entity", "ent-1", "--mode", "RO",
-	))
-	if res.code != ExitUsage && res.code != ExitAuth {
-		t.Fatalf("ancestor symlink code = %d, want 2 or 3 (err=%v)", res.code, res.err)
-	}
-	if res.stdout != "" || strings.TrimSpace(res.stderr) == "" {
-		t.Fatalf("ancestor symlink stdout=%q stderr=%q", res.stdout, res.stderr)
 	}
 }
 

@@ -159,7 +159,6 @@ func v2CLICheckLink(t *testing.T, env *cliTestEnv, version uint64, status domain
 
 func TestCLIV2_EvalRootsAndDirectory_HappyPath(t *testing.T) {
 	t.Parallel()
-	t.Skip("pending implementation in next worker")
 	env := v2CLIEnv(t, "/d0", "/d1")
 	for _, path := range []string{"/d0", "/d1"} {
 		v2CLIOK(t, env, v2Admin, "", "space", "visibility", path, "--package", "PUBLIC", "--default-object", "PUBLIC")
@@ -226,7 +225,6 @@ func v2CLIModifiedLink(t *testing.T) *cliTestEnv {
 
 func TestCLIV2_LinkModifyVersionPinnedAndRevoke(t *testing.T) {
 	t.Parallel()
-	t.Skip("pending implementation in next worker")
 	env := v2CLIModifiedLink(t)
 	v2CLIReview(t, env, "user:target", "2")
 	link := v2CLICheckLink(t, env, 2, domain.PeerLinkActive)
@@ -246,7 +244,6 @@ func TestCLIV2_LinkModifyVersionPinnedAndRevoke(t *testing.T) {
 
 func TestCLIV2_EntityMoveAndOpaquePreview(t *testing.T) {
 	t.Parallel()
-	t.Skip("pending implementation in next worker")
 	env := v2CLIEnv(t, "/d0", "/d1", "/vault", "/vault/child")
 	for _, path := range []string{"/d0", "/d1"} {
 		v2CLIImportRoot(t, env, path)
@@ -284,7 +281,6 @@ func TestCLIV2_EntityMoveAndOpaquePreview(t *testing.T) {
 
 func TestCLIV2_SpaceVisibilityAndImports(t *testing.T) {
 	t.Parallel()
-	t.Skip("pending implementation in next worker")
 	env := v2CLIEnv(t, "/d0")
 	v2CLIOK(t, env, v2Admin, "", "space", "visibility", "/d0", "--package", "PUBLIC", "--default-object", "PRIVATE")
 	node := v2CLICatalog(t, env).Spaces["/d0"]
@@ -328,7 +324,6 @@ func v2CLIHasImport(t *testing.T, env *cliTestEnv, mode domain.ImportMode, alias
 
 func TestCLIV2_EntitySettings(t *testing.T) {
 	t.Parallel()
-	t.Skip("pending implementation in next worker")
 	env := v2CLIEnv(t, "/d0")
 	v2CLIImportRoot(t, env, "/d0")
 	v2CLISeedMutation(t, env, "/d0", "Jordan evidence", v2CLIFact("/d0", "jordan", v2Jordan, "Jordan", cliAdminPrincipal))
@@ -365,7 +360,6 @@ func v2CLIEvalEnv(t *testing.T) *cliTestEnv {
 
 func TestCLIV2_EvalRevalidate(t *testing.T) {
 	t.Parallel()
-	t.Skip("pending implementation in next worker")
 	env := v2CLIEvalEnv(t)
 	hops := 1
 	request := domain.ScopeRequest{Mode: domain.ScopeModeRoots, ViewerSpacePath: "/d0", RootEntityIDs: []string{v2Jordan}, Budget: domain.EvalBudget{MaxHops: &hops}}
@@ -400,7 +394,6 @@ func TestCLIV2_EvalRevalidate(t *testing.T) {
 
 func TestCLIV2_SpaceRollbackBotDryRun(t *testing.T) {
 	t.Parallel()
-	t.Skip("pending implementation in next worker")
 	env := v2CLIEnv(t, "/d0")
 	v2CLIImportRoot(t, env, "/d0")
 	admin := userHeaders(v2Admin)
@@ -441,7 +434,6 @@ func v2CLIRawState(t *testing.T, env *cliTestEnv, path string) *domain.SpaceStat
 
 func TestCLIV2_SpaceQueryRevisionsAndActiveClaims(t *testing.T) {
 	t.Parallel()
-	t.Skip("pending implementation in next worker")
 	env := v2CLIEvalEnv(t)
 	v2CLISeedMutation(t, env, "/d0", "second fact", v2CLIFact("/d0", "second", "ent:second", "Second", cliAdminPrincipal))
 	v2CLISeedMutation(t, env, "/d0", "third fact", v2CLIFact("/d0", "third", "ent:third", "Third", cliAdminPrincipal))
@@ -493,7 +485,6 @@ func v2CLILocalUsage(t *testing.T, stdin string, args ...string) {
 
 func TestCLIV2_LegacySymlinkAndHoistRemoved_ReturnExitUsage(t *testing.T) {
 	t.Parallel()
-	t.Skip("pending implementation in next worker")
 	v2CLILocalUsage(t, "", "symlink", "rm", "retired-link")
 	v2CLILocalUsage(t, ` {"entity_id":"ent:jordan"} `, "space", "hoist", "--child", "/d0", "--ancestor", "/", "--op-id", "retired-op", "--file", "-")
 	for _, flag := range []string{"--via-symlink=retired-link", "--expected-epoch=1"} {
@@ -515,7 +506,6 @@ func TestCLIV2_EvalEmptyRootsOrInvalidFlags_ReturnExitUsage(t *testing.T) {
 		{"conflicting_link_decisions", []string{"link", "review", v2LinkID, "--side", "TARGET", "--expected-version", "1", "--approve", "--reject", "--comment", "a decision"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Skip("pending implementation in next worker")
 			v2CLILocalUsage(t, "", tc.args...)
 		})
 	}
@@ -523,7 +513,6 @@ func TestCLIV2_EvalEmptyRootsOrInvalidFlags_ReturnExitUsage(t *testing.T) {
 
 func TestCLIV2_EvalBudgetExceeded_ReturnsExitIncompleteByDefault(t *testing.T) {
 	t.Parallel()
-	t.Skip("pending implementation in next worker")
 	env := v2CLIEvalEnv(t)
 	second := v2CLIFact("/d0", "second", v2Jordan, "Jordan", cliAdminPrincipal)
 	second.Mentions = nil
@@ -558,7 +547,6 @@ func TestCLIV2_EvalBudgetExceeded_ReturnsExitIncompleteByDefault(t *testing.T) {
 
 func TestCLIV2_PredicateConflictDetailsOnStderr(t *testing.T) {
 	t.Parallel()
-	t.Skip("pending implementation in next worker")
 	env := v2CLIEnv(t, "/d0", "/conflicts")
 	const predicate = "flagged"
 	terms := []domain.TermDef{
@@ -629,7 +617,6 @@ func v2CLIWire(t *testing.T, wantPath, reply string, args ...string) (runResult,
 
 func TestCLIV2_EvalBudgetWireAndDelegatedOutput(t *testing.T) {
 	t.Parallel()
-	t.Skip("pending implementation in next worker")
 	const reply = `{"status":"DELEGATED_TO_NIB","publishable":false,"manifest":{},"cost_metrics":{},"delegation_task_id":"task-038"}`
 	for _, tc := range []struct {
 		name string
@@ -662,7 +649,6 @@ func TestCLIV2_EvalBudgetWireAndDelegatedOutput(t *testing.T) {
 
 func TestCLIV2_LinkRejectSendsExplicitFalse(t *testing.T) {
 	t.Parallel()
-	t.Skip("pending implementation in next worker")
 	_, req := v2CLIWire(t, "/api/v1/links/"+v2LinkID+"/review", `{"accepted":true}`,
 		"link", "review", v2LinkID, "--side", "TARGET", "--expected-version", "2", "--reject", "--comment", "unsupported")
 	for key, want := range map[string]string{"approve": "false", "expected_version": "2", "side": `"TARGET"`, "comment": `"unsupported"`} {
@@ -690,7 +676,6 @@ func TestCLIV2_Adversarial(t *testing.T) {
 
 func v2CLIStaleVersion(t *testing.T) {
 	t.Parallel()
-	t.Skip("pending implementation in next worker")
 	env := v2CLIModifiedLink(t)
 	stale := v2CLIRun(t, env, "user:target", "", "link", "review", v2LinkID, "--side", "TARGET",
 		"--expected-version", "1", "--approve", "--comment", "outdated version")
@@ -700,7 +685,6 @@ func v2CLIStaleVersion(t *testing.T) {
 
 func v2CLIBotGovernance(t *testing.T) {
 	t.Parallel()
-	t.Skip("pending implementation in next worker")
 	env := v2CLIModifiedLink(t)
 	setAgentCeiling(t, env, userHeaders(v2Admin), cliBotPrincipal.IdentityID, 7, []string{"/d0", "/d1"})
 	for _, tc := range []struct {
@@ -726,7 +710,6 @@ func v2CLIBotGovernance(t *testing.T) {
 
 func v2CLILinkIDSegment(t *testing.T) {
 	t.Parallel()
-	t.Skip("pending implementation in next worker")
 	// Opaque IDs may contain slashes, spaces, and dot segments. They must remain one
 	// escaped URI segment; path cleaning would silently change this identity.
 	const opaqueID = "team/../review draft"
@@ -779,14 +762,12 @@ func v2CLIVaultFence(t *testing.T) {
 		check(t, "entity", "preview", privateID, "--json")
 	})
 	t.Run("eval", func(t *testing.T) {
-		t.Skip("pending implementation in next worker")
 		check(t, "eval", "--mode", "ROOTS", "--space", "/d0", "--root", privateID, "--json")
 	})
 }
 
 func v2CLINonOwnerMutation(t *testing.T) {
 	t.Parallel()
-	t.Skip("pending implementation in next worker")
 	live := startTestServer(t, []string{"--in-memory", "--listen", "127.0.0.1:0", "--bootstrap-admin", v2Admin, "--disable-search"})
 	admin := serverAdminHeaders()
 	seed := func(method, endpoint string, body any, want int) {

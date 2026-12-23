@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 )
 
 // Deterministic Unix exit codes shared by every erya CLI command.
@@ -23,6 +24,7 @@ type CLIError struct {
 	Code    int
 	APICode string
 	Message string
+	Details []string
 	Cause   error
 }
 
@@ -31,16 +33,28 @@ func (e *CLIError) Error() string {
 	if e == nil {
 		return ""
 	}
-	if e.APICode != "" {
-		return fmt.Sprintf("%s: %s", e.APICode, e.Message)
+	base := "cli error"
+	switch {
+	case e.APICode != "":
+		base = fmt.Sprintf("%s: %s", e.APICode, e.Message)
+	case e.Message != "":
+		base = e.Message
+	case e.Cause != nil:
+		base = e.Cause.Error()
 	}
-	if e.Message != "" {
-		return e.Message
+	if len(e.Details) == 0 {
+		return base
 	}
-	if e.Cause != nil {
-		return e.Cause.Error()
+	var b strings.Builder
+	b.WriteString(base)
+	for _, detail := range e.Details {
+		if detail == "" {
+			continue
+		}
+		b.WriteString("\n")
+		b.WriteString(detail)
 	}
-	return "cli error"
+	return b.String()
 }
 
 // Unwrap exposes the underlying cause for errors.Is and errors.As.

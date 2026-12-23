@@ -114,7 +114,270 @@ func (s *spaceServer) handleApplyMutation(w http.ResponseWriter, r *http.Request
 	if resp.Result.Outcome == domain.OutcomeQueuedForReview {
 		status = http.StatusAccepted
 	}
+	if resp.Result.Outcome == domain.OutcomeCommitted {
+		s.propagateDefaultObjectVisibility(r.Context(), snap.Catalog, target, principal, req.Mutation)
+	}
 	WriteJSON(w, status, resp)
+}
+
+type expectedEntity struct {
+	id       string
+	claimIDs map[string]bool
+}
+
+func (s *spaceServer) propagateDefaultObjectVisibility(
+	ctx context.Context,
+	before domain.CatalogState,
+	spacePath string,
+	actor protocol.CallerPrincipal,
+	mutation domain.WriteMutation,
+) {
+	node, ok := before.Spaces[spacePath]
+	if !ok || node.DefaultObjectVisibility == "" || node.DefaultObjectVisibility == domain.VisibilityInternal {
+		return
+	}
+	state, err := s.client.rawState(ctx, spacePath)
+	if err != nil {
+		return
+	}
+	expected := expectedNewEntities(state, before.EntityRegistry, mutation)
+	if len(expected) == 0 {
+		return
+	}
+	snap, ok := s.waitForExpectedEntities(ctx, actor, spacePath, expected)
+	if !ok {
+		return
+	}
+	for _, want := range expected {
+		meta, exists := snap.Catalog.EntityRegistry[want.id]
+		if !exists || meta.OwnerSpacePath != spacePath || meta.Visibility != domain.VisibilityInternal {
+			continue
+		}
+		_, _ = s.client.ApplyCatalogCommand(ctx, catalog.CatalogCommandReq{
+			Kind:  catalog.CmdUpdateEntitySettings,
+			Actor: actor,
+			EntitySettingsReq: &domain.UpdateEntitySettingsReq{
+				EntityID:   want.id,
+				Visibility: node.DefaultObjectVisibility,
+			},
+		})
+	}
+}
+
+func expectedNewEntities(
+	state *domain.SpaceState,
+	existing map[string]domain.EntityMeta,
+	mutation domain.WriteMutation,
+) []expectedEntity {
+	if state == nil {
+		return nil
+	}
+	onto := serverFootprintOntology(state)
+	canon := domain.ResolveCanonicalMentions(state.Ledger, 0)
+	byID := make(map[string]*expectedEntity)
+	add := func(id, claimID string) {
+		if id == "" {
+			return
+		}
+		if _, ok := existing[id]; ok {
+			return
+		}
+		item := byID[id]
+		if item == nil {
+			item = &expectedEntity{id: id, claimIDs: make(map[string]bool)}
+			byID[id] = item
+		}
+		if claimID != "" {
+			item.claimIDs[claimID] = true
+		}
+	}
+	for _, mc := range mutation.Claims {
+		claim, ok := state.Ledger.Claims[mc.ID]
+		if !ok || !domain.IsClaimActive(state.Ledger, mc.ID, 0) {
+			continue
+		}
+		for _, id := range claimEntityIDs(claim, onto, canon) {
+			add(id, mc.ID)
+		}
+	}
+	mentionIDs := make([]string, 0, len(mutation.Mentions))
+	for _, mention := range mutation.Mentions {
+		if !isValidScopedMentionID(mention.ID) || !domain.IsObservationActive(state.Ledger, mention.ObsID, 0) {
+			continue
+		}
+		mentionIDs = append(mentionIDs, canonicalMentionID(canon, mention.ID))
+	}
+	if len(mentionIDs) > 0 {
+		adj := domain.RebuildSpaceAdjacency(onto, *state)
+		claimRefs := activeClaimReferences(state, onto, canon)
+		for _, id := range mentionIDs {
+			if nativeFootprintDegree(adj, id) > 0 {
+				add(id, "")
+			}
+			for _, claimID := range claimRefs[id] {
+				add(id, claimID)
+			}
+		}
+	}
+	out := make([]expectedEntity, 0, len(byID))
+	for _, item := range byID {
+		out = append(out, *item)
+	}
+	slices.SortFunc(out, func(a, b expectedEntity) int { return strings.Compare(a.id, b.id) })
+	return out
+}
+
+func activeClaimReferences(
+	state *domain.SpaceState,
+	onto domain.EffectiveOntology,
+	canon domain.MentionResolution,
+) map[string][]string {
+	refs := make(map[string][]string)
+	for claimID, claim := range state.Ledger.Claims {
+		if !domain.IsClaimActive(state.Ledger, claimID, 0) {
+			continue
+		}
+		for _, id := range claimEntityIDs(claim, onto, canon) {
+			refs[id] = append(refs[id], claimID)
+		}
+	}
+	return refs
+}
+
+func nativeFootprintDegree(adj domain.AdjacencyIndex, entityID string) int {
+	edges := adj.NeighborsByEntity[entityID]
+	if len(edges) > 0 {
+		confirmed := 0
+		for _, edge := range edges {
+			if edge.IsCandidate || edge.Predicate == "$possibly_same" {
+				continue
+			}
+			confirmed++
+		}
+		return confirmed
+	}
+	return adj.DegreeByEntity[entityID]
+}
+
+func serverFootprintOntology(state *domain.SpaceState) domain.EffectiveOntology {
+	onto := domain.ResolveEffectiveOntology(nil, state.Ontology, nil, "")
+	for i := len(state.Revisions) - 1; i >= 0; i-- {
+		rev := state.Revisions[i]
+		if rev.EffectiveOntology == nil {
+			continue
+		}
+		onto = *rev.EffectiveOntology
+		terms := make(map[string]domain.TermDef, len(onto.Terms)+len(state.Ontology.Terms))
+		for name, term := range onto.Terms {
+			terms[name] = term
+		}
+		for name, term := range state.Ontology.Terms {
+			terms[name] = term
+		}
+		onto.Terms = terms
+		break
+	}
+	return onto
+}
+
+func claimEntityIDs(claim domain.Claim, onto domain.EffectiveOntology, canon domain.MentionResolution) []string {
+	indexes := claimEntityRoleIndexes(claim, onto)
+	ids := make([]string, 0, len(indexes))
+	for _, idx := range indexes {
+		if idx < 0 || idx >= len(claim.ArgMentionIDs) {
+			continue
+		}
+		raw := claim.ArgMentionIDs[idx]
+		if !isValidScopedMentionID(raw) {
+			continue
+		}
+		ids = append(ids, canonicalMentionID(canon, raw))
+	}
+	return ids
+}
+
+func claimEntityRoleIndexes(claim domain.Claim, onto domain.EffectiveOntology) []int {
+	term, ok := onto.Terms[claim.Predicate]
+	if ok && len(term.Roles) == len(claim.ArgMentionIDs) {
+		indexes := make([]int, 0, len(term.Roles))
+		for i, role := range term.Roles {
+			if role.EntityKind == "" || role.EntityKind == "string" || slices.Contains(claim.ScalarArgIndexes, i) {
+				continue
+			}
+			indexes = append(indexes, i)
+		}
+		return indexes
+	}
+	indexes := make([]int, 0, len(claim.ArgMentionIDs))
+	for i := range claim.ArgMentionIDs {
+		if slices.Contains(claim.ScalarArgIndexes, i) {
+			continue
+		}
+		indexes = append(indexes, i)
+	}
+	return indexes
+}
+
+func isValidScopedMentionID(id string) bool {
+	colon := strings.IndexByte(id, ':')
+	if colon <= 0 || colon == len(id)-1 {
+		return false
+	}
+	return strings.TrimSpace(id[:colon]) != "" && strings.TrimSpace(id[colon+1:]) != ""
+}
+
+func canonicalMentionID(canon domain.MentionResolution, id string) string {
+	if canon.CanonicalByMention != nil {
+		if canonical, ok := canon.CanonicalByMention[id]; ok && canonical != "" {
+			return canonical
+		}
+	}
+	return id
+}
+
+func (s *spaceServer) waitForExpectedEntities(
+	ctx context.Context,
+	actor protocol.CallerPrincipal,
+	spacePath string,
+	expected []expectedEntity,
+) (*catalog.GetCatalogResp, bool) {
+	waitCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(5 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		snap, err := s.client.GetCatalogSnapshot(waitCtx, catalog.GetCatalogReq{Caller: &actor})
+		if err == nil && expectedEntitiesPresent(snap.Catalog, spacePath, expected) {
+			return snap, true
+		}
+		select {
+		case <-waitCtx.Done():
+			return nil, false
+		case <-ticker.C:
+		}
+	}
+}
+
+func expectedEntitiesPresent(after domain.CatalogState, spacePath string, expected []expectedEntity) bool {
+	for _, want := range expected {
+		meta, exists := after.EntityRegistry[want.id]
+		if !exists || meta.OwnerSpacePath != spacePath {
+			return false
+		}
+		if len(want.claimIDs) > 0 && !hasClaimLocator(after, spacePath, want) {
+			return false
+		}
+	}
+	return true
+}
+
+func hasClaimLocator(after domain.CatalogState, spacePath string, want expectedEntity) bool {
+	for _, locator := range after.EntityFactIndex[want.id] {
+		if locator.OriginSpacePath == spacePath && want.claimIDs[locator.ClaimID] {
+			return true
+		}
+	}
+	return false
 }
 
 func resolveMutationTarget(
@@ -253,6 +516,9 @@ func (s *spaceServer) handleReviewPending(w http.ResponseWriter, r *http.Request
 			writeInternalError(w)
 			return
 		}
+	}
+	if req.Approve && hasPending && resp.Result.Outcome == domain.OutcomeCommitted {
+		s.propagateDefaultObjectVisibility(r.Context(), snap.Catalog, norm, principal, pending.Mutation)
 	}
 	WriteJSON(w, http.StatusOK, resp)
 }
