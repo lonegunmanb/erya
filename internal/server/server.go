@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/lonegunmanb/erya/internal/domain"
 	"github.com/lonegunmanb/erya/internal/relay"
 	"github.com/lonegunmanb/erya/internal/search"
 )
@@ -14,11 +15,15 @@ type Options struct {
 	Authenticator     PrincipalAuthenticator
 	EventPollInterval time.Duration
 	SearchBackend     search.ProjectionBackend
+	EnableV2WriteGate bool
+	EvalTimeout       time.Duration
+	NibDelegator      domain.NibDelegator
 }
 
 // Server hosts the L3 control-plane HTTP API.
 type Server struct {
-	handler http.Handler
+	handler     http.Handler
+	coordinator *EvalCoordinator
 }
 
 // NewServer builds the HTTP control plane over relay.ActorInvoker.
@@ -27,11 +32,15 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	coordinator := newEvalCoordinator(client, opts)
 	handlers := newCatalogHandlers(client)
 	spaces := newSpaceHandlers(client)
+	spaces.enableV2WriteGate = opts.EnableV2WriteGate
 	graph := newGraphHandlers(client)
+	graph.coordinator = coordinator
 	events := newEventServer(client, opts.EventPollInterval)
 	searchHandlers := newSearchHandlers(client, opts.SearchBackend)
+	v2 := newV2Handlers(client, coordinator)
 	router := chi.NewRouter()
 	router.Get("/healthz", handleHealthz)
 	router.Route("/api/v1", func(r chi.Router) {
@@ -54,8 +63,18 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 		r.Get("/events/stream", events.handleStream)
 		r.Get("/ws", events.handleWebSocket)
 		r.Get("/search", searchHandlers.handleSearch)
+		r.Put("/spaces/visibility", v2.handleSetVisibility)
+		r.Put("/spaces/imports", v2.handleSetImports)
+		r.Post("/links", v2.handleProposePeerLink)
+		r.Post("/links/{linkID}/modify", v2.handleModifyPeerLink)
+		r.Post("/links/{linkID}/review", v2.handleReviewPeerLink)
+		r.Post("/links/{linkID}/revoke", v2.handleRevokePeerLink)
+		r.Post("/entities/move", v2.handleMoveEntity)
+		r.Put("/entities/{entityID}/settings", v2.handleUpdateEntitySettings)
+		r.Post("/eval", v2.handleEval)
+		r.Post("/eval/revalidate", v2.handleRevalidate)
 	})
-	return &Server{handler: router}, nil
+	return &Server{handler: router, coordinator: coordinator}, nil
 }
 
 // Handler returns the HTTP handler for the control-plane router.

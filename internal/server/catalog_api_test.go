@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/lonegunmanb/erya/internal/actor/catalog"
@@ -67,7 +66,7 @@ func newTestAPI(t *testing.T, opts server.Options) *testAPI {
 	httpServer := httptest.NewServer(srv.Handler())
 	t.Cleanup(func() {
 		httpServer.Close()
-		if drainErr := cluster.WaitOutboxDrained(5 * time.Second); drainErr != nil {
+		if drainErr := cluster.WaitOutboxDrained(testOutboxDrainTimeout); drainErr != nil {
 			t.Errorf("WaitOutboxDrained: %v", drainErr)
 		}
 		if closeErr := cluster.Close(); closeErr != nil {
@@ -92,7 +91,7 @@ func newMountedTestAPI(t *testing.T, opts server.Options, mountPrefix string) *t
 	httpServer := httptest.NewServer(root)
 	t.Cleanup(func() {
 		httpServer.Close()
-		if drainErr := cluster.WaitOutboxDrained(5 * time.Second); drainErr != nil {
+		if drainErr := cluster.WaitOutboxDrained(testOutboxDrainTimeout); drainErr != nil {
 			t.Errorf("WaitOutboxDrained: %v", drainErr)
 		}
 		if closeErr := cluster.Close(); closeErr != nil {

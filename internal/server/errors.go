@@ -9,6 +9,7 @@ import (
 type APIError struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
+	Details any    `json:"details,omitempty"`
 }
 
 // WriteJSON writes payload with the given status as a JSON response.
@@ -21,6 +22,11 @@ func WriteJSON(w http.ResponseWriter, status int, payload any) {
 // WriteError writes the stable error envelope with the given status.
 func WriteError(w http.ResponseWriter, status int, code, message string) {
 	WriteJSON(w, status, APIError{Code: code, Message: message})
+}
+
+// WriteErrorWithDetails writes the stable error envelope with structured details.
+func WriteErrorWithDetails(w http.ResponseWriter, status int, code, message string, details any) {
+	WriteJSON(w, status, APIError{Code: code, Message: message, Details: details})
 }
 
 func writeInternalError(w http.ResponseWriter) {
@@ -46,7 +52,8 @@ func statusForErrorCode(code string) int {
 	case "NOT_FOUND", "SPACE_NOT_FOUND", "ENTITY_NOT_FOUND", "PENDING_NOT_FOUND",
 		"REVISION_NOT_FOUND":
 		return http.StatusNotFound
-	case "SPACE_ALREADY_EXISTS", "CONFLICT", "STALE_EPOCH", "COORDINATION_BUSY":
+	case "SPACE_ALREADY_EXISTS", "CONFLICT", "STALE_EPOCH", "COORDINATION_BUSY",
+		"STALE_LINK_VERSION", "SNAPSHOT_CONFLICT", "PREDICATE_CONFLICT":
 		return http.StatusConflict
 	case "INVALID_INPUT", "INVALID_SPACE_PATH", "INVALID_MANGLE_RULE",
 		"REVIEW_COMMENT_REQUIRED", "EMPTY_MUTATION", "INVALID_SYMLINK":

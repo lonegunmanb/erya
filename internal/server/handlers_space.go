@@ -19,7 +19,8 @@ import (
 const hoistCoordinationTimeout = 20 * time.Second
 
 type spaceServer struct {
-	client *ActorClient
+	client            *ActorClient
+	enableV2WriteGate bool
 }
 
 func newSpaceHandlers(client *ActorClient) *spaceServer {
@@ -54,6 +55,8 @@ type spaceQueryRequest struct {
 	ToRevID       uint64             `json:"to_rev_id,omitempty"`
 	CandidateRule *domain.RuleDef    `json:"candidate_rule,omitempty"`
 	MaskAfterSeq  uint64             `json:"mask_after_seq,omitempty"`
+	Offset        *int               `json:"offset,omitempty"`
+	Limit         *int               `json:"limit,omitempty"`
 }
 
 type hoistRequest struct {
@@ -90,13 +93,14 @@ func (s *spaceServer) handleApplyMutation(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	ontos, err := s.client.CollectAncestorOntologies(r.Context(), target)
+	ontos, err := s.collectOntologies(r.Context(), snap.Catalog, principal, target)
 	if err != nil {
 		writeInternalError(w)
 		return
 	}
 	actorReq.Catalog = snap.Catalog
 	actorReq.AncestorOntologies = ontos
+	actorReq.UseV2WriteGate = s.enableV2WriteGate
 	resp, err := s.client.ApplySpaceMutation(r.Context(), target, actorReq)
 	if err != nil {
 		writeInternalError(w)
@@ -211,7 +215,7 @@ func (s *spaceServer) handleReviewPending(w http.ResponseWriter, r *http.Request
 		writeInternalError(w)
 		return
 	}
-	ontos, err := s.client.CollectAncestorOntologies(r.Context(), norm)
+	ontos, err := s.collectOntologies(r.Context(), snap.Catalog, principal, norm)
 	if err != nil {
 		writeInternalError(w)
 		return
@@ -315,7 +319,7 @@ func (s *spaceServer) handleRollbackBot(w http.ResponseWriter, r *http.Request) 
 		writeInternalError(w)
 		return
 	}
-	ontos, err := s.client.CollectAncestorOntologies(r.Context(), norm)
+	ontos, err := s.collectOntologies(r.Context(), snap.Catalog, principal, norm)
 	if err != nil {
 		writeInternalError(w)
 		return
@@ -356,6 +360,10 @@ func (s *spaceServer) handleQuerySpace(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusBadRequest, "INVALID_INPUT", "invalid query kind")
 		return
 	}
+	if err := normalizeQueryPaging(&req); err != nil {
+		WriteError(w, http.StatusBadRequest, "INVALID_INPUT", "invalid pagination")
+		return
+	}
 	snap, err := s.client.GetCatalogSnapshot(r.Context(), catalog.GetCatalogReq{Caller: &principal})
 	if err != nil {
 		writeInternalError(w)
@@ -366,7 +374,7 @@ func (s *spaceServer) handleQuerySpace(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusForbidden, "PERMISSION_DENIED", "read permission required")
 		return
 	}
-	ontos, err := s.client.CollectAncestorOntologies(r.Context(), norm)
+	ontos, err := s.collectOntologies(r.Context(), snap.Catalog, principal, norm)
 	if err != nil {
 		writeInternalError(w)
 		return
@@ -381,12 +389,114 @@ func (s *spaceServer) handleQuerySpace(w http.ResponseWriter, r *http.Request) {
 		ToRevID:            req.ToRevID,
 		CandidateRule:      req.CandidateRule,
 		MaskAfterSeq:       req.MaskAfterSeq,
+		Offset:             queryOffset(req.Offset),
+		Limit:              queryLimit(req.Limit),
 	})
 	if err != nil {
+		if errors.Is(err, domain.ErrInvalidInput) {
+			WriteError(w, http.StatusBadRequest, "INVALID_INPUT", "invalid query input")
+			return
+		}
 		writeInternalError(w)
 		return
 	}
+	if req.Kind == space.QueryActiveClaims {
+		trimActiveClaimsProjection(&resp, snap.Catalog, principal, norm)
+	}
 	WriteJSON(w, http.StatusOK, resp)
+}
+
+func normalizeQueryPaging(req *spaceQueryRequest) error {
+	if req.Offset != nil && *req.Offset < 0 {
+		return errors.New("offset must be non-negative")
+	}
+	if req.Kind != space.QueryRevisions && req.Kind != space.QueryActiveClaims {
+		return nil
+	}
+	if req.Limit != nil && *req.Limit <= 0 {
+		return errors.New("limit must be positive")
+	}
+	if req.Limit == nil {
+		defaultLimit := 50
+		req.Limit = &defaultLimit
+	}
+	return nil
+}
+
+func queryOffset(offset *int) int {
+	if offset == nil {
+		return 0
+	}
+	return *offset
+}
+
+func queryLimit(limit *int) int {
+	if limit == nil {
+		return 0
+	}
+	return *limit
+}
+
+// trimActiveClaimsProjection removes claims whose entity references are no
+// longer readable after a move. Offset/Limit/NextOffset/Total describe the
+// actor's pre-trim active-claim sequence; trimming only drops entries in place,
+// so callers continue paginating with resp.NextOffset without skipping rows.
+func trimActiveClaimsProjection(
+	resp **space.QuerySpaceResp,
+	cat domain.CatalogState,
+	principal protocol.CallerPrincipal,
+	origin string,
+) {
+	if resp == nil || *resp == nil {
+		return
+	}
+	kept := make([]domain.Claim, 0, len((*resp).Claims))
+	for _, claim := range (*resp).Claims {
+		if activeClaimProjectionReadable(cat, principal, origin, claim) {
+			kept = append(kept, claim)
+		}
+	}
+	(*resp).Claims = kept
+}
+
+func activeClaimProjectionReadable(
+	cat domain.CatalogState,
+	principal protocol.CallerPrincipal,
+	origin string,
+	claim domain.Claim,
+) bool {
+	foundLocator := false
+	for _, locators := range cat.EntityFactIndex {
+		for _, loc := range locators {
+			if loc.OriginSpacePath != origin || loc.ClaimID != claim.ID {
+				continue
+			}
+			foundLocator = true
+			readable, err := domain.CanReadFactLocator(cat, principal, origin, loc)
+			if err == nil && readable {
+				return true
+			}
+		}
+	}
+	if foundLocator {
+		return false
+	}
+	for i, arg := range claim.ArgMentionIDs {
+		if slices.Contains(claim.ScalarArgIndexes, i) {
+			continue
+		}
+		meta, ok := cat.EntityRegistry[arg]
+		if !ok {
+			return false
+		}
+		readable, err := domain.CanCallerReadObject(
+			cat, principal, origin, meta.OwnerSpacePath, meta.Visibility,
+		)
+		if err != nil || !readable {
+			return false
+		}
+	}
+	return true
 }
 
 func pendingProjectionOrigin(state *domain.SpaceState, pendingID string) (string, string) {
@@ -403,11 +513,24 @@ func pendingProjectionOrigin(state *domain.SpaceState, pendingID string) (string
 
 func validQueryKind(kind space.QueryKind) bool {
 	switch kind {
-	case space.QueryEvalSnapshot, space.QueryRevisionDiff, space.QueryReplayRule, space.QueryRawState:
+	case space.QueryEvalSnapshot, space.QueryRevisionDiff, space.QueryReplayRule,
+		space.QueryRawState, space.QueryRevisions, space.QueryActiveClaims:
 		return true
 	default:
 		return false
 	}
+}
+
+func (s *spaceServer) collectOntologies(
+	ctx context.Context,
+	cat domain.CatalogState,
+	principal protocol.CallerPrincipal,
+	spacePath string,
+) ([]domain.OntologyLayer, error) {
+	if s.enableV2WriteGate {
+		return s.client.CollectImportedOntologies(ctx, cat, principal, spacePath)
+	}
+	return s.client.CollectAncestorOntologies(ctx, spacePath)
 }
 
 func (s *spaceServer) handleHoist(w http.ResponseWriter, r *http.Request) {

@@ -87,7 +87,7 @@ func (s *catalogServer) handleGetCatalog(w http.ResponseWriter, r *http.Request)
 		denied = []string{}
 	}
 	WriteJSON(w, http.StatusOK, getCatalogResponse{
-		Catalog:           projectCatalogForCaller(resp.Catalog, allowed, denied),
+		Catalog:           projectCatalogForCaller(resp.Catalog, principal, allowed, denied),
 		AllowedPrefixes:   allowed,
 		DeniedVaultFences: denied,
 	})
@@ -192,7 +192,7 @@ func (s *catalogServer) handleUnlinkSymlink(w http.ResponseWriter, r *http.Reque
 		writeInternalError(w)
 		return
 	}
-	linkID := resolveUnlinkLinkID(r)
+	linkID := resolveRouteLinkID(r)
 	link, ok := snapshot.Catalog.Symlinks[linkID]
 	if !ok {
 		WriteError(w, http.StatusNotFound, "NOT_FOUND", "symlink not found")
@@ -278,24 +278,42 @@ func principalFromRequest(w http.ResponseWriter, r *http.Request) (protocol.Call
 }
 
 func decodeOrFail(w http.ResponseWriter, r *http.Request, dst any, required ...string) bool {
-	if err := decodeValidatedBody(w, r, dst, required); err != nil {
+	if err := decodeLegacyValidatedBody(w, r, dst, required); err != nil {
 		WriteError(w, http.StatusBadRequest, "INVALID_INPUT", "invalid request body")
 		return false
 	}
 	return true
 }
 
-func decodeValidatedBody(w http.ResponseWriter, r *http.Request, dst any, required []string) error {
+func decodeV2OrFail(w http.ResponseWriter, r *http.Request, dst any, required ...string) bool {
+	if err := decodeV2ValidatedBody(w, r, dst, required); err != nil {
+		WriteError(w, http.StatusBadRequest, "INVALID_INPUT", "invalid request body")
+		return false
+	}
+	return true
+}
+
+func readJSONObjectBody(w http.ResponseWriter, r *http.Request) ([]byte, map[string]json.RawMessage, error) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequestBodyBytes))
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(body, &fields); err != nil {
-		return err
+		return nil, nil, err
 	}
 	if fields == nil {
-		return errors.New("request body must be a JSON object")
+		return nil, nil, errors.New("request body must be a JSON object")
+	}
+	return body, fields, nil
+}
+
+// decodeLegacyValidatedBody preserves the v1 decoder contract: only top-level
+// null fields are rejected and nested optional fields are left to Go decoding.
+func decodeLegacyValidatedBody(w http.ResponseWriter, r *http.Request, dst any, required []string) error {
+	body, fields, err := readJSONObjectBody(w, r)
+	if err != nil {
+		return err
 	}
 	for name, raw := range fields {
 		if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
@@ -310,33 +328,182 @@ func decodeValidatedBody(w http.ResponseWriter, r *http.Request, dst any, requir
 	return json.Unmarshal(body, dst)
 }
 
+func decodeV2ValidatedBody(w http.ResponseWriter, r *http.Request, dst any, required []string) error {
+	body, fields, err := readJSONObjectBody(w, r)
+	if err != nil {
+		return err
+	}
+	for name, raw := range fields {
+		if err := rejectJSONNulls(raw); err != nil {
+			return errors.New("field " + name + " must not be null")
+		}
+	}
+	for _, name := range required {
+		if _, ok := fields[name]; !ok {
+			return errors.New("missing required field " + name)
+		}
+	}
+	if raw, ok := fields["current_request"]; ok {
+		if err := requireNestedScopeFields(raw); err != nil {
+			return err
+		}
+	}
+	return json.Unmarshal(body, dst)
+}
+
+func rejectJSONNulls(raw json.RawMessage) error {
+	var value any
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if err := decoder.Decode(&value); err != nil {
+		return err
+	}
+	return jsonContainsNull(value)
+}
+
+func jsonContainsNull(value any) error {
+	switch typed := value.(type) {
+	case nil:
+		return errors.New("null is not allowed")
+	case []any:
+		for _, item := range typed {
+			if err := jsonContainsNull(item); err != nil {
+				return err
+			}
+		}
+	case map[string]any:
+		for _, item := range typed {
+			if err := jsonContainsNull(item); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func requireNestedScopeFields(raw json.RawMessage) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return err
+	}
+	if fields == nil {
+		return errors.New("current_request must be an object")
+	}
+	for _, name := range []string{"mode", "viewer_space_path", "root_entity_ids"} {
+		if _, ok := fields[name]; !ok {
+			return errors.New("missing required field current_request." + name)
+		}
+	}
+	return nil
+}
+
 func projectCatalogForCaller(
 	cat domain.CatalogState,
+	principal protocol.CallerPrincipal,
 	allowed, denied []string,
 ) domain.CatalogState {
-	projected := domain.CatalogState{
-		Spaces:           make(map[string]domain.SpaceNode),
-		AgentCeilings:    make(map[string]domain.AgentCeiling),
-		Symlinks:         make(map[string]domain.SymlinkDef),
-		EntityFootprints: make(map[string][]domain.FootprintEntry),
-	}
+	projected := cat.Clone()
+	projected.Spaces = make(map[string]domain.SpaceNode)
+	projected.AgentCeilings = make(map[string]domain.AgentCeiling)
+	projected.Symlinks = make(map[string]domain.SymlinkDef)
+	projected.EntityFootprints = make(map[string][]domain.FootprintEntry)
+	projected.EntityRegistry = make(map[string]domain.EntityMeta)
+	projected.PeerLinks = make(map[string]domain.PeerLink)
+	projected.EntityFactIndex = make(map[string][]domain.FactLocator)
 	for path, node := range cat.Spaces {
 		if domain.MatchSearchScope(path, allowed, denied) {
-			projected.Spaces[path] = node.Clone()
+			visible := node.Clone()
+			visible.Imports = filterReadableImports(
+				node.Imports, cat, principal, allowed, denied,
+			)
+			projected.Spaces[path] = visible
 		}
 	}
+	projectAgentCeilings(projected.AgentCeilings, cat, allowed, denied)
+	projectSymlinks(projected, cat, principal, allowed, denied)
+	projectFootprints(projected, cat, principal, allowed, denied)
+	projectEntityRegistry(projected, cat, principal, allowed, denied)
+	projectPeerLinks(projected, cat, principal, allowed, denied)
+	projectFactIndex(projected, cat, principal, allowed, denied)
+	return projected
+}
+
+func filterReadableImports(
+	imports []domain.PackageImport,
+	cat domain.CatalogState,
+	principal protocol.CallerPrincipal,
+	allowed, denied []string,
+) []domain.PackageImport {
+	visible := make([]domain.PackageImport, 0, len(imports))
+	for _, imp := range imports {
+		if !domain.MatchSearchScope(imp.SpacePath, allowed, denied) {
+			continue
+		}
+		perm, err := domain.EffectivePermissions(cat, principal, imp.SpacePath)
+		if err != nil || !perm.Has(domain.PermRead) {
+			continue
+		}
+		visible = append(visible, imp)
+	}
+	return visible
+}
+
+func projectAgentCeilings(
+	dst map[string]domain.AgentCeiling,
+	cat domain.CatalogState,
+	allowed, denied []string,
+) {
 	for agentID, ceiling := range cat.AgentCeilings {
 		if visible, ok := projectCeilingForCaller(ceiling, allowed, denied); ok {
-			projected.AgentCeilings[agentID] = visible
+			dst[agentID] = visible
 		}
 	}
+}
+
+func projectSymlinks(
+	projected domain.CatalogState,
+	cat domain.CatalogState,
+	principal protocol.CallerPrincipal,
+	allowed, denied []string,
+) {
 	for linkID, link := range cat.Symlinks {
-		if domain.MatchSearchScope(link.HostSpacePath, allowed, denied) &&
-			domain.MatchSearchScope(link.ViaSpacePath, allowed, denied) {
-			projected.Symlinks[linkID] = link
+		if !domain.MatchSearchScope(link.HostSpacePath, allowed, denied) ||
+			!domain.MatchSearchScope(link.ViaSpacePath, allowed, denied) {
+			continue
 		}
+		if meta, ok := cat.EntityRegistry[link.EntityID]; ok {
+			if !domain.MatchSearchScope(meta.OwnerSpacePath, allowed, denied) {
+				continue
+			}
+			readable, err := domain.CanCallerReadObject(
+				cat, principal, meta.OwnerSpacePath, meta.OwnerSpacePath, meta.Visibility,
+			)
+			if err != nil || !readable {
+				continue
+			}
+		}
+		projected.Symlinks[linkID] = link
 	}
+}
+
+func projectFootprints(
+	projected domain.CatalogState,
+	cat domain.CatalogState,
+	principal protocol.CallerPrincipal,
+	allowed, denied []string,
+) {
 	for entityID, entries := range cat.EntityFootprints {
+		if meta, ok := cat.EntityRegistry[entityID]; ok {
+			if !domain.MatchSearchScope(meta.OwnerSpacePath, allowed, denied) {
+				continue
+			}
+			readable, err := domain.CanCallerReadObject(
+				cat, principal, meta.OwnerSpacePath, meta.OwnerSpacePath, meta.Visibility,
+			)
+			if err != nil || !readable {
+				continue
+			}
+		}
 		visible := make([]domain.FootprintEntry, 0, len(entries))
 		for _, entry := range entries {
 			if domain.MatchSearchScope(entry.SpacePath, allowed, denied) {
@@ -347,7 +514,120 @@ func projectCatalogForCaller(
 			projected.EntityFootprints[entityID] = visible
 		}
 	}
-	return projected
+}
+
+func projectEntityRegistry(
+	projected domain.CatalogState,
+	cat domain.CatalogState,
+	principal protocol.CallerPrincipal,
+	allowed, denied []string,
+) {
+	for entityID, meta := range cat.EntityRegistry {
+		if !domain.MatchSearchScope(meta.OwnerSpacePath, allowed, denied) {
+			continue
+		}
+		readable, err := domain.CanCallerReadObject(
+			cat, principal, meta.OwnerSpacePath, meta.OwnerSpacePath, meta.Visibility,
+		)
+		if err != nil || !readable {
+			continue
+		}
+		projected.EntityRegistry[entityID] = meta
+	}
+}
+
+func projectPeerLinks(
+	projected domain.CatalogState,
+	cat domain.CatalogState,
+	principal protocol.CallerPrincipal,
+	allowed, denied []string,
+) {
+	for linkID, link := range cat.PeerLinks {
+		sourceVisible := domain.MatchSearchScope(link.SourceSpacePath, allowed, denied)
+		targetVisible := domain.MatchSearchScope(link.TargetSpacePath, allowed, denied)
+		if !sourceVisible && !targetVisible {
+			continue
+		}
+		if sourceVisible && targetVisible && peerLinkFullyReadable(
+			cat, principal, link, allowed, denied,
+		) {
+			projected.PeerLinks[linkID] = link
+			continue
+		}
+		projected.PeerLinks[linkID] = opaquePeerLink(link)
+	}
+}
+
+func peerLinkFullyReadable(
+	cat domain.CatalogState,
+	principal protocol.CallerPrincipal,
+	link domain.PeerLink,
+	allowed, denied []string,
+) bool {
+	if !linkReadableBy(cat, principal, link) {
+		return false
+	}
+	if link.EvidenceOriginSpace != "" &&
+		!spaceReadableByCaller(cat, principal, link.EvidenceOriginSpace, allowed, denied) {
+		return false
+	}
+	if link.RevokedBySpace != "" &&
+		!spaceReadableByCaller(cat, principal, link.RevokedBySpace, allowed, denied) {
+		return false
+	}
+	return true
+}
+
+func spaceReadableByCaller(
+	cat domain.CatalogState,
+	principal protocol.CallerPrincipal,
+	spacePath string,
+	allowed, denied []string,
+) bool {
+	if !domain.MatchSearchScope(spacePath, allowed, denied) {
+		return false
+	}
+	perm, err := domain.EffectivePermissions(cat, principal, spacePath)
+	return err == nil && perm.Has(domain.PermRead)
+}
+
+func opaquePeerLink(link domain.PeerLink) domain.PeerLink {
+	opaque := "opaque:" + link.LinkID
+	return domain.PeerLink{
+		LinkID:         link.LinkID,
+		SourceEntityID: opaque,
+		TargetEntityID: opaque,
+		Predicate:      link.Predicate,
+		Status:         link.Status,
+	}
+}
+
+func projectFactIndex(
+	projected domain.CatalogState,
+	cat domain.CatalogState,
+	principal protocol.CallerPrincipal,
+	allowed, denied []string,
+) {
+	for entityID, locators := range cat.EntityFactIndex {
+		visible := make([]domain.FactLocator, 0, len(locators))
+		for _, loc := range locators {
+			if !domain.MatchSearchScope(loc.OriginSpacePath, allowed, denied) {
+				continue
+			}
+			viewer := loc.OriginSpacePath
+			if meta, ok := cat.EntityRegistry[entityID]; ok && meta.OwnerSpacePath != "" {
+				viewer = meta.OwnerSpacePath
+			}
+			readable, err := domain.CanReadFactLocator(cat, principal, viewer, loc)
+			if err != nil || !readable {
+				continue
+			}
+			visible = append(visible, loc)
+		}
+		if len(visible) > 0 {
+			projected.EntityFactIndex[entityID] = visible
+		}
+	}
 }
 
 func projectCeilingForCaller(
@@ -654,11 +934,16 @@ func directParentPath(path string) string {
 	return path[:idx]
 }
 
-// resolveUnlinkLinkID extracts the route link ID with exactly one percent-decode.
+// resolveRouteLinkID extracts the route link ID with exactly one percent-decode.
+func resolveRouteLinkID(r *http.Request) string {
+	return resolveRouteParam(r, "linkID")
+}
+
+// resolveRouteParam extracts a chi route parameter with exactly one percent-decode.
 // chi routes on r.URL.RawPath when present (still percent-encoded) and otherwise
-// on the decoded r.URL.Path; Mirror that choice so mounted routers decode once.
-func resolveUnlinkLinkID(r *http.Request) string {
-	raw := chi.URLParam(r, "linkID")
+// on the decoded r.URL.Path; mirror that choice so mounted routers decode once.
+func resolveRouteParam(r *http.Request, name string) string {
+	raw := chi.URLParam(r, name)
 	if r.URL.RawPath == "" {
 		return raw
 	}

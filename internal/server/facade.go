@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/lonegunmanb/erya/internal/actor/catalog"
 	"github.com/lonegunmanb/erya/internal/actor/journal"
 	"github.com/lonegunmanb/erya/internal/actor/space"
 	"github.com/lonegunmanb/erya/internal/domain"
+	"github.com/lonegunmanb/erya/internal/protocol"
 	"github.com/lonegunmanb/erya/internal/relay"
 )
 
@@ -147,17 +149,67 @@ func (c *ActorClient) ReceiveSpaceProjection(
 	return &resp, nil
 }
 
+// SpaceQueryAccounting captures actual wire bytes and actor wait for one RPC.
+type SpaceQueryAccounting struct {
+	WireBytes int
+	Wait      time.Duration
+}
+
 // QuerySpace executes a read-only query against a SpaceActor.
 func (c *ActorClient) QuerySpace(
 	ctx context.Context,
 	spacePath string,
 	req space.QuerySpaceReq,
 ) (*space.QuerySpaceResp, error) {
-	var resp space.QuerySpaceResp
-	if err := c.invokeActor(ctx, spaceActorType, spacePath, "QuerySpace", req, &resp); err != nil {
-		return nil, err
+	resp, _, err := c.QuerySpaceMeasured(ctx, spacePath, req)
+	return resp, err
+}
+
+func (c *ActorClient) invokeQuerySpaceRaw(
+	ctx context.Context,
+	spacePath string,
+	req space.QuerySpaceReq,
+) ([]byte, SpaceQueryAccounting, error) {
+	payload, err := json.Marshal(req)
+	if err != nil {
+		return nil, SpaceQueryAccounting{}, fmt.Errorf("server: marshal QuerySpace request: %w", err)
 	}
-	return &resp, nil
+	start := time.Now()
+	raw, err := c.invoker.InvokeActor(ctx, spaceActorType, spacePath, "QuerySpace", payload)
+	acct := SpaceQueryAccounting{Wait: time.Since(start), WireBytes: len(payload) + len(raw)}
+	if err != nil {
+		return nil, acct, fmt.Errorf("server: invoke QuerySpace: %w", err)
+	}
+	return raw, acct, nil
+}
+
+// QuerySpaceRawMeasured returns the raw reply alongside the transport
+// metrics captured immediately when the actor invoker returned, before local
+// JSON decoding or epoch hashing.
+func (c *ActorClient) QuerySpaceRawMeasured(
+	ctx context.Context,
+	spacePath string,
+	req space.QuerySpaceReq,
+) ([]byte, SpaceQueryAccounting, error) {
+	return c.invokeQuerySpaceRaw(ctx, spacePath, req)
+}
+
+// QuerySpaceMeasured executes a SpaceActor query and reports actual wire bytes
+// and actor wait time at the control-plane facade.
+func (c *ActorClient) QuerySpaceMeasured(
+	ctx context.Context,
+	spacePath string,
+	req space.QuerySpaceReq,
+) (*space.QuerySpaceResp, SpaceQueryAccounting, error) {
+	raw, acct, err := c.invokeQuerySpaceRaw(ctx, spacePath, req)
+	if err != nil {
+		return nil, acct, err
+	}
+	var resp space.QuerySpaceResp
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return nil, acct, fmt.Errorf("server: decode QuerySpace response: %w", err)
+	}
+	return &resp, acct, nil
 }
 
 // CollectAncestorOntologies gathers the ontology layers of the strict
@@ -189,6 +241,83 @@ func (c *ActorClient) CollectAncestorOntologies(
 		layers = append(layers, state.Ontology)
 	}
 	return layers, nil
+}
+
+// CollectImportedOntologies merges a space's local ontology and its explicit
+// SpaceNode.Imports via domain.MergeImportedOntologies.
+func (c *ActorClient) CollectImportedOntologies(
+	ctx context.Context,
+	cat domain.CatalogState,
+	principal protocol.CallerPrincipal,
+	spacePath string,
+) ([]domain.OntologyLayer, error) {
+	norm, err := domain.NormalizeSpacePath(spacePath)
+	if err != nil {
+		return nil, err
+	}
+	state, err := c.rawState(ctx, norm)
+	if err != nil {
+		return nil, err
+	}
+	var local domain.OntologyLayer
+	if state != nil {
+		local = state.Ontology
+	}
+	merged, err := c.mergeSpaceImports(ctx, cat, principal, norm, local, nil)
+	if err != nil {
+		return nil, err
+	}
+	return []domain.OntologyLayer{merged}, nil
+}
+
+func (c *ActorClient) mergeSpaceImports(
+	ctx context.Context,
+	cat domain.CatalogState,
+	principal protocol.CallerPrincipal,
+	norm string,
+	local domain.OntologyLayer,
+	importsOverride []domain.PackageImport,
+) (domain.OntologyLayer, error) {
+	node, ok := cat.Spaces[norm]
+	imports := importsOverride
+	if imports == nil && ok {
+		imports = node.Imports
+	}
+	layers := make([]domain.ImportedOntology, 0, len(imports))
+	for _, imp := range imports {
+		target, normErr := domain.NormalizeSpacePath(imp.SpacePath)
+		if normErr != nil {
+			return domain.OntologyLayer{}, normErr
+		}
+		if !importReadable(cat, principal, target) {
+			continue
+		}
+		st, stateErr := c.rawState(ctx, target)
+		if stateErr != nil {
+			return domain.OntologyLayer{}, fmt.Errorf(
+				"server: read import %q: %w", target, stateErr,
+			)
+		}
+		if st == nil {
+			return domain.OntologyLayer{}, fmt.Errorf(
+				"server: read import %q: missing actor state", target,
+			)
+		}
+		layers = append(layers, domain.ImportedOntology{
+			SpacePath: target,
+			Import:    imp,
+			Layer:     st.Ontology,
+		})
+	}
+	return domain.MergeImportedOntologies(cat, principal, norm, local, layers)
+}
+
+func importReadable(cat domain.CatalogState, principal protocol.CallerPrincipal, target string) bool {
+	perm, err := domain.EffectivePermissions(cat, principal, target)
+	if err != nil {
+		return false
+	}
+	return perm.Has(domain.PermRead)
 }
 
 func (c *ActorClient) rawState(ctx context.Context, spacePath string) (*domain.SpaceState, error) {

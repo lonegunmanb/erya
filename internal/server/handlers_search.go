@@ -77,7 +77,9 @@ func (s *searchServer) handleSearch(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w)
 		return
 	}
-	resp.Hits = filterSearchHits(resp.Hits, query, allowed, denied)
+	resp.Hits = filterSearchHits(
+		r.Context(), s.client, resp.Hits, snapshot.Catalog, principal, query, allowed, denied,
+	)
 	resp.Hits = rankSearchHits(resp.Hits, query.Query, resultLimit)
 	WriteJSON(w, http.StatusOK, resp)
 }
@@ -212,11 +214,16 @@ func documentLocalScore(hit search.SearchHit, query string) float64 {
 }
 
 func filterSearchHits(
+	ctx context.Context,
+	client *ActorClient,
 	hits []search.SearchHit,
+	cat domain.CatalogState,
+	principal protocol.CallerPrincipal,
 	query search.SearchQuery,
 	allowed, denied []string,
 ) []search.SearchHit {
 	filtered := make([]search.SearchHit, 0, len(hits))
+	ledgers := make(map[string]domain.SpaceLedger)
 	for _, hit := range hits {
 		if !domain.MatchSearchScope(hit.SpacePath, allowed, denied) {
 			continue
@@ -224,9 +231,72 @@ func filterSearchHits(
 		if !searchHitWithinPrefix(query.SpacePrefix, hit.SpacePath) {
 			continue
 		}
+		if !searchHitObjectReadable(ctx, client, ledgers, cat, principal, hit) {
+			continue
+		}
 		filtered = append(filtered, hit)
 	}
 	return filtered
+}
+
+func searchHitObjectReadable(
+	ctx context.Context,
+	client *ActorClient,
+	ledgers map[string]domain.SpaceLedger,
+	cat domain.CatalogState,
+	principal protocol.CallerPrincipal,
+	hit search.SearchHit,
+) bool {
+	if hit.Kind == search.DocEntity {
+		canonical, ok := searchCanonicalEntityID(ctx, client, ledgers, hit)
+		if !ok {
+			return false
+		}
+		meta, exists := cat.EntityRegistry[canonical]
+		if !exists {
+			return false
+		}
+		readable, err := domain.CanCallerReadObject(
+			cat, principal, hit.SpacePath, meta.OwnerSpacePath, meta.Visibility,
+		)
+		return err == nil && readable
+	}
+	meta, ok := cat.EntityRegistry[hit.EntityID]
+	if !ok {
+		return true
+	}
+	readable, err := domain.CanCallerReadObject(
+		cat, principal, hit.SpacePath, meta.OwnerSpacePath, meta.Visibility,
+	)
+	return err == nil && readable
+}
+
+func searchCanonicalEntityID(
+	ctx context.Context,
+	client *ActorClient,
+	ledgers map[string]domain.SpaceLedger,
+	hit search.SearchHit,
+) (string, bool) {
+	if hit.EntityID == "" || client == nil {
+		return "", false
+	}
+	ledger, ok := ledgers[hit.SpacePath]
+	if !ok {
+		resp, err := client.QuerySpace(ctx, hit.SpacePath, space.QuerySpaceReq{
+			SpacePath: hit.SpacePath,
+			Kind:      space.QueryRawState,
+		})
+		if err != nil || resp == nil || resp.State == nil {
+			return "", false
+		}
+		ledger = resp.State.Ledger
+		ledgers[hit.SpacePath] = ledger
+	}
+	canonical := domain.ResolveCanonicalMentions(ledger, 0).CanonicalByMention[hit.EntityID]
+	if canonical == "" {
+		canonical = hit.EntityID
+	}
+	return canonical, true
 }
 
 func searchHitWithinPrefix(prefix, spacePath string) bool {
