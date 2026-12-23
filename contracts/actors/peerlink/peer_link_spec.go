@@ -57,6 +57,20 @@ const (
 	RevokeRejected RevokeOutcome = "REJECTED"
 )
 
+type ArchiveRevokeOutcome string
+
+const (
+	ArchiveRevokeDone     ArchiveRevokeOutcome = "REVOKED"
+	ArchiveRevokeRejected ArchiveRevokeOutcome = "REJECTED"
+)
+
+type RestoreEntityOutcome string
+
+const (
+	RestoreEntityPreserved RestoreEntityOutcome = "PRESERVED"
+	RestoreEntityBlocked   RestoreEntityOutcome = "BLOCKED"
+)
+
 type ProposeReq struct {
 	SourceAuthorized bool `json:"source_authorized,omitempty"`
 	TargetAutoAccept bool `json:"target_auto_accept,omitempty"`
@@ -100,10 +114,23 @@ type RevokeResp struct {
 	Accepted bool `json:"accepted"`
 }
 
+type ArchiveRevokeReq struct{}
+
+type ArchiveRevokeResp struct {
+	Accepted bool `json:"accepted"`
+}
+
+type RestoreEntityReq struct{}
+
+type RestoreEntityResp struct {
+	Accepted bool `json:"accepted"`
+}
+
 type PeerLinkCtrl struct {
 	Status         PeerCtrlStatus //erya:default="NONE"
 	Version        uint64         //erya:default=0 //tla:bound=MaxLinkVer
 	SourceApproved bool           //erya:default=false
+	RevokedOnce    bool           //erya:default=false
 }
 
 type PeerLinkDomainLogic interface {
@@ -113,6 +140,8 @@ type PeerLinkDomainLogic interface {
 	DecideApproveTarget(req ApproveTargetReq) ApproveTargetOutcome
 	DecideModify(req ModifyReq) ModifyOutcome
 	DecideRevoke(req RevokeReq) RevokeOutcome
+	DecideArchiveRevoke(req ArchiveRevokeReq) ArchiveRevokeOutcome
+	DecideRestoreEntity(req RestoreEntityReq) RestoreEntityOutcome
 }
 
 //erya:actor_spec name=PeerLink actor_type=PeerLinkActor ctrl=PeerLinkCtrl domain_state=PeerLinkDomain boundary=SPACE_TO_JOURNAL
@@ -211,10 +240,37 @@ func (s *PeerLinkSpec) Revoke(req RevokeReq) RevokeResp {
 	case RevokeDone:
 		s.BranchRequire(s.ctrl.Status != PeerNone && s.ctrl.Status != PeerRevoked)
 		s.ctrl.Status = PeerRevoked
+		s.ctrl.RevokedOnce = true
 	case RevokeRejected:
 		s.BranchRequire(s.ctrl.Status == PeerNone || s.ctrl.Status == PeerRevoked)
 	}
 	return actorspec.DomainResp[RevokeResp]()
+}
+
+//erya:rpc trigger=rpc
+func (s *PeerLinkSpec) ArchiveRevoke(req ArchiveRevokeReq) ArchiveRevokeResp {
+	switch actorspec.Eval(s.dom.DecideArchiveRevoke(req)) {
+	case ArchiveRevokeDone:
+		s.BranchRequire(s.ctrl.Status != PeerNone && s.ctrl.Status != PeerRevoked)
+		s.ctrl.Status = PeerRevoked
+		s.ctrl.RevokedOnce = true
+	case ArchiveRevokeRejected:
+		s.BranchRequire(s.ctrl.Status == PeerNone || s.ctrl.Status == PeerRevoked)
+	}
+	return actorspec.DomainResp[ArchiveRevokeResp]()
+}
+
+//erya:rpc trigger=rpc
+func (s *PeerLinkSpec) RestoreEntity(req RestoreEntityReq) RestoreEntityResp {
+	switch actorspec.Eval(s.dom.DecideRestoreEntity(req)) {
+	case RestoreEntityBlocked:
+		s.BranchRequire(s.ctrl.Status == PeerRevoked)
+		s.ctrl.Status = PeerRevoked
+		s.ctrl.RevokedOnce = true
+	case RestoreEntityPreserved:
+		s.BranchRequire(s.ctrl.Status != PeerRevoked)
+	}
+	return actorspec.DomainResp[RestoreEntityResp]()
 }
 
 //tla:invariant name=InvActiveRequiresPositiveVersion
@@ -225,4 +281,9 @@ func (s *PeerLinkSpec) InvActiveRequiresPositiveVersion() bool {
 //tla:invariant name=InvActiveRequiresSourceApproval
 func (s *PeerLinkSpec) InvActiveRequiresSourceApproval() bool {
 	return actorspec.Implies(s.ctrl.Status == PeerActive, s.ctrl.SourceApproved)
+}
+
+//tla:invariant name=NoPeerLinkResurrection
+func (s *PeerLinkSpec) NoPeerLinkResurrection() bool {
+	return actorspec.Implies(s.ctrl.RevokedOnce, s.ctrl.Status != PeerActive)
 }

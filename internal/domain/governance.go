@@ -439,6 +439,9 @@ func extractTargetEntityIDs(ancestors []OntologyLayer, state SpaceState, mut Wri
 	for _, tombstone := range mut.Tombstones {
 		c.collectTombstone(tombstone)
 	}
+	for _, tombstone := range mut.ArchiveTombstones {
+		c.collectTombstone(tombstone)
+	}
 	ids := make([]string, 0, len(c.seen))
 	for id := range c.seen {
 		ids = append(ids, id)
@@ -461,7 +464,7 @@ func newTargetEntityCollector(ancestors []OntologyLayer, state SpaceState, mut W
 		mutMentions:   make(map[string]ScopedMention, len(mut.Mentions)),
 		mutClaims:     make(map[string]Claim, len(mut.Claims)),
 		mutLinks:      make(map[string]MentionLink, len(mut.MentionLinks)),
-		mutTombstones: make(map[string]Tombstone, len(mut.Tombstones)),
+		mutTombstones: make(map[string]Tombstone, len(mut.Tombstones)+len(mut.ArchiveTombstones)),
 	}
 	for _, item := range mut.Mentions {
 		c.mutMentions[item.ID] = item
@@ -473,6 +476,9 @@ func newTargetEntityCollector(ancestors []OntologyLayer, state SpaceState, mut W
 		c.mutLinks[item.ID] = item
 	}
 	for _, item := range mut.Tombstones {
+		c.mutTombstones[item.ID] = item
+	}
+	for _, item := range mut.ArchiveTombstones {
 		c.mutTombstones[item.ID] = item
 	}
 	return c
@@ -1096,6 +1102,16 @@ func applyMutationLedger(
 		tombstone.Seq = seq
 		_, existed := next.Ledger.Tombstones[tombstone.ID]
 		if err := appendTombstoneInPlace(&next.Ledger, tombstone); err != nil {
+			return mutationAdded{}, err
+		}
+		if !existed {
+			added.tombstones = append(added.tombstones, tombstone.ID)
+		}
+	}
+	for _, tombstone := range mut.ArchiveTombstones {
+		tombstone.Seq = seq
+		_, existed := next.Ledger.Tombstones[tombstone.ID]
+		if err := appendArchiveTombstoneInPlace(&next.Ledger, tombstone); err != nil {
 			return mutationAdded{}, err
 		}
 		if !existed {

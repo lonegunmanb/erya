@@ -61,6 +61,11 @@ func (c CatalogState) PersistFingerprint() uint64 {
 		e.Str(meta.OwnerSpacePath)
 		e.Str(string(meta.Visibility))
 		e.Bool(meta.AutoAcceptLinks)
+		e.Bool(meta.Archived)
+		e.U64(meta.ArchivedAtSeq)
+		e.Str(meta.ArchivedBy)
+		e.Str(meta.ArchiveBatchID)
+		e.Str(meta.ArchiveMode)
 		h.CombineEntry(&e)
 	}
 	h.Add(c.PeerLinks)

@@ -138,9 +138,16 @@ func validateMoveEntity(
 	if !ok || meta.OwnerSpacePath != req.FromSpacePath {
 		return EntityMeta{}, fmt.Errorf("%w: entity %q is not in %q", ErrEntityNotFound, req.EntityID, req.FromSpacePath)
 	}
+	if meta.Archived {
+		return EntityMeta{}, fmt.Errorf("%w: entity %q is archived", ErrInvalidInput, req.EntityID)
+	}
 	for _, path := range []string{req.FromSpacePath, req.ToSpacePath} {
-		if _, ok := cat.Spaces[path]; !ok {
+		node, ok := cat.Spaces[path]
+		if !ok {
 			return EntityMeta{}, spaceNotFound(path)
+		}
+		if node.Archived || !archiveSpaceVisible(cat, path) {
+			return EntityMeta{}, fmt.Errorf("%w: space %q is archived", ErrInvalidInput, path)
 		}
 	}
 	if err := authorizeGovernance(cat, actor, req.FromSpacePath); err != nil {
@@ -271,10 +278,14 @@ func CanReadFactLocator(
 	if err != nil {
 		return false, err
 	}
-	if _, ok := cat.Spaces[viewer]; !ok {
+	viewerNode, ok := cat.Spaces[viewer]
+	if !ok {
 		return false, spaceNotFound(viewer)
 	}
-	ok, err := allLocatorEntitiesReadable(cat, caller, viewer, locator.EntityArgIDs)
+	if viewerNode.Archived || !archiveSpaceVisible(cat, viewer) {
+		return false, nil
+	}
+	ok, err = allLocatorEntitiesReadable(cat, caller, viewer, locator.EntityArgIDs)
 	if err != nil || !ok {
 		return false, err
 	}
@@ -289,7 +300,7 @@ func allLocatorEntitiesReadable(
 ) (bool, error) {
 	for _, entityID := range entityIDs {
 		meta, ok := cat.EntityRegistry[entityID]
-		if !ok {
+		if !ok || meta.Archived {
 			return false, nil
 		}
 		visible, err := CanCallerReadObject(cat, caller, viewer, meta.OwnerSpacePath, meta.Visibility)
@@ -312,7 +323,7 @@ func originSpaceReadable(
 	if err != nil {
 		return false, err
 	}
-	if _, ok := cat.Spaces[origin]; !ok {
+	if !archiveSpaceVisible(cat, origin) {
 		return false, nil
 	}
 	perm, err := EffectivePermissions(cat, caller, origin)
@@ -345,8 +356,12 @@ func ResolveEntityAccess(
 	if err != nil {
 		return EntityAccess{}, err
 	}
-	if _, ok := cat.Spaces[viewer]; !ok {
+	viewerNode, ok := cat.Spaces[viewer]
+	if !ok {
 		return EntityAccess{}, spaceNotFound(viewer)
+	}
+	if viewerNode.Archived || !archiveSpaceVisible(cat, viewer) {
+		return EntityAccess{}, entityAccessUnavailable()
 	}
 	if len(referenceEntityIDs) > 1 {
 		return EntityAccess{}, fmt.Errorf("%w: at most one reference entity", ErrInvalidInput)
@@ -356,7 +371,7 @@ func ResolveEntityAccess(
 		return EntityAccess{}, entityAccessUnavailable()
 	}
 	meta, ok := cat.EntityRegistry[targetID]
-	if !ok {
+	if !ok || meta.Archived || !archiveSpaceVisible(cat, meta.OwnerSpacePath) {
 		return EntityAccess{}, entityAccessUnavailable()
 	}
 	readable, err := CanCallerReadObject(cat, caller, viewer, meta.OwnerSpacePath, meta.Visibility)
@@ -395,7 +410,7 @@ func canRenderOpaqueReference(
 		return false, nil
 	}
 	refMeta, ok := cat.EntityRegistry[refID]
-	if !ok {
+	if !ok || refMeta.Archived {
 		return false, nil
 	}
 	visible, err := CanCallerReadObject(cat, caller, viewerSpace, refMeta.OwnerSpacePath, refMeta.Visibility)

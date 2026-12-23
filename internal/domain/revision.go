@@ -8,14 +8,15 @@ import (
 
 // WriteMutation is the atomic bundle of ontology and evidence changes submitted in one write.
 type WriteMutation struct {
-	CaseID       string          `json:"case_id,omitempty"`
-	Observations []Observation   `json:"observations,omitempty"`
-	Mentions     []ScopedMention `json:"mentions,omitempty"`
-	Claims       []Claim         `json:"claims,omitempty"`
-	MentionLinks []MentionLink   `json:"mention_links,omitempty"`
-	Tombstones   []Tombstone     `json:"tombstones,omitempty"`
-	Terms        []TermDef       `json:"terms,omitempty"`
-	Rules        []RuleDef       `json:"rules,omitempty"`
+	CaseID            string          `json:"case_id,omitempty"`
+	Observations      []Observation   `json:"observations,omitempty"`
+	Mentions          []ScopedMention `json:"mentions,omitempty"`
+	Claims            []Claim         `json:"claims,omitempty"`
+	MentionLinks      []MentionLink   `json:"mention_links,omitempty"`
+	Tombstones        []Tombstone     `json:"tombstones,omitempty"`
+	ArchiveTombstones []Tombstone     `json:"archive_tombstones,omitempty"`
+	Terms             []TermDef       `json:"terms,omitempty"`
+	Rules             []RuleDef       `json:"rules,omitempty"`
 }
 
 func (m WriteMutation) IsEmpty() bool {
@@ -24,6 +25,7 @@ func (m WriteMutation) IsEmpty() bool {
 		len(m.Claims) == 0 &&
 		len(m.MentionLinks) == 0 &&
 		len(m.Tombstones) == 0 &&
+		len(m.ArchiveTombstones) == 0 &&
 		len(m.Terms) == 0 &&
 		len(m.Rules) == 0
 }
@@ -118,6 +120,9 @@ func cloneWriteMutation(m WriteMutation) WriteMutation {
 	}
 	if len(m.Tombstones) > 0 {
 		out.Tombstones = slices.Clone(m.Tombstones)
+	}
+	if len(m.ArchiveTombstones) > 0 {
+		out.ArchiveTombstones = slices.Clone(m.ArchiveTombstones)
 	}
 	if len(m.Terms) > 0 {
 		out.Terms = make([]TermDef, len(m.Terms))

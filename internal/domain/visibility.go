@@ -65,6 +65,11 @@ type EntityMeta struct {
 	OwnerSpacePath  string     `json:"owner_space_path"`
 	Visibility      Visibility `json:"visibility,omitempty"`
 	AutoAcceptLinks bool       `json:"auto_accept_links,omitempty"`
+	Archived        bool       `json:"archived,omitempty"`
+	ArchivedAtSeq   uint64     `json:"archived_at_seq,omitempty"`
+	ArchivedBy      string     `json:"archived_by,omitempty"`
+	ArchiveBatchID  string     `json:"archive_batch_id,omitempty"`
+	ArchiveMode     string     `json:"archive_mode,omitempty"`
 }
 
 type PredicateConflict struct {
@@ -135,12 +140,19 @@ func CanSpaceReferenceObject(
 	if err != nil {
 		return false, err
 	}
-	if _, ok := cat.Spaces[viewer]; !ok {
+	viewerNode, ok := cat.Spaces[viewer]
+	if !ok {
 		return false, spaceNotFound(viewer)
+	}
+	if viewerNode.Archived || !archiveSpaceVisible(cat, viewer) {
+		return false, nil
 	}
 	ownerNode, ok := cat.Spaces[owner]
 	if !ok {
 		return false, spaceNotFound(owner)
+	}
+	if ownerNode.Archived || !archiveSpaceVisible(cat, owner) {
+		return false, nil
 	}
 	if (objVis != "" && !objVis.Valid()) ||
 		(ownerNode.PackageVisibility != "" && !ownerNode.PackageVisibility.Valid()) {

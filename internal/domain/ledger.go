@@ -77,7 +77,7 @@ func evMentionLinkPayloadEqual(a, b MentionLink) bool {
 
 func evTombstonePayloadEqual(a, b Tombstone) bool {
 	return a.ID == b.ID && a.TargetKind == b.TargetKind && a.TargetID == b.TargetID &&
-		a.Reason == b.Reason && a.Author == b.Author
+		a.Reason == b.Reason && a.Author == b.Author && a.ArchiveBatchID == b.ArchiveBatchID
 }
 
 func AppendObservation(l SpaceLedger, obs Observation) (SpaceLedger, error) {
@@ -225,13 +225,27 @@ func appendMentionLinkInPlace(l *SpaceLedger, link MentionLink) error {
 }
 
 func AppendTombstone(l SpaceLedger, tombstone Tombstone) (SpaceLedger, error) {
+	return appendTombstoneValidated(l, tombstone, validateTombstonePayload)
+}
+
+// AppendArchiveTombstone writes an archive-generated tombstone with validated
+// provenance. Ordinary manual withdrawals must use AppendTombstone instead.
+func AppendArchiveTombstone(l SpaceLedger, tombstone Tombstone) (SpaceLedger, error) {
+	return appendTombstoneValidated(l, tombstone, validateArchiveTombstonePayload)
+}
+
+func appendTombstoneValidated(
+	l SpaceLedger,
+	tombstone Tombstone,
+	validate func(Tombstone) error,
+) (SpaceLedger, error) {
 	if existing, ok := l.Tombstones[tombstone.ID]; ok {
 		if evTombstonePayloadEqual(existing, tombstone) {
 			return l, nil
 		}
 		return l, fmt.Errorf("append tombstone %q: %w", tombstone.ID, ErrConflictingID)
 	}
-	if err := validateTombstonePayload(tombstone); err != nil {
+	if err := validate(tombstone); err != nil {
 		return l, err
 	}
 	next := l.Clone()
@@ -240,13 +254,25 @@ func AppendTombstone(l SpaceLedger, tombstone Tombstone) (SpaceLedger, error) {
 }
 
 func appendTombstoneInPlace(l *SpaceLedger, tombstone Tombstone) error {
+	return appendTombstoneInPlaceValidated(l, tombstone, validateTombstonePayload)
+}
+
+func appendArchiveTombstoneInPlace(l *SpaceLedger, tombstone Tombstone) error {
+	return appendTombstoneInPlaceValidated(l, tombstone, validateArchiveTombstonePayload)
+}
+
+func appendTombstoneInPlaceValidated(
+	l *SpaceLedger,
+	tombstone Tombstone,
+	validate func(Tombstone) error,
+) error {
 	if existing, ok := l.Tombstones[tombstone.ID]; ok {
 		if evTombstonePayloadEqual(existing, tombstone) {
 			return nil
 		}
 		return fmt.Errorf("append tombstone %q: %w", tombstone.ID, ErrConflictingID)
 	}
-	if err := validateTombstonePayload(tombstone); err != nil {
+	if err := validate(tombstone); err != nil {
 		return err
 	}
 	if l.Tombstones == nil {

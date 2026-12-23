@@ -111,7 +111,8 @@ func CreateSpace(
 	if explicitMode != nil && !explicitMode.Valid() {
 		return cat, fmt.Errorf("%w: %q", ErrInvalidAgentMode, *explicitMode)
 	}
-	if _, exists := cat.Spaces[norm]; exists {
+	existing, exists := cat.Spaces[norm]
+	if exists && !existing.Archived {
 		return cat, fmt.Errorf("%w: %q", ErrSpaceAlreadyExists, norm)
 	}
 	if norm == "/" {
@@ -121,10 +122,18 @@ func CreateSpace(
 	if _, ok := cat.Spaces[parent]; !ok {
 		return cat, fmt.Errorf("%w: parent %q", ErrSpaceNotFound, parent)
 	}
+	for _, ancestor := range archiveAncestorChain(parent) {
+		if node, ok := cat.Spaces[ancestor]; ok && node.Archived {
+			return cat, fmt.Errorf("%w: parent space %q is archived", ErrInvalidInput, ancestor)
+		}
+	}
 	if err := authorizeGovernance(cat, actor, parent); err != nil {
 		return cat, err
 	}
 	next := cat.Clone()
+	if exists && existing.Archived {
+		archiveRememberSpace(&next, existing)
+	}
 	node := SpaceNode{
 		Path:              norm,
 		VaultFence:        vaultFence,
@@ -354,7 +363,7 @@ func readableSpaces(
 		if err != nil {
 			return nil, err
 		}
-		readable[path] = perm.Has(PermRead)
+		readable[path] = perm.Has(PermRead) && archiveSpaceVisible(cat, path)
 	}
 	return readable, nil
 }

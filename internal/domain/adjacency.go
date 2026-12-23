@@ -457,11 +457,35 @@ func ensureEntityRegistry(next *CatalogState, entityID, spacePath string) {
 	if _, ok := next.EntityRegistry[entityID]; ok {
 		return
 	}
-	next.EntityRegistry[entityID] = EntityMeta{
+	meta := EntityMeta{
 		EntityID:       entityID,
 		OwnerSpacePath: spacePath,
 		Visibility:     VisibilityInternal,
 	}
+	if node, ok := next.Spaces[spacePath]; ok && node.Archived {
+		meta.Archived = true
+		meta.ArchivedAtSeq = node.ArchivedAtSeq
+		meta.ArchivedBy = node.ArchivedBy
+		meta.ArchiveBatchID = node.ArchiveBatchID
+		meta.ArchiveMode = node.ArchiveMode
+		if meta.ArchiveMode == "" {
+			meta.ArchiveMode = ArchiveModeCascade
+		}
+	} else if !archiveSpaceVisible(*next, spacePath) {
+		for _, ancestor := range archiveAncestorChain(spacePath) {
+			node, ok := next.Spaces[ancestor]
+			if !ok || !node.Archived {
+				continue
+			}
+			meta.Archived = true
+			meta.ArchivedAtSeq = node.ArchivedAtSeq
+			meta.ArchivedBy = node.ArchivedBy
+			meta.ArchiveBatchID = node.ArchiveBatchID
+			meta.ArchiveMode = ArchiveModeCascade
+			break
+		}
+	}
+	next.EntityRegistry[entityID] = meta
 }
 
 func appendEntityFactLocator(

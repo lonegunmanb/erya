@@ -46,6 +46,26 @@ func (l *Logic) DecideCatalogCommand(ctrl catalog.CatalogCtrl, dom catalog.Catal
 	if err != nil {
 		return dom, "", nil, err
 	}
+	if isArchiveCatalogCommand(req.Kind) {
+		next, outcome, ev, result, aerr := applyArchiveCatalogCommand(base, req)
+		if aerr != nil {
+			return base, catalog.CmdRejected, &catalog.CatalogCommandResp{
+				Accepted:  false,
+				ErrorCode: commandErrorCode(req.Kind, aerr),
+				Epoch:     ctrl.Epoch,
+			}, nil
+		}
+		next.LastEvent = &ev
+		if err := appendCatalogJournalOutbox(&next, ev); err != nil {
+			return dom, "", nil, err
+		}
+		return next, outcome, &catalog.CatalogCommandResp{
+			Accepted: true,
+			Epoch:    ctrl.Epoch + 1,
+			Event:    &ev,
+			Result:   result,
+		}, nil
+	}
 	next, outcome, ev, err := applyCatalogCommand(base, req)
 	if err != nil {
 		return base, catalog.CmdRejected, &catalog.CatalogCommandResp{
@@ -96,6 +116,75 @@ func applyCatalogCommand(base catalog.CatalogDomain, req catalog.CatalogCommandR
 	default:
 		return base, "", domaincore.CognitiveEvent{}, fmt.Errorf("%w: unknown catalog command kind %q", domaincore.ErrInvalidSpacePath, req.Kind)
 	}
+}
+
+func isArchiveCatalogCommand(kind catalog.CatalogCmdKind) bool {
+	switch kind {
+	case catalog.CmdArchiveSpace, catalog.CmdArchiveEntities, catalog.CmdRestoreArchived:
+		return true
+	default:
+		return false
+	}
+}
+
+func applyArchiveCatalogCommand(base catalog.CatalogDomain, req catalog.CatalogCommandReq) (catalog.CatalogDomain, catalog.CmdOutcome, domaincore.CognitiveEvent, *domaincore.ArchiveMutationResult, error) {
+	switch req.Kind {
+	case catalog.CmdArchiveSpace:
+		if req.ArchiveSpaceReq == nil {
+			return base, "", domaincore.CognitiveEvent{}, nil, fmt.Errorf("%w: archive space request is required", domaincore.ErrInvalidInput)
+		}
+		state, result, err := domaincore.ArchiveSpace(base.State, req.Actor, *req.ArchiveSpaceReq)
+		if err != nil {
+			return base, "", domaincore.CognitiveEvent{}, nil, err
+		}
+		path := eventPath(req.ArchiveSpaceReq.SpacePath, req.SpacePath)
+		ev := configEvent(req, path, "archive space "+path)
+		ev.TargetID = result.ArchiveBatchID
+		return commandCommitted(base, state), catalog.CmdCommitted, ev, &result, nil
+	case catalog.CmdArchiveEntities:
+		if req.ArchiveEntitiesReq == nil {
+			return base, "", domaincore.CognitiveEvent{}, nil, fmt.Errorf("%w: archive entities request is required", domaincore.ErrInvalidInput)
+		}
+		state, result, err := domaincore.ArchiveEntities(base.State, req.Actor, *req.ArchiveEntitiesReq)
+		if err != nil {
+			return base, "", domaincore.CognitiveEvent{}, nil, err
+		}
+		path := eventPath(req.ArchiveEntitiesReq.SpacePath, req.SpacePath)
+		ev := configEvent(req, path, "archive entities in "+path)
+		ev.TargetID = result.ArchiveBatchID
+		return commandCommitted(base, state), catalog.CmdCommitted, ev, &result, nil
+	case catalog.CmdRestoreArchived:
+		if req.RestoreArchivedReq == nil {
+			return base, "", domaincore.CognitiveEvent{}, nil, fmt.Errorf("%w: restore archived request is required", domaincore.ErrInvalidInput)
+		}
+		state, result, err := domaincore.RestoreArchived(base.State, req.Actor, *req.RestoreArchivedReq)
+		if err != nil {
+			return base, "", domaincore.CognitiveEvent{}, nil, err
+		}
+		path := ""
+		if req.RestoreArchivedReq.Kind == domaincore.ArchiveKindSpace {
+			path = req.RestoreArchivedReq.ID
+		} else if meta, ok := state.EntityRegistry[req.RestoreArchivedReq.ID]; ok {
+			path = meta.OwnerSpacePath
+		}
+		if path == "" && len(result.ClaimScopes) > 0 {
+			path = result.ClaimScopes[0].SpacePath
+		}
+		if path == "" {
+			path = req.RestoreArchivedReq.ToSpacePath
+		}
+		if path == "" {
+			path = req.SpacePath
+		}
+		if path == "" {
+			path = "/"
+		}
+		path = eventPath(path, "/")
+		ev := configEvent(req, path, "restore archived "+string(req.RestoreArchivedReq.Kind))
+		ev.TargetID = req.RestoreArchivedReq.ID
+		return commandCommitted(base, state), catalog.CmdCommitted, ev, &result, nil
+	}
+	return base, "", domaincore.CognitiveEvent{}, nil, domaincore.ErrInvalidInput
 }
 
 func applyCreateSpace(base catalog.CatalogDomain, req catalog.CatalogCommandReq) (catalog.CatalogDomain, catalog.CmdOutcome, domaincore.CognitiveEvent, error) {
@@ -441,6 +530,10 @@ func mapDomainErrCode(err error) string {
 		return "INVALID_SPACE_PATH"
 	case errors.Is(err, domaincore.ErrSpaceAlreadyExists):
 		return "SPACE_ALREADY_EXISTS"
+	case errors.Is(err, domaincore.ErrPathConflict):
+		return "PATH_CONFLICT"
+	case errors.Is(err, domaincore.ErrRootCannotArchive):
+		return "INVALID_INPUT"
 	default:
 		return "INVALID_INPUT"
 	}

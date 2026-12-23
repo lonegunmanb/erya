@@ -62,6 +62,11 @@ func (n SpaceNode) Clone() SpaceNode {
 		PackageVisibility:       n.PackageVisibility,
 		DefaultObjectVisibility: n.DefaultObjectVisibility,
 		Imports:                 clonePackageImports(n.Imports),
+		Archived:                n.Archived,
+		ArchivedAtSeq:           n.ArchivedAtSeq,
+		ArchivedBy:              n.ArchivedBy,
+		ArchiveBatchID:          n.ArchiveBatchID,
+		ArchiveMode:             n.ArchiveMode,
 	}
 }
 
@@ -99,6 +104,7 @@ func (a AgentCeiling) Clone() AgentCeiling {
 // than a mutable domain service receiver.
 type catalogStateCodec[
 	SpacesT any,
+	ArchivedSpacesT any,
 	CeilingsT any,
 	FootprintsT any,
 	RegistryT any,
@@ -110,13 +116,16 @@ type catalogStateCodec[
 	// Generation is bumped by every domain catalog mutator and mixed into CatalogEpoch.
 	// CatalogEpoch also hashes touched catalog state as a fallback for callers that
 	// construct or clone catalog snapshots without bumping Generation.
-	Generation       uint64      `json:"generation,omitempty"`
-	Spaces           SpacesT     `json:"spaces"`
-	AgentCeilings    CeilingsT   `json:"agent_ceilings,omitempty"`
-	EntityFootprints FootprintsT `json:"entity_footprints,omitempty"`
-	EntityRegistry   RegistryT   `json:"entity_registry,omitempty"`
-	PeerLinks        LinksT      `json:"peer_links,omitempty"`
-	EntityFactIndex  FactsT      `json:"entity_fact_index,omitempty"`
+	Generation uint64  `json:"generation,omitempty"`
+	Spaces     SpacesT `json:"spaces"`
+	// ArchivedSpaces retains archived space records displaced by path reuse so
+	// the archive bin, archived entities, and original ACLs stay addressable.
+	ArchivedSpaces   ArchivedSpacesT `json:"archived_spaces,omitempty"`
+	AgentCeilings    CeilingsT       `json:"agent_ceilings,omitempty"`
+	EntityFootprints FootprintsT     `json:"entity_footprints,omitempty"`
+	EntityRegistry   RegistryT       `json:"entity_registry,omitempty"`
+	PeerLinks        LinksT          `json:"peer_links,omitempty"`
+	EntityFactIndex  FactsT          `json:"entity_fact_index,omitempty"`
 	// peerIncident indexes link IDs by endpoint entity so preview lookups never
 	// scan the full PeerLinks map. It is derived and rebuilt on Clone/mutation.
 	peerIncident IncidentT
@@ -128,10 +137,10 @@ type catalogStateCodec[
 // UnmarshalJSON rebuilds the derived endpoint and evidence indexes after
 // snapshot decoding so previews and scoped reads stay bounded without scanning.
 func (c *catalogStateCodec[
-	SpacesT, CeilingsT, FootprintsT, RegistryT, LinksT, FactsT, IncidentT, EvidenceT,
+	SpacesT, ArchivedSpacesT, CeilingsT, FootprintsT, RegistryT, LinksT, FactsT, IncidentT, EvidenceT,
 ]) UnmarshalJSON(data []byte) error {
 	type codecAlias catalogStateCodec[
-		SpacesT, CeilingsT, FootprintsT, RegistryT, LinksT, FactsT, IncidentT, EvidenceT,
+		SpacesT, ArchivedSpacesT, CeilingsT, FootprintsT, RegistryT, LinksT, FactsT, IncidentT, EvidenceT,
 	]
 	var decoded codecAlias
 	if err := json.Unmarshal(data, &decoded); err != nil {
@@ -139,7 +148,7 @@ func (c *catalogStateCodec[
 	}
 	dst := c
 	*dst = catalogStateCodec[
-		SpacesT, CeilingsT, FootprintsT, RegistryT, LinksT, FactsT, IncidentT, EvidenceT,
+		SpacesT, ArchivedSpacesT, CeilingsT, FootprintsT, RegistryT, LinksT, FactsT, IncidentT, EvidenceT,
 	](decoded)
 	if links, ok := any(dst.PeerLinks).(map[string]PeerLink); ok {
 		if incident, ok := any(peerLinkIncidentIndex(links)).(IncidentT); ok {
@@ -162,6 +171,7 @@ func (c *catalogStateCodec[
 type CatalogState struct {
 	catalogStateCodec[
 		map[string]SpaceNode,
+		[]SpaceNode,
 		map[string]AgentCeiling,
 		map[string][]FootprintEntry,
 		map[string]EntityMeta,
@@ -254,9 +264,14 @@ func (c CatalogState) Clone() CatalogState {
 	}
 	links := clonePeerLinks(c.PeerLinks)
 	factIndex := cloneEntityFactIndex(c.EntityFactIndex)
+	archivedSpaces := make([]SpaceNode, len(c.ArchivedSpaces))
+	for i, node := range c.ArchivedSpaces {
+		archivedSpaces[i] = node.Clone()
+	}
 	cloned := CatalogState{
 		Generation:       c.Generation,
 		Spaces:           spaces,
+		ArchivedSpaces:   archivedSpaces,
 		AgentCeilings:    ceilings,
 		EntityFootprints: footprints,
 		EntityRegistry:   entities,
