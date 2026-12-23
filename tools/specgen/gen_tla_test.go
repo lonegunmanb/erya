@@ -358,7 +358,7 @@ func TestGenerateTLA_DroppedWakeRetryModel(t *testing.T) {
 		}
 	})
 
-	t.Run("space host write is reachable during wake coalescing", func(t *testing.T) {
+	t.Run("space v2 minimal model retires projection wake queue", func(t *testing.T) {
 		ir, err := specgen.LoadAndValidate("../../contracts/actors/space/space_spec.go")
 		if err != nil {
 			t.Fatalf("LoadAndValidate space spec: %v", err)
@@ -368,26 +368,16 @@ func TestGenerateTLA_DroppedWakeRetryModel(t *testing.T) {
 			t.Fatalf("GenerateTLA space: %v", err)
 		}
 		model := string(tlaBytes)
-		rpc := actionBlock(t, model, "ApplyMutation_RPC ==")
-		idx := strings.Index(rpc, "(projection_queue' = Append(projection_queue,")
-		if idx < 0 {
-			t.Fatalf("ApplyMutation_RPC missing projection enqueue branch:\n%s", rpc)
-		}
-		windowStart := idx - 700
-		if windowStart < 0 {
-			windowStart = 0
-		}
-		window := rpc[windowStart:idx]
-		if strings.Contains(window, "sf_wake_DispatchProjection = FALSE") {
-			t.Fatalf("host projection write must stay enabled while wake coalescing is pending:\n%s", rpc[windowStart:idx+200])
-		}
-		drop := actionBlock(t, model, "DropWake_DispatchProjection ==")
-		if !strings.Contains(drop, `(deadline_space_proj_retry /= "none")`) ||
-			!strings.Contains(drop, "(ENABLED DispatchProjection_Entry)") {
-			t.Fatalf("drop wake must require the durable space-proj-retry deadline and enabled consumer:\n%s", drop)
-		}
-		if spec := actionBlock(t, model, "Spec =="); !strings.Contains(spec, "SF_vars(DispatchProjection_Entry)") {
-			t.Fatalf("Space DispatchProjection_Entry must be strongly fair:\n%s", spec)
+		_ = actionBlock(t, model, "ApplyMutation_RPC ==")
+		for _, retired := range []string{
+			"projection_queue",
+			"DispatchProjection_Entry",
+			"DropWake_DispatchProjection",
+			"sf_wake_DispatchProjection",
+		} {
+			if strings.Contains(model, retired) {
+				t.Fatalf("retired v1 projection construct %q still present in generated Space.tla", retired)
+			}
 		}
 	})
 }
