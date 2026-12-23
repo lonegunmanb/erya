@@ -74,13 +74,18 @@ type GraphClaimNode struct {
 }
 
 type GraphObservationNode struct {
-	ObsID      string     `json:"obs_id"`
-	SpacePath  string     `json:"space_path,omitempty"`
-	SourceID   string     `json:"source_id,omitempty"`
-	SourceKind SourceKind `json:"source_kind,omitempty"`
-	Excerpt    string     `json:"excerpt,omitempty"`
-	EntityID   string     `json:"entity_id,omitempty"`
-	ClaimID    string     `json:"claim_id,omitempty"`
+	ObsID         string           `json:"obs_id"`
+	SpacePath     string           `json:"space_path,omitempty"`
+	SourceID      string           `json:"source_id,omitempty"`
+	SourceKind    SourceKind       `json:"source_kind,omitempty"`
+	Excerpt       string           `json:"excerpt,omitempty"`
+	EntityID      string           `json:"entity_id,omitempty"`
+	ClaimID       string           `json:"claim_id,omitempty"`
+	Title         string           `json:"title,omitempty"`
+	BlobID        string           `json:"blob_id,omitempty"`
+	ExternalURL   string           `json:"external_url,omitempty"`
+	MediaCategory string           `json:"media_category,omitempty"`
+	Timestamps    []MediaTimestamp `json:"timestamps,omitempty"`
 }
 
 type GraphPreviewResp struct {

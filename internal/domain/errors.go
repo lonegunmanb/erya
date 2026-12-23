@@ -21,4 +21,6 @@ var (
 	ErrPredicateConflict     = errors.New("domain: predicate signature conflict")
 	ErrBudgetExceeded        = errors.New("domain: evaluation budget exceeded")
 	ErrSnapshotConflict      = errors.New("domain: snapshot manifest conflict")
+	ErrPathConflict          = errors.New("domain: restore path is occupied")
+	ErrRootCannotArchive     = errors.New("domain: root space cannot be archived")
 )

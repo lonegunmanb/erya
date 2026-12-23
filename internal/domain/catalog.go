@@ -46,6 +46,11 @@ type SpaceNode struct {
 	PackageVisibility       Visibility                `json:"package_visibility,omitempty"`
 	DefaultObjectVisibility Visibility                `json:"default_object_visibility,omitempty"`
 	Imports                 []PackageImport           `json:"imports,omitempty"`
+	Archived                bool                      `json:"archived,omitempty"`
+	ArchivedAtSeq           uint64                    `json:"archived_at_seq,omitempty"`
+	ArchivedBy              string                    `json:"archived_by,omitempty"`
+	ArchiveBatchID          string                    `json:"archive_batch_id,omitempty"`
+	ArchiveMode             string                    `json:"archive_mode,omitempty"`
 }
 
 func (n SpaceNode) Clone() SpaceNode {

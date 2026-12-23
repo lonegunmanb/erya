@@ -1,0 +1,52 @@
+// Package blob defines the storage boundary for attachments.
+package blob
+
+import (
+	"context"
+	"errors"
+	"io"
+	"time"
+
+	"github.com/lonegunmanb/erya/internal/domain"
+)
+
+var (
+	ErrBlobTooLarge         = errors.New("blob: upload exceeds the byte limit")
+	ErrUnsupportedMediaType = errors.New("blob: unsupported media type")
+	ErrBlobNotFound         = errors.New("blob: not found")
+)
+
+// BlobMeta describes an attachment in one authorization scope. BlobID identifies
+// this attachment. Deduplicated backing bytes can be shared by different IDs.
+type BlobMeta struct {
+	BlobID        string            `json:"blob_id"`
+	SpacePath     string            `json:"space_path"`
+	Visibility    domain.Visibility `json:"visibility"`
+	Filename      string            `json:"filename"`
+	Title         string            `json:"title,omitempty"`
+	ContentType   string            `json:"content_type"`
+	MediaCategory string            `json:"media_category"`
+	SizeBytes     int64             `json:"size_bytes"`
+	CreatedAt     time.Time         `json:"created_at"`
+}
+
+// UploadOptions carries server-authorized space, visibility, and a positive
+// byte limit. Filename is display metadata. The store determines the media type
+// from the bytes.
+type UploadOptions struct {
+	SpacePath  string
+	Visibility domain.Visibility
+	Filename   string
+	Title      string
+	MaxBytes   int64
+}
+
+// BlobStore streams attachments. The caller authorizes the upload scope and
+// checks Stat metadata before opening a blob for download.
+type BlobStore interface {
+	Put(ctx context.Context, src io.Reader, opts UploadOptions) (BlobMeta, error)
+	Stat(ctx context.Context, blobID string) (BlobMeta, error)
+	// Open returns a seekable reader positioned at the start. The caller closes it.
+	Open(ctx context.Context, blobID string) (io.ReadSeekCloser, error)
+	Close() error
+}

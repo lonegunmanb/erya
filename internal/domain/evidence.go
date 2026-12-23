@@ -17,14 +17,19 @@ const (
 )
 
 type Observation struct {
-	ID          string                   `json:"id"`
-	SpacePath   string                   `json:"space_path"`
-	SourceID    string                   `json:"source_id"`
-	SourceKind  SourceKind               `json:"source_kind"`
-	CitesObsIDs []string                 `json:"cites_obs_ids,omitempty"`
-	Excerpt     string                   `json:"excerpt"`
-	Seq         uint64                   `json:"seq"`
-	Author      protocol.CallerPrincipal `json:"author"`
+	ID            string                   `json:"id"`
+	SpacePath     string                   `json:"space_path"`
+	SourceID      string                   `json:"source_id"`
+	SourceKind    SourceKind               `json:"source_kind"`
+	CitesObsIDs   []string                 `json:"cites_obs_ids,omitempty"`
+	Excerpt       string                   `json:"excerpt"`
+	Seq           uint64                   `json:"seq"`
+	Author        protocol.CallerPrincipal `json:"author"`
+	Title         string                   `json:"title,omitempty"`
+	BlobID        string                   `json:"blob_id,omitempty"`
+	ExternalURL   string                   `json:"external_url,omitempty"`
+	MediaCategory string                   `json:"media_category,omitempty"`
+	Timestamps    []MediaTimestamp         `json:"timestamps,omitempty"`
 }
 
 type ScopedMention struct {
