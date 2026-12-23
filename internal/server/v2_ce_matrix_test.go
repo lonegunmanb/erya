@@ -71,6 +71,7 @@ func v2ApplyRuleFact(t *testing.T, api *testAPI, headers map[string]string, spac
 }
 
 func TestV2API_CE01_SplitProofDirectoryInvariance(t *testing.T) {
+	t.Parallel()
 	depths := [][]string{
 		{"/d1"},
 		{"/d1", "/d1/d2"},
@@ -140,6 +141,7 @@ func TestV2API_CE01_SplitProofDirectoryInvariance(t *testing.T) {
 }
 
 func TestV2API_CE02_ZeroHopsImportModesAndDirectoryClaims(t *testing.T) {
+	t.Parallel()
 	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
 	admin := adminHeaders()
 	createTestSpaces(t, api, admin, "/bulk", "/source", "/consumer")
@@ -219,6 +221,7 @@ func TestV2API_CE02_ZeroHopsImportModesAndDirectoryClaims(t *testing.T) {
 }
 
 func TestV2API_CE04_CrossDirRefutationDedupAndProvenance(t *testing.T) {
+	t.Parallel()
 	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
 	admin := adminHeaders()
 	createTestSpaces(t, api, admin, "/public", "/other", "/consumer")
@@ -365,6 +368,7 @@ func TestV2API_CE04_CrossDirRefutationDedupAndProvenance(t *testing.T) {
 }
 
 func TestV2API_CE03_MoveRetractPreviewAndSettings(t *testing.T) {
+	t.Parallel()
 	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
 	admin := adminHeaders()
 	createTestSpaces(t, api, admin, "/public", "/other", "/dest", "/vault")
@@ -515,6 +519,7 @@ func TestV2API_CE03_MoveRetractPreviewAndSettings(t *testing.T) {
 }
 
 func TestV2API_CE05_CE06_BudgetAndRevalidateStale(t *testing.T) {
+	t.Parallel()
 	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
 	admin := adminHeaders()
 	createTestSpaces(t, api, admin, "/public", "/zz-other")
@@ -597,6 +602,7 @@ func TestV2API_CE05_CE06_BudgetAndRevalidateStale(t *testing.T) {
 }
 
 func TestV2API_CE07_LinksEvidenceRetractionAndCost(t *testing.T) {
+	t.Parallel()
 	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
 	admin := adminHeaders()
 	createTestSpaces(t, api, admin, "/public", "/other", "/vault")
@@ -859,6 +865,7 @@ func newFailingV2API(
 }
 
 func TestV2API_CatalogPrivacyImportsAndCaseOntology(t *testing.T) {
+	t.Parallel()
 	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
 	admin := adminHeaders()
 	createTestSpaces(t, api, admin, "/public", "/other", "/vault")
@@ -956,6 +963,7 @@ func TestV2API_CatalogPrivacyImportsAndCaseOntology(t *testing.T) {
 }
 
 func TestV2API_ImportValidationSourceFailureKeepsPriorImports(t *testing.T) {
+	t.Parallel()
 	api, failer := newFailingV2API(t, server.Options{EnableV2WriteGate: true}, "/source")
 	admin := adminHeaders()
 	createTestSpaces(t, api, admin, "/dest", "/source")
@@ -994,6 +1002,7 @@ func v2SetImportsRaw(
 }
 
 func TestV2API_SearchAliasPagingAndStrictPayloads(t *testing.T) {
+	t.Parallel()
 	env := newSearchTestEnv(t)
 	api := env.api
 	admin := adminHeaders()

@@ -5,21 +5,28 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 
+	"github.com/lonegunmanb/erya/internal/tlcrunner"
 	"github.com/lonegunmanb/erya/tools/specgen"
 	"github.com/lonegunmanb/erya/tools/tla2tools"
 )
+
+type verifyJob struct {
+	path      string
+	isCompose bool
+}
 
 func main() {
 	fs := flag.NewFlagSet("verify-tla", flag.ContinueOnError)
@@ -66,30 +73,116 @@ func run(force bool) error {
 	}
 	lockFile := filepath.Join(outDir, "proofs.lock.json")
 
-	tmpDir, err := os.MkdirTemp("", "erya-specgen-*")
-	if err != nil {
-		return err
+	jobs := make([]verifyJob, 0, len(specs)+len(composes))
+	for _, s := range specs {
+		jobs = append(jobs, verifyJob{path: s, isCompose: false})
 	}
-	defer func() { _ = os.RemoveAll(tmpDir) }()
-
-	bin := filepath.Join(tmpDir, "specgen")
-	if runtime.GOOS == "windows" {
-		bin += ".exe"
-	}
-	if err := runChecked("go", "build", "-o", bin, "./tools/specgen/cmd/specgen"); err != nil {
-		return err
+	for _, c := range composes {
+		jobs = append(jobs, verifyJob{path: c, isCompose: true})
 	}
 
-	for _, spec := range specs {
-		fmt.Fprintf(os.Stdout, "specgen: generating TLA+ for %s\n", spec)
-		if err := verifySpec(bin, spec, outDir, lockFile, jarPath, force); err != nil {
-			return err
+	logs := make([]string, len(jobs))
+	errs := make([]error, len(jobs))
+	sem := make(chan struct{}, max(1, runtime.GOMAXPROCS(0)))
+
+	var wg sync.WaitGroup
+	for i, job := range jobs {
+		wg.Add(1)
+		go func(idx int, j verifyJob) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			logs[idx], errs[idx] = runVerifyJob(j, outDir, lockFile, jarPath, force)
+		}(i, job)
+	}
+	wg.Wait()
+
+	for i := range jobs {
+		if logs[i] != "" {
+			_, _ = os.Stdout.WriteString(logs[i])
+		}
+		if errs[i] != nil {
+			return errs[i]
 		}
 	}
-	for _, compose := range composes {
-		fmt.Fprintf(os.Stdout, "specgen: generating compose TLA+ for %s\n", compose)
-		if err := verifyCompose(bin, compose, outDir, lockFile, jarPath, force); err != nil {
-			return err
+	return nil
+}
+
+func runVerifyJob(job verifyJob, outDir, lockFile, jarPath string, force bool) (string, error) {
+	var buf bytes.Buffer
+	var moduleName string
+	var tlaBytes, cfgBytes []byte
+
+	if job.isCompose {
+		fmt.Fprintf(&buf, "specgen: generating compose TLA+ for %s\n", job.path)
+		ir, err := specgen.LoadAndValidateCompose(job.path)
+		if err != nil {
+			return buf.String(), fmt.Errorf("load compose %s: %w", job.path, err)
+		}
+		tlaBytes, cfgBytes, err = specgen.GenerateComposeTLA(ir)
+		if err != nil {
+			return buf.String(), fmt.Errorf("generate compose TLA %s: %w", job.path, err)
+		}
+		moduleName = ir.Name
+	} else {
+		fmt.Fprintf(&buf, "specgen: generating TLA+ for %s\n", job.path)
+		ir, err := specgen.LoadAndValidate(job.path)
+		if err != nil {
+			return buf.String(), fmt.Errorf("load spec %s: %w", job.path, err)
+		}
+		moduleName = ir.SpecName
+		tlaBytes, cfgBytes, err = specgen.GenerateTLA(ir, specgen.TLAGenOptions{ModuleName: moduleName})
+		if err != nil {
+			return buf.String(), fmt.Errorf("generate TLA %s: %w", job.path, err)
+		}
+	}
+
+	files := map[string][]byte{
+		moduleName + ".tla": tlaBytes,
+		moduleName + ".cfg": cfgBytes,
+	}
+	if err := syncAndCheckTLAFiles(outDir, files); err != nil {
+		return buf.String(), err
+	}
+
+	res, err := tlcrunner.Verify(context.Background(), tlcrunner.Options{
+		SpecName: moduleName,
+		SpecDir:  outDir,
+		JarPath:  jarPath,
+		LockFile: lockFile,
+		Force:    force,
+		Workers:  1,
+	})
+	if err != nil {
+		return buf.String(), fmt.Errorf("verify TLA %s: %w", moduleName, err)
+	}
+	fmt.Fprintf(&buf, "specgen: verified %s sha256=%s cacheHit=%t distinctStates=%d\n",
+		res.SpecName, res.SHA256, res.CacheHit, res.DistinctStates)
+	return buf.String(), nil
+}
+
+func syncAndCheckTLAFiles(dir string, files map[string][]byte) error {
+	names := make([]string, 0, len(files))
+	for name := range files {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	for _, name := range names {
+		p := filepath.Join(dir, name)
+		want := files[name]
+		got, err := os.ReadFile(p)
+		if err != nil || !bytes.Equal(got, want) {
+			if writeErr := os.WriteFile(p, want, 0o644); writeErr != nil {
+				return fmt.Errorf("write %s: %w", p, writeErr)
+			}
+			got, err = os.ReadFile(p)
+			if err != nil {
+				return fmt.Errorf("re-read %s: %w", p, err)
+			}
+			if !bytes.Equal(got, want) {
+				return fmt.Errorf("generated TLA file out of date after write: %s", name)
+			}
 		}
 	}
 	return nil
@@ -136,56 +229,6 @@ func discoverComposes(root string) ([]string, error) {
 	}
 	sort.Strings(matches)
 	return matches, nil
-}
-
-func verifyCompose(bin, compose, outDir, lockFile, jarPath string, force bool) error {
-	if err := runChecked(bin, "--compose", compose, "--tla-out", outDir); err != nil {
-		return err
-	}
-	if err := runChecked(bin, "--compose", compose, "--tla-out", outDir, "--check"); err != nil {
-		return err
-	}
-	args := []string{
-		"--compose", compose,
-		"--tla-out", outDir,
-		"--verify",
-		"--lock-file", lockFile,
-		"--jar", jarPath,
-	}
-	if force {
-		args = append(args, "--force")
-	}
-	return runChecked(bin, args...)
-}
-
-func verifySpec(bin, spec, outDir, lockFile, jarPath string, force bool) error {
-	if err := runChecked(bin, "--spec", spec, "--tla-out", outDir); err != nil {
-		return err
-	}
-	if err := runChecked(bin, "--spec", spec, "--tla-out", outDir, "--check"); err != nil {
-		return err
-	}
-	args := []string{
-		"--spec", spec,
-		"--tla-out", outDir,
-		"--verify",
-		"--lock-file", lockFile,
-		"--jar", jarPath,
-	}
-	if force {
-		args = append(args, "--force")
-	}
-	return runChecked(bin, args...)
-}
-
-func runChecked(exe string, args ...string) error {
-	cmd := exec.CommandContext(context.Background(), exe, args...)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("%s %v: %w", exe, args, err)
-	}
-	return nil
 }
 
 func findRepoRoot() (string, error) {

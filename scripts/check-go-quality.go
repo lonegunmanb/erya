@@ -125,13 +125,10 @@ func run(opts options) error {
 		return nil
 	}
 
-	if err := runStaticLinters(env); err != nil {
-		return err
-	}
 	if err := ensurePinnedTLA2ToolsJar(); err != nil {
 		return err
 	}
-	if err := runFullTests(env, opts); err != nil {
+	if err := runAllGatesParallel(env, opts); err != nil {
 		return err
 	}
 	return runProofsOnDemand(env, opts)
@@ -379,7 +376,7 @@ func lintTargetPatterns() []string {
 	return patterns
 }
 
-func runStaticLinters(env []string) error {
+func buildStaticLinterChecks(env []string) []parallelCheck {
 	var checks []parallelCheck
 
 	// 1. go vet
@@ -464,6 +461,12 @@ func runStaticLinters(env []string) error {
 		},
 	})
 
+	return checks
+}
+
+func runAllGatesParallel(env []string, opts options) error {
+	checks := buildStaticLinterChecks(env)
+	checks = append(checks, buildTestChecks(env, opts)...)
 	return runParallelChecks(checks)
 }
 
@@ -471,18 +474,26 @@ func runParallelChecks(checks []parallelCheck) error {
 	errs := make([]error, len(checks))
 	stdouts := make([]bytes.Buffer, len(checks))
 	stderrs := make([]bytes.Buffer, len(checks))
+	durations := make([]time.Duration, len(checks))
 
 	var wg sync.WaitGroup
 	for i, c := range checks {
 		wg.Add(1)
 		go func(idx int, chk parallelCheck) {
 			defer wg.Done()
+			t0 := time.Now()
 			errs[idx] = chk.run(&stdouts[idx], &stderrs[idx])
+			durations[idx] = time.Since(t0).Round(time.Millisecond)
 		}(i, c)
 	}
 	wg.Wait()
 
-	for i := range checks {
+	for i, c := range checks {
+		status := "OK"
+		if errs[i] != nil {
+			status = "FAILED"
+		}
+		fmt.Fprintf(os.Stderr, "check-go-quality: [%s] %s (%s)\n", c.name, status, durations[i])
 		if stdouts[i].Len() > 0 {
 			_, _ = os.Stdout.Write(stdouts[i].Bytes())
 		}
@@ -651,9 +662,30 @@ func parseGoMajorMinor(ver string) (int, int, bool) {
 
 func runDeadcodeCheck(env []string, stderr io.Writer) error {
 	modPath := readModulePath()
-	basePkgs, err := invokeDeadcodeJSON(env, "")
-	if err != nil {
-		return err
+	extraTagSets := activeExtraBuildTagSets()
+
+	var (
+		basePkgs   []deadcodePackage
+		baseErr    error
+		taggedPkgs = make([][]deadcodePackage, len(extraTagSets))
+		taggedErrs = make([]error, len(extraTagSets))
+		wg         sync.WaitGroup
+	)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		basePkgs, baseErr = invokeDeadcodeJSON(env, "")
+	}()
+	for i, tagSet := range extraTagSets {
+		wg.Add(1)
+		go func(idx int, tags string) {
+			defer wg.Done()
+			taggedPkgs[idx], taggedErrs[idx] = invokeDeadcodeJSON(env, tags)
+		}(i, tagSet)
+	}
+	wg.Wait()
+	if baseErr != nil {
+		return baseErr
 	}
 
 	type deadRecord struct {
@@ -688,12 +720,11 @@ func runDeadcodeCheck(env []string, stderr io.Writer) error {
 
 	deadMap := collect(basePkgs)
 	if len(deadMap) > 0 {
-		for _, tagSet := range activeExtraBuildTagSets() {
-			taggedPkgs, tagErr := invokeDeadcodeJSON(env, tagSet)
-			if tagErr != nil {
-				return tagErr
+		for i := range extraTagSets {
+			if taggedErrs[i] != nil {
+				return taggedErrs[i]
 			}
-			taggedMap := collect(taggedPkgs)
+			taggedMap := collect(taggedPkgs[i])
 			for k := range deadMap {
 				if _, stillDead := taggedMap[k]; !stillDead {
 					delete(deadMap, k)
@@ -750,44 +781,43 @@ func testParallelism() int {
 	return n
 }
 
-func runFullTests(env []string, opts options) error {
+func buildTestChecks(env []string, opts options) []parallelCheck {
 	useRace, testEnv := raceDetectorSupported(env)
 	if !useRace {
 		fmt.Fprintln(os.Stderr, "check-go-quality: C compiler not found (or CGO_ENABLED=0); running full go test suite without -race")
 	}
 
-	runSuite := func(extraArgs ...string) error {
-		args := []string{"test", "-count=1", fmt.Sprintf("-p=%d", testParallelism())}
-		if useRace {
-			args = append(args, "-race")
+	makeSuite := func(name string, extraArgs ...string) parallelCheck {
+		return parallelCheck{
+			name: name,
+			run: func(stdout, stderr io.Writer) error {
+				args := []string{"test", "-count=1", fmt.Sprintf("-p=%d", testParallelism())}
+				if useRace {
+					args = append(args, "-race")
+				}
+				args = append(args, extraArgs...)
+				cmd := exec.Command("go", args...)
+				cmd.Env = testEnv
+				cmd.Stdout = stdout
+				cmd.Stderr = stderr
+				if err := cmd.Run(); err != nil {
+					return fmt.Errorf("go %s: %w", strings.Join(args, " "), err)
+				}
+				return nil
+			},
 		}
-		args = append(args, extraArgs...)
-		cmd := exec.Command("go", args...)
-		cmd.Env = testEnv
-		cmd.Stdout = os.Stdout
-		cmd.Stderr = os.Stderr
-		if err := cmd.Run(); err != nil {
-			return fmt.Errorf("go %s: %w", strings.Join(args, " "), err)
-		}
-		return nil
 	}
 
-	if err := runSuite("./..."); err != nil {
-		return err
-	}
+	checks := []parallelCheck{makeSuite("go test ./...", "./...")}
 
 	if _, err := os.Stat(filepath.Join("internal", "actorrt", "trace_tla.go")); err == nil {
-		if err := runSuite("-tags=with_tla", "./internal/actorrt/..."); err != nil {
-			return err
-		}
+		checks = append(checks, makeSuite("go test -tags=with_tla", "-tags=with_tla", "./internal/actorrt/..."))
 	}
 
 	if opts.withIntegration && repoHasBuildTag("integration") {
-		if err := runSuite("-tags=integration", "./..."); err != nil {
-			return err
-		}
+		checks = append(checks, makeSuite("go test -tags=integration", "-tags=integration", "./..."))
 	}
-	return nil
+	return checks
 }
 
 func gitOutput(args ...string) (string, error) {

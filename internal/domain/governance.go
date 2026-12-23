@@ -1261,31 +1261,25 @@ func applyMutationLedger(
 	for _, obs := range mut.Observations {
 		obs.Seq = seq
 		_, existed := next.Ledger.Observations[obs.ID]
-		updated, err := AppendObservation(next.Ledger, obs)
-		if err != nil {
+		if err := appendObservationInPlace(&next.Ledger, obs); err != nil {
 			return mutationAdded{}, err
 		}
-		next.Ledger = updated
 		if !existed {
 			added.obs = append(added.obs, obs.ID)
 		}
 	}
 	for _, mention := range mut.Mentions {
 		mention.Seq = seq
-		updated, err := RegisterMention(next.Ledger, onto, mention)
-		if err != nil {
+		if err := registerMentionInPlace(&next.Ledger, onto, mention); err != nil {
 			return mutationAdded{}, err
 		}
-		next.Ledger = updated
 	}
 	for _, claim := range mut.Claims {
 		claim.Seq = seq
 		_, existed := next.Ledger.Claims[claim.ID]
-		updated, err := AppendClaim(next.Ledger, onto, claim)
-		if err != nil {
+		if err := appendClaimInPlace(&next.Ledger, onto, claim); err != nil {
 			return mutationAdded{}, err
 		}
-		next.Ledger = updated
 		if !existed {
 			added.claims = append(added.claims, claim.ID)
 		}
@@ -1293,11 +1287,9 @@ func applyMutationLedger(
 	for _, link := range mut.MentionLinks {
 		link.Seq = seq
 		_, existed := next.Ledger.MentionLinks[link.ID]
-		updated, err := AppendMentionLink(next.Ledger, link)
-		if err != nil {
+		if err := appendMentionLinkInPlace(&next.Ledger, link); err != nil {
 			return mutationAdded{}, err
 		}
-		next.Ledger = updated
 		if !existed {
 			added.links = append(added.links, link.ID)
 		}
@@ -1305,11 +1297,9 @@ func applyMutationLedger(
 	for _, tombstone := range mut.Tombstones {
 		tombstone.Seq = seq
 		_, existed := next.Ledger.Tombstones[tombstone.ID]
-		updated, err := AppendTombstone(next.Ledger, tombstone)
-		if err != nil {
+		if err := appendTombstoneInPlace(&next.Ledger, tombstone); err != nil {
 			return mutationAdded{}, err
 		}
-		next.Ledger = updated
 		if !existed {
 			added.tombstones = append(added.tombstones, tombstone.ID)
 		}

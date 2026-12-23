@@ -74,6 +74,7 @@ func composeVerifyTLA(t *testing.T, name string, tlaBytes, cfgBytes []byte, dir 
 }
 
 func TestCompose_EryaClusterPassesRealTLCAndLockCache(t *testing.T) {
+	t.Parallel()
 	ir := composeLoadErya(t)
 	if ir.Name != "EryaCluster" || ir.MaxInFlight != 2 {
 		t.Fatalf("compose header = (%q, %d), want (EryaCluster, 2)", ir.Name, ir.MaxInFlight)
@@ -202,6 +203,7 @@ func TestCompose_EryaClusterPassesRealTLCAndLockCache(t *testing.T) {
 }
 
 func TestCompose_GeneratedTLAMatchesCommittedSpec(t *testing.T) {
+	t.Parallel()
 	ir := composeLoadErya(t)
 	tlaBytes, cfgBytes, err := specgen.GenerateComposeTLA(ir)
 	if err != nil {
@@ -223,6 +225,7 @@ func TestCompose_GeneratedTLAMatchesCommittedSpec(t *testing.T) {
 }
 
 func TestCompose_NegativeControlBrokenAckFailsTLC(t *testing.T) {
+	t.Parallel()
 	baseIR := composeLoadErya(t)
 	baseTLA, baseCFG, err := specgen.GenerateComposeTLA(baseIR)
 	if err != nil {
@@ -272,6 +275,7 @@ func TestCompose_NegativeControlBrokenAckFailsTLC(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			if !strings.Contains(baseTLAStr, tc.old) {
 				t.Fatalf("base TLA missing mutation point %q", tc.old)
 			}
@@ -333,6 +337,7 @@ func composeWriteTemp(t *testing.T, content string) string {
 }
 
 func TestCompose_EryaClusterRequiresDirectJournalAndProjectionChannels(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile(composeEryaPath(t))
 	if err != nil {
 		t.Fatalf("read EryaCluster compose contract: %v", err)
@@ -355,6 +360,7 @@ func TestCompose_EryaClusterRequiresDirectJournalAndProjectionChannels(t *testin
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			content := strings.Replace(string(raw), tc.removeLine+"\n", "", 1)
 			if content == string(raw) {
 				t.Fatalf("test bug: declaration %q not found in contract", tc.removeLine)
@@ -391,6 +397,7 @@ func TestCompose_EryaClusterRequiresDirectJournalAndProjectionChannels(t *testin
 }
 
 func TestPreflightModuleNames_RejectsCaseFoldedCollision(t *testing.T) {
+	t.Parallel()
 	specPath := filepath.Join("..", "..", "contracts", "actors", "space", "space_spec.go")
 	cases := []struct {
 		name        string
@@ -402,6 +409,7 @@ func TestPreflightModuleNames_RejectsCaseFoldedCollision(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			path := composeWriteTemp(t, composeMinimalSource(tc.composeName))
 			err := specgen.PreflightModuleNames([]string{specPath}, []string{path})
 			if err == nil {
@@ -425,6 +433,7 @@ func TestPreflightModuleNames_RejectsCaseFoldedCollision(t *testing.T) {
 }
 
 func TestCompose_IgnoresInactiveDirectives(t *testing.T) {
+	t.Parallel()
 	base := composeBaseSource()
 	ghostChannel := "//erya:channel name=GhostChannel from=Space to=EventJournal boundary=SPACE_TO_JOURNAL method=AppendBatch"
 	cases := []struct {
@@ -447,6 +456,7 @@ func TestCompose_IgnoresInactiveDirectives(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			path := composeWriteTemp(t, tc.content)
 			ir, err := specgen.LoadAndValidateCompose(path)
 			if err != nil {
@@ -460,6 +470,7 @@ func TestCompose_IgnoresInactiveDirectives(t *testing.T) {
 }
 
 func TestCompose_Adversarial(t *testing.T) {
+	t.Parallel()
 	base := composeBaseSource()
 	validChannel := "//erya:channel name=SpaceToJournal from=Space to=EventJournal boundary=SPACE_TO_JOURNAL method=AppendBatch"
 	cases := []struct {
@@ -548,6 +559,7 @@ func TestCompose_Adversarial(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			path := composeWriteTemp(t, tc.content)
 			ir, err := specgen.LoadAndValidateCompose(path)
 			if err == nil {

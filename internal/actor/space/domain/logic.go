@@ -382,11 +382,12 @@ func queryIndexFromAdjacency(state domaincore.SpaceState) *queryIndex {
 func rebuildQueryIndex(state domaincore.SpaceState) *queryIndex {
 	sortedIDs := slices.Sorted(maps.Keys(state.Ledger.Claims))
 	canon := domaincore.ResolveCanonicalMentions(state.Ledger, 0)
+	activity := domaincore.NewLedgerActivityIndex(state.Ledger, 0)
 	entityClaims := make(map[string][]string)
 	activeIDs := make([]string, 0, len(sortedIDs))
 	for _, claimID := range sortedIDs {
 		claim := state.Ledger.Claims[claimID]
-		if domaincore.IsClaimActive(state.Ledger, claimID, 0) {
+		if activity.IsClaimActive(claimID) {
 			activeIDs = append(activeIDs, claimID)
 		}
 		seen := make(map[string]bool)
@@ -459,6 +460,7 @@ type entitySliceScan struct {
 	req        space.QuerySpaceReq
 	state      domaincore.SpaceState
 	idx        *queryIndex
+	activity   domaincore.LedgerActivityIndex
 	entitySet  map[string]bool
 	onto       domaincore.EffectiveOntology
 	resp       *space.QuerySpaceResp
@@ -487,7 +489,7 @@ func entitySliceScanClaims(s *entitySliceScan, start int) bool {
 		if !ok || !claimTouchesEntities(claim, s.idx.canon, s.entitySet) {
 			continue
 		}
-		active := domaincore.IsClaimActive(s.state.Ledger, claimID, 0)
+		active := s.activity.IsClaimActive(claimID)
 		if !active && !s.req.IncludeTombstonedClaims {
 			continue
 		}
@@ -601,6 +603,7 @@ func queryEntitySlice(req space.QuerySpaceReq, state domaincore.SpaceState) (*sp
 		req:        req,
 		state:      state,
 		idx:        idx,
+		activity:   domaincore.NewLedgerActivityIndex(state.Ledger, 0),
 		entitySet:  entitySet,
 		onto:       queryBaselineOntology(req.AncestorOntologies, state, req.CaseID),
 		resp:       &space.QuerySpaceResp{},

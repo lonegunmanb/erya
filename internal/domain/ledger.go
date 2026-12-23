@@ -96,6 +96,24 @@ func AppendObservation(l SpaceLedger, obs Observation) (SpaceLedger, error) {
 	return next, nil
 }
 
+func appendObservationInPlace(l *SpaceLedger, obs Observation) error {
+	if existing, ok := l.Observations[obs.ID]; ok {
+		if evObservationPayloadEqual(existing, obs) {
+			return nil
+		}
+		return fmt.Errorf("append observation %q: %w", obs.ID, ErrConflictingID)
+	}
+	if err := validateObservationPayload(obs); err != nil {
+		return err
+	}
+	if l.Observations == nil {
+		l.Observations = make(map[string]Observation)
+	}
+	obs.CitesObsIDs = cloneLedgerStringSlice(obs.CitesObsIDs)
+	l.Observations[obs.ID] = obs
+	return nil
+}
+
 func RegisterMention(l SpaceLedger, onto EffectiveOntology, mention ScopedMention) (SpaceLedger, error) {
 	if existing, ok := l.Mentions[mention.ID]; ok {
 		if evMentionPayloadEqual(existing, mention) {
@@ -112,6 +130,26 @@ func RegisterMention(l SpaceLedger, onto EffectiveOntology, mention ScopedMentio
 	next := l.Clone()
 	next.Mentions[mention.ID] = mention
 	return next, nil
+}
+
+func registerMentionInPlace(l *SpaceLedger, onto EffectiveOntology, mention ScopedMention) error {
+	if existing, ok := l.Mentions[mention.ID]; ok {
+		if evMentionPayloadEqual(existing, mention) {
+			return nil
+		}
+		return fmt.Errorf("register mention %q: %w", mention.ID, ErrConflictingID)
+	}
+	if err := validateMentionPayload(onto, mention); err != nil {
+		return err
+	}
+	if err := validateMentionClaims(*l, onto, mention); err != nil {
+		return err
+	}
+	if l.Mentions == nil {
+		l.Mentions = make(map[string]ScopedMention)
+	}
+	l.Mentions[mention.ID] = mention
+	return nil
 }
 
 func AppendClaim(l SpaceLedger, onto EffectiveOntology, claim Claim) (SpaceLedger, error) {
@@ -133,6 +171,27 @@ func AppendClaim(l SpaceLedger, onto EffectiveOntology, claim Claim) (SpaceLedge
 	return next, nil
 }
 
+func appendClaimInPlace(l *SpaceLedger, onto EffectiveOntology, claim Claim) error {
+	if existing, ok := l.Claims[claim.ID]; ok {
+		if evClaimPayloadEqual(existing, claim) {
+			return nil
+		}
+		return fmt.Errorf("append claim %q: %w", claim.ID, ErrConflictingID)
+	}
+	scalarIndexes, err := validateClaimPayload(*l, onto, claim)
+	if err != nil {
+		return err
+	}
+	if l.Claims == nil {
+		l.Claims = make(map[string]Claim)
+	}
+	stored := claim
+	stored.ArgMentionIDs = cloneLedgerStringSlice(claim.ArgMentionIDs)
+	stored.ScalarArgIndexes = slices.Clone(scalarIndexes)
+	l.Claims[stored.ID] = stored
+	return nil
+}
+
 func AppendMentionLink(l SpaceLedger, link MentionLink) (SpaceLedger, error) {
 	if existing, ok := l.MentionLinks[link.ID]; ok {
 		if evMentionLinkPayloadEqual(existing, link) {
@@ -148,6 +207,23 @@ func AppendMentionLink(l SpaceLedger, link MentionLink) (SpaceLedger, error) {
 	return next, nil
 }
 
+func appendMentionLinkInPlace(l *SpaceLedger, link MentionLink) error {
+	if existing, ok := l.MentionLinks[link.ID]; ok {
+		if evMentionLinkPayloadEqual(existing, link) {
+			return nil
+		}
+		return fmt.Errorf("append mention link %q: %w", link.ID, ErrConflictingID)
+	}
+	if err := validateMentionLinkPayload(link); err != nil {
+		return err
+	}
+	if l.MentionLinks == nil {
+		l.MentionLinks = make(map[string]MentionLink)
+	}
+	l.MentionLinks[link.ID] = link
+	return nil
+}
+
 func AppendTombstone(l SpaceLedger, tombstone Tombstone) (SpaceLedger, error) {
 	if existing, ok := l.Tombstones[tombstone.ID]; ok {
 		if evTombstonePayloadEqual(existing, tombstone) {
@@ -161,6 +237,23 @@ func AppendTombstone(l SpaceLedger, tombstone Tombstone) (SpaceLedger, error) {
 	next := l.Clone()
 	next.Tombstones[tombstone.ID] = tombstone
 	return next, nil
+}
+
+func appendTombstoneInPlace(l *SpaceLedger, tombstone Tombstone) error {
+	if existing, ok := l.Tombstones[tombstone.ID]; ok {
+		if evTombstonePayloadEqual(existing, tombstone) {
+			return nil
+		}
+		return fmt.Errorf("append tombstone %q: %w", tombstone.ID, ErrConflictingID)
+	}
+	if err := validateTombstonePayload(tombstone); err != nil {
+		return err
+	}
+	if l.Tombstones == nil {
+		l.Tombstones = make(map[string]Tombstone)
+	}
+	l.Tombstones[tombstone.ID] = tombstone
+	return nil
 }
 
 func evidenceWithinSeq(seq, asOfSeq uint64) bool {
@@ -242,6 +335,117 @@ func IsMentionLinkActive(l SpaceLedger, linkID string, asOfSeq uint64) bool {
 		return false
 	}
 	return !ledgerHasEffectiveTombstone(l, TargetMentionLink, linkID, asOfSeq)
+}
+
+type tombstoneTargetKey struct {
+	kind     TombstoneTargetKind
+	targetID string
+}
+
+// LedgerActivityIndex precomputes effective tombstones for a SpaceLedger at a
+// fixed sequence so repeated activity checks run in O(1) instead of O(T log T).
+type LedgerActivityIndex struct {
+	ledger    SpaceLedger
+	asOfSeq   uint64
+	effective map[tombstoneTargetKey]bool
+}
+
+// NewLedgerActivityIndex builds a pure O(T) tombstone-activity index for l.
+func NewLedgerActivityIndex(l SpaceLedger, asOfSeq uint64) LedgerActivityIndex {
+	idx := LedgerActivityIndex{ledger: l, asOfSeq: asOfSeq}
+	if len(l.Tombstones) == 0 {
+		return idx
+	}
+	retractors := indexTombstoneRetractors(l, asOfSeq)
+	memo := make(map[string]bool, len(l.Tombstones))
+	idx.effective = make(map[tombstoneTargetKey]bool, len(l.Tombstones))
+	for id, t := range l.Tombstones {
+		if !evidenceWithinSeq(t.Seq, asOfSeq) {
+			continue
+		}
+		if evalTombstoneEffective(l, asOfSeq, retractors, memo, id, make(map[string]bool)) {
+			idx.effective[tombstoneTargetKey{kind: t.TargetKind, targetID: t.TargetID}] = true
+		}
+	}
+	return idx
+}
+
+func indexTombstoneRetractors(l SpaceLedger, asOfSeq uint64) map[string][]string {
+	retractors := make(map[string][]string)
+	for id, t := range l.Tombstones {
+		if evidenceWithinSeq(t.Seq, asOfSeq) && t.TargetKind == TargetTombstone {
+			retractors[t.TargetID] = append(retractors[t.TargetID], id)
+		}
+	}
+	for targetID := range retractors {
+		slices.Sort(retractors[targetID])
+	}
+	return retractors
+}
+
+func evalTombstoneEffective(
+	l SpaceLedger,
+	asOfSeq uint64,
+	retractors map[string][]string,
+	memo map[string]bool,
+	id string,
+	visiting map[string]bool,
+) bool {
+	if len(visiting) == 0 {
+		if v, ok := memo[id]; ok {
+			return v
+		}
+	}
+	t, ok := l.Tombstones[id]
+	if !ok || !evidenceWithinSeq(t.Seq, asOfSeq) || visiting[id] {
+		return false
+	}
+	visiting[id] = true
+	eff := true
+	for _, rid := range retractors[id] {
+		if evalTombstoneEffective(l, asOfSeq, retractors, memo, rid, visiting) {
+			eff = false
+			break
+		}
+	}
+	delete(visiting, id)
+	if len(visiting) == 0 {
+		memo[id] = eff
+	}
+	return eff
+}
+
+// IsObservationActive reports whether obsID is active at the indexed sequence.
+func (idx LedgerActivityIndex) IsObservationActive(obsID string) bool {
+	obs, ok := idx.ledger.Observations[obsID]
+	if !ok || !evidenceWithinSeq(obs.Seq, idx.asOfSeq) {
+		return false
+	}
+	return !idx.effective[tombstoneTargetKey{kind: TargetObservation, targetID: obsID}]
+}
+
+// IsClaimActive reports whether claimID is active at the indexed sequence.
+func (idx LedgerActivityIndex) IsClaimActive(claimID string) bool {
+	claim, ok := idx.ledger.Claims[claimID]
+	if !ok || !evidenceWithinSeq(claim.Seq, idx.asOfSeq) {
+		return false
+	}
+	if !idx.IsObservationActive(claim.ObsID) {
+		return false
+	}
+	return !idx.effective[tombstoneTargetKey{kind: TargetClaim, targetID: claimID}]
+}
+
+// IsMentionLinkActive reports whether linkID is active at the indexed sequence.
+func (idx LedgerActivityIndex) IsMentionLinkActive(linkID string) bool {
+	link, ok := idx.ledger.MentionLinks[linkID]
+	if !ok || !evidenceWithinSeq(link.Seq, idx.asOfSeq) {
+		return false
+	}
+	if !idx.IsObservationActive(link.ObsID) {
+		return false
+	}
+	return !idx.effective[tombstoneTargetKey{kind: TargetMentionLink, targetID: linkID}]
 }
 
 func ResolveIndependentRoots(l SpaceLedger, obsID string, asOfSeq uint64) []string {

@@ -81,6 +81,7 @@ func formalVerify(t *testing.T, ir *specgen.ActorSpecIR, force bool) (*tlcrunner
 }
 
 func TestFormal_PositiveSpecPassesTLCAndHitsLockCache(t *testing.T) {
+	t.Parallel()
 	ir := tlaTestLoadFixture(t)
 	tlaBytes, cfgBytes, err := specgen.GenerateTLA(ir, specgen.TLAGenOptions{})
 	if err != nil {
@@ -138,9 +139,11 @@ func TestFormal_PositiveSpecPassesTLCAndHitsLockCache(t *testing.T) {
 }
 
 func TestFormal_NegativeControlsMustFailTLC(t *testing.T) {
+	t.Parallel()
 	base := tlaTestLoadFixture(t)
 
 	t.Run("cleanupKeepsInFlightWhileIdleViolatesInvariant", func(t *testing.T) {
+		t.Parallel()
 		ir := formalCloneIR(t, base)
 		dispatch := formalAction(t, ir, "Dispatch")
 		mutated := false
@@ -165,6 +168,7 @@ func TestFormal_NegativeControlsMustFailTLC(t *testing.T) {
 	})
 
 	t.Run("removingSubmitWakeSelfViolatesLiveness", func(t *testing.T) {
+		t.Parallel()
 		ir := formalCloneIR(t, base)
 		submit := formalAction(t, ir, "Submit")
 		if len(submit.Stages) == 0 {
@@ -181,6 +185,7 @@ func TestFormal_NegativeControlsMustFailTLC(t *testing.T) {
 	})
 
 	t.Run("falseDispatchReentryRequireCausesDeadlock", func(t *testing.T) {
+		t.Parallel()
 		ir := formalCloneIR(t, base)
 		dispatch := formalAction(t, ir, "Dispatch")
 		mutated := false
@@ -212,6 +217,7 @@ func TestFormal_NegativeControlsMustFailTLC(t *testing.T) {
 	})
 
 	t.Run("invalidPhaseEnumViolatesTypeOK", func(t *testing.T) {
+		t.Parallel()
 		ir := formalCloneIR(t, base)
 		dispatch := formalAction(t, ir, "Dispatch")
 		mutated := false

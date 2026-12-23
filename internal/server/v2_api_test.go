@@ -259,6 +259,7 @@ func v2SetupRootOntology(t *testing.T, api *testAPI, admin map[string]string) {
 }
 
 func TestV2API_VisibilityImportsConflict(t *testing.T) {
+	t.Parallel()
 	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
 	admin := adminHeaders()
 	createTestSpaces(t, api, admin, "/public", "/public/team", "/vault")
@@ -320,6 +321,7 @@ func TestV2API_VisibilityImportsConflict(t *testing.T) {
 }
 
 func TestV2API_PeerLinkLifecycleStaleVersionAndGovernance(t *testing.T) {
+	t.Parallel()
 	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
 	admin := adminHeaders()
 	createTestSpaces(t, api, admin, "/public", "/other", "/vault")
@@ -414,6 +416,7 @@ func TestV2API_PeerLinkLifecycleStaleVersionAndGovernance(t *testing.T) {
 }
 
 func TestV2API_MoveSettingsPrivacyReclaim(t *testing.T) {
+	t.Parallel()
 	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
 	admin := adminHeaders()
 	createTestSpaces(t, api, admin, "/public", "/other", "/vault")
@@ -518,6 +521,7 @@ func TestV2API_MoveSettingsPrivacyReclaim(t *testing.T) {
 }
 
 func TestV2API_EvalBudgetMetricsAndRevalidate(t *testing.T) {
+	t.Parallel()
 	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
 	admin := adminHeaders()
 	createTestSpaces(t, api, admin, "/public", "/vault")
@@ -648,6 +652,7 @@ func v2BulkFactsMutation(
 }
 
 func TestV2API_MalformedNullAndEmptyRoots(t *testing.T) {
+	t.Parallel()
 	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
 	admin := adminHeaders()
 	createTestSpaces(t, api, admin, "/public")
@@ -722,6 +727,7 @@ func TestV2API_MalformedNullAndEmptyRoots(t *testing.T) {
 }
 
 func TestV2API_WriteGateAndZeroVaultLeak(t *testing.T) {
+	t.Parallel()
 	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
 	admin := adminHeaders()
 	createTestSpaces(t, api, admin, "/public", "/vault")
@@ -816,6 +822,7 @@ func TestV2API_WriteGateAndZeroVaultLeak(t *testing.T) {
 }
 
 func TestV2API_CE03_SearchPrivacyAfterMove(t *testing.T) {
+	t.Parallel()
 	env := newSearchTestEnv(t)
 	admin := adminHeaders()
 	createTestSpaces(t, env.api, admin, "/public", "/vault")
@@ -860,6 +867,7 @@ func TestV2API_CE03_SearchPrivacyAfterMove(t *testing.T) {
 }
 
 func TestV2API_CE01_DirectoryRearrangementInvariance(t *testing.T) {
+	t.Parallel()
 	depths := [][]string{
 		{"/d1"},
 		{"/d1", "/d1/d2"},
@@ -1014,6 +1022,7 @@ func v2SetupBlockEvalFixture(t *testing.T, api *testAPI) {
 }
 
 func TestV2API_TimeoutDelegationAndCancel(t *testing.T) {
+	t.Parallel()
 	api, inv := newV2BlockingAPI(t, server.Options{
 		EnableV2WriteGate: true,
 		EvalTimeout:       25 * time.Millisecond,

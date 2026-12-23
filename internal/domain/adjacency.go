@@ -86,21 +86,19 @@ type FootprintEntry struct {
 func RebuildSpaceAdjacency(onto EffectiveOntology, state SpaceState) AdjacencyIndex {
 	adj := newAdjacencyIndex()
 	canon := ResolveCanonicalMentions(state.Ledger, 0)
+	activity := NewLedgerActivityIndex(state.Ledger, 0)
 	sortedClaimIDs := slices.Sorted(maps.Keys(state.Ledger.Claims))
 	adj.CanonicalByMention = cloneStringMap(canon.CanonicalByMention)
 	adj.SortedClaimIDs = sortedClaimIDs
 	adj.EntityClaims = buildEntityClaimIndex(state.Ledger, canon, sortedClaimIDs)
-	adj.ActiveClaimIDs = collectActiveClaimIDs(state.Ledger, sortedClaimIDs)
+	adj.ActiveClaimIDs = collectActiveClaimIDs(activity, sortedClaimIDs)
 	adj.ActiveClaimCount = len(adj.ActiveClaimIDs)
-	for _, claimID := range sortedClaimIDs {
-		if !IsClaimActive(state.Ledger, claimID, 0) {
-			continue
-		}
+	for _, claimID := range adj.ActiveClaimIDs {
 		addClaimAdjacency(&adj, onto, state, state.Ledger.Claims[claimID], canon)
 	}
 	for _, linkID := range slices.Sorted(maps.Keys(state.Ledger.MentionLinks)) {
 		link := state.Ledger.MentionLinks[linkID]
-		if link.Kind != MentionPossiblySame || !IsMentionLinkActive(state.Ledger, linkID, 0) {
+		if link.Kind != MentionPossiblySame || !activity.IsMentionLinkActive(linkID) {
 			continue
 		}
 		addMentionLinkAdjacency(&adj, state, link, canon)
@@ -148,10 +146,10 @@ func buildEntityClaimIndex(
 	return index
 }
 
-func collectActiveClaimIDs(ledger SpaceLedger, sortedClaimIDs []string) []string {
+func collectActiveClaimIDs(activity LedgerActivityIndex, sortedClaimIDs []string) []string {
 	active := make([]string, 0, len(sortedClaimIDs))
 	for _, claimID := range sortedClaimIDs {
-		if IsClaimActive(ledger, claimID, 0) {
+		if activity.IsClaimActive(claimID) {
 			active = append(active, claimID)
 		}
 	}
@@ -463,8 +461,10 @@ func syncCatalogEntityIndex(next *CatalogState, state SpaceState, counts map[str
 	removeOriginFactLocators(next.EntityFactIndex, state.SpacePath)
 	onto := footprintOntology(state)
 	canon := ResolveCanonicalMentions(state.Ledger, 0)
+	activity := NewLedgerActivityIndex(state.Ledger, 0)
+	seenLocators := make(map[string]map[string]struct{})
 	for _, claimID := range slices.Sorted(maps.Keys(state.Ledger.Claims)) {
-		if !IsClaimActive(state.Ledger, claimID, 0) {
+		if !activity.IsClaimActive(claimID) {
 			continue
 		}
 		claim := state.Ledger.Claims[claimID]
@@ -483,7 +483,7 @@ func syncCatalogEntityIndex(next *CatalogState, state SpaceState, counts map[str
 			EntityArgIDs:    slices.Clone(entityIDs),
 		}
 		for _, entityID := range entityIDs {
-			appendEntityFactLocator(next, entityID, locator)
+			appendEntityFactLocator(next, seenLocators, entityID, locator)
 		}
 	}
 	for _, entityID := range slices.Sorted(maps.Keys(counts)) {
@@ -552,14 +552,26 @@ func ensureEntityRegistry(next *CatalogState, entityID, spacePath string) {
 	}
 }
 
-func appendEntityFactLocator(next *CatalogState, entityID string, locator FactLocator) {
+func appendEntityFactLocator(
+	next *CatalogState,
+	seen map[string]map[string]struct{},
+	entityID string,
+	locator FactLocator,
+) {
 	existing := next.EntityFactIndex[entityID]
-	key := factLocatorKey(locator)
-	for _, current := range existing {
-		if factLocatorKey(current) == key {
-			return
+	entitySeen := seen[entityID]
+	if entitySeen == nil {
+		entitySeen = make(map[string]struct{}, len(existing)+1)
+		for _, current := range existing {
+			entitySeen[factLocatorKey(current)] = struct{}{}
 		}
+		seen[entityID] = entitySeen
 	}
+	key := factLocatorKey(locator)
+	if _, dup := entitySeen[key]; dup {
+		return
+	}
+	entitySeen[key] = struct{}{}
 	copied := locator
 	copied.EntityArgIDs = slices.Clone(locator.EntityArgIDs)
 	next.EntityFactIndex[entityID] = append(existing, copied)

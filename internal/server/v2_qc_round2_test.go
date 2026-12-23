@@ -232,6 +232,7 @@ func applyScalarNotice(
 }
 
 func TestV2API_QC022_NativeSnapshotRevalidateRoundTrip(t *testing.T) {
+	t.Parallel()
 	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
 	admin := adminHeaders()
 	createTestSpaces(t, api, admin, "/public")
@@ -294,6 +295,7 @@ func TestV2API_QC022_NativeSnapshotRevalidateRoundTrip(t *testing.T) {
 }
 
 func TestV2API_QC024_LegacyNestedNullDecoding(t *testing.T) {
+	t.Parallel()
 	api := newTestAPI(t, server.Options{})
 	admin := adminHeaders()
 	createTestSpaces(t, api, admin, "/public")
@@ -347,6 +349,7 @@ func TestV2API_QC024_LegacyNestedNullDecoding(t *testing.T) {
 }
 
 func TestV2API_QC002_ScalarOnlyDirectoryAndImport(t *testing.T) {
+	t.Parallel()
 	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
 	admin := adminHeaders()
 	createTestSpaces(t, api, admin, "/public", "/consumer")
@@ -397,6 +400,7 @@ func TestV2API_QC002_ScalarOnlyDirectoryAndImport(t *testing.T) {
 }
 
 func TestV2API_QC023_SettingsMaskedAuthorization(t *testing.T) {
+	t.Parallel()
 	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
 	admin := adminHeaders()
 	createTestSpaces(t, api, admin, "/public", "/vault")
@@ -462,6 +466,7 @@ func TestV2API_QC023_SettingsMaskedAuthorization(t *testing.T) {
 }
 
 func TestV2API_QC001_ExactActorAccountingAndRetry(t *testing.T) {
+	t.Parallel()
 	var a *accountingQueryInvoker
 	var tampered atomic.Int32
 	var armed atomic.Bool
@@ -633,6 +638,7 @@ func TestV2API_QC001_FreshReplyPayloadOverageStopsNonPublishably(t *testing.T) {
 }
 
 func TestV2API_QC001_SparseAllowlistClipping(t *testing.T) {
+	t.Parallel()
 	var a *accountingQueryInvoker
 	api := newWrappedTestAPI(t, server.Options{EnableV2WriteGate: true}, func(inner relayInvoker) relayInvoker {
 		a = &accountingQueryInvoker{inner: inner}
@@ -707,6 +713,7 @@ func TestV2API_QC001_SparseAllowlistClipping(t *testing.T) {
 }
 
 func TestV2API_QC003_RetryHandoffExactlyOnce(t *testing.T) {
+	t.Parallel()
 	var a *accountingQueryInvoker
 	var tampered atomic.Int32
 	var armed atomic.Bool
@@ -751,6 +758,7 @@ func TestV2API_QC003_RetryHandoffExactlyOnce(t *testing.T) {
 }
 
 func TestV2API_QC004_ProjectionDriftRevalidate(t *testing.T) {
+	t.Parallel()
 	var a *accountingQueryInvoker
 	var injectErr error
 	var injectMu sync.Mutex
@@ -849,6 +857,7 @@ func TestV2API_QC004_ProjectionDriftRevalidate(t *testing.T) {
 }
 
 func TestV2API_QC007_OpaqueEvidenceAtUnreadablePeer(t *testing.T) {
+	t.Parallel()
 	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
 	admin := adminHeaders()
 	createTestSpaces(t, api, admin, "/public", "/vault")
@@ -939,6 +948,7 @@ func TestV2API_QC007_OpaqueEvidenceAtUnreadablePeer(t *testing.T) {
 }
 
 func TestV2API_QC001_BudgetEdgeNoOverBudgetProbe(t *testing.T) {
+	t.Parallel()
 	var a *accountingQueryInvoker
 	api := newWrappedTestAPI(t, server.Options{EnableV2WriteGate: true}, func(inner relayInvoker) relayInvoker {
 		a = &accountingQueryInvoker{inner: inner}
@@ -976,6 +986,7 @@ func TestV2API_QC001_BudgetEdgeNoOverBudgetProbe(t *testing.T) {
 }
 
 func TestV2API_QC003_PopulatedDirectoryTimeoutBeforeCollection(t *testing.T) {
+	t.Parallel()
 	var a *accountingQueryInvoker
 	delegator := &validatingV2NibDelegator{}
 	api := newWrappedTestAPI(t, server.Options{
@@ -1076,6 +1087,7 @@ func TestV2API_QC003_FinalProbeTimeoutBounded(t *testing.T) {
 }
 
 func TestV2API_QC007_OpaqueMovedPeerEvidence(t *testing.T) {
+	t.Parallel()
 	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
 	admin := adminHeaders()
 	createTestSpaces(t, api, admin, "/public", "/vault")
@@ -1149,6 +1161,7 @@ func TestV2API_QC007_OpaqueMovedPeerEvidence(t *testing.T) {
 }
 
 func TestV2API_Adversarial(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		run  func(*testing.T)
