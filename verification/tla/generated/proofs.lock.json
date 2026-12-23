@@ -15,19 +15,26 @@
       "distinct_states": 15,
       "verified_at_utc": "2026-12-20T01:10:11Z"
     },
+    "PeerLink": {
+      "spec_name": "PeerLink",
+      "sha256": "2229d2205c69ba0870a2898fd47191c4e38416f3afd651297b735cb2dce11016",
+      "states_generated": 499,
+      "distinct_states": 11,
+      "verified_at_utc": "2026-12-22T21:30:32Z"
+    },
     "Space": {
       "spec_name": "Space",
-      "sha256": "a16133f4e0aaf9417f8828961780fd0ea71a0e0d11d7cf81b2cf4e050c6700d5",
+      "sha256": "58889bdac47590b8f9cb4cf9f2363d535236576c6d9830f265a46768a8d81e1c",
       "states_generated": 2283402,
       "distinct_states": 313084,
-      "verified_at_utc": "2026-12-20T20:40:39Z"
+      "verified_at_utc": "2026-12-22T20:45:02Z"
     },
     "SpaceCatalog": {
       "spec_name": "SpaceCatalog",
-      "sha256": "ae27843afbc7a9d344452c8186434d773367ec298ea4219138b3191be8d6b5d2",
+      "sha256": "36a04d448142427e89590212765ebc479fcaa3316923cad4e6499867bb6e3ca1",
       "states_generated": 8968982,
       "distinct_states": 997978,
-      "verified_at_utc": "2026-12-20T05:09:33Z"
+      "verified_at_utc": "2026-12-22T20:43:52Z"
     },
     "WorkerTicket": {
       "spec_name": "WorkerTicket",

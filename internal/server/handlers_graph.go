@@ -6,13 +6,13 @@ import (
 	"slices"
 
 	"github.com/lonegunmanb/erya/internal/actor/catalog"
-	"github.com/lonegunmanb/erya/internal/actor/space"
 	"github.com/lonegunmanb/erya/internal/domain"
 	"github.com/lonegunmanb/erya/internal/protocol"
 )
 
 type graphServer struct {
-	client *ActorClient
+	client      *ActorClient
+	coordinator *EvalCoordinator
 }
 
 func newGraphHandlers(client *ActorClient) *graphServer {
@@ -33,25 +33,60 @@ func (s *graphServer) handlePreview(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w)
 		return
 	}
-	readable := readableFootprintSpaces(snap.Catalog, principal, req.EntityID)
-	if len(readable) == 0 {
+	viewer, ok := previewViewer(snap.Catalog, principal, req.EntityID)
+	if !ok {
 		writeEntityNotFound(w)
 		return
 	}
-	spaces, ok := s.queryReadableSpaces(w, r, readable)
-	if !ok {
-		return
-	}
-	resp, err := domain.PreviewEntityGraph(snap.Catalog, spaces, principal, req)
+	cost := newEvalCostMetrics()
+	reader := s.coordinator.newPreviewReader(r.Context(), snap.Catalog, principal, viewer, cost)
+	resp, err := domain.PreviewEntityGraphV2(reader, snap.Catalog, principal, viewer, req)
 	if err != nil {
-		if errors.Is(err, domain.ErrEntityNotFound) {
-			writeEntityNotFound(w)
-			return
-		}
-		writeInternalError(w)
+		writePreviewError(w, err)
 		return
 	}
 	WriteJSON(w, http.StatusOK, resp)
+}
+
+func writePreviewError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, domain.ErrEntityNotFound):
+		writeEntityNotFound(w)
+	case errors.Is(err, domain.ErrPermissionDenied):
+		WriteError(w, http.StatusForbidden, "PERMISSION_DENIED", "permission denied")
+	case errors.Is(err, domain.ErrSpaceNotFound):
+		WriteError(w, http.StatusNotFound, "SPACE_NOT_FOUND", "space not found")
+	case errors.Is(err, domain.ErrInvalidInput), errors.Is(err, domain.ErrInvalidSpacePath):
+		WriteError(w, http.StatusBadRequest, "INVALID_INPUT", "invalid preview request")
+	default:
+		writeInternalError(w)
+	}
+}
+
+func previewViewer(
+	cat domain.CatalogState,
+	principal protocol.CallerPrincipal,
+	entityID string,
+) (string, bool) {
+	if meta, ok := cat.EntityRegistry[entityID]; ok {
+		owner := meta.OwnerSpacePath
+		if owner == "" {
+			return "", false
+		}
+		if _, exists := cat.Spaces[owner]; !exists {
+			return "", false
+		}
+		readable, err := domain.CanCallerReadObject(cat, principal, owner, owner, meta.Visibility)
+		if err != nil || !readable {
+			return "", false
+		}
+		return owner, true
+	}
+	readable := readableFootprintSpaces(cat, principal, entityID)
+	if len(readable) == 0 {
+		return "", false
+	}
+	return readable[0], true
 }
 
 func readableFootprintSpaces(
@@ -79,26 +114,4 @@ func readableFootprintSpaces(
 
 func writeEntityNotFound(w http.ResponseWriter) {
 	WriteError(w, http.StatusNotFound, "ENTITY_NOT_FOUND", "entity not found")
-}
-
-func (s *graphServer) queryReadableSpaces(
-	w http.ResponseWriter,
-	r *http.Request,
-	readable []string,
-) (map[string]domain.SpaceState, bool) {
-	spaces := make(map[string]domain.SpaceState, len(readable))
-	for _, path := range readable {
-		resp, err := s.client.QuerySpace(r.Context(), path, space.QuerySpaceReq{
-			SpacePath: path,
-			Kind:      space.QueryRawState,
-		})
-		if err != nil {
-			writeInternalError(w)
-			return nil, false
-		}
-		if resp.State != nil {
-			spaces[path] = *resp.State
-		}
-	}
-	return spaces, true
 }

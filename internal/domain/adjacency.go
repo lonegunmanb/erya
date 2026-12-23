@@ -22,6 +22,13 @@ type AdjacencyIndex struct {
 	NeighborsByEntity map[string][]AdjacencyEdge `json:"neighbors_by_entity,omitempty"`
 	DegreeByEntity    map[string]int             `json:"degree_by_entity,omitempty"`
 	BaselineCovered   bool                       `json:"baseline_covered,omitempty"`
+	// Query index materialized alongside the graph so bounded entity queries
+	// can select candidates without rescanning the whole ledger per page.
+	CanonicalByMention map[string]string   `json:"canonical_by_mention,omitempty"`
+	EntityClaims       map[string][]string `json:"entity_claims,omitempty"`
+	SortedClaimIDs     []string            `json:"sorted_claim_ids,omitempty"`
+	ActiveClaimIDs     []string            `json:"active_claim_ids,omitempty"`
+	ActiveClaimCount   int                 `json:"active_claim_count,omitempty"`
 }
 
 func (a AdjacencyIndex) Clone() AdjacencyIndex {
@@ -37,11 +44,24 @@ func (a AdjacencyIndex) Clone() AdjacencyIndex {
 	for id, count := range a.DegreeByEntity {
 		degree[id] = count
 	}
+	canon := make(map[string]string, len(a.CanonicalByMention))
+	for id, canonical := range a.CanonicalByMention {
+		canon[id] = canonical
+	}
+	entityClaims := make(map[string][]string, len(a.EntityClaims))
+	for id, claims := range a.EntityClaims {
+		entityClaims[id] = slices.Clone(claims)
+	}
 	return AdjacencyIndex{
-		EntityKinds:       kinds,
-		NeighborsByEntity: neighbors,
-		DegreeByEntity:    degree,
-		BaselineCovered:   a.BaselineCovered,
+		EntityKinds:        kinds,
+		NeighborsByEntity:  neighbors,
+		DegreeByEntity:     degree,
+		BaselineCovered:    a.BaselineCovered,
+		CanonicalByMention: canon,
+		EntityClaims:       entityClaims,
+		SortedClaimIDs:     slices.Clone(a.SortedClaimIDs),
+		ActiveClaimIDs:     slices.Clone(a.ActiveClaimIDs),
+		ActiveClaimCount:   a.ActiveClaimCount,
 	}
 }
 
@@ -66,7 +86,13 @@ type FootprintEntry struct {
 func RebuildSpaceAdjacency(onto EffectiveOntology, state SpaceState) AdjacencyIndex {
 	adj := newAdjacencyIndex()
 	canon := ResolveCanonicalMentions(state.Ledger, 0)
-	for _, claimID := range slices.Sorted(maps.Keys(state.Ledger.Claims)) {
+	sortedClaimIDs := slices.Sorted(maps.Keys(state.Ledger.Claims))
+	adj.CanonicalByMention = cloneStringMap(canon.CanonicalByMention)
+	adj.SortedClaimIDs = sortedClaimIDs
+	adj.EntityClaims = buildEntityClaimIndex(state.Ledger, canon, sortedClaimIDs)
+	adj.ActiveClaimIDs = collectActiveClaimIDs(state.Ledger, sortedClaimIDs)
+	adj.ActiveClaimCount = len(adj.ActiveClaimIDs)
+	for _, claimID := range sortedClaimIDs {
 		if !IsClaimActive(state.Ledger, claimID, 0) {
 			continue
 		}
@@ -82,6 +108,54 @@ func RebuildSpaceAdjacency(onto EffectiveOntology, state SpaceState) AdjacencyIn
 	adj.BaselineCovered = addBaselineFactsAdjacency(&adj, onto, state, canon)
 	finalizeAdjacency(&adj)
 	return adj
+}
+
+func cloneStringMap(in map[string]string) map[string]string {
+	if in == nil {
+		return nil
+	}
+	out := make(map[string]string, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
+}
+
+func buildEntityClaimIndex(
+	ledger SpaceLedger,
+	canon MentionResolution,
+	sortedClaimIDs []string,
+) map[string][]string {
+	index := make(map[string][]string)
+	for _, claimID := range sortedClaimIDs {
+		claim := ledger.Claims[claimID]
+		seen := make(map[string]bool)
+		for i, raw := range claim.ArgMentionIDs {
+			if claimArgIsScalar(claim, i) {
+				continue
+			}
+			entityID := raw
+			if mapped, ok := canon.CanonicalByMention[raw]; ok && mapped != "" {
+				entityID = mapped
+			}
+			if entityID == "" || seen[entityID] {
+				continue
+			}
+			seen[entityID] = true
+			index[entityID] = append(index[entityID], claimID)
+		}
+	}
+	return index
+}
+
+func collectActiveClaimIDs(ledger SpaceLedger, sortedClaimIDs []string) []string {
+	active := make([]string, 0, len(sortedClaimIDs))
+	for _, claimID := range sortedClaimIDs {
+		if IsClaimActive(ledger, claimID, 0) {
+			active = append(active, claimID)
+		}
+	}
+	return active
 }
 
 func newAdjacencyIndex() AdjacencyIndex {
@@ -374,7 +448,121 @@ func SyncCatalogFootprint(cat CatalogState, state SpaceState) CatalogState {
 		}
 		next.EntityFootprints[entityID] = entries
 	}
+	syncCatalogEntityIndex(&next, state, counts)
+	next.Generation++
 	return next
+}
+
+func syncCatalogEntityIndex(next *CatalogState, state SpaceState, counts map[string]map[FootprintLinkKind]int) {
+	if next.EntityRegistry == nil {
+		next.EntityRegistry = make(map[string]EntityMeta)
+	}
+	if next.EntityFactIndex == nil {
+		next.EntityFactIndex = make(map[string][]FactLocator)
+	}
+	removeOriginFactLocators(next.EntityFactIndex, state.SpacePath)
+	onto := footprintOntology(state)
+	canon := ResolveCanonicalMentions(state.Ledger, 0)
+	for _, claimID := range slices.Sorted(maps.Keys(state.Ledger.Claims)) {
+		if !IsClaimActive(state.Ledger, claimID, 0) {
+			continue
+		}
+		claim := state.Ledger.Claims[claimID]
+		entityIDs := claimCanonicalEntityIDs(claim, onto, canon)
+		if len(entityIDs) == 0 {
+			continue
+		}
+		for _, entityID := range entityIDs {
+			ensureEntityRegistry(next, entityID, state.SpacePath)
+		}
+		locator := FactLocator{
+			OriginSpacePath: state.SpacePath,
+			ClaimID:         claim.ID,
+			Predicate:       claim.Predicate,
+			Polarity:        claim.Polarity,
+			EntityArgIDs:    slices.Clone(entityIDs),
+		}
+		for _, entityID := range entityIDs {
+			appendEntityFactLocator(next, entityID, locator)
+		}
+	}
+	for _, entityID := range slices.Sorted(maps.Keys(counts)) {
+		if counts[entityID][FootprintNative] == 0 {
+			continue
+		}
+		ensureEntityRegistry(next, entityID, state.SpacePath)
+	}
+	for entityID, locators := range next.EntityFactIndex {
+		slices.SortFunc(locators, func(a, b FactLocator) int {
+			return cmp.Compare(factLocatorKey(a), factLocatorKey(b))
+		})
+		next.EntityFactIndex[entityID] = locators
+	}
+}
+
+func removeOriginFactLocators(index map[string][]FactLocator, origin string) {
+	for entityID, locators := range index {
+		kept := make([]FactLocator, 0, len(locators))
+		for _, locator := range locators {
+			if locator.OriginSpacePath != origin {
+				kept = append(kept, locator)
+			}
+		}
+		if len(kept) == 0 {
+			delete(index, entityID)
+			continue
+		}
+		index[entityID] = kept
+	}
+}
+
+func claimCanonicalEntityIDs(claim Claim, onto EffectiveOntology, canon MentionResolution) []string {
+	seen := make(map[string]bool)
+	ids := make([]string, 0)
+	for _, roleIdx := range claimRoleIndexes(claim, onto) {
+		if roleIdx < 0 || roleIdx >= len(claim.ArgMentionIDs) {
+			continue
+		}
+		raw := claim.ArgMentionIDs[roleIdx]
+		if !isValidScopedMentionID(raw) {
+			continue
+		}
+		entityID := canonicalID(canon, raw)
+		if !isValidScopedMentionID(entityID) || seen[entityID] {
+			continue
+		}
+		seen[entityID] = true
+		ids = append(ids, entityID)
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+func ensureEntityRegistry(next *CatalogState, entityID, spacePath string) {
+	if !isValidScopedMentionID(entityID) {
+		return
+	}
+	if _, ok := next.EntityRegistry[entityID]; ok {
+		return
+	}
+	next.EntityRegistry[entityID] = EntityMeta{
+		EntityID:       entityID,
+		OwnerSpacePath: spacePath,
+		Visibility:     VisibilityInternal,
+	}
+}
+
+func appendEntityFactLocator(next *CatalogState, entityID string, locator FactLocator) {
+	existing := next.EntityFactIndex[entityID]
+	key := factLocatorKey(locator)
+	for _, current := range existing {
+		if factLocatorKey(current) == key {
+			return
+		}
+	}
+	copied := locator
+	copied.EntityArgIDs = slices.Clone(locator.EntityArgIDs)
+	next.EntityFactIndex[entityID] = append(existing, copied)
 }
 
 func collectSpaceFootprintCounts(cat CatalogState, state SpaceState) map[string]map[FootprintLinkKind]int {
@@ -497,11 +685,26 @@ func collectNativeMentionFootprints(native map[string]bool, state SpaceState, ca
 }
 
 func footprintDegree(adj AdjacencyIndex, entityID string) int {
-	degree := adj.DegreeByEntity[entityID]
-	if degree == 0 && len(adj.NeighborsByEntity[entityID]) > 0 {
-		degree = len(adj.NeighborsByEntity[entityID])
+	edges := adj.NeighborsByEntity[entityID]
+	if len(edges) > 0 {
+		confirmed := 0
+		for _, edge := range edges {
+			if edge.IsCandidate || edge.Predicate == "$possibly_same" {
+				continue
+			}
+			confirmed++
+		}
+		return confirmed
 	}
-	return degree
+	return adj.DegreeByEntity[entityID]
+}
+
+func displayedFootprintDegree(adj AdjacencyIndex, entityID string) int {
+	edges := adj.NeighborsByEntity[entityID]
+	if len(edges) > 0 {
+		return len(edges)
+	}
+	return adj.DegreeByEntity[entityID]
 }
 
 func baselineRoleMetadata(fact BaselineFact, onto EffectiveOntology) ([]int, []string) {
@@ -514,6 +717,27 @@ func baselineRoleMetadata(fact BaselineFact, onto EffectiveOntology) ([]int, []s
 		}
 	}
 	return nil, nil
+}
+
+// BaselineFactEntityRoleIndexes resolves entity-bearing argument positions
+// from durable baseline role metadata or the effective ontology. Unknown
+// predicates fail closed so scalar literals never masquerade as entity IDs.
+func BaselineFactEntityRoleIndexes(fact BaselineFact, onto EffectiveOntology) []int {
+	indexes, kinds := baselineRoleMetadata(fact, onto)
+	if len(indexes) == 0 {
+		return nil
+	}
+	out := make([]int, 0, len(indexes))
+	for i, idx := range indexes {
+		if i < len(kinds) && isScalarRoleKind(kinds[i]) {
+			continue
+		}
+		out = append(out, idx)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 func collectBaselineFootprint(

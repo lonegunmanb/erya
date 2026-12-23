@@ -120,7 +120,7 @@ func newSpyTestAPI(t *testing.T, opts server.Options) (*testAPI, *recordingInvok
 	httpServer := httptest.NewServer(srv.Handler())
 	t.Cleanup(func() {
 		httpServer.Close()
-		if drainErr := cluster.WaitOutboxDrained(5 * time.Second); drainErr != nil {
+		if drainErr := cluster.WaitOutboxDrained(testOutboxDrainTimeout); drainErr != nil {
 			t.Errorf("WaitOutboxDrained: %v", drainErr)
 		}
 		if closeErr := cluster.Close(); closeErr != nil {
@@ -513,7 +513,7 @@ func spaceTestClaim(
 
 func seedSpaceReceipt(t *testing.T, api *testAPI, spacePath, receiptID, summary, factKey string) {
 	t.Helper()
-	if err := api.cluster.WaitOutboxDrained(5 * time.Second); err != nil {
+	if err := api.cluster.WaitOutboxDrained(testOutboxDrainTimeout); err != nil {
 		t.Fatalf("drain outbox before receipt seed: %v", err)
 	}
 	ctx := context.Background()
@@ -593,7 +593,7 @@ func TestSpaceAPI_RWSymlinkDirectWriteThroughAndPreviewZeroLeakage(t *testing.T)
 	if spy.count("SpaceActor", "/overseas/sg", "ApplyMutation") != 0 {
 		t.Fatal("RW write-through re-entered via SpaceActor(/overseas/sg) ApplyMutation")
 	}
-	if err := api.cluster.WaitOutboxDrained(5 * time.Second); err != nil {
+	if err := api.cluster.WaitOutboxDrained(testOutboxDrainTimeout); err != nil {
 		t.Fatalf("WaitOutboxDrained: %v", err)
 	}
 
@@ -737,7 +737,7 @@ func seedPreviewEvidence(t *testing.T, api *testAPI, admin map[string]string) {
 			},
 		},
 	}, http.StatusOK)
-	if err := api.cluster.WaitOutboxDrained(5 * time.Second); err != nil {
+	if err := api.cluster.WaitOutboxDrained(testOutboxDrainTimeout); err != nil {
 		t.Fatalf("WaitOutboxDrained: %v", err)
 	}
 }
@@ -853,7 +853,7 @@ func TestSpaceAPI_RWReviewApprovalEnqueuesProjection(t *testing.T) {
 	if !reviewResp.Accepted || reviewResp.Result.Outcome != domain.OutcomeCommitted {
 		t.Fatalf("review response = %+v, want accepted committed", reviewResp)
 	}
-	if err := api.cluster.WaitOutboxDrained(5 * time.Second); err != nil {
+	if err := api.cluster.WaitOutboxDrained(testOutboxDrainTimeout); err != nil {
 		t.Fatalf("WaitOutboxDrained: %v", err)
 	}
 	viaRaw := mustQuerySpace(t, api, admin, map[string]any{"space_path": "/overseas/sg", "kind": "RAW_STATE"})
@@ -1080,7 +1080,7 @@ func TestSpaceAPI_HoistCommitSurvivesClientCancellation(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("canceled-client hoist status = %d body=%s, want 200", rec.Code, rec.Body.String())
 	}
-	if err := api.cluster.WaitOutboxDrained(5 * time.Second); err != nil {
+	if err := api.cluster.WaitOutboxDrained(testOutboxDrainTimeout); err != nil {
 		t.Fatalf("WaitOutboxDrained: %v", err)
 	}
 	assertHoistLinkRedirected(t, api)
@@ -1100,7 +1100,7 @@ func TestSpaceAPI_HoistFinishRecoversAmbiguousResponse(t *testing.T) {
 	if resp.Result.Outcome != domain.OutcomeCommitted {
 		t.Fatalf("hoist outcome = %s, want COMMITTED", resp.Result.Outcome)
 	}
-	if err := api.cluster.WaitOutboxDrained(5 * time.Second); err != nil {
+	if err := api.cluster.WaitOutboxDrained(testOutboxDrainTimeout); err != nil {
 		t.Fatalf("WaitOutboxDrained: %v", err)
 	}
 	assertHoistLinkRedirected(t, api)
@@ -1144,7 +1144,7 @@ func TestSpaceAPI_HoistReviewApprovalRedirectsSymlink(t *testing.T) {
 	if !reviewResp.Accepted || reviewResp.Result.Outcome != domain.OutcomeCommitted {
 		t.Fatalf("review response = %+v, want accepted committed", reviewResp)
 	}
-	if err := api.cluster.WaitOutboxDrained(5 * time.Second); err != nil {
+	if err := api.cluster.WaitOutboxDrained(testOutboxDrainTimeout); err != nil {
 		t.Fatalf("WaitOutboxDrained: %v", err)
 	}
 	assertHoistLinkRedirected(t, api)
@@ -1159,7 +1159,7 @@ func TestSpaceAPI_HoistReviewRejectionLeavesSymlinkUnchanged(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("review status = %d body=%s, want 200", status, raw)
 	}
-	if err := api.cluster.WaitOutboxDrained(5 * time.Second); err != nil {
+	if err := api.cluster.WaitOutboxDrained(testOutboxDrainTimeout); err != nil {
 		t.Fatalf("WaitOutboxDrained: %v", err)
 	}
 	catStatus, catRaw := api.do(t, http.MethodGet, "/api/v1/catalog", admin, nil)
@@ -1261,7 +1261,7 @@ func TestSpaceAPI_RWInFlightWriteRejectedAfterUnlink(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for in-flight mutation rejection")
 	}
-	if err := api.cluster.WaitOutboxDrained(5 * time.Second); err != nil {
+	if err := api.cluster.WaitOutboxDrained(testOutboxDrainTimeout); err != nil {
 		t.Fatalf("WaitOutboxDrained: %v", err)
 	}
 	hostRaw := mustQuerySpace(t, api, admin, map[string]any{"space_path": "/china/pudong", "kind": "RAW_STATE"})

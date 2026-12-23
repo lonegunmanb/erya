@@ -30,6 +30,15 @@ const (
 	CmdSetAgentCeiling CatalogCmdKind = "SET_AGENT_CEILING"
 	CmdRegisterSymlink CatalogCmdKind = "REGISTER_SYMLINK"
 	CmdUnlinkSymlink   CatalogCmdKind = "UNLINK_SYMLINK"
+
+	CmdSetVisibility        CatalogCmdKind = "SET_VISIBILITY"
+	CmdSetImports           CatalogCmdKind = "SET_IMPORTS"
+	CmdProposePeerLink      CatalogCmdKind = "PROPOSE_PEER_LINK"
+	CmdModifyPeerLink       CatalogCmdKind = "MODIFY_PEER_LINK"
+	CmdReviewPeerLink       CatalogCmdKind = "REVIEW_PEER_LINK"
+	CmdRevokePeerLink       CatalogCmdKind = "REVOKE_PEER_LINK"
+	CmdMoveEntity           CatalogCmdKind = "MOVE_ENTITY"
+	CmdUpdateEntitySettings CatalogCmdKind = "UPDATE_ENTITY_SETTINGS"
 )
 
 type CmdOutcome string
@@ -72,6 +81,16 @@ type CatalogCommandReq struct {
 	Ceiling      *domain.AgentCeiling     `json:"ceiling,omitempty"`
 	Symlink      *domain.SymlinkDef       `json:"symlink,omitempty"`
 	LinkID       string                   `json:"link_id,omitempty"`
+
+	PackageVisibility       domain.Visibility               `json:"package_visibility,omitempty"`
+	DefaultObjectVisibility domain.Visibility               `json:"default_object_visibility,omitempty"`
+	Imports                 []domain.PackageImport          `json:"imports"`
+	ProposePeerLinkReq      *domain.ProposePeerLinkReq      `json:"propose_peer_link_req,omitempty"`
+	ModifyPeerLinkReq       *domain.ModifyPeerLinkReq       `json:"modify_peer_link_req,omitempty"`
+	ReviewPeerLinkReq       *domain.ReviewPeerLinkReq       `json:"review_peer_link_req,omitempty"`
+	RevokePeerLinkReq       *domain.RevokePeerLinkReq       `json:"revoke_peer_link_req,omitempty"`
+	MoveEntityReq           *domain.MoveEntityReq           `json:"move_entity_req,omitempty"`
+	EntitySettingsReq       *domain.UpdateEntitySettingsReq `json:"entity_settings_req,omitempty"`
 }
 
 type CatalogCommandResp struct {

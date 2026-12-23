@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -21,6 +22,7 @@ type ApplyResult struct {
 	Outcome             ApplyOutcome     `json:"outcome"`
 	Revision            *Revision        `json:"revision,omitempty"`
 	Pending             *PendingRevision `json:"pending,omitempty"`
+	NeedsReeval         bool             `json:"needs_reeval,omitempty"`
 	FlaggedReceiptIDs   []string         `json:"flagged_receipt_ids,omitempty"`
 	ReopenedInquiries   []string         `json:"reopened_inquiries,omitempty"`
 	SupersededInquiries []string         `json:"superseded_inquiries,omitempty"`
@@ -33,6 +35,7 @@ type BotRollbackReq struct {
 	ToRevID              uint64 `json:"to_rev_id,omitempty"`
 	Reason               string `json:"reason"`
 	IncludeHumanApproved bool   `json:"include_human_approved,omitempty"`
+	DryRun               bool   `json:"dry_run,omitempty"`
 }
 
 type BotRollbackResult struct {
@@ -42,6 +45,20 @@ type BotRollbackResult struct {
 	TombstoneCount     int       `json:"tombstone_count"`
 	FlaggedReceiptIDs  []string  `json:"flagged_receipt_ids,omitempty"`
 	ReopenedInquiries  []string  `json:"reopened_inquiries,omitempty"`
+}
+
+type WriteGateOutcome string
+
+const (
+	WriteGateDirect  WriteGateOutcome = "DIRECT_COMMIT"
+	WriteGatePending WriteGateOutcome = "PENDING_REVIEW"
+	WriteGateReject  WriteGateOutcome = "REJECT"
+)
+
+type WriteGateDecision struct {
+	Outcome   WriteGateOutcome `json:"outcome"`
+	AgentMode AgentMode        `json:"agent_mode,omitempty"`
+	Reason    string           `json:"reason,omitempty"`
 }
 
 // PendingOrigin carries provenance and write-through projection metadata that
@@ -91,6 +108,252 @@ func ApplySpaceMutationWithOrigin(
 		return applyAgentSpaceMutation(cat, ancestorOntologies, state, principal, viaSymlink, summary, mut, origin)
 	}
 	return applyDirectSpaceMutation(ancestorOntologies, state, principal, viaSymlink, summary, mut)
+}
+
+func EvaluateV2WriteGate(
+	cat CatalogState,
+	principal protocol.CallerPrincipal,
+	spacePath string,
+) (WriteGateDecision, error) {
+	return evaluateV2WriteGate(cat, principal, spacePath, "")
+}
+
+func evaluateV2WriteGate(
+	cat CatalogState,
+	principal protocol.CallerPrincipal,
+	hostPath string,
+	viaSymlink string,
+) (WriteGateDecision, error) {
+	if err := principal.Validate(); err != nil {
+		return WriteGateDecision{}, err
+	}
+	host, err := NormalizeSpacePath(hostPath)
+	if err != nil {
+		return WriteGateDecision{}, err
+	}
+	if _, ok := cat.Spaces[host]; !ok {
+		return WriteGateDecision{}, spaceNotFound(host)
+	}
+	switch principal.Kind {
+	case protocol.PrincipalUser:
+		return evaluateHumanWriteGate(cat, principal, host, viaSymlink)
+	case protocol.PrincipalAgent:
+		return evaluateAgentWriteGate(cat, principal, host, viaSymlink)
+	default:
+		return evaluateSystemWriteGate(cat, principal, host), nil
+	}
+}
+
+func evaluateHumanWriteGate(
+	cat CatalogState,
+	principal protocol.CallerPrincipal,
+	host string,
+	viaSymlink string,
+) (WriteGateDecision, error) {
+	perm, err := EffectivePermissions(cat, principal, host)
+	if err != nil {
+		return WriteGateDecision{}, err
+	}
+	decision := humanWriteGateForPerm(perm)
+	if decision.Outcome == WriteGateReject || viaSymlink == "" {
+		return decision, nil
+	}
+	symPerm, err := EffectivePermissions(cat, principal, viaSymlink)
+	if err != nil {
+		return WriteGateDecision{}, err
+	}
+	if !symPerm.Has(PermWrite) && !symPerm.Has(PermGovern) {
+		return WriteGateDecision{Outcome: WriteGateReject, Reason: "missing symlink write permission"}, nil
+	}
+	return decision, nil
+}
+
+func humanWriteGateForPerm(perm PermissionMask) WriteGateDecision {
+	if perm.Has(PermGovern) {
+		return WriteGateDecision{Outcome: WriteGateDirect}
+	}
+	if perm.Has(PermRead) || perm.Has(PermWrite) {
+		return WriteGateDecision{Outcome: WriteGatePending}
+	}
+	return WriteGateDecision{Outcome: WriteGateReject, Reason: "missing read permission"}
+}
+
+func evaluateAgentWriteGate(
+	cat CatalogState,
+	principal protocol.CallerPrincipal,
+	host string,
+	viaSymlink string,
+) (WriteGateDecision, error) {
+	mode, err := EffectiveAgentMode(cat, host)
+	if err != nil {
+		return WriteGateDecision{}, err
+	}
+	if viaSymlink != "" {
+		viaMode, err := EffectiveAgentMode(cat, viaSymlink)
+		if err != nil {
+			return WriteGateDecision{}, err
+		}
+		if viaMode == AgentModeReadOnly {
+			return WriteGateDecision{
+				Outcome:   WriteGateReject,
+				AgentMode: AgentModeReadOnly,
+				Reason:    "symlink entry is READ_ONLY",
+			}, nil
+		}
+	}
+	if mode == AgentModeReadOnly {
+		return WriteGateDecision{
+			Outcome:   WriteGateReject,
+			AgentMode: AgentModeReadOnly,
+			Reason:    "host space is READ_ONLY",
+		}, nil
+	}
+	hasWrite, err := agentHasWritePerms(cat, principal, host, viaSymlink)
+	if err != nil {
+		return WriteGateDecision{}, err
+	}
+	if !hasWrite {
+		return WriteGateDecision{Outcome: WriteGateReject, AgentMode: mode, Reason: "missing write permission"}, nil
+	}
+	if mode == AgentModeReviewRequired {
+		return WriteGateDecision{Outcome: WriteGatePending, AgentMode: mode}, nil
+	}
+	return WriteGateDecision{Outcome: WriteGateDirect, AgentMode: mode}, nil
+}
+
+func agentHasWritePerms(
+	cat CatalogState,
+	principal protocol.CallerPrincipal,
+	host, viaSymlink string,
+) (bool, error) {
+	perm, err := EffectivePermissions(cat, principal, host)
+	if err != nil {
+		return false, err
+	}
+	if !perm.Has(PermWrite) {
+		return false, nil
+	}
+	if viaSymlink == "" {
+		return true, nil
+	}
+	symPerm, err := EffectivePermissions(cat, principal, viaSymlink)
+	if err != nil {
+		return false, err
+	}
+	return symPerm.Has(PermWrite), nil
+}
+
+func evaluateSystemWriteGate(
+	cat CatalogState,
+	principal protocol.CallerPrincipal,
+	host string,
+) WriteGateDecision {
+	perm, err := EffectivePermissions(cat, principal, host)
+	if err != nil || !perm.Has(PermWrite) {
+		return WriteGateDecision{Outcome: WriteGateReject, Reason: "missing write permission"}
+	}
+	return WriteGateDecision{Outcome: WriteGateDirect}
+}
+
+func ApplySpaceMutationV2(
+	cat CatalogState,
+	ancestorOntologies []OntologyLayer,
+	state SpaceState,
+	principal protocol.CallerPrincipal,
+	viaSymlink string,
+	summary string,
+	mut WriteMutation,
+	writeDiffMaxFacts int,
+) (SpaceState, ApplyResult, error) {
+	return ApplySpaceMutationV2WithOrigin(
+		cat, ancestorOntologies, state, principal, viaSymlink, summary, mut, writeDiffMaxFacts, PendingOrigin{},
+	)
+}
+
+func ApplySpaceMutationV2WithOrigin(
+	cat CatalogState,
+	ancestorOntologies []OntologyLayer,
+	state SpaceState,
+	principal protocol.CallerPrincipal,
+	viaSymlink string,
+	summary string,
+	mut WriteMutation,
+	writeDiffMaxFacts int,
+	origin PendingOrigin,
+) (SpaceState, ApplyResult, error) {
+	if mut.IsEmpty() {
+		return state, ApplyResult{}, fmt.Errorf("%w: space %q", ErrEmptyMutation, state.SpacePath)
+	}
+	decision, err := evaluateV2WriteGate(cat, principal, state.SpacePath, viaSymlink)
+	if err != nil {
+		return state, ApplyResult{}, err
+	}
+	switch decision.Outcome {
+	case WriteGateReject:
+		return state, ApplyResult{}, writeGateRejectionError(decision)
+	case WriteGatePending:
+		next, result := enqueuePendingRevision(ancestorOntologies, state, principal, viaSymlink, summary, mut, origin)
+		return next, result, nil
+	default:
+		return applyDirectV2Mutation(
+			ancestorOntologies, state, principal, viaSymlink, summary, mut, writeDiffMaxFacts,
+		)
+	}
+}
+
+func writeGateRejectionError(decision WriteGateDecision) error {
+	reason := decision.Reason
+	if reason == "" {
+		reason = "write gate rejected mutation"
+	}
+	if decision.AgentMode == AgentModeReadOnly {
+		return fmt.Errorf("%w: %s", ErrAgentModeReadOnly, reason)
+	}
+	return fmt.Errorf("%w: %s", ErrPermissionDenied, reason)
+}
+
+func applyDirectV2Mutation(
+	ancestorOntologies []OntologyLayer,
+	state SpaceState,
+	principal protocol.CallerPrincipal,
+	viaSymlink string,
+	summary string,
+	mut WriteMutation,
+	writeDiffMaxFacts int,
+) (SpaceState, ApplyResult, error) {
+	committed, rev, err := commitMutationOntoState(
+		ancestorOntologies, state, principal, viaSymlink, summary, mut, nil,
+	)
+	if err != nil {
+		return state, ApplyResult{}, err
+	}
+	finalized, flagged, reopened, superseded, err := finalizeSpaceEvaluationWithOptions(
+		ancestorOntologies, committed, mut.CaseID, EvalOptions{MaxCreatedFacts: writeDiffMaxFacts},
+	)
+	if err != nil {
+		if errors.Is(err, ErrEvalFactLimitExceeded) {
+			rebuildBoundedAdjacency(ancestorOntologies, &committed, mut.CaseID)
+			return committed, ApplyResult{
+				Outcome:     OutcomeCommitted,
+				Revision:    &rev,
+				NeedsReeval: true,
+			}, nil
+		}
+		return state, ApplyResult{}, err
+	}
+	return finalized, ApplyResult{
+		Outcome:             OutcomeCommitted,
+		Revision:            &rev,
+		FlaggedReceiptIDs:   flagged,
+		ReopenedInquiries:   reopened,
+		SupersededInquiries: superseded,
+	}, nil
+}
+
+func rebuildBoundedAdjacency(ancestors []OntologyLayer, state *SpaceState, caseID string) {
+	onto := mutationEffectiveOntology(ancestors, *state, caseID)
+	mergeMissingTerms(&onto, footprintOntology(*state))
+	state.Adjacency = RebuildSpaceAdjacency(onto, *state)
 }
 
 func applyDirectSpaceMutation(
@@ -154,7 +417,7 @@ func applyAgentSpaceMutation(
 		return state, ApplyResult{}, err
 	}
 	if hostMode == AgentModeReviewRequired {
-		next, result := enqueuePendingRevision(state, principal, viaSymlink, summary, mut, origin)
+		next, result := enqueuePendingRevision(ancestorOntologies, state, principal, viaSymlink, summary, mut, origin)
 		return next, result, nil
 	}
 	result := ApplyResult{
@@ -168,6 +431,7 @@ func applyAgentSpaceMutation(
 }
 
 func enqueuePendingRevision(
+	ancestors []OntologyLayer,
 	state SpaceState,
 	principal protocol.CallerPrincipal,
 	viaSymlink string,
@@ -201,6 +465,7 @@ func enqueuePendingRevision(
 		Author:           principal,
 		Summary:          summary,
 		Mutation:         cloneWriteMutation(mut),
+		TargetEntityIDs:  extractTargetEntityIDs(ancestors, state, mut),
 		QueuedSeq:        seq,
 		Status:           PendingQueued,
 	}
@@ -230,6 +495,10 @@ func ReviewPendingRevision(
 	idx := findQueuedPendingIndex(state.PendingQueue, pendingID)
 	if idx < 0 {
 		return state, ApplyResult{}, fmt.Errorf("%w: %q", ErrPendingNotFound, pendingID)
+	}
+	pending := state.PendingQueue[idx]
+	if pending.Author.Kind == protocol.PrincipalUser && pending.Author.IdentityID == reviewer.IdentityID {
+		return state, ApplyResult{}, fmt.Errorf("%w: PR author cannot self-approve", ErrPermissionDenied)
 	}
 	if !approve {
 		return rejectPendingRevision(state, reviewer, idx, comment)
@@ -313,6 +582,218 @@ func approvePendingRevision(
 		SupersededInquiries: superseded,
 	}
 	return finalized, result, nil
+}
+
+type targetEntityCollector struct {
+	state         SpaceState
+	onto          EffectiveOntology
+	mut           WriteMutation
+	seen          map[string]bool
+	visitedTB     map[string]bool
+	mutMentions   map[string]ScopedMention
+	mutClaims     map[string]Claim
+	mutLinks      map[string]MentionLink
+	mutTombstones map[string]Tombstone
+}
+
+func extractTargetEntityIDs(ancestors []OntologyLayer, state SpaceState, mut WriteMutation) []string {
+	c := newTargetEntityCollector(ancestors, state, mut)
+	for _, mention := range mut.Mentions {
+		c.collectMention(mention.ID)
+		c.collectID(mention.HoistedAnchor)
+	}
+	for _, claim := range mut.Claims {
+		c.collectClaim(claim, false)
+	}
+	for _, tombstone := range mut.Tombstones {
+		c.collectTombstone(tombstone)
+	}
+	ids := make([]string, 0, len(c.seen))
+	for id := range c.seen {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+func newTargetEntityCollector(ancestors []OntologyLayer, state SpaceState, mut WriteMutation) *targetEntityCollector {
+	sim := state.Clone()
+	_ = applyMutationOntology(ancestors, &sim, mut)
+	onto := mutationEffectiveOntology(ancestors, sim, mut.CaseID)
+	mergeMissingTerms(&onto, footprintOntology(sim))
+	c := &targetEntityCollector{
+		state:         state,
+		onto:          onto,
+		mut:           mut,
+		seen:          make(map[string]bool),
+		visitedTB:     make(map[string]bool),
+		mutMentions:   make(map[string]ScopedMention, len(mut.Mentions)),
+		mutClaims:     make(map[string]Claim, len(mut.Claims)),
+		mutLinks:      make(map[string]MentionLink, len(mut.MentionLinks)),
+		mutTombstones: make(map[string]Tombstone, len(mut.Tombstones)),
+	}
+	for _, item := range mut.Mentions {
+		c.mutMentions[item.ID] = item
+	}
+	for _, item := range mut.Claims {
+		c.mutClaims[item.ID] = item
+	}
+	for _, item := range mut.MentionLinks {
+		c.mutLinks[item.ID] = item
+	}
+	for _, item := range mut.Tombstones {
+		c.mutTombstones[item.ID] = item
+	}
+	return c
+}
+
+func (c targetEntityCollector) collectID(raw string) {
+	id := strings.TrimSpace(raw)
+	if id != "" {
+		c.seen[id] = true
+	}
+}
+
+func (c targetEntityCollector) collectMention(raw string) {
+	id := strings.TrimSpace(raw)
+	if id == "" {
+		return
+	}
+	c.collectID(id)
+	if mention, ok := c.mutMentions[id]; ok {
+		c.collectID(mention.HoistedAnchor)
+		return
+	}
+	if mention, ok := c.state.Ledger.Mentions[id]; ok {
+		c.collectID(mention.HoistedAnchor)
+	}
+}
+
+func (c targetEntityCollector) collectClaim(claim Claim, historical bool) {
+	for _, arg := range c.claimEntityArgIDs(claim, historical) {
+		c.collectMention(arg)
+	}
+}
+
+func (c targetEntityCollector) claimEntityArgIDs(claim Claim, historical bool) []string {
+	if term, ok := findOntologyTerm(c.onto, claim.Predicate); ok &&
+		isActivePredicateTerm(term) && len(term.Roles) == len(claim.ArgMentionIDs) {
+		args := make([]string, 0, len(claim.ArgMentionIDs))
+		for i, role := range term.Roles {
+			if isScalarRoleKind(role.EntityKind) {
+				continue
+			}
+			if historical && claimArgIsScalar(claim, i) {
+				continue
+			}
+			args = append(args, claim.ArgMentionIDs[i])
+		}
+		return args
+	}
+	args := make([]string, 0, len(claim.ArgMentionIDs))
+	for i, arg := range claim.ArgMentionIDs {
+		if historical && claimArgIsScalar(claim, i) {
+			continue
+		}
+		id := strings.TrimSpace(arg)
+		if c.knownMentionID(id) {
+			args = append(args, id)
+		}
+	}
+	return args
+}
+
+func (c targetEntityCollector) knownMentionID(id string) bool {
+	if id == "" {
+		return false
+	}
+	if _, ok := c.mutMentions[id]; ok {
+		return true
+	}
+	_, ok := c.state.Ledger.Mentions[id]
+	return ok
+}
+
+func (c targetEntityCollector) collectTombstone(tombstone Tombstone) {
+	id := strings.TrimSpace(tombstone.ID)
+	if id != "" {
+		if c.visitedTB[id] {
+			return
+		}
+		c.visitedTB[id] = true
+	}
+	switch tombstone.TargetKind {
+	case TargetClaim:
+		c.collectTombstoneClaim(tombstone.TargetID)
+	case TargetObservation:
+		c.collectTombstoneObservation(tombstone.TargetID)
+	case TargetMentionLink:
+		c.collectTombstoneMentionLink(tombstone.TargetID)
+	case TargetTombstone:
+		c.collectTombstoneChain(tombstone.TargetID)
+	}
+}
+
+func (c targetEntityCollector) collectTombstoneClaim(raw string) {
+	id := strings.TrimSpace(raw)
+	if claim, ok := c.state.Ledger.Claims[id]; ok {
+		c.collectClaim(claim, true)
+		return
+	}
+	if claim, ok := c.mutClaims[id]; ok {
+		c.collectClaim(claim, false)
+	}
+}
+
+func (c targetEntityCollector) collectTombstoneObservation(raw string) {
+	id := strings.TrimSpace(raw)
+	if id == "" {
+		return
+	}
+	for _, claim := range c.state.Ledger.Claims {
+		if claim.ObsID == id {
+			c.collectClaim(claim, true)
+		}
+	}
+	for _, claim := range c.mut.Claims {
+		if claim.ObsID == id {
+			c.collectClaim(claim, false)
+		}
+	}
+	for _, mention := range c.state.Ledger.Mentions {
+		if mention.ObsID == id {
+			c.collectMention(mention.ID)
+		}
+	}
+	for _, mention := range c.mut.Mentions {
+		if mention.ObsID == id {
+			c.collectMention(mention.ID)
+		}
+	}
+}
+
+func (c targetEntityCollector) collectTombstoneMentionLink(raw string) {
+	id := strings.TrimSpace(raw)
+	if link, ok := c.state.Ledger.MentionLinks[id]; ok {
+		c.collectMention(link.LeftMentionID)
+		c.collectMention(link.RightMentionID)
+		return
+	}
+	if link, ok := c.mutLinks[id]; ok {
+		c.collectMention(link.LeftMentionID)
+		c.collectMention(link.RightMentionID)
+	}
+}
+
+func (c targetEntityCollector) collectTombstoneChain(raw string) {
+	id := strings.TrimSpace(raw)
+	if tombstone, ok := c.state.Ledger.Tombstones[id]; ok {
+		c.collectTombstone(tombstone)
+		return
+	}
+	if tombstone, ok := c.mutTombstones[id]; ok {
+		c.collectTombstone(tombstone)
+	}
 }
 
 func findQueuedPendingIndex(queue []PendingRevision, pendingID string) int {
@@ -473,12 +954,8 @@ func RollbackAgentBatch(
 	if err := requireGovernancePermission(cat, admin, state.SpacePath); err != nil {
 		return state, BotRollbackResult{}, err
 	}
-	agentPrincipal := protocol.CallerPrincipal{Kind: protocol.PrincipalAgent, IdentityID: req.AgentIdentity}
-	if err := agentPrincipal.Validate(); err != nil {
-		return state, BotRollbackResult{}, fmt.Errorf("rollback agent identity: %w", err)
-	}
-	if req.BatchID == "" && req.FromRevID == 0 && req.ToRevID == 0 {
-		return state, BotRollbackResult{}, fmt.Errorf("%w: rollback selector is empty", ErrEmptyMutation)
+	if err := validateRollbackAgentAndSelector(req); err != nil {
+		return state, BotRollbackResult{}, err
 	}
 	selected, rolledBackIDs, skippedIDs := selectRollbackRevisions(state.Revisions, req)
 	targets := collectRollbackTargets(state.Ledger, selected)
@@ -489,6 +966,29 @@ func RollbackAgentBatch(
 			TombstoneCount:     0,
 		}, nil
 	}
+	return runBotRollback(ancestorOntologies, state, admin, req, targets, rolledBackIDs, skippedIDs, !req.DryRun)
+}
+
+func validateRollbackAgentAndSelector(req BotRollbackReq) error {
+	agentPrincipal := protocol.CallerPrincipal{Kind: protocol.PrincipalAgent, IdentityID: req.AgentIdentity}
+	if err := agentPrincipal.Validate(); err != nil {
+		return fmt.Errorf("rollback agent identity: %w", err)
+	}
+	if req.BatchID == "" && req.FromRevID == 0 && req.ToRevID == 0 {
+		return fmt.Errorf("%w: rollback selector is empty", ErrEmptyMutation)
+	}
+	return nil
+}
+
+func runBotRollback(
+	ancestors []OntologyLayer,
+	state SpaceState,
+	admin protocol.CallerPrincipal,
+	req BotRollbackReq,
+	targets []rollbackTarget,
+	rolledBackIDs, skippedIDs []uint64,
+	persist bool,
+) (SpaceState, BotRollbackResult, error) {
 	next := state.Clone()
 	seq := next.NextSeq
 	if seq == 0 {
@@ -506,7 +1006,7 @@ func RollbackAgentBatch(
 	}
 	next.NextRevID = revID + 1
 	summary := rollbackSummary(req, reason)
-	rollbackOnto := cloneEffectiveOntology(mutationEffectiveOntology(ancestorOntologies, next, ""))
+	rollbackOnto := cloneEffectiveOntology(mutationEffectiveOntology(ancestors, next, ""))
 	rev := Revision{
 		RevID:             revID,
 		SpacePath:         next.SpacePath,
@@ -518,19 +1018,23 @@ func RollbackAgentBatch(
 		AddedTombstoneIDs: slices.Clone(tombstoneIDs),
 	}
 	next.Revisions = append(next.Revisions, cloneRevision(rev))
-	finalized, flagged, reopened, _, err := finalizeSpaceEvaluation(ancestorOntologies, next, "")
+	finalized, flagged, reopened, _, err := finalizeSpaceEvaluation(ancestors, next, "")
 	if err != nil {
 		return state, BotRollbackResult{}, err
 	}
-	revCopy := cloneRevision(rev)
-	return finalized, BotRollbackResult{
-		RollbackRevision:   &revCopy,
+	result := BotRollbackResult{
 		RolledBackRevIDs:   rolledBackIDs,
 		SkippedApprovedIDs: skippedIDs,
 		TombstoneCount:     len(tombstoneIDs),
 		FlaggedReceiptIDs:  flagged,
 		ReopenedInquiries:  reopened,
-	}, nil
+	}
+	if !persist {
+		return state, result, nil
+	}
+	revCopy := cloneRevision(rev)
+	result.RollbackRevision = &revCopy
+	return finalized, result, nil
 }
 
 func selectRollbackRevisions(
@@ -680,8 +1184,8 @@ func requireGovernancePermission(cat CatalogState, actor protocol.CallerPrincipa
 	if err != nil {
 		return err
 	}
-	if !perm.Has(PermWrite) && !perm.Has(PermGovern) {
-		return fmt.Errorf("%w: %s lacks PermWrite or PermGovern on %q", ErrPermissionDenied, actor.IdentityID, path)
+	if !perm.Has(PermGovern) {
+		return fmt.Errorf("%w: %s lacks PermGovern on %q", ErrPermissionDenied, actor.IdentityID, path)
 	}
 	return nil
 }
@@ -866,9 +1370,18 @@ func finalizeSpaceEvaluation(
 	state SpaceState,
 	caseID string,
 ) (SpaceState, []string, []string, []string, error) {
+	return finalizeSpaceEvaluationWithOptions(ancestors, state, caseID, EvalOptions{})
+}
+
+func finalizeSpaceEvaluationWithOptions(
+	ancestors []OntologyLayer,
+	state SpaceState,
+	caseID string,
+	opts EvalOptions,
+) (SpaceState, []string, []string, []string, error) {
 	onto := mutationEffectiveOntology(ancestors, state, caseID)
 	mergeMissingTerms(&onto, footprintOntology(state))
-	snap, err := EvaluateSpace(onto, EffectiveBaselineFacts(state), state.Ledger, EvalOptions{})
+	snap, err := EvaluateSpace(onto, EffectiveBaselineFacts(state), state.Ledger, opts)
 	if err != nil {
 		return state, nil, nil, nil, err
 	}

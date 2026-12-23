@@ -58,6 +58,7 @@ type PendingRevision struct {
 	Author           protocol.CallerPrincipal `json:"author"`
 	Summary          string                   `json:"summary"`
 	Mutation         WriteMutation            `json:"mutation"`
+	TargetEntityIDs  []string                 `json:"target_entity_ids,omitempty"`
 	QueuedSeq        uint64                   `json:"queued_seq"`
 	Status           PendingStatus            `json:"status"`
 	Annotation       *ReviewAnnotation        `json:"annotation,omitempty"`
@@ -158,6 +159,7 @@ func cloneRevision(rev Revision) Revision {
 func clonePendingRevision(p PendingRevision) PendingRevision {
 	out := p
 	out.Mutation = cloneWriteMutation(p.Mutation)
+	out.TargetEntityIDs = slices.Clone(p.TargetEntityIDs)
 	out.Annotation = cloneReviewAnnotation(p.Annotation)
 	return out
 }

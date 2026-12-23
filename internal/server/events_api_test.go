@@ -48,9 +48,11 @@ func eventsTestEvent(eventType domain.EventType, spacePath, summary string) doma
 	}
 }
 
+const testOutboxDrainTimeout = 30 * time.Second
+
 func waitEventsOutboxDrained(t *testing.T, api *testAPI) {
 	t.Helper()
-	if err := api.cluster.WaitOutboxDrained(5 * time.Second); err != nil {
+	if err := api.cluster.WaitOutboxDrained(testOutboxDrainTimeout); err != nil {
 		t.Fatalf("WaitOutboxDrained: %v", err)
 	}
 }

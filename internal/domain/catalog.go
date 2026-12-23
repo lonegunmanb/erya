@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -38,18 +39,24 @@ const (
 func (p PermissionMask) Has(req PermissionMask) bool { return p&req == req }
 
 type SpaceNode struct {
-	Path              string                    `json:"path"`
-	VaultFence        bool                      `json:"vault_fence,omitempty"`
-	ExplicitAgentMode *AgentMode                `json:"explicit_agent_mode,omitempty"`
-	UserGrants        map[string]PermissionMask `json:"user_grants,omitempty"`
+	Path                    string                    `json:"path"`
+	VaultFence              bool                      `json:"vault_fence,omitempty"`
+	ExplicitAgentMode       *AgentMode                `json:"explicit_agent_mode,omitempty"`
+	UserGrants              map[string]PermissionMask `json:"user_grants,omitempty"`
+	PackageVisibility       Visibility                `json:"package_visibility,omitempty"`
+	DefaultObjectVisibility Visibility                `json:"default_object_visibility,omitempty"`
+	Imports                 []PackageImport           `json:"imports,omitempty"`
 }
 
 func (n SpaceNode) Clone() SpaceNode {
 	return SpaceNode{
-		Path:              n.Path,
-		VaultFence:        n.VaultFence,
-		ExplicitAgentMode: cloneAgentMode(n.ExplicitAgentMode),
-		UserGrants:        cloneUserGrants(n.UserGrants),
+		Path:                    n.Path,
+		VaultFence:              n.VaultFence,
+		ExplicitAgentMode:       cloneAgentMode(n.ExplicitAgentMode),
+		UserGrants:              cloneUserGrants(n.UserGrants),
+		PackageVisibility:       n.PackageVisibility,
+		DefaultObjectVisibility: n.DefaultObjectVisibility,
+		Imports:                 clonePackageImports(n.Imports),
 	}
 }
 
@@ -82,11 +89,77 @@ func (a AgentCeiling) Clone() AgentCeiling {
 	}
 }
 
+// catalogStateCodec keeps the persistent catalog fields generic so the codec's
+// pointer-receiver UnmarshalJSON remains a pure JSON transport detail rather
+// than a mutable domain service receiver.
+type catalogStateCodec[
+	SpacesT any,
+	CeilingsT any,
+	SymlinksT any,
+	FootprintsT any,
+	RegistryT any,
+	LinksT any,
+	FactsT any,
+	IncidentT any,
+] struct {
+	// Generation is bumped by every domain catalog mutator and mixed into CatalogEpoch.
+	// CatalogEpoch also hashes touched catalog state as a fallback for callers that
+	// construct or clone catalog snapshots without bumping Generation.
+	Generation       uint64      `json:"generation,omitempty"`
+	Spaces           SpacesT     `json:"spaces"`
+	AgentCeilings    CeilingsT   `json:"agent_ceilings,omitempty"`
+	Symlinks         SymlinksT   `json:"symlinks,omitempty"`
+	EntityFootprints FootprintsT `json:"entity_footprints,omitempty"`
+	EntityRegistry   RegistryT   `json:"entity_registry,omitempty"`
+	PeerLinks        LinksT      `json:"peer_links,omitempty"`
+	EntityFactIndex  FactsT      `json:"entity_fact_index,omitempty"`
+	// peerIncident indexes link IDs by endpoint entity so preview lookups never
+	// scan the full PeerLinks map. It is derived and rebuilt on Clone/mutation.
+	peerIncident IncidentT
+}
+
+// UnmarshalJSON rebuilds the derived endpoint index after snapshot decoding so
+// previews over transported catalogs stay endpoint-keyed without rescanning links.
+func (c *catalogStateCodec[
+	SpacesT, CeilingsT, SymlinksT, FootprintsT, RegistryT, LinksT, FactsT, IncidentT,
+]) UnmarshalJSON(data []byte) error {
+	type codecAlias catalogStateCodec[
+		SpacesT, CeilingsT, SymlinksT, FootprintsT, RegistryT, LinksT, FactsT, IncidentT,
+	]
+	var decoded codecAlias
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	dst := c
+	*dst = catalogStateCodec[
+		SpacesT, CeilingsT, SymlinksT, FootprintsT, RegistryT, LinksT, FactsT, IncidentT,
+	](decoded)
+	if links, ok := any(dst.PeerLinks).(map[string]PeerLink); ok {
+		if incident, ok := any(peerLinkIncidentIndex(links)).(IncidentT); ok {
+			dst.peerIncident = incident
+		}
+	}
+	return nil
+}
+
 type CatalogState struct {
-	Spaces           map[string]SpaceNode        `json:"spaces"`
-	AgentCeilings    map[string]AgentCeiling     `json:"agent_ceilings,omitempty"`
-	Symlinks         map[string]SymlinkDef       `json:"symlinks,omitempty"`
-	EntityFootprints map[string][]FootprintEntry `json:"entity_footprints,omitempty"`
+	catalogStateCodec[
+		map[string]SpaceNode,
+		map[string]AgentCeiling,
+		map[string]SymlinkDef,
+		map[string][]FootprintEntry,
+		map[string]EntityMeta,
+		map[string]PeerLink,
+		map[string][]FactLocator,
+		map[string][]string,
+	]
+}
+
+func ensureCatalogPeerIndex(cat CatalogState) CatalogState {
+	if cat.peerIncident == nil {
+		cat.peerIncident = peerLinkIncidentIndex(cat.PeerLinks)
+	}
+	return cat
 }
 
 func (c CatalogState) Clone() CatalogState {
@@ -106,7 +179,105 @@ func (c CatalogState) Clone() CatalogState {
 	for entityID, entries := range c.EntityFootprints {
 		footprints[entityID] = slices.Clone(entries)
 	}
-	return CatalogState{Spaces: spaces, AgentCeilings: ceilings, Symlinks: symlinks, EntityFootprints: footprints}
+	entities := make(map[string]EntityMeta, len(c.EntityRegistry))
+	for entityID, meta := range c.EntityRegistry {
+		entities[entityID] = meta
+	}
+	links := clonePeerLinks(c.PeerLinks)
+	return CatalogState{
+		Generation:       c.Generation,
+		Spaces:           spaces,
+		AgentCeilings:    ceilings,
+		Symlinks:         symlinks,
+		EntityFootprints: footprints,
+		EntityRegistry:   entities,
+		PeerLinks:        links,
+		EntityFactIndex:  cloneEntityFactIndex(c.EntityFactIndex),
+		peerIncident:     peerLinkIncidentIndex(links),
+	}
+}
+
+func peerLinkIncidentIndex(links map[string]PeerLink) map[string][]string {
+	index := make(map[string][]string, len(links))
+	for id, link := range links {
+		if link.SourceEntityID != "" {
+			index[link.SourceEntityID] = append(index[link.SourceEntityID], id)
+		}
+		if link.TargetEntityID != "" && link.TargetEntityID != link.SourceEntityID {
+			index[link.TargetEntityID] = append(index[link.TargetEntityID], id)
+		}
+	}
+	for entityID := range index {
+		slices.Sort(index[entityID])
+	}
+	return index
+}
+
+// putCatalogPeerLink writes a link and keeps the endpoint index consistent.
+func putCatalogPeerLink(c *CatalogState, link PeerLink) {
+	previous, had := c.PeerLinks[link.LinkID]
+	c.PeerLinks[link.LinkID] = link
+	if c.peerIncident == nil {
+		c.peerIncident = peerLinkIncidentIndex(c.PeerLinks)
+		return
+	}
+	if had {
+		if previous.SourceEntityID != link.SourceEntityID {
+			removePeerIncident(c, previous.SourceEntityID, link.LinkID)
+		}
+		if previous.TargetEntityID != link.TargetEntityID && previous.TargetEntityID != previous.SourceEntityID {
+			removePeerIncident(c, previous.TargetEntityID, link.LinkID)
+		}
+	}
+	addPeerIncident(c, link.SourceEntityID, link.LinkID)
+	if link.TargetEntityID != link.SourceEntityID {
+		addPeerIncident(c, link.TargetEntityID, link.LinkID)
+	}
+}
+
+func removePeerIncident(c *CatalogState, entityID, linkID string) {
+	if entityID == "" {
+		return
+	}
+	ids := c.peerIncident[entityID]
+	kept := ids[:0]
+	for _, id := range ids {
+		if id != linkID {
+			kept = append(kept, id)
+		}
+	}
+	if len(kept) == 0 {
+		delete(c.peerIncident, entityID)
+		return
+	}
+	c.peerIncident[entityID] = kept
+}
+
+func addPeerIncident(c *CatalogState, entityID, linkID string) {
+	if entityID == "" || slices.Contains(c.peerIncident[entityID], linkID) {
+		return
+	}
+	ids := c.peerIncident[entityID]
+	ids = append(ids, linkID)
+	slices.Sort(ids)
+	c.peerIncident[entityID] = ids
+}
+
+func catalogIncidentPeerLinks(cat CatalogState, entityID string) []string {
+	if entityID == "" {
+		return nil
+	}
+	if cat.peerIncident != nil {
+		return cat.peerIncident[entityID]
+	}
+	ids := make([]string, 0)
+	for id, link := range cat.PeerLinks {
+		if link.SourceEntityID == entityID || link.TargetEntityID == entityID {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
 }
 
 func NewBootstrapCatalogState(rootAdminUserID string) (CatalogState, error) {
@@ -127,9 +298,16 @@ func NewBootstrapCatalogState(rootAdminUserID string) (CatalogState, error) {
 				Path:              "/general",
 				ExplicitAgentMode: &reviewRequired,
 				UserGrants:        make(map[string]PermissionMask),
+				Imports: []PackageImport{{
+					SpacePath: "/",
+					Mode:      ImportOntologyAndRules,
+				}},
 			},
 		},
-		AgentCeilings: make(map[string]AgentCeiling),
-		Symlinks:      make(map[string]SymlinkDef),
+		AgentCeilings:   make(map[string]AgentCeiling),
+		Symlinks:        make(map[string]SymlinkDef),
+		EntityRegistry:  make(map[string]EntityMeta),
+		PeerLinks:       make(map[string]PeerLink),
+		EntityFactIndex: make(map[string][]FactLocator),
 	}, nil
 }

@@ -56,6 +56,7 @@ func RegisterSymlink(cat CatalogState, approver protocol.CallerPrincipal, def Sy
 		stored.Epoch = 1
 	}
 	next.Symlinks[stored.LinkID] = stored
+	next.Generation++
 	return next, nil
 }
 
@@ -160,6 +161,7 @@ func RedirectSymlinksAfterHoist(
 		}
 		next.Symlinks[id] = updated
 	}
+	next.Generation++
 	return next
 }
 
@@ -368,6 +370,7 @@ func UnlinkSymlink(
 	slices.Sort(flagged)
 	nextVia.Adjacency = RebuildSpaceAdjacency(viaOnto, nextVia)
 	nextCat = SyncCatalogFootprint(nextCat, nextVia)
+	nextCat.Generation++
 	return nextCat, nextVia, flagged, nil
 }
 

@@ -14,8 +14,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lonegunmanb/erya/internal/actor/journal"
+	journaldomain "github.com/lonegunmanb/erya/internal/actor/journal/domain"
 	"github.com/lonegunmanb/erya/internal/actor/space"
 	spacedomain "github.com/lonegunmanb/erya/internal/actor/space/domain"
+	"github.com/lonegunmanb/erya/internal/actorhost"
 	"github.com/lonegunmanb/erya/internal/actorrt"
 	"github.com/lonegunmanb/erya/internal/domain"
 	"github.com/lonegunmanb/erya/internal/protocol"
@@ -128,6 +131,7 @@ func spaceAgent(onBehalfOf, batchID string) protocol.CallerPrincipal {
 type spaceFixture struct {
 	t        *testing.T
 	harness  *actorrt.MemHarness[*space.SpaceActor]
+	journal  *actorrt.MemHarness[*journal.EventJournalActor]
 	pub      *spacePublisher
 	cat      domain.CatalogState
 	layers   []domain.OntologyLayer
@@ -147,17 +151,51 @@ func newSpaceFixture(t *testing.T) *spaceFixture {
 		agent:    spaceAgent("user:alice", ""),
 	}
 	pub := &spacePublisher{autoDispatch: true}
+	fix.journal = actorrt.NewMemHarness(func() *journal.EventJournalActor {
+		return journal.NewEventJournalActor(
+			actorrt.Config[journal.JournalCtrl, journal.JournalDomain]{},
+			&journaldomain.Logic{MaxCapacity: 256},
+		)
+	})
+	pub.journal = fix.journal
 	var harness *actorrt.MemHarness[*space.SpaceActor]
 	harness = actorrt.NewMemHarness(func() *space.SpaceActor {
 		return space.NewSpaceActor(actorrt.Config[space.SpaceCtrl, space.SpaceDomain]{
 			ReminderScheduler: harness.Reminders(),
 			RelayPublisher:    pub,
+			TransformOutgoing: spaceTestOutboxTransformer,
 		}, &spacedomain.Logic{})
 	})
 	pub.harness = harness
 	fix.harness = harness
 	fix.pub = pub
 	return fix
+}
+
+func spaceTestOutboxTransformer(
+	ctrl space.SpaceCtrl,
+	dom space.SpaceDomain,
+	env protocol.OutboxEnvelope,
+) protocol.OutboxEnvelope {
+	original := bytes.Clone(env.Payload)
+	out := actorhost.SpaceOutboxTransformer(ctrl, dom, env)
+	var raw map[string]any
+	if err := json.Unmarshal(original, &raw); err != nil {
+		return out
+	}
+	epoch, ok := raw["rev_epoch"]
+	if !ok {
+		return out
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(out.Payload, &payload); err != nil {
+		return out
+	}
+	payload["rev_epoch"] = epoch
+	if data, err := json.Marshal(payload); err == nil {
+		out.Payload = data
+	}
+	return out
 }
 
 func spaceFixtureCatalog(t *testing.T) domain.CatalogState {
@@ -286,6 +324,7 @@ func spacePredicateTerm(name string, publicBaseline bool) domain.TermDef {
 type spacePublisher struct {
 	mu              sync.Mutex
 	harness         *actorrt.MemHarness[*space.SpaceActor]
+	journal         *actorrt.MemHarness[*journal.EventJournalActor]
 	outbox          []protocol.OutboxEnvelope
 	wakes           []protocol.WakeEnvelope
 	autoDispatch    bool
@@ -307,7 +346,18 @@ func (p *spacePublisher) failNextDispatch(err error) {
 func (p *spacePublisher) PublishOutbox(ctx context.Context, env protocol.OutboxEnvelope) error {
 	p.mu.Lock()
 	p.outbox = append(p.outbox, cloneOutboxEnvelope(env))
+	journalHarness := p.journal
 	p.mu.Unlock()
+	if env.TargetActorType == "EventJournalActor" && env.TargetMethod == "AppendBatch" &&
+		journalHarness != nil {
+		var req journal.AppendBatchReq
+		if err := json.Unmarshal(env.Payload, &req); err != nil {
+			return err
+		}
+		if _, err := journalHarness.GetOrActivate(env.TargetActorID).AppendBatch(ctx, req); err != nil {
+			return err
+		}
+	}
 	sender := p.harness.GetOrActivate(env.SenderActorID)
 	_, err := sender.AckOutbox(ctx, &protocol.AckOutboxReq{
 		MessageID: env.MessageID,
@@ -384,6 +434,17 @@ func (f *spaceFixture) envelope(
 	)
 	if err != nil {
 		f.t.Fatalf("load envelope %s: %v", spacePath, err)
+	}
+	return env
+}
+
+func (f *spaceFixture) journalEnvelope() actorrt.PersistedEnvelope[journal.JournalCtrl, journal.JournalDomain] {
+	f.t.Helper()
+	var env actorrt.PersistedEnvelope[journal.JournalCtrl, journal.JournalDomain]
+	if err := f.journal.StateManager("global").Get(
+		context.Background(), actorrt.KeyActorEnvelope, &env,
+	); err != nil {
+		f.t.Fatalf("load persisted journal envelope: %v", err)
 	}
 	return env
 }
@@ -489,12 +550,13 @@ func queueReviewMutation(t *testing.T, f *spaceFixture) string {
 		outbox[0].TargetMethod != "AppendBatch" {
 		t.Fatalf("queued outbox = %+v, want one journal AppendBatch", outbox)
 	}
-	var payload map[string]any
-	if err := json.Unmarshal(outbox[0].Payload, &payload); err != nil {
+	var batch journal.AppendBatchReq
+	if err := json.Unmarshal(outbox[0].Payload, &batch); err != nil {
 		t.Fatalf("decode queued outbox payload: %v", err)
 	}
-	if payload["pending"] != "true" {
-		t.Fatalf("queued outbox payload = %+v, want pending=true", payload)
+	if len(batch.Events) != 1 || batch.Events[0].Type != domain.EventPendingQueued ||
+		batch.Events[0].PendingID == "" {
+		t.Fatalf("queued outbox batch = %+v, want EventPendingQueued with pending id", batch)
 	}
 	env := f.envelope("/ops")
 	if len(env.Domain.State.PendingQueue) != 1 || len(env.Domain.State.Ledger.Claims) != 0 ||
@@ -721,12 +783,13 @@ func applyHostProjection(t *testing.T, f *spaceFixture) space.PendingProjPayload
 		wire.TargetMethod != "ReceiveProjection" {
 		t.Fatalf("projection envelope metadata = %+v", wire)
 	}
-	var body map[string]any
+	var body space.ReceiveProjReq
 	if err := json.Unmarshal(wire.Payload, &body); err != nil {
 		t.Fatalf("decode projection payload: %v", err)
 	}
-	if len(body) != 1 || body["via_space"] != "/overseas/sg" {
-		t.Fatalf("projection payload = %+v, want only via_space", body)
+	if body.SpacePath != "/overseas/sg" || body.LinkID != "link:sg" ||
+		body.Epoch != 1 || len(body.Facts) == 0 {
+		t.Fatalf("projection payload = %+v, want ReceiveProjReq for link:sg epoch 1", body)
 	}
 	assertOutboxRevEpoch(t, f.pub.snapshotOutbox(), 1)
 	return payload
@@ -1034,8 +1097,8 @@ func adversarialFailClosed(t *testing.T) {
 		SpacePath: "/ops", Catalog: f.cat, AncestorOntologies: f.layers,
 		Admin: f.agent, Req: domain.BotRollbackReq{AgentIdentity: "agent:extractor"},
 	})
-	if err != nil || rollbackResp.Accepted || rollbackResp.ErrorCode != "PERMISSION_DENIED" {
-		t.Fatalf("non-human rollback = %+v err=%v, want PERMISSION_DENIED", rollbackResp, err)
+	if err != nil || rollbackResp.Accepted || rollbackResp.ErrorCode != "GOVERNANCE_HUMAN_ONLY" {
+		t.Fatalf("non-human rollback = %+v err=%v, want GOVERNANCE_HUMAN_ONLY", rollbackResp, err)
 	}
 	after := f.envelope("/ops")
 	if !reflect.DeepEqual(before, after) {
