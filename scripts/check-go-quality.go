@@ -44,6 +44,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lonegunmanb/erya/tools/formallock"
 	"github.com/lonegunmanb/erya/tools/tla2tools"
 )
 
@@ -452,6 +453,18 @@ func buildStaticLinterChecks(env []string) []parallelCheck {
 			},
 		})
 	}
+
+	// 3b. Formal proof-lock AST guard (every positive //go:build formal TLC test must check proofs.lock.json)
+	checks = append(checks, parallelCheck{
+		name: "formal-proof-lock",
+		run: func(_ io.Writer, _ io.Writer) error {
+			violations, err := formallock.CheckRepo(".")
+			if err != nil {
+				return fmt.Errorf("formal proof-lock check: %w", err)
+			}
+			return formallock.FormatViolations(violations)
+		},
+	})
 
 	// 4. golang.org/x/tools/cmd/deadcode whole-module unreachable function check
 	checks = append(checks, parallelCheck{
