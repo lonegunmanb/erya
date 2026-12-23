@@ -95,7 +95,6 @@ func (a AgentCeiling) Clone() AgentCeiling {
 type catalogStateCodec[
 	SpacesT any,
 	CeilingsT any,
-	SymlinksT any,
 	FootprintsT any,
 	RegistryT any,
 	LinksT any,
@@ -108,7 +107,6 @@ type catalogStateCodec[
 	Generation       uint64      `json:"generation,omitempty"`
 	Spaces           SpacesT     `json:"spaces"`
 	AgentCeilings    CeilingsT   `json:"agent_ceilings,omitempty"`
-	Symlinks         SymlinksT   `json:"symlinks,omitempty"`
 	EntityFootprints FootprintsT `json:"entity_footprints,omitempty"`
 	EntityRegistry   RegistryT   `json:"entity_registry,omitempty"`
 	PeerLinks        LinksT      `json:"peer_links,omitempty"`
@@ -121,10 +119,10 @@ type catalogStateCodec[
 // UnmarshalJSON rebuilds the derived endpoint index after snapshot decoding so
 // previews over transported catalogs stay endpoint-keyed without rescanning links.
 func (c *catalogStateCodec[
-	SpacesT, CeilingsT, SymlinksT, FootprintsT, RegistryT, LinksT, FactsT, IncidentT,
+	SpacesT, CeilingsT, FootprintsT, RegistryT, LinksT, FactsT, IncidentT,
 ]) UnmarshalJSON(data []byte) error {
 	type codecAlias catalogStateCodec[
-		SpacesT, CeilingsT, SymlinksT, FootprintsT, RegistryT, LinksT, FactsT, IncidentT,
+		SpacesT, CeilingsT, FootprintsT, RegistryT, LinksT, FactsT, IncidentT,
 	]
 	var decoded codecAlias
 	if err := json.Unmarshal(data, &decoded); err != nil {
@@ -132,7 +130,7 @@ func (c *catalogStateCodec[
 	}
 	dst := c
 	*dst = catalogStateCodec[
-		SpacesT, CeilingsT, SymlinksT, FootprintsT, RegistryT, LinksT, FactsT, IncidentT,
+		SpacesT, CeilingsT, FootprintsT, RegistryT, LinksT, FactsT, IncidentT,
 	](decoded)
 	if links, ok := any(dst.PeerLinks).(map[string]PeerLink); ok {
 		if incident, ok := any(peerLinkIncidentIndex(links)).(IncidentT); ok {
@@ -146,7 +144,6 @@ type CatalogState struct {
 	catalogStateCodec[
 		map[string]SpaceNode,
 		map[string]AgentCeiling,
-		map[string]SymlinkDef,
 		map[string][]FootprintEntry,
 		map[string]EntityMeta,
 		map[string]PeerLink,
@@ -171,10 +168,6 @@ func (c CatalogState) Clone() CatalogState {
 	for id, ceiling := range c.AgentCeilings {
 		ceilings[id] = ceiling.Clone()
 	}
-	symlinks := make(map[string]SymlinkDef, len(c.Symlinks))
-	for id, def := range c.Symlinks {
-		symlinks[id] = cloneSymlinkDef(def)
-	}
 	footprints := make(map[string][]FootprintEntry, len(c.EntityFootprints))
 	for entityID, entries := range c.EntityFootprints {
 		footprints[entityID] = slices.Clone(entries)
@@ -188,7 +181,6 @@ func (c CatalogState) Clone() CatalogState {
 		Generation:       c.Generation,
 		Spaces:           spaces,
 		AgentCeilings:    ceilings,
-		Symlinks:         symlinks,
 		EntityFootprints: footprints,
 		EntityRegistry:   entities,
 		PeerLinks:        links,
@@ -305,7 +297,6 @@ func NewBootstrapCatalogState(rootAdminUserID string) (CatalogState, error) {
 			},
 		},
 		AgentCeilings:   make(map[string]AgentCeiling),
-		Symlinks:        make(map[string]SymlinkDef),
 		EntityRegistry:  make(map[string]EntityMeta),
 		PeerLinks:       make(map[string]PeerLink),
 		EntityFactIndex: make(map[string][]FactLocator),

@@ -32,7 +32,6 @@ type ScopedMention struct {
 	ObsID         string `json:"obs_id"`
 	EntityKind    string `json:"entity_kind"`
 	SurfaceText   string `json:"surface_text"`
-	HoistedAnchor string `json:"hoisted_anchor,omitempty"`
 	Seq           uint64 `json:"seq"`
 }
 

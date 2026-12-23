@@ -61,7 +61,7 @@ func evObservationPayloadEqual(a, b Observation) bool {
 
 func evMentionPayloadEqual(a, b ScopedMention) bool {
 	return a.ID == b.ID && a.ObsID == b.ObsID && a.EntityKind == b.EntityKind &&
-		a.SurfaceText == b.SurfaceText && a.HoistedAnchor == b.HoistedAnchor
+		a.SurfaceText == b.SurfaceText
 }
 
 func evClaimPayloadEqual(a, b Claim) bool {

@@ -46,15 +46,6 @@ type ReviewAnnotation struct {
 type PendingRevision struct {
 	ID               string                   `json:"id"`
 	SpacePath        string                   `json:"space_path"`
-	ViaSymlink       string                   `json:"via_symlink,omitempty"`
-	FromSpace        string                   `json:"from_space,omitempty"`
-	NotifyViaSpace   string                   `json:"notify_via_space,omitempty"`
-	NotifyLinkID     string                   `json:"notify_link_id,omitempty"`
-	HoistOpID        string                   `json:"hoist_op_id,omitempty"`
-	HoistOldHostPath string                   `json:"hoist_old_host_path,omitempty"`
-	HoistNewHostPath string                   `json:"hoist_new_host_path,omitempty"`
-	HoistOldEntityID string                   `json:"hoist_old_entity_id,omitempty"`
-	HoistNewAnchorID string                   `json:"hoist_new_anchor_id,omitempty"`
 	Author           protocol.CallerPrincipal `json:"author"`
 	Summary          string                   `json:"summary"`
 	Mutation         WriteMutation            `json:"mutation"`
@@ -67,7 +58,6 @@ type PendingRevision struct {
 type Revision struct {
 	RevID             uint64                   `json:"rev_id"`
 	SpacePath         string                   `json:"space_path"`
-	ViaSymlink        string                   `json:"via_symlink,omitempty"`
 	Author            protocol.CallerPrincipal `json:"author"`
 	IsBot             bool                     `json:"is_bot"`
 	BatchID           string                   `json:"batch_id,omitempty"`

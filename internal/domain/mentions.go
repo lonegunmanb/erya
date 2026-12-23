@@ -170,17 +170,8 @@ func mentionCollectCannotLinks(l SpaceLedger, linkIDs []string) []mentionCannotL
 	return links
 }
 
-func mentionCollectAnchors(l SpaceLedger, asOfSeq uint64, universe map[string]bool) map[string]string {
-	anchors := make(map[string]string)
-	for id, mention := range l.Mentions {
-		if !universe[id] || !evidenceWithinSeq(mention.Seq, asOfSeq) {
-			continue
-		}
-		if !evidenceIsBlank(mention.HoistedAnchor) {
-			anchors[id] = mention.HoistedAnchor
-		}
-	}
-	return anchors
+func mentionCollectAnchors(_ SpaceLedger, _ uint64, _ map[string]bool) map[string]string {
+	return make(map[string]string)
 }
 
 func mentionCompareStringSlices(a, b []string) int {

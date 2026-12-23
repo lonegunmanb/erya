@@ -69,10 +69,7 @@ func (a AdjacencyIndex) Clone() AdjacencyIndex {
 type FootprintLinkKind string
 
 const (
-	FootprintNative          FootprintLinkKind = "NATIVE"
-	FootprintHoistedBaseline FootprintLinkKind = "HOISTED_BASELINE"
-	FootprintSymlinkRO       FootprintLinkKind = "SYMLINK_RO"
-	FootprintSymlinkRW       FootprintLinkKind = "SYMLINK_RW"
+	FootprintNative FootprintLinkKind = "NATIVE"
 )
 
 // FootprintEntry records one space where an entity is visible.
@@ -103,7 +100,6 @@ func RebuildSpaceAdjacency(onto EffectiveOntology, state SpaceState) AdjacencyIn
 		}
 		addMentionLinkAdjacency(&adj, state, link, canon)
 	}
-	adj.BaselineCovered = addBaselineFactsAdjacency(&adj, onto, state, canon)
 	finalizeAdjacency(&adj)
 	return adj
 }
@@ -254,77 +250,6 @@ func addClaimAdjacency(
 	}
 }
 
-func addBaselineFactsAdjacency(
-	adj *AdjacencyIndex,
-	onto EffectiveOntology,
-	state SpaceState,
-	canon MentionResolution,
-) bool {
-	facts := EffectiveBaselineFacts(state)
-	if len(facts) == 0 {
-		return false
-	}
-	covered := true
-	for _, fact := range facts {
-		if !baselineFactCovered(onto, fact) {
-			covered = false
-		}
-		indexes, kinds := baselineRoleMetadata(fact, onto)
-		if len(indexes) < 2 {
-			continue
-		}
-		addPairwiseFactEdges(adj, state, canon, fact, indexes, kinds)
-	}
-	return covered
-}
-
-func baselineFactCovered(onto EffectiveOntology, fact BaselineFact) bool {
-	if _, _, ok := durableRoleMetadata(fact); ok {
-		return true
-	}
-	term, ok := onto.Terms[fact.Predicate]
-	return ok && len(term.Roles) == len(fact.Args)
-}
-
-func addPairwiseFactEdges(
-	adj *AdjacencyIndex,
-	state SpaceState,
-	canon MentionResolution,
-	fact BaselineFact,
-	indexes []int,
-	kinds []string,
-) {
-	for i := range indexes {
-		for j := range indexes {
-			if i == j {
-				continue
-			}
-			fromIdx, toIdx := indexes[i], indexes[j]
-			if fromIdx >= len(fact.Args) || toIdx >= len(fact.Args) {
-				continue
-			}
-			rawFrom, rawTo := fact.Args[fromIdx], fact.Args[toIdx]
-			if !isValidScopedMentionID(rawFrom) || !isValidScopedMentionID(rawTo) {
-				continue
-			}
-			addAdjacencyEdge(adj, state, canon, AdjacencyEdge{
-				FromEntity:  canonicalID(canon, rawFrom),
-				ToEntity:    canonicalID(canon, rawTo),
-				Predicate:   fact.Predicate,
-				FromRoleIdx: fromIdx,
-				ToRoleIdx:   toIdx,
-			}, roleKindAt(kinds, i), roleKindAt(kinds, j))
-		}
-	}
-}
-
-func roleKindAt(kinds []string, idx int) string {
-	if idx >= 0 && idx < len(kinds) {
-		return kinds[idx]
-	}
-	return ""
-}
-
 func claimEntityRoles(claim Claim, roles []RoleDef) []int {
 	idx := make([]int, 0, len(roles))
 	for i, role := range roles {
@@ -435,7 +360,7 @@ func compareAdjacencyEdge(a, b AdjacencyEdge) int {
 // SyncCatalogFootprint refreshes the catalog entity footprints for one space.
 func SyncCatalogFootprint(cat CatalogState, state SpaceState) CatalogState {
 	next := cat.Clone()
-	counts := collectSpaceFootprintCounts(next, state)
+	counts := collectSpaceFootprintCounts(state)
 	removeSpaceFootprintEntries(next.EntityFootprints, state.SpacePath)
 	addSpaceFootprintEntries(next.EntityFootprints, state.SpacePath, counts)
 	for entityID, entries := range next.EntityFootprints {
@@ -577,14 +502,12 @@ func appendEntityFactLocator(
 	next.EntityFactIndex[entityID] = append(existing, copied)
 }
 
-func collectSpaceFootprintCounts(cat CatalogState, state SpaceState) map[string]map[FootprintLinkKind]int {
+func collectSpaceFootprintCounts(state SpaceState) map[string]map[FootprintLinkKind]int {
 	counts := make(map[string]map[FootprintLinkKind]int)
 	onto := footprintOntology(state)
 	adj := ensureSpaceAdjacency(onto, state)
 	canon := ResolveCanonicalMentions(state.Ledger, 0)
 	collectNativeFootprint(counts, onto, state, adj, canon)
-	collectBaselineFootprint(counts, onto, state, canon)
-	collectSymlinkFootprints(counts, cat, onto, state, canon)
 	return counts
 }
 
@@ -609,14 +532,10 @@ func footprintOntology(state SpaceState) EffectiveOntology {
 
 func ensureSpaceAdjacency(onto EffectiveOntology, state SpaceState) AdjacencyIndex {
 	adj := state.Adjacency
-	if adjacencyIsEmpty(adj) || (hasEffectiveBaselineFacts(state) && !adj.BaselineCovered) {
+	if adjacencyIsEmpty(adj) {
 		return RebuildSpaceAdjacency(onto, state)
 	}
 	return adj
-}
-
-func hasEffectiveBaselineFacts(state SpaceState) bool {
-	return len(state.InheritedBaseline) > 0 || len(state.SymlinkProjections) > 0
 }
 
 func addFootprintCount(counts map[string]map[FootprintLinkKind]int, entityID string, kind FootprintLinkKind, count int) {
@@ -752,55 +671,6 @@ func BaselineFactEntityRoleIndexes(fact BaselineFact, onto EffectiveOntology) []
 	return out
 }
 
-func collectBaselineFootprint(
-	counts map[string]map[FootprintLinkKind]int,
-	onto EffectiveOntology,
-	state SpaceState,
-	canon MentionResolution,
-) {
-	for _, fact := range state.InheritedBaseline {
-		collectFactFootprint(counts, onto, canon, fact, FootprintHoistedBaseline)
-	}
-}
-
-func collectSymlinkFootprints(
-	counts map[string]map[FootprintLinkKind]int,
-	cat CatalogState,
-	onto EffectiveOntology,
-	state SpaceState,
-	canon MentionResolution,
-) {
-	for _, linkID := range slices.Sorted(maps.Keys(state.SymlinkProjections)) {
-		kind := FootprintSymlinkRO
-		if link, ok := cat.Symlinks[linkID]; ok && link.Mode == SymlinkRW {
-			kind = FootprintSymlinkRW
-		}
-		for _, fact := range state.SymlinkProjections[linkID] {
-			collectFactFootprint(counts, onto, canon, fact, kind)
-		}
-	}
-}
-
-func collectFactFootprint(
-	counts map[string]map[FootprintLinkKind]int,
-	onto EffectiveOntology,
-	canon MentionResolution,
-	fact BaselineFact,
-	kind FootprintLinkKind,
-) {
-	indexes, _ := baselineRoleMetadata(fact, onto)
-	for _, idx := range indexes {
-		if idx < 0 || idx >= len(fact.Args) {
-			continue
-		}
-		raw := fact.Args[idx]
-		if !isValidScopedMentionID(raw) {
-			continue
-		}
-		addFootprintCount(counts, canonicalID(canon, raw), kind, 1)
-	}
-}
-
 func removeSpaceFootprintEntries(footprints map[string][]FootprintEntry, spacePath string) {
 	for entityID, entries := range footprints {
 		kept := entries[:0]
@@ -822,9 +692,7 @@ func addSpaceFootprintEntries(
 	spacePath string,
 	counts map[string]map[FootprintLinkKind]int,
 ) {
-	precedence := []FootprintLinkKind{
-		FootprintNative, FootprintHoistedBaseline, FootprintSymlinkRW, FootprintSymlinkRO,
-	}
+	precedence := []FootprintLinkKind{FootprintNative}
 	for entityID, byKind := range counts {
 		for _, kind := range precedence {
 			if _, ok := byKind[kind]; !ok {
