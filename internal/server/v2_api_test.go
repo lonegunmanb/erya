@@ -260,7 +260,7 @@ func v2SetupRootOntology(t *testing.T, api *testAPI, admin map[string]string) {
 
 func TestV2API_VisibilityImportsConflict(t *testing.T) {
 	t.Parallel()
-	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
+	api := newTestAPI(t, server.Options{})
 	admin := adminHeaders()
 	createTestSpaces(t, api, admin, "/public", "/public/team", "/vault")
 	grantTestPermission(t, api, admin, "/vault", "user:admin", 7)
@@ -322,7 +322,7 @@ func TestV2API_VisibilityImportsConflict(t *testing.T) {
 
 func TestV2API_PeerLinkLifecycleStaleVersionAndGovernance(t *testing.T) {
 	t.Parallel()
-	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
+	api := newTestAPI(t, server.Options{})
 	admin := adminHeaders()
 	createTestSpaces(t, api, admin, "/public", "/other", "/vault")
 	grantTestPermission(t, api, admin, "/vault", "user:admin", 7)
@@ -417,7 +417,7 @@ func TestV2API_PeerLinkLifecycleStaleVersionAndGovernance(t *testing.T) {
 
 func TestV2API_MoveSettingsPrivacyReclaim(t *testing.T) {
 	t.Parallel()
-	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
+	api := newTestAPI(t, server.Options{})
 	admin := adminHeaders()
 	createTestSpaces(t, api, admin, "/public", "/other", "/vault")
 	grantTestPermission(t, api, admin, "/vault", "user:admin", 7)
@@ -522,7 +522,7 @@ func TestV2API_MoveSettingsPrivacyReclaim(t *testing.T) {
 
 func TestV2API_EvalBudgetMetricsAndRevalidate(t *testing.T) {
 	t.Parallel()
-	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
+	api := newTestAPI(t, server.Options{})
 	admin := adminHeaders()
 	createTestSpaces(t, api, admin, "/public", "/vault")
 	grantTestPermission(t, api, admin, "/vault", "user:admin", 7)
@@ -653,7 +653,7 @@ func v2BulkFactsMutation(
 
 func TestV2API_MalformedNullAndEmptyRoots(t *testing.T) {
 	t.Parallel()
-	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
+	api := newTestAPI(t, server.Options{})
 	admin := adminHeaders()
 	createTestSpaces(t, api, admin, "/public")
 	v2SetupRootOntology(t, api, admin)
@@ -728,7 +728,7 @@ func TestV2API_MalformedNullAndEmptyRoots(t *testing.T) {
 
 func v2API_WriteGateAndZeroVaultLeak(t *testing.T) {
 	t.Parallel()
-	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
+	api := newTestAPI(t, server.Options{})
 	admin := adminHeaders()
 	createTestSpaces(t, api, admin, "/public", "/vault")
 	grantTestPermission(t, api, admin, "/vault", "user:admin", 7)
@@ -755,7 +755,9 @@ func v2API_WriteGateAndZeroVaultLeak(t *testing.T) {
 	cAdmin := adminHeaders()
 	createTestSpaces(t, control, cAdmin, "/public")
 	v2SetupRootOntology(t, control, cAdmin)
-	grantTestPermission(t, control, cAdmin, "/public", "user:alice", 3)
+	v2SetImports(t, control, cAdmin, "/public", v2RootImports(), http.StatusOK)
+	grantTestPermission(t, control, cAdmin, "/", "user:alice", 1)
+	grantTestPermission(t, control, cAdmin, "/public", "user:alice", 7)
 	controlMut := v2FactMutation("/public", "obs-alice", "claim-alice", "flagged",
 		domain.PolarityPositive, alicePrincipal, v2Person("person:alice", "Alice"))
 	v2Call(t, control, http.MethodPost, "/api/v1/spaces/mutations", alice, map[string]any{
@@ -827,6 +829,8 @@ func TestV2API_CE03_SearchPrivacyAfterMove(t *testing.T) {
 	admin := adminHeaders()
 	createTestSpaces(t, env.api, admin, "/public", "/vault")
 	v2SetupRootOntology(t, env.api, admin)
+	v2SetImports(t, env.api, admin, "/public", v2RootImports(), http.StatusOK)
+	v2SetImports(t, env.api, admin, "/vault", v2RootImports(), http.StatusOK)
 	v2ApplyFact(t, env.api, admin, "/public", "obs-secret", "claim-secret", "flagged",
 		domain.PolarityPositive, adminPrincipal, v2Person("person:secret", "秘密代号"))
 	waitEventsOutboxDrained(t, env.api)
@@ -878,7 +882,7 @@ func TestV2API_CE01_DirectoryRearrangementInvariance(t *testing.T) {
 		path := chain[len(chain)-1]
 		name := strings.ReplaceAll(path, "/", "_")
 		t.Run(name, func(t *testing.T) {
-			api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
+			api := newTestAPI(t, server.Options{})
 			admin := adminHeaders()
 			createTestSpaces(t, api, admin, chain...)
 			v2SetupRootOntology(t, api, admin)
@@ -1024,9 +1028,8 @@ func v2SetupBlockEvalFixture(t *testing.T, api *testAPI) {
 func TestV2API_TimeoutDelegationAndCancel(t *testing.T) {
 	t.Parallel()
 	api, inv := newV2BlockingAPI(t, server.Options{
-		EnableV2WriteGate: true,
-		EvalTimeout:       25 * time.Millisecond,
-		NibDelegator:      fakeV2NibDelegator{taskID: "task-nib-1"},
+		EvalTimeout:  25 * time.Millisecond,
+		NibDelegator: fakeV2NibDelegator{taskID: "task-nib-1"},
 	})
 	v2SetupBlockEvalFixture(t, api)
 	admin := adminHeaders()
@@ -1042,9 +1045,8 @@ func TestV2API_TimeoutDelegationAndCancel(t *testing.T) {
 	// A slow acknowledging delegator must not extend the HTTP deadline.
 	slow := slowV2NibDelegator{delay: 800 * time.Millisecond, started: make(chan struct{}, 1)}
 	apiSlow, _ := newV2BlockingAPI(t, server.Options{
-		EnableV2WriteGate: true,
-		EvalTimeout:       120 * time.Millisecond,
-		NibDelegator:      slow,
+		EvalTimeout:  120 * time.Millisecond,
+		NibDelegator: slow,
 	})
 	v2SetupBlockEvalFixture(t, apiSlow)
 	slowStart := time.Now()
@@ -1062,9 +1064,8 @@ func TestV2API_TimeoutDelegationAndCancel(t *testing.T) {
 	// A verified incomplete scope is handed off with a resolvable replay descriptor.
 	validating := &validatingV2NibDelegator{}
 	apiVerified, _ := newV2BlockingAPI(t, server.Options{
-		EnableV2WriteGate: true,
-		EvalTimeout:       5 * time.Second,
-		NibDelegator:      validating,
+		EvalTimeout:  5 * time.Second,
+		NibDelegator: validating,
 	})
 	v2SetupBlockEvalFixture(t, apiVerified)
 	verified := v2Eval(t, apiVerified, admin,
@@ -1082,8 +1083,7 @@ func TestV2API_TimeoutDelegationAndCancel(t *testing.T) {
 	}
 
 	apiNoNib, invNoNib := newV2BlockingAPI(t, server.Options{
-		EnableV2WriteGate: true,
-		EvalTimeout:       25 * time.Millisecond,
+		EvalTimeout: 25 * time.Millisecond,
 	})
 	v2SetupBlockEvalFixture(t, apiNoNib)
 	invNoNib.armed.Store(true)
@@ -1096,8 +1096,7 @@ func TestV2API_TimeoutDelegationAndCancel(t *testing.T) {
 	invNoNib.armed.Store(false)
 
 	apiCancel, invCancel := newV2BlockingAPI(t, server.Options{
-		EnableV2WriteGate: true,
-		EvalTimeout:       5 * time.Second,
+		EvalTimeout: 5 * time.Second,
 	})
 	v2SetupBlockEvalFixture(t, apiCancel)
 	body, err := json.Marshal(v2EvalReq("ROOTS", "/public", []string{"person:jordan"}, nil))

@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -16,11 +15,8 @@ import (
 	"github.com/lonegunmanb/erya/internal/protocol"
 )
 
-const hoistCoordinationTimeout = 20 * time.Second
-
 type spaceServer struct {
-	client            *ActorClient
-	enableV2WriteGate bool
+	client *ActorClient
 }
 
 func newSpaceHandlers(client *ActorClient) *spaceServer {
@@ -28,11 +24,9 @@ func newSpaceHandlers(client *ActorClient) *spaceServer {
 }
 
 type spaceMutationRequest struct {
-	SpacePath            string               `json:"space_path"`
-	ViaSymlinkLinkID     string               `json:"via_symlink_link_id,omitempty"`
-	ExpectedSymlinkEpoch uint64               `json:"expected_symlink_epoch,omitempty"`
-	Summary              string               `json:"summary"`
-	Mutation             domain.WriteMutation `json:"mutation"`
+	SpacePath string               `json:"space_path"`
+	Summary   string               `json:"summary"`
+	Mutation  domain.WriteMutation `json:"mutation"`
 }
 
 type reviewPendingRequest struct {
@@ -57,13 +51,6 @@ type spaceQueryRequest struct {
 	MaskAfterSeq  uint64             `json:"mask_after_seq,omitempty"`
 	Offset        *int               `json:"offset,omitempty"`
 	Limit         *int               `json:"limit,omitempty"`
-}
-
-type hoistRequest struct {
-	ChildSpacePath    string                `json:"child_space_path"`
-	AncestorSpacePath string                `json:"ancestor_space_path"`
-	OpID              string                `json:"op_id"`
-	Hoist             domain.HoistEntityReq `json:"hoist"`
 }
 
 func (s *spaceServer) handleApplyMutation(w http.ResponseWriter, r *http.Request) {
@@ -100,7 +87,6 @@ func (s *spaceServer) handleApplyMutation(w http.ResponseWriter, r *http.Request
 	}
 	actorReq.Catalog = snap.Catalog
 	actorReq.AncestorOntologies = ontos
-	actorReq.UseV2WriteGate = s.enableV2WriteGate
 	resp, err := s.client.ApplySpaceMutation(r.Context(), target, actorReq)
 	if err != nil {
 		writeInternalError(w)
@@ -388,67 +374,12 @@ func resolveMutationTarget(
 	req spaceMutationRequest,
 ) (string, space.ApplyMutationReq, bool) {
 	actorReq := space.ApplyMutationReq{
+		SpacePath: norm,
 		Principal: principal,
 		Summary:   req.Summary,
 		Mutation:  req.Mutation,
 	}
-	if req.ViaSymlinkLinkID != "" {
-		link, err := domain.ResolveWriteThroughTarget(
-			cat, norm, req.ViaSymlinkLinkID, req.ExpectedSymlinkEpoch, principal,
-		)
-		if err != nil {
-			writeWriteThroughError(w, err)
-			return "", space.ApplyMutationReq{}, false
-		}
-		actorReq.SpacePath = link.HostSpacePath
-		actorReq.ViaSymlink = link.ViaSpacePath
-		actorReq.NotifyViaSpace = link.ViaSpacePath
-		actorReq.NotifyLinkID = link.LinkID
-		actorReq.ViaSymlinkLinkID = link.LinkID
-		actorReq.ExpectedLinkEpoch = link.Epoch
-		return link.HostSpacePath, actorReq, true
-	}
-	if link, ok := firstHostLink(cat, norm); ok {
-		actorReq.NotifyViaSpace = link.ViaSpacePath
-		actorReq.NotifyLinkID = link.LinkID
-	}
-	actorReq.SpacePath = norm
 	return norm, actorReq, true
-}
-
-func firstHostLink(cat domain.CatalogState, hostPath string) (domain.SymlinkDef, bool) {
-	ids := make([]string, 0, len(cat.Symlinks))
-	for id, link := range cat.Symlinks {
-		if link.Active && link.ApprovedByUser != "" && link.HostSpacePath == hostPath {
-			ids = append(ids, id)
-		}
-	}
-	if len(ids) == 0 {
-		return domain.SymlinkDef{}, false
-	}
-	slices.Sort(ids)
-	return cat.Symlinks[ids[0]], true
-}
-
-func writeWriteThroughError(w http.ResponseWriter, err error) {
-	switch {
-	case errors.Is(err, domain.ErrSymlinkReadOnly):
-		WriteError(w, http.StatusForbidden, "SYMLINK_READ_ONLY", "symlink is read-only")
-	case errors.Is(err, domain.ErrStaleSymlinkEpoch):
-		WriteError(w, http.StatusConflict, "STALE_EPOCH", "symlink epoch is stale")
-	case errors.Is(err, domain.ErrAgentModeReadOnly):
-		WriteError(w, http.StatusForbidden, "AGENT_MODE_READ_ONLY", "entry space is read-only for agents")
-	case errors.Is(err, domain.ErrPermissionDenied):
-		WriteError(w, http.StatusForbidden, "PERMISSION_DENIED", "permission denied")
-	case errors.Is(err, domain.ErrSpaceNotFound):
-		WriteError(w, http.StatusNotFound, "SPACE_NOT_FOUND", "space not found")
-	case errors.Is(err, domain.ErrInvalidSymlink):
-		WriteError(w, http.StatusBadRequest, "INVALID_SYMLINK", "invalid symlink target")
-	case errors.Is(err, domain.ErrInvalidSpacePath):
-		WriteError(w, http.StatusBadRequest, "INVALID_SPACE_PATH", "invalid space path")
-	default:
-		writeInternalError(w)
-	}
 }
 
 func (s *spaceServer) handleReviewPending(w http.ResponseWriter, r *http.Request) {
@@ -489,7 +420,6 @@ func (s *spaceServer) handleReviewPending(w http.ResponseWriter, r *http.Request
 		writeInternalError(w)
 		return
 	}
-	notifyViaSpace, notifyLinkID := pendingProjectionOrigin(state, pendingID)
 	resp, err := s.client.ReviewPending(r.Context(), norm, space.ReviewPendingReq{
 		SpacePath:          norm,
 		Catalog:            snap.Catalog,
@@ -498,8 +428,6 @@ func (s *spaceServer) handleReviewPending(w http.ResponseWriter, r *http.Request
 		PendingID:          pendingID,
 		Approve:            req.Approve,
 		Comment:            req.Comment,
-		NotifyViaSpace:     notifyViaSpace,
-		NotifyLinkID:       notifyLinkID,
 	})
 	if err != nil {
 		writeInternalError(w)
@@ -510,13 +438,6 @@ func (s *spaceServer) handleReviewPending(w http.ResponseWriter, r *http.Request
 		return
 	}
 	pending, hasPending := pendingRevisionState(state, pendingID)
-	if req.Approve && hasPending && pending.HoistOpID != "" &&
-		resp.Result.Outcome == domain.OutcomeCommitted {
-		if err := s.completeApprovedHoist(r.Context(), snap.Catalog, principal, pending); err != nil {
-			writeInternalError(w)
-			return
-		}
-	}
 	if req.Approve && hasPending && resp.Result.Outcome == domain.OutcomeCommitted {
 		s.propagateDefaultObjectVisibility(r.Context(), snap.Catalog, norm, principal, pending.Mutation)
 	}
@@ -533,33 +454,6 @@ func pendingRevisionState(state *domain.SpaceState, pendingID string) (domain.Pe
 		}
 	}
 	return domain.PendingRevision{}, false
-}
-
-func (s *spaceServer) completeApprovedHoist(
-	ctx context.Context,
-	initial domain.CatalogState,
-	principal protocol.CallerPrincipal,
-	pending domain.PendingRevision,
-) error {
-	durableCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), hoistCoordinationTimeout)
-	defer cancel()
-	began, err := s.client.BeginCoordination(durableCtx, catalog.BeginCoordReq{
-		OpID: pending.HoistOpID, Actor: principal, SpacePath: pending.HoistOldHostPath,
-	})
-	if err != nil {
-		return err
-	}
-	if !began.Started && began.OpID != pending.HoistOpID {
-		return fmt.Errorf("catalog coordination held by op %q", began.OpID)
-	}
-	finishReq := catalog.FinishCoordReq{
-		OpID:        pending.HoistOpID,
-		OldHostPath: pending.HoistOldHostPath,
-		NewHostPath: pending.HoistNewHostPath,
-		OldEntityID: pending.HoistOldEntityID,
-		NewAnchorID: pending.HoistNewAnchorID,
-	}
-	return s.finishHoistDurably(durableCtx, initial, principal, pending.HoistOldHostPath, finishReq)
 }
 
 func (s *spaceServer) handleRollbackBot(w http.ResponseWriter, r *http.Request) {
@@ -765,18 +659,6 @@ func activeClaimProjectionReadable(
 	return true
 }
 
-func pendingProjectionOrigin(state *domain.SpaceState, pendingID string) (string, string) {
-	if state == nil {
-		return "", ""
-	}
-	for _, pending := range state.PendingQueue {
-		if pending.ID == pendingID && pending.Status == domain.PendingQueued {
-			return pending.NotifyViaSpace, pending.NotifyLinkID
-		}
-	}
-	return "", ""
-}
-
 func validQueryKind(kind space.QueryKind) bool {
 	switch kind {
 	case space.QueryEvalSnapshot, space.QueryRevisionDiff, space.QueryReplayRule,
@@ -793,263 +675,5 @@ func (s *spaceServer) collectOntologies(
 	principal protocol.CallerPrincipal,
 	spacePath string,
 ) ([]domain.OntologyLayer, error) {
-	if s.enableV2WriteGate {
-		return s.client.CollectImportedOntologies(ctx, cat, principal, spacePath)
-	}
-	return s.client.CollectAncestorOntologies(ctx, spacePath)
-}
-
-func (s *spaceServer) handleHoist(w http.ResponseWriter, r *http.Request) {
-	principal, ok := principalFromRequest(w, r)
-	if !ok {
-		return
-	}
-	var req hoistRequest
-	if !decodeOrFail(w, r,
-		&req, "child_space_path", "ancestor_space_path", "op_id", "hoist") {
-		return
-	}
-	child, ancestor, ok := validateHoistPaths(w, req)
-	if !ok {
-		return
-	}
-	if strings.TrimSpace(req.OpID) == "" {
-		WriteError(w, http.StatusBadRequest, "INVALID_INPUT", "op_id must not be blank")
-		return
-	}
-	ctx := r.Context()
-	snap, err := s.client.GetCatalogSnapshot(ctx, catalog.GetCatalogReq{Caller: &principal})
-	if err != nil {
-		writeInternalError(w)
-		return
-	}
-	if _, ok := snap.Catalog.Spaces[child]; !ok {
-		WriteError(w, http.StatusNotFound, "SPACE_NOT_FOUND", "child space not found")
-		return
-	}
-	if _, ok := snap.Catalog.Spaces[ancestor]; !ok {
-		WriteError(w, http.StatusNotFound, "SPACE_NOT_FOUND", "ancestor space not found")
-		return
-	}
-	began, err := s.client.BeginCoordination(ctx, catalog.BeginCoordReq{
-		OpID: req.OpID, Actor: principal, SpacePath: child,
-	})
-	if err != nil {
-		writeInternalError(w)
-		return
-	}
-	if !began.Started {
-		WriteError(w, http.StatusConflict, "COORDINATION_BUSY", "coordination already active")
-		return
-	}
-	durableCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), hoistCoordinationTimeout)
-	defer cancel()
-	committed := false
-	defer func() {
-		if committed {
-			return
-		}
-		_, _ = s.client.FinishCoordination(
-			durableCtx,
-			catalog.FinishCoordReq{OpID: req.OpID, Abort: true},
-		)
-	}()
-	s.commitHoist(w, durableCtx, snap.Catalog, child, ancestor, principal, req, &committed)
-}
-
-func validateHoistPaths(w http.ResponseWriter, req hoistRequest) (string, string, bool) {
-	child, err := domain.NormalizeSpacePath(req.ChildSpacePath)
-	if err != nil {
-		WriteError(w, http.StatusBadRequest, "INVALID_SPACE_PATH", "invalid child space path")
-		return "", "", false
-	}
-	ancestor, err := domain.NormalizeSpacePath(req.AncestorSpacePath)
-	if err != nil {
-		WriteError(w, http.StatusBadRequest, "INVALID_SPACE_PATH", "invalid ancestor space path")
-		return "", "", false
-	}
-	if child == ancestor || domain.IsStrictAncestor(child, ancestor) {
-		WriteError(w, http.StatusForbidden, "DEMOTION_FORBIDDEN", "downward hoist is forbidden")
-		return "", "", false
-	}
-	if !domain.IsStrictAncestor(ancestor, child) {
-		WriteError(w, http.StatusBadRequest, "INVALID_INPUT", "ancestor must be a strict ancestor of child")
-		return "", "", false
-	}
-	return child, ancestor, true
-}
-
-func (s *spaceServer) commitHoist(
-	w http.ResponseWriter,
-	ctx context.Context,
-	cat domain.CatalogState,
-	child, ancestor string,
-	principal protocol.CallerPrincipal,
-	req hoistRequest,
-	committed *bool,
-) {
-	childState, err := s.client.rawState(ctx, child)
-	if err != nil {
-		writeInternalError(w)
-		return
-	}
-	ancestorState, err := s.client.rawState(ctx, ancestor)
-	if err != nil {
-		writeInternalError(w)
-		return
-	}
-	if childState == nil || ancestorState == nil ||
-		childState.SpacePath == "" || ancestorState.SpacePath == "" {
-		WriteError(w, http.StatusNotFound, "SPACE_NOT_FOUND", "space state not found")
-		return
-	}
-	ontos, err := s.client.CollectAncestorOntologies(ctx, ancestor)
-	if err != nil {
-		writeInternalError(w)
-		return
-	}
-	if _, _, _, err := domain.PlanAndApplyHoist(
-		cat, ontos, *childState, *ancestorState, principal, req.Hoist,
-	); err != nil {
-		writeHoistError(w, err)
-		return
-	}
-	plan, err := domain.BuildHoistAncestorMutation(
-		cat, *childState, *ancestorState, principal, req.Hoist,
-	)
-	if err != nil {
-		writeHoistError(w, err)
-		return
-	}
-	resp, err := s.client.ApplySpaceMutation(ctx, ancestor, space.ApplyMutationReq{
-		SpacePath:          ancestor,
-		Catalog:            cat,
-		AncestorOntologies: ontos,
-		Principal:          principal,
-		FromSpace:          child,
-		HoistOpID:          req.OpID,
-		HoistOldHostPath:   child,
-		HoistNewHostPath:   ancestor,
-		HoistOldEntityID:   req.Hoist.CanonicalEntityID,
-		HoistNewAnchorID:   req.Hoist.GlobalAnchorID,
-		Summary:            req.Hoist.Summary,
-		Mutation:           plan.Mutation,
-	})
-	if err != nil {
-		writeInternalError(w)
-		return
-	}
-	if !resp.Accepted {
-		writeCommandRejected(w, resp.ErrorCode)
-		return
-	}
-	if resp.Result.Outcome == domain.OutcomeQueuedForReview {
-		WriteJSON(w, http.StatusAccepted, resp)
-		return
-	}
-	*committed = true
-	finishReq := catalog.FinishCoordReq{
-		OpID:        req.OpID,
-		OldHostPath: child,
-		NewHostPath: ancestor,
-		OldEntityID: req.Hoist.CanonicalEntityID,
-		NewAnchorID: req.Hoist.GlobalAnchorID,
-	}
-	if err := s.finishHoistDurably(ctx, cat, principal, child, finishReq); err != nil {
-		writeInternalError(w)
-		return
-	}
-	WriteJSON(w, http.StatusOK, resp)
-}
-
-// finishHoistDurably guarantees that once the ancestor mutation is committed,
-// the catalog coordination reaches the committed state with symlink
-// redirection applied, even when a FinishCoordination RPC outcome is ambiguous
-// or a transient failure leaves the lease coordinating.
-func (s *spaceServer) finishHoistDurably(
-	ctx context.Context,
-	initial domain.CatalogState,
-	principal protocol.CallerPrincipal,
-	child string,
-	finishReq catalog.FinishCoordReq,
-) error {
-	hadTargets := hoistHasRedirectTargets(initial, finishReq)
-	const attempts = 4
-	var lastErr error
-	for attempt := 0; attempt < attempts; attempt++ {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		resp, err := s.client.FinishCoordination(ctx, finishReq)
-		if err == nil && resp.Finished && !resp.Aborted {
-			return nil
-		}
-		if err != nil {
-			lastErr = err
-		} else {
-			lastErr = fmt.Errorf("catalog finish did not commit: %+v", resp)
-		}
-		if hadTargets && s.hoistRedirectApplied(ctx, principal, finishReq) {
-			return nil
-		}
-		began, beginErr := s.client.BeginCoordination(ctx, catalog.BeginCoordReq{
-			OpID: finishReq.OpID, Actor: principal, SpacePath: child,
-		})
-		if beginErr != nil {
-			lastErr = beginErr
-			continue
-		}
-		if !began.Started && began.OpID != finishReq.OpID {
-			lastErr = fmt.Errorf("catalog coordination held by op %q", began.OpID)
-		}
-	}
-	if lastErr == nil {
-		lastErr = errors.New("catalog coordination did not finish")
-	}
-	return lastErr
-}
-
-func hoistHasRedirectTargets(cat domain.CatalogState, req catalog.FinishCoordReq) bool {
-	oldHost, err := domain.NormalizeSpacePath(req.OldHostPath)
-	if err != nil {
-		return false
-	}
-	for _, link := range cat.Symlinks {
-		if link.Active && link.HostSpacePath == oldHost && link.EntityID == req.OldEntityID {
-			return true
-		}
-	}
-	return false
-}
-
-func (s *spaceServer) hoistRedirectApplied(
-	ctx context.Context,
-	principal protocol.CallerPrincipal,
-	req catalog.FinishCoordReq,
-) bool {
-	snap, err := s.client.GetCatalogSnapshot(ctx, catalog.GetCatalogReq{Caller: &principal})
-	if err != nil {
-		return false
-	}
-	return !hoistHasRedirectTargets(snap.Catalog, req)
-}
-
-func writeHoistError(w http.ResponseWriter, err error) {
-	switch {
-	case errors.Is(err, domain.ErrDemotionForbidden):
-		WriteError(w, http.StatusForbidden, "DEMOTION_FORBIDDEN", "downward hoist is forbidden")
-	case errors.Is(err, domain.ErrPermissionDenied):
-		WriteError(w, http.StatusForbidden, "PERMISSION_DENIED", "permission denied")
-	case errors.Is(err, domain.ErrAgentModeReadOnly):
-		WriteError(w, http.StatusForbidden, "AGENT_MODE_READ_ONLY", "space is read-only for agents")
-	case errors.Is(err, domain.ErrSpaceNotFound):
-		WriteError(w, http.StatusNotFound, "SPACE_NOT_FOUND", "space not found")
-	case errors.Is(err, domain.ErrInvalidHoistTarget),
-		errors.Is(err, domain.ErrInvalidMention),
-		errors.Is(err, domain.ErrInvalidClaim),
-		errors.Is(err, domain.ErrEmptyMutation):
-		WriteError(w, http.StatusBadRequest, "INVALID_INPUT", "invalid hoist request")
-	default:
-		writeInternalError(w)
-	}
+	return s.client.CollectImportedOntologies(ctx, cat, principal, spacePath)
 }

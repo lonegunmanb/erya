@@ -302,10 +302,8 @@ func (l *Logic) QueryCatalogSnapshot(_ catalog.CatalogCtrl, dom catalog.CatalogD
 		return nil, err
 	}
 	resp := &catalog.GetCatalogResp{Catalog: base.State.Clone()}
-	caller := protocol.CallerPrincipal{}
 	if req.Caller != nil {
-		caller = *req.Caller
-		allowed, denied, err := domaincore.AllowedSearchScope(base.State, caller)
+		allowed, denied, err := domaincore.AllowedSearchScope(base.State, *req.Caller)
 		if err != nil {
 			return nil, err
 		}
@@ -324,15 +322,6 @@ func eventPath(primary, fallback string) string {
 		return norm
 	}
 	return path
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, v := range values {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
 }
 
 func appendCatalogJournalOutbox(dom *catalog.CatalogDomain, ev domaincore.CognitiveEvent) error {

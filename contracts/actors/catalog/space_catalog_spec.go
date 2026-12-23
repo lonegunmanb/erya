@@ -109,7 +109,6 @@ type SpaceCatalogSpec struct {
 
 //erya:rpc trigger=rpc
 func (s *SpaceCatalogSpec) ApplyCatalogCommand(req CatalogCommandReq) CatalogCommandResp {
-	//nolint:gocritic // specgen requires an exhaustive outcome switch over the domain enum.
 	switch actorspec.Eval(s.dom.DecideCatalogCommand(req)) {
 	case CmdCommitted:
 		s.ctrl.Epoch = s.ctrl.Epoch + 1

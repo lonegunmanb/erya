@@ -1,8 +1,6 @@
 package server_test
 
 import (
-	"context"
-	"encoding/json"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -15,58 +13,8 @@ import (
 	"github.com/lonegunmanb/erya/internal/server"
 )
 
-func TestV2API_QC026_CatalogSymlinkEntityIDAfterMove(t *testing.T) {
-	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
-	admin := adminHeaders()
-	createTestSpaces(t, api, admin, "/source", "/via", "/vault")
-	grantTestPermission(t, api, admin, "/vault", "user:admin", 7)
-	v2SetupRootOntology(t, api, admin)
-	v2SetImports(t, api, admin, "/source", v2RootImports(), http.StatusOK)
-	v2SetImports(t, api, admin, "/via", v2RootImports(), http.StatusOK)
-	for _, entity := range []string{"person:sym", "person:keep"} {
-		v2ApplyFact(t, api, admin, "/source", "obs-"+entity, "claim-"+entity, "flagged",
-			domain.PolarityPositive, adminPrincipal, v2Person(entity, entity))
-		v2Call(t, api, http.MethodPut, "/api/v1/entities/"+entity+"/settings", admin, map[string]any{
-			"space_path": "/source", "visibility": "PUBLIC",
-		}, http.StatusOK)
-	}
-	for _, link := range []struct{ id, entity string }{
-		{"link-sym", "person:sym"},
-		{"link-keep", "person:keep"},
-	} {
-		mustAPICommand(t, api, http.MethodPost, "/api/v1/symlinks", admin, map[string]any{
-			"link_id": link.id, "via_space_path": "/via", "host_space_path": "/source",
-			"entity_id": link.entity, "mode": "RO", "allowed_predicates": []string{"flagged"}, "epoch": 1,
-		}, http.StatusCreated)
-	}
-	grantTestPermission(t, api, admin, "/source", "user:bob", 1)
-	grantTestPermission(t, api, admin, "/via", "user:bob", 1)
-	bob := headersFor(protocol.PrincipalUser, "user:bob")
-	before, _ := fetchCatalog(t, api, bob)
-	if _, ok := before.Catalog.Symlinks["link-sym"]; !ok {
-		t.Fatalf("readable symlink missing before move: %+v", before.Catalog.Symlinks)
-	}
-
-	v2Call(t, api, http.MethodPost, "/api/v1/entities/move", admin, map[string]any{
-		"entity_id": "person:sym", "from_space_path": "/source",
-		"to_space_path": "/vault", "new_visibility": "PUBLIC",
-	}, http.StatusOK)
-	setTestVaultFence(t, api, admin, "/vault", true)
-
-	after, raw := fetchCatalog(t, api, bob)
-	if _, ok := after.Catalog.Symlinks["link-sym"]; ok {
-		t.Fatalf("moved entity symlink leaked: %+v", after.Catalog.Symlinks["link-sym"])
-	}
-	if _, ok := after.Catalog.Symlinks["link-keep"]; !ok {
-		t.Fatalf("readable symlink disappeared after move: %+v", after.Catalog.Symlinks)
-	}
-	if strings.Contains(string(raw), "link-sym") || strings.Contains(string(raw), "person:sym") {
-		t.Fatalf("catalog response leaked moved entity symlink: %s", raw)
-	}
-}
-
 func TestV2API_QC027_PeerRevokeEndpointOwnerAfterTargetUnreadable(t *testing.T) {
-	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
+	api := newTestAPI(t, server.Options{})
 	admin := adminHeaders()
 	createTestSpaces(t, api, admin, "/public", "/vault")
 	grantTestPermission(t, api, admin, "/vault", "user:admin", 7)
@@ -141,101 +89,6 @@ func activateTestPeerLink(t *testing.T, api *testAPI, admin map[string]string, l
 	}
 }
 
-func TestV2API_QC028_PreviewProjectedBaselineEdges(t *testing.T) {
-	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
-	admin := adminHeaders()
-	createTestSpaces(t, api, admin, "/public", "/via", "/vault")
-	grantTestPermission(t, api, admin, "/vault", "user:admin", 7)
-	v2SetupRootOntology(t, api, admin)
-	v2ApplyMutation(t, api, admin, "/", "add associated term", domain.WriteMutation{
-		Terms: []domain.TermDef{spaceTerm("associated", domain.TermPredicate, []domain.RoleDef{
-			{Name: "left", EntityKind: "person"}, {Name: "right", EntityKind: "person"},
-		}, false)},
-	}, http.StatusOK)
-	for _, path := range []string{"/public", "/via", "/vault"} {
-		v2SetImports(t, api, admin, path, v2RootImports(), http.StatusOK)
-	}
-	v2ApplyFact(t, api, admin, "/via", "obs-proj-a", "claim-proj-a", "flagged",
-		domain.PolarityPositive, adminPrincipal, v2Person("person:proj-a", "投影源"))
-	v2ApplyFact(t, api, admin, "/public", "obs-proj-b", "claim-proj-b", "flagged",
-		domain.PolarityPositive, adminPrincipal, v2Person("person:proj-b", "投影目标"))
-	v2ApplyFact(t, api, admin, "/vault", "obs-hidden", "claim-hidden", "flagged",
-		domain.PolarityPositive, adminPrincipal, v2Person("person:hidden", "隐藏目标"))
-	for entity, spacePath := range map[string]string{
-		"person:proj-a": "/via", "person:proj-b": "/public",
-	} {
-		v2Call(t, api, http.MethodPut, "/api/v1/entities/"+entity+"/settings", admin, map[string]any{
-			"space_path": spacePath, "visibility": "PUBLIC",
-		}, http.StatusOK)
-	}
-	grantTestPermission(t, api, admin, "/via", "user:bob", 1)
-	grantTestPermission(t, api, admin, "/public", "user:bob", 1)
-	setTestVaultFence(t, api, admin, "/vault", true)
-
-	ctx := context.Background()
-	rootResp, err := api.cluster.Space("/").QuerySpace(ctx, space.QuerySpaceReq{
-		SpacePath: "/", Kind: space.QueryRawState,
-	})
-	if err != nil || rootResp == nil || rootResp.State == nil {
-		t.Fatalf("root raw state=%+v err=%v", rootResp, err)
-	}
-	viaResp, err := api.cluster.Space("/via").QuerySpace(ctx, space.QuerySpaceReq{
-		SpacePath: "/via", Kind: space.QueryRawState,
-	})
-	if err != nil || viaResp == nil || viaResp.State == nil {
-		t.Fatalf("via raw state=%+v err=%v", viaResp, err)
-	}
-	roots := []domain.OntologyLayer{rootResp.State.Ontology, viaResp.State.Ontology}
-	projResp, err := api.cluster.Space("/via").ReceiveProjection(ctx, space.ReceiveProjReq{
-		SpacePath:          "/via",
-		AncestorOntologies: roots,
-		LinkID:             "link-proj-preview",
-		Epoch:              1,
-		Facts: []domain.BaselineFact{
-			{
-				Predicate: "associated", Args: []string{"person:proj-a", "person:proj-b"},
-				RootObsIDs: []string{"obs-proj-visible"}, OriginSpace: "/public",
-				EntityRoleIndexes: []int{0, 1}, EntityRoleKinds: []string{"person", "person"},
-			},
-			{
-				Predicate: "associated", Args: []string{"person:proj-a", "person:hidden"},
-				RootObsIDs: []string{"obs-proj-hidden"}, OriginSpace: "/public",
-				EntityRoleIndexes: []int{0, 1}, EntityRoleKinds: []string{"person", "person"},
-			},
-		},
-	})
-	if err != nil || projResp == nil || !projResp.Accepted {
-		t.Fatalf("receive projection resp=%+v err=%v", projResp, err)
-	}
-
-	bob := headersFor(protocol.PrincipalUser, "user:bob")
-	status, raw := api.do(t, http.MethodPost, "/api/v1/entities/preview", bob,
-		map[string]any{"entity_id": "person:proj-a", "max_hops": 1})
-	if status != http.StatusOK {
-		t.Fatalf("projected preview status=%d body=%s", status, raw)
-	}
-	if strings.Contains(string(raw), "person:hidden") || strings.Contains(string(raw), "obs-proj-hidden") {
-		t.Fatalf("preview leaked unreadable projection: %s", raw)
-	}
-	var preview domain.GraphPreviewResp
-	if err := json.Unmarshal(raw, &preview); err != nil {
-		t.Fatalf("decode projected preview: %v body=%s", err, raw)
-	}
-	found := false
-	for _, edge := range preview.Edges {
-		if edge.Predicate == "associated" && edge.FromEntity == "person:proj-a" &&
-			edge.ToEntity == "person:proj-b" && edge.SpacePath == "/public" {
-			found = true
-		}
-		if edge.ToEntity == "person:hidden" {
-			t.Fatalf("hidden projected edge present: %+v", edge)
-		}
-	}
-	if !found {
-		t.Fatalf("projected baseline edge missing: %s", raw)
-	}
-}
-
 func TestV2API_QC003_RuleFanoutVerifiedHandoff(t *testing.T) {
 	var a *accountingQueryInvoker
 	var armed atomic.Bool
@@ -245,7 +98,7 @@ func TestV2API_QC003_RuleFanoutVerifiedHandoff(t *testing.T) {
 	var rawCount atomic.Int32
 	delegator := &validatingV2NibDelegator{}
 	api := newWrappedTestAPI(t, server.Options{
-		EnableV2WriteGate: true, EvalTimeout: 5 * time.Second, NibDelegator: delegator,
+		EvalTimeout: 5 * time.Second, NibDelegator: delegator,
 	}, func(inner relayInvoker) relayInvoker {
 		a = &accountingQueryInvoker{
 			inner: inner,
@@ -261,7 +114,7 @@ func TestV2API_QC003_RuleFanoutVerifiedHandoff(t *testing.T) {
 					return raw, nil
 				}
 				tampered.Add(1)
-				return tamperProjectionRaw(raw)
+				return tamperEpochRaw(raw)
 			},
 		}
 		return a

@@ -1,7 +1,6 @@
 package domain_test
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -434,16 +433,6 @@ func TestGraphPreview_Adversarial(t *testing.T) {
 	})
 }
 
-func gpQCPublicLayer() domain.OntologyLayer {
-	layer := gpLayer()
-	for _, name := range []string{"related", "triple", "has_scalar"} {
-		term := layer.Terms[name]
-		term.PublicBaseline = true
-		layer.Terms[name] = term
-	}
-	return layer
-}
-
 func gpQCNewState(t *testing.T, path string) domain.SpaceState {
 	t.Helper()
 	state, err := domain.NewSpaceState(path)
@@ -626,26 +615,3 @@ func TestGraphPreview_QCUnrelatedDirectoriesDoNotDominate(t *testing.T) {
 		t.Fatalf("average preview latency with unrelated spaces = %v, want <5ms", avg)
 	}
 }
-
-func gpJSONRoundTripSpace(t *testing.T, state domain.SpaceState) domain.SpaceState {
-	t.Helper()
-	raw, err := json.Marshal(state)
-	if err != nil {
-		t.Fatalf("marshal SpaceState: %v", err)
-	}
-	var out domain.SpaceState
-	if err := json.Unmarshal(raw, &out); err != nil {
-		t.Fatalf("unmarshal SpaceState: %v", err)
-	}
-	return out
-}
-
-func gpHasBaselinePredicate(facts []domain.BaselineFact, predicate string) bool {
-	for _, fact := range facts {
-		if fact.Predicate == predicate {
-			return true
-		}
-	}
-	return false
-}
-

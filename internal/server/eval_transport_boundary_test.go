@@ -192,8 +192,7 @@ func TestEvalTransportBoundaryReplyAccounting(t *testing.T) {
 	}
 	recorder := &transportBoundaryRecorder{inner: cluster.Invoker(), delay: 10 * time.Millisecond}
 	srv, err := NewServer(recorder, Options{
-		EnableV2WriteGate: true,
-		EvalTimeout:       80 * time.Millisecond,
+		EvalTimeout: 80 * time.Millisecond,
 	})
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)

@@ -28,11 +28,11 @@ type Observation struct {
 }
 
 type ScopedMention struct {
-	ID            string `json:"id"`
-	ObsID         string `json:"obs_id"`
-	EntityKind    string `json:"entity_kind"`
-	SurfaceText   string `json:"surface_text"`
-	Seq           uint64 `json:"seq"`
+	ID          string `json:"id"`
+	ObsID       string `json:"obs_id"`
+	EntityKind  string `json:"entity_kind"`
+	SurfaceText string `json:"surface_text"`
+	Seq         uint64 `json:"seq"`
 }
 
 type Polarity string

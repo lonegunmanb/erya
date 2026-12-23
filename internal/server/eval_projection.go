@@ -154,11 +154,6 @@ func (r *actorBoundedGraphReader) readableProjectionOrigins(entityIDs []string) 
 		for _, entry := range r.cat.EntityFootprints[entityID] {
 			r.addReadableProjectionOrigin(seen, entry.SpacePath)
 		}
-		for _, link := range r.cat.Symlinks {
-			if link.EntityID == entityID {
-				r.addReadableProjectionOrigin(seen, link.ViaSpacePath)
-			}
-		}
 	}
 	origins := make([]string, 0, len(seen))
 	for origin := range seen {

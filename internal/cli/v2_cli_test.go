@@ -87,7 +87,7 @@ func v2CLIEnv(t *testing.T, paths ...string) *cliTestEnv {
 			t.Error(err)
 		}
 	})
-	srv, err := server.NewServer(cluster.Invoker(), server.Options{EnableV2WriteGate: true})
+	srv, err := server.NewServer(cluster.Invoker(), server.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

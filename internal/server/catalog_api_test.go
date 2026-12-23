@@ -8,12 +8,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"slices"
 	"strings"
 	"testing"
 
-	"github.com/go-chi/chi/v5"
 	"github.com/lonegunmanb/erya/internal/actor/catalog"
 	"github.com/lonegunmanb/erya/internal/actorhost"
 	"github.com/lonegunmanb/erya/internal/domain"
@@ -75,31 +73,6 @@ func newTestAPI(t *testing.T, opts server.Options) *testAPI {
 		}
 	})
 	return &testAPI{cluster: cluster, server: httpServer, client: httpServer.Client()}
-}
-
-func newMountedTestAPI(t *testing.T, opts server.Options, mountPrefix string) *testAPI {
-	t.Helper()
-	cluster, err := actorhost.NewMemCluster("user:admin")
-	if err != nil {
-		t.Fatalf("NewMemCluster: %v", err)
-	}
-	srv, err := server.NewServer(cluster.Invoker(), opts)
-	if err != nil {
-		t.Fatalf("NewServer: %v", err)
-	}
-	root := chi.NewRouter()
-	root.Mount(mountPrefix, srv.Handler())
-	httpServer := httptest.NewServer(root)
-	t.Cleanup(func() {
-		httpServer.Close()
-		if drainErr := cluster.WaitOutboxDrained(testOutboxDrainTimeout); drainErr != nil {
-			t.Errorf("WaitOutboxDrained: %v", drainErr)
-		}
-		if closeErr := cluster.Close(); closeErr != nil {
-			t.Errorf("Close: %v", closeErr)
-		}
-	})
-	return &testAPI{cluster: cluster, server: httpServer, client: httpServer.Client(), prefix: mountPrefix}
 }
 
 func (api *testAPI) do(
@@ -229,33 +202,9 @@ func TestCatalogAPI_FullLifecycleOverHTTP(t *testing.T) {
 
 	admin := adminHeaders()
 	mustLifecycleSetup(t, api, admin)
-	link := domain.SymlinkDef{
-		LinkID:            "link-sales-zhang",
-		ViaSpacePath:      "/general",
-		HostSpacePath:     "/sales",
-		EntityID:          "person:zhang",
-		Mode:              domain.SymlinkRW,
-		AllowedPredicates: []string{"public_note"},
-		Epoch:             1,
-	}
-	status, raw = api.do(t, http.MethodPost, "/api/v1/symlinks", admin, link)
-	mustCommand(t, status, http.StatusCreated, raw)
 
 	assertAdminCatalogScope(t, api, admin)
 	assertAgentAndAliceCatalogScope(t, api)
-
-	status, raw = api.do(t, http.MethodDelete, "/api/v1/symlinks/link-sales-zhang", admin, nil)
-	mustCommand(t, status, http.StatusOK, raw)
-
-	status, raw = api.do(t, http.MethodGet, "/api/v1/catalog", admin, nil)
-	final := decodeCatalog(t, status, raw)
-	got, ok := final.Catalog.Symlinks["link-sales-zhang"]
-	if !ok {
-		t.Fatalf("unlinked symlink disappeared from catalog: %+v", final.Catalog.Symlinks)
-	}
-	if got.Active || got.Epoch != 2 {
-		t.Fatalf("unlinked symlink = %+v, want inactive epoch 2", got)
-	}
 }
 
 func mustLifecycleSetup(t *testing.T, api *testAPI, admin map[string]string) {
@@ -332,10 +281,6 @@ func assertAdminCatalogScope(t *testing.T, api *testAPI, admin map[string]string
 		!slices.Equal(ceiling.AllowedPrefixes, []string{"/sales"}) {
 		t.Fatalf("agent:bot1 ceiling = %+v ok=%v", ceiling, ok)
 	}
-	link, ok := envelope.Catalog.Symlinks["link-sales-zhang"]
-	if !ok || !link.Active || link.HostSpacePath != "/sales" || link.ViaSpacePath != "/general" {
-		t.Fatalf("registered symlink = %+v ok=%v", link, ok)
-	}
 }
 
 func assertAgentAndAliceCatalogScope(t *testing.T, api *testAPI) {
@@ -370,7 +315,6 @@ type adversarialCase struct {
 func TestCatalogAPI_Adversarial(t *testing.T) {
 	admin := adminHeaders()
 	cases := adversarialAuthCases()
-	cases = append(cases, adversarialGovernanceCases(admin)...)
 	cases = append(cases, adversarialBodyAndPathCases(admin)...)
 	cases = append(cases, adversarialConflictAndNotFoundCases(admin)...)
 	for _, tc := range cases {
@@ -464,41 +408,11 @@ func adversarialAuthCases() []adversarialCase {
 			wantStatus: http.StatusForbidden, wantCode: "PERMISSION_DENIED",
 		},
 		{
-			name:   "axis1 agent cannot register symlink",
-			method: http.MethodPost, path: "/api/v1/symlinks",
-			headers: headersFor(protocol.PrincipalAgent, "agent:bot1"),
-			body: domain.SymlinkDef{
-				LinkID: "link-agent", ViaSpacePath: "/general", HostSpacePath: "/general",
-				EntityID: "person:bot", Mode: domain.SymlinkRO,
-			},
-			wantStatus: http.StatusForbidden, wantCode: "PERMISSION_DENIED",
-		},
-		{
 			name:   "axis1 agent cannot set agent mode",
 			method: http.MethodPut, path: "/api/v1/spaces/mode",
 			headers:    headersFor(protocol.PrincipalAgent, "agent:bot1"),
 			body:       map[string]any{"space_path": "/sales", "explicit_mode": "AUTOPILOT"},
 			wantStatus: http.StatusForbidden, wantCode: "PERMISSION_DENIED",
-		},
-	}
-}
-
-func adversarialGovernanceCases(admin map[string]string) []adversarialCase {
-	return []adversarialCase{
-		{
-			name:   "axis5 visible agent cannot unlink symlink",
-			method: http.MethodDelete, path: "/api/v1/symlinks/link-a",
-			headers:    headersFor(protocol.PrincipalAgent, "agent:bot1"),
-			wantStatus: http.StatusForbidden, wantCode: "GOVERNANCE_HUMAN_ONLY",
-			prepare: func(t *testing.T, api *testAPI) {
-				seedTwoSymlinks(t, api, admin)
-				grantTestPermission(t, api, admin, "/", "agent:bot1", 1)
-				mustAPICommand(t, api, http.MethodPut, "/api/v1/agents/ceilings", admin,
-					map[string]any{
-						"agent_id": "agent:bot1", "max_perm": domain.PermRead,
-						"allowed_prefixes": []string{"/"},
-					}, http.StatusOK)
-			},
 		},
 	}
 }
@@ -554,22 +468,6 @@ func adversarialBodyAndPathCases(admin map[string]string) []adversarialCase {
 			wantStatus: http.StatusBadRequest, wantCode: "INVALID_INPUT",
 		},
 		{
-			name:   "axis2 invalid symlink payload fails closed",
-			method: http.MethodPost, path: "/api/v1/symlinks",
-			headers: admin, body: map[string]any{},
-			wantStatus: http.StatusBadRequest, wantCode: "INVALID_INPUT",
-		},
-		{
-			name:   "axis2 ancestor-related symlink rejected",
-			method: http.MethodPost, path: "/api/v1/symlinks",
-			headers: admin,
-			body: domain.SymlinkDef{
-				LinkID: "link-bad", ViaSpacePath: "/general", HostSpacePath: "/general",
-				EntityID: "person:x", Mode: domain.SymlinkRW,
-			},
-			wantStatus: http.StatusBadRequest, wantCode: "INVALID_INPUT",
-		},
-		{
 			name:   "axis2 grant on missing space not found",
 			method: http.MethodPut, path: "/api/v1/spaces/grants",
 			headers:    admin,
@@ -593,12 +491,6 @@ func adversarialConflictAndNotFoundCases(admin map[string]string) []adversarialC
 			},
 		},
 		{
-			name:   "axis3 delete missing symlink not found",
-			method: http.MethodDelete, path: "/api/v1/symlinks/missing",
-			headers:    admin,
-			wantStatus: http.StatusNotFound, wantCode: "NOT_FOUND",
-		},
-		{
 			name:   "axis3 grant ungoverned space denied",
 			method: http.MethodPut, path: "/api/v1/spaces/grants",
 			headers:    headersFor(protocol.PrincipalUser, "user:alice"),
@@ -606,54 +498,6 @@ func adversarialConflictAndNotFoundCases(admin map[string]string) []adversarialC
 			wantStatus: http.StatusForbidden, wantCode: "PERMISSION_DENIED",
 		},
 	}
-}
-
-func seedTwoSymlinks(t *testing.T, api *testAPI, admin map[string]string) {
-	t.Helper()
-	for _, path := range []string{"/sales", "/eng"} {
-		status, raw := api.do(t, http.MethodPost, "/api/v1/spaces", admin,
-			map[string]any{"space_path": path})
-		mustCommand(t, status, http.StatusCreated, raw)
-	}
-	links := []domain.SymlinkDef{
-		{
-			LinkID: "link-a", ViaSpacePath: "/general", HostSpacePath: "/sales",
-			EntityID: "person:a", Mode: domain.SymlinkRO, Epoch: 1,
-		},
-		{
-			LinkID: "link-b", ViaSpacePath: "/general", HostSpacePath: "/eng",
-			EntityID: "person:b", Mode: domain.SymlinkRO, Epoch: 1,
-		},
-	}
-	for _, link := range links {
-		status, raw := api.do(t, http.MethodPost, "/api/v1/symlinks", admin, link)
-		mustCommand(t, status, http.StatusCreated, raw)
-	}
-}
-
-func TestCatalogAPI_SymlinkSiblingIsolation(t *testing.T) {
-	api := newTestAPI(t, server.Options{})
-	admin := adminHeaders()
-	seedTwoSymlinks(t, api, admin)
-
-	status, raw := api.do(t, http.MethodDelete, "/api/v1/symlinks/link-a", admin, nil)
-	mustCommand(t, status, http.StatusOK, raw)
-
-	status, raw = api.do(t, http.MethodGet, "/api/v1/catalog", admin, nil)
-	envelope := decodeCatalog(t, status, raw)
-	linkA, okA := envelope.Catalog.Symlinks["link-a"]
-	linkB, okB := envelope.Catalog.Symlinks["link-b"]
-	if !okA || !okB {
-		t.Fatalf("symlinks lost after unlink: %+v", envelope.Catalog.Symlinks)
-	}
-	if linkA.Active || linkA.Epoch != 2 {
-		t.Fatalf("link-a = %+v, want inactive epoch 2", linkA)
-	}
-	if !linkB.Active || linkB.Epoch != 1 || linkB.EntityID != "person:b" {
-		t.Fatalf("sibling link-b mutated: %+v", linkB)
-	}
-	status, raw = api.do(t, http.MethodDelete, "/api/v1/symlinks/link-missing", admin, nil)
-	assertAPIError(t, status, http.StatusNotFound, "NOT_FOUND", raw)
 }
 
 func TestCatalogAPI_CustomAuthenticator(t *testing.T) {
@@ -851,13 +695,6 @@ func TestCatalogAPI_CatalogProjectionHidesVaultMetadata(t *testing.T) {
 			"agent_id": "agent:secretbot", "max_perm": 1,
 			"allowed_prefixes": []string{"/payroll/employees"},
 		}, http.StatusOK)
-	link := domain.SymlinkDef{
-		LinkID: "link-secret", ViaSpacePath: "/payroll/employees",
-		HostSpacePath: "/private-vault", EntityID: "person:secret",
-		Mode: domain.SymlinkRO, Epoch: 1,
-	}
-	mustAPICommand(t, api, http.MethodPost, "/api/v1/symlinks", admin, link, http.StatusCreated)
-
 	alice := headersFor(protocol.PrincipalUser, "user:alice")
 	aliceCatalog, _ := fetchCatalog(t, api, alice)
 	if !slices.Equal(aliceCatalog.AllowedPrefixes, []string{"/"}) ||
@@ -873,9 +710,6 @@ func TestCatalogAPI_CatalogProjectionHidesVaultMetadata(t *testing.T) {
 			t.Fatalf("alice catalog leaked hidden space %q: %+v", hidden, aliceCatalog.Catalog.Spaces)
 		}
 	}
-	if _, ok := aliceCatalog.Catalog.Symlinks["link-secret"]; ok {
-		t.Fatalf("alice catalog leaked private symlink: %+v", aliceCatalog.Catalog.Symlinks)
-	}
 	if _, ok := aliceCatalog.Catalog.AgentCeilings["agent:secretbot"]; ok {
 		t.Fatalf("alice catalog leaked hidden ceiling: %+v", aliceCatalog.Catalog.AgentCeilings)
 	}
@@ -884,7 +718,7 @@ func TestCatalogAPI_CatalogProjectionHidesVaultMetadata(t *testing.T) {
 		t.Fatalf("marshal alice catalog: %v", err)
 	}
 	for _, forbidden := range []string{
-		"/payroll", "/private-vault", "user:reviewer", "person:secret", "link-secret", "secretbot",
+		"/payroll", "/private-vault", "user:reviewer", "secretbot",
 	} {
 		if strings.Contains(string(aliceBytes), forbidden) {
 			t.Fatalf("alice catalog contains forbidden %q: %s", forbidden, aliceBytes)
@@ -898,13 +732,8 @@ func TestCatalogAPI_CatalogProjectionHidesVaultMetadata(t *testing.T) {
 	if _, ok := adminCatalog.Catalog.Spaces["/payroll"]; ok {
 		t.Fatalf("admin catalog leaked fenced space: %+v", adminCatalog.Catalog.Spaces)
 	}
-	if _, ok := adminCatalog.Catalog.Symlinks["link-secret"]; ok {
-		t.Fatalf("admin catalog leaked fenced symlink: %+v", adminCatalog.Catalog.Symlinks)
-	}
 	mustAPICommand(t, api, http.MethodPut, "/api/v1/spaces/mode", admin,
 		map[string]any{"space_path": "/payroll/employees", "explicit_mode": "AUTOPILOT"},
-		http.StatusOK)
-	mustAPICommand(t, api, http.MethodDelete, "/api/v1/symlinks/link-secret", admin, nil,
 		http.StatusOK)
 }
 
@@ -943,114 +772,6 @@ func TestCatalogAPI_ScopeFieldsAlwaysEmitted(t *testing.T) {
 	if len(noGrantCatalog.AllowedPrefixes) != 0 || len(noGrantCatalog.DeniedVaultFences) != 0 ||
 		len(noGrantCatalog.Catalog.Spaces) != 0 {
 		t.Fatalf("no-grant catalog = %+v", noGrantCatalog)
-	}
-}
-
-func TestCatalogAPI_UnlinkResolvesEscapedLinkIDs(t *testing.T) {
-	api := newTestAPI(t, server.Options{})
-	admin := adminHeaders()
-	createTestSpaces(t, api, admin, "/sales", "/eng")
-	links := []domain.SymlinkDef{
-		{
-			LinkID: "sales/quarterly", ViaSpacePath: "/general", HostSpacePath: "/sales",
-			EntityID: "person:q1", Mode: domain.SymlinkRO, Epoch: 1,
-		},
-		{
-			LinkID: "sales%2Fquarterly", ViaSpacePath: "/general", HostSpacePath: "/eng",
-			EntityID: "person:q2", Mode: domain.SymlinkRO, Epoch: 1,
-		},
-	}
-	for _, link := range links {
-		mustAPICommand(t, api, http.MethodPost, "/api/v1/symlinks", admin, link, http.StatusCreated)
-	}
-	slashPath := "/api/v1/symlinks/" + url.PathEscape("sales/quarterly")
-	mustAPICommand(t, api, http.MethodDelete, slashPath, admin, nil, http.StatusOK)
-	envelope, _ := fetchCatalog(t, api, admin)
-	first := envelope.Catalog.Symlinks["sales/quarterly"]
-	second := envelope.Catalog.Symlinks["sales%2Fquarterly"]
-	if first.Active || first.Epoch != 2 {
-		t.Fatalf("escaped slash link = %+v, want inactive epoch 2", first)
-	}
-	if !second.Active || second.Epoch != 1 {
-		t.Fatalf("literal percent link mutated by slash unlink: %+v", second)
-	}
-
-	literalPath := "/api/v1/symlinks/" + url.PathEscape("sales%2Fquarterly")
-	mustAPICommand(t, api, http.MethodDelete, literalPath, admin, nil, http.StatusOK)
-	envelope, _ = fetchCatalog(t, api, admin)
-	if got := envelope.Catalog.Symlinks["sales/quarterly"]; got.Active || got.Epoch != 2 {
-		t.Fatalf("slash link changed by literal unlink: %+v", got)
-	}
-	if got := envelope.Catalog.Symlinks["sales%2Fquarterly"]; got.Active || got.Epoch != 2 {
-		t.Fatalf("literal link = %+v, want inactive epoch 2", got)
-	}
-}
-
-func TestCatalogAPI_UnlinkResolvesEscapedLinkIDsWhenMounted(t *testing.T) {
-	const mountPrefix = "/control"
-	api := newMountedTestAPI(t, server.Options{}, mountPrefix)
-	admin := adminHeaders()
-	for _, path := range []string{"/sales", "/eng"} {
-		mustAPICommand(t, api, http.MethodPost, mountPrefix+"/api/v1/spaces", admin,
-			map[string]any{"space_path": path}, http.StatusCreated)
-	}
-	links := []domain.SymlinkDef{
-		{
-			LinkID: "report/q2", ViaSpacePath: "/general", HostSpacePath: "/sales",
-			EntityID: "person:q1", Mode: domain.SymlinkRO, Epoch: 1,
-		},
-		{
-			LinkID: "report%2Fq2", ViaSpacePath: "/general", HostSpacePath: "/eng",
-			EntityID: "person:q2", Mode: domain.SymlinkRO, Epoch: 1,
-		},
-	}
-	for _, link := range links {
-		mustAPICommand(t, api, http.MethodPost, mountPrefix+"/api/v1/symlinks",
-			admin, link, http.StatusCreated)
-	}
-	literalPath := mountPrefix + "/api/v1/symlinks/" + url.PathEscape("report%2Fq2")
-	mustAPICommand(t, api, http.MethodDelete, literalPath, admin, nil, http.StatusOK)
-	envelope, _ := fetchCatalog(t, api, admin)
-	slash := envelope.Catalog.Symlinks["report/q2"]
-	literal := envelope.Catalog.Symlinks["report%2Fq2"]
-	if !slash.Active || slash.Epoch != 1 {
-		t.Fatalf("slash link mutated by mounted literal unlink: %+v", slash)
-	}
-	if literal.Active || literal.Epoch != 2 {
-		t.Fatalf("mounted literal link = %+v, want inactive epoch 2", literal)
-	}
-
-	slashPath := mountPrefix + "/api/v1/symlinks/" + url.PathEscape("report/q2")
-	mustAPICommand(t, api, http.MethodDelete, slashPath, admin, nil, http.StatusOK)
-	envelope, _ = fetchCatalog(t, api, admin)
-	if got := envelope.Catalog.Symlinks["report/q2"]; got.Active || got.Epoch != 2 {
-		t.Fatalf("mounted slash link = %+v, want inactive epoch 2", got)
-	}
-	if got := envelope.Catalog.Symlinks["report%2Fq2"]; got.Active || got.Epoch != 2 {
-		t.Fatalf("mounted literal link changed by slash unlink: %+v", got)
-	}
-}
-
-func TestCatalogAPI_UnlinkDoesNotDoubleDecodeLiteralPercentID(t *testing.T) {
-	api := newTestAPI(t, server.Options{})
-	admin := adminHeaders()
-	createTestSpaces(t, api, admin, "/eng")
-	link := domain.SymlinkDef{
-		LinkID: "sales%2Fquarterly", ViaSpacePath: "/general", HostSpacePath: "/eng",
-		EntityID: "person:q2", Mode: domain.SymlinkRO, Epoch: 1,
-	}
-	mustAPICommand(t, api, http.MethodPost, "/api/v1/symlinks", admin, link, http.StatusCreated)
-	status, raw := api.do(t, http.MethodDelete, "/api/v1/symlinks/sales%2Fquarterly", admin, nil)
-	assertAPIError(t, status, http.StatusNotFound, "NOT_FOUND", raw)
-	envelope, _ := fetchCatalog(t, api, admin)
-	if got := envelope.Catalog.Symlinks["sales%2Fquarterly"]; !got.Active || got.Epoch != 1 {
-		t.Fatalf("raw percent path mutated literal link: %+v", got)
-	}
-	escapedLiteral := "/api/v1/symlinks/" + url.PathEscape("sales%2Fquarterly")
-	mustAPICommand(t, api, http.MethodDelete, escapedLiteral, admin, nil, http.StatusOK)
-	envelope, _ = fetchCatalog(t, api, admin)
-	if got := envelope.Catalog.Symlinks["sales%2Fquarterly"]; got.Active || got.Epoch != 2 {
-		t.Fatalf("literal link = %+v, want inactive epoch 2", got)
 	}
 }
 
@@ -1171,12 +892,6 @@ func TestCatalogAPI_MutationExistenceMasking(t *testing.T) {
 	setTestVaultFence(t, api, admin, "/internal/hr", true)
 	setTestVaultFence(t, api, admin, "/internal/hr2", true)
 	grantTestPermission(t, api, admin, "/", "user:alice", 1)
-	privateLink := domain.SymlinkDef{
-		LinkID: "private-link", ViaSpacePath: "/internal/hr",
-		HostSpacePath: "/internal/hr2", EntityID: "person:private",
-		Mode: domain.SymlinkRO, Epoch: 1,
-	}
-	mustAPICommand(t, api, http.MethodPost, "/api/v1/symlinks", admin, privateLink, http.StatusCreated)
 	alice := headersFor(protocol.PrincipalUser, "user:alice")
 
 	createExisting, createExistingRaw := api.do(t, http.MethodPost, "/api/v1/spaces", alice,
@@ -1225,46 +940,11 @@ func TestCatalogAPI_MutationExistenceMasking(t *testing.T) {
 		})
 	}
 
-	duplicateLink := privateLink
-	newLink := domain.SymlinkDef{
-		LinkID: "new-link", ViaSpacePath: "/internal/hr", HostSpacePath: "/internal/hr2",
-		EntityID: "person:other", Mode: domain.SymlinkRO, Epoch: 1,
-	}
-	registerExisting, registerExistingRaw := api.do(t, http.MethodPost, "/api/v1/symlinks",
-		alice, duplicateLink)
-	registerMissing, registerMissingRaw := api.do(t, http.MethodPost, "/api/v1/symlinks",
-		alice, newLink)
-	assertEquivalentAPIError(t, "register hidden/missing",
-		registerExisting, registerExistingRaw, registerMissing, registerMissingRaw)
-	assertAPIError(t, registerExisting, http.StatusForbidden, "PERMISSION_DENIED", registerExistingRaw)
-
-	unlinkExisting, unlinkExistingRaw := api.do(t, http.MethodDelete,
-		"/api/v1/symlinks/private-link", alice, nil)
-	unlinkMissing, unlinkMissingRaw := api.do(t, http.MethodDelete,
-		"/api/v1/symlinks/missing-link", alice, nil)
-	assertEquivalentAPIError(t, "unlink hidden/missing",
-		unlinkExisting, unlinkExistingRaw, unlinkMissing, unlinkMissingRaw)
-	assertAPIError(t, unlinkExisting, http.StatusNotFound, "NOT_FOUND", unlinkExistingRaw)
-
 	status, raw := api.do(t, http.MethodPost, "/api/v1/spaces", admin,
 		map[string]any{"space_path": "/sales"})
 	assertAPIError(t, status, http.StatusConflict, "SPACE_ALREADY_EXISTS", raw)
-	status, raw = api.do(t, http.MethodDelete, "/api/v1/symlinks/missing-link", admin, nil)
-	assertAPIError(t, status, http.StatusNotFound, "NOT_FOUND", raw)
 	mustAPICommand(t, api, http.MethodPut, "/api/v1/spaces/mode", admin,
 		map[string]any{"space_path": "/internal/hr/child", "explicit_mode": "AUTOPILOT"},
-		http.StatusOK)
-	mustAPICommand(t, api, http.MethodDelete, "/api/v1/symlinks/private-link", admin, nil,
-		http.StatusOK)
-
-	visibleLink := domain.SymlinkDef{
-		LinkID: "visible-link", ViaSpacePath: "/internal", HostSpacePath: "/sales",
-		EntityID: "person:visible", Mode: domain.SymlinkRO, Epoch: 1,
-	}
-	mustAPICommand(t, api, http.MethodPost, "/api/v1/symlinks", admin, visibleLink, http.StatusCreated)
-	status, raw = api.do(t, http.MethodDelete, "/api/v1/symlinks/visible-link", alice, nil)
-	assertAPIError(t, status, http.StatusForbidden, "PERMISSION_DENIED", raw)
-	mustAPICommand(t, api, http.MethodDelete, "/api/v1/symlinks/visible-link", admin, nil,
 		http.StatusOK)
 }
 
@@ -1276,15 +956,8 @@ func TestCatalogAPI_MutationExistenceMaskingUnobservableTargets(t *testing.T) {
 	setTestVaultFence(t, api, admin, "/internal/a", true)
 	setTestVaultFence(t, api, admin, "/internal/b", true)
 	grantTestPermission(t, api, admin, "/", "user:alice", 1)
-	privateLink := domain.SymlinkDef{
-		LinkID: "private-link", ViaSpacePath: "/internal/a",
-		HostSpacePath: "/internal/b", EntityID: "person:private",
-		Mode: domain.SymlinkRO, Epoch: 1,
-	}
-	mustAPICommand(t, api, http.MethodPost, "/api/v1/symlinks", admin, privateLink, http.StatusCreated)
 	alice := headersFor(protocol.PrincipalUser, "user:alice")
 	noGrants := headersFor(protocol.PrincipalUser, "user:nobody")
-	agent := headersFor(protocol.PrincipalAgent, "agent:bot1")
 
 	createRoot, createRootRaw := api.do(t, http.MethodPost, "/api/v1/spaces", noGrants,
 		map[string]any{"space_path": "/"})
@@ -1332,27 +1005,6 @@ func TestCatalogAPI_MutationExistenceMaskingUnobservableTargets(t *testing.T) {
 		fencedMode, fencedModeRaw, fencedMissing, fencedMissingRaw)
 	assertAPIError(t, fencedMode, http.StatusNotFound, "NOT_FOUND", fencedModeRaw)
 
-	registerHiddenMissing := domain.SymlinkDef{
-		LinkID: "new-hidden-link", ViaSpacePath: "/internal/a",
-		HostSpacePath: "/internal/missing", EntityID: "person:missing",
-		Mode: domain.SymlinkRO, Epoch: 1,
-	}
-	registerExisting, registerExistingRaw := api.do(t, http.MethodPost, "/api/v1/symlinks",
-		alice, privateLink)
-	registerMissing, registerMissingRaw := api.do(t, http.MethodPost, "/api/v1/symlinks",
-		alice, registerHiddenMissing)
-	assertEquivalentAPIError(t, "register hidden existing/missing endpoint",
-		registerExisting, registerExistingRaw, registerMissing, registerMissingRaw)
-	assertAPIError(t, registerExisting, http.StatusForbidden, "PERMISSION_DENIED", registerExistingRaw)
-
-	agentUnlinkExisting, agentUnlinkExistingRaw := api.do(t, http.MethodDelete,
-		"/api/v1/symlinks/private-link", agent, nil)
-	agentUnlinkMissing, agentUnlinkMissingRaw := api.do(t, http.MethodDelete,
-		"/api/v1/symlinks/missing-link", agent, nil)
-	assertEquivalentAPIError(t, "agent unlink hidden/missing",
-		agentUnlinkExisting, agentUnlinkExistingRaw, agentUnlinkMissing, agentUnlinkMissingRaw)
-	assertAPIError(t, agentUnlinkExisting, http.StatusNotFound, "NOT_FOUND", agentUnlinkExistingRaw)
-
 	steward := headersFor(protocol.PrincipalUser, "user:steward")
 	grantTestPermission(t, api, admin, "/internal", "user:steward", int(domain.PermGovern))
 	scoped, _ := fetchCatalog(t, api, steward)
@@ -1367,16 +1019,6 @@ func TestCatalogAPI_MutationExistenceMaskingUnobservableTargets(t *testing.T) {
 			"steward create hidden/missing branch", http.MethodPost, "/api/v1/spaces",
 			func(dir string) any { return map[string]any{"space_path": dir + "/drafts"} },
 		},
-		{
-			"steward register hidden/missing endpoint", http.MethodPost, "/api/v1/symlinks",
-			func(dir string) any {
-				return domain.SymlinkDef{
-					LinkID: "draft-link", ViaSpacePath: "/internal/reports",
-					HostSpacePath: dir, EntityID: "report:draft",
-					Mode: domain.SymlinkRO, Epoch: 1,
-				}
-			},
-		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			hiddenStatus, hiddenRaw := api.do(t, tc.method, tc.path, steward, tc.body("/internal/a"))
@@ -1386,21 +1028,6 @@ func TestCatalogAPI_MutationExistenceMaskingUnobservableTargets(t *testing.T) {
 		})
 	}
 
-	grantTestPermission(t, api, admin, "/", "agent:bot1", int(domain.PermRead))
-	mustAPICommand(t, api, http.MethodPut, "/api/v1/agents/ceilings", admin, map[string]any{
-		"agent_id": "agent:bot1", "max_perm": domain.PermRead, "allowed_prefixes": []string{"/"},
-	}, http.StatusOK)
-	visibleLink := domain.SymlinkDef{
-		LinkID: "visible-link", ViaSpacePath: "/internal", HostSpacePath: "/visible",
-		EntityID: "person:visible", Mode: domain.SymlinkRO, Epoch: 1,
-	}
-	mustAPICommand(t, api, http.MethodPost, "/api/v1/symlinks", admin, visibleLink, http.StatusCreated)
-	agentVisible, agentVisibleRaw := api.do(t, http.MethodDelete,
-		"/api/v1/symlinks/visible-link", agent, nil)
-	assertAPIError(t, agentVisible, http.StatusForbidden, "GOVERNANCE_HUMAN_ONLY", agentVisibleRaw)
-	humanVisible, humanVisibleRaw := api.do(t, http.MethodDelete,
-		"/api/v1/symlinks/visible-link", alice, nil)
-	assertAPIError(t, humanVisible, http.StatusForbidden, "PERMISSION_DENIED", humanVisibleRaw)
 	status, raw := api.do(t, http.MethodPost, "/api/v1/spaces", admin,
 		map[string]any{"space_path": "/visible"})
 	assertAPIError(t, status, http.StatusConflict, "SPACE_ALREADY_EXISTS", raw)

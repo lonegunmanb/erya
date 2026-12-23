@@ -35,6 +35,8 @@ type QueryKind string
 
 const (
 	QueryEvalSnapshot QueryKind = "EVAL_SNAPSHOT"
+	QueryOntology     QueryKind = "ONTOLOGY"
+	QueryEpoch        QueryKind = "EPOCH"
 	QueryRevisionDiff QueryKind = "REVISION_DIFF"
 	QueryReplayRule   QueryKind = "REPLAY_RULE"
 	QueryRawState     QueryKind = "RAW_STATE"
@@ -125,6 +127,7 @@ type QuerySpaceReq struct {
 	EntityIDs               []string               `json:"entity_ids,omitempty"`
 	AllowedClaimIDs         []string               `json:"allowed_claim_ids"`
 	IncludeSpaceFacts       bool                   `json:"include_space_facts,omitempty"`
+	IncludeGroundedFacts    bool                   `json:"include_grounded_facts,omitempty"`
 	IncludeTombstonedClaims bool                   `json:"include_tombstoned_claims,omitempty"`
 	MaxRows                 int                    `json:"max_rows,omitempty"`
 	Offset                  int                    `json:"offset,omitempty"`
@@ -132,18 +135,21 @@ type QuerySpaceReq struct {
 }
 
 type QuerySpaceResp struct {
-	State            *domain.SpaceState    `json:"state,omitempty"`
-	Snapshot         *domain.EvalSnapshot  `json:"snapshot,omitempty"`
-	Diff             *domain.RevisionDiff  `json:"diff,omitempty"`
-	ReplayReport     *domain.ReplayReport  `json:"replay_report,omitempty"`
-	Claims           []domain.Claim        `json:"claims,omitempty"`
-	TombstonedClaims []string              `json:"tombstoned_claims,omitempty"`
-	SpaceFacts       []domain.BaselineFact `json:"space_facts,omitempty"`
-	Revisions        []domain.Revision     `json:"revisions,omitempty"`
-	RowsRead         int                   `json:"rows_read,omitempty"`
-	HasMore          bool                  `json:"has_more,omitempty"`
-	Total            int                   `json:"total,omitempty"`
-	NextOffset       int                   `json:"next_offset,omitempty"`
+	State            *domain.SpaceState        `json:"state,omitempty"`
+	Snapshot         *domain.EvalSnapshot      `json:"snapshot,omitempty"`
+	Diff             *domain.RevisionDiff      `json:"diff,omitempty"`
+	ReplayReport     *domain.ReplayReport      `json:"replay_report,omitempty"`
+	Claims           []domain.Claim            `json:"claims,omitempty"`
+	TombstonedClaims []string                  `json:"tombstoned_claims,omitempty"`
+	SpaceFacts       []domain.BaselineFact     `json:"space_facts,omitempty"`
+	Revisions        []domain.Revision         `json:"revisions,omitempty"`
+	Epoch            uint64                    `json:"epoch,omitempty"`
+	Ontology         *domain.OntologyLayer     `json:"ontology,omitempty"`
+	GroundedFacts    []domain.SignedFactRecord `json:"grounded_facts,omitempty"`
+	RowsRead         int                       `json:"rows_read,omitempty"`
+	HasMore          bool                      `json:"has_more,omitempty"`
+	Total            int                       `json:"total,omitempty"`
+	NextOffset       int                       `json:"next_offset,omitempty"`
 }
 
 func defaultSpaceDomain() SpaceDomain {

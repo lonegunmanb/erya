@@ -84,7 +84,7 @@ func v2API_CE01_SplitProofDirectoryInvariance(t *testing.T) {
 		viewer := chain[len(chain)-1]
 		name := strings.ReplaceAll(viewer, "/", "_")
 		t.Run(name, func(t *testing.T) {
-			api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
+			api := newTestAPI(t, server.Options{})
 			admin := adminHeaders()
 			createTestSpaces(t, api, admin, chain...)
 			v2SetupRootOntology(t, api, admin)
@@ -144,7 +144,7 @@ func v2API_CE01_SplitProofDirectoryInvariance(t *testing.T) {
 
 func v2API_CE02_ZeroHopsImportModesAndDirectoryClaims(t *testing.T) {
 	t.Parallel()
-	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
+	api := newTestAPI(t, server.Options{})
 	admin := adminHeaders()
 	createTestSpaces(t, api, admin, "/bulk", "/source", "/consumer")
 	v2SetupRootOntology(t, api, admin)
@@ -224,7 +224,7 @@ func v2API_CE02_ZeroHopsImportModesAndDirectoryClaims(t *testing.T) {
 
 func v2API_CE04_CrossDirRefutationDedupAndProvenance(t *testing.T) {
 	t.Parallel()
-	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
+	api := newTestAPI(t, server.Options{})
 	admin := adminHeaders()
 	createTestSpaces(t, api, admin, "/public", "/other", "/consumer")
 	v2SetupRootOntology(t, api, admin)
@@ -371,7 +371,7 @@ func v2API_CE04_CrossDirRefutationDedupAndProvenance(t *testing.T) {
 
 func v2API_CE03_MoveRetractPreviewAndSettings(t *testing.T) {
 	t.Parallel()
-	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
+	api := newTestAPI(t, server.Options{})
 	admin := adminHeaders()
 	createTestSpaces(t, api, admin, "/public", "/other", "/dest", "/vault")
 	grantTestPermission(t, api, admin, "/vault", "user:admin", 7)
@@ -522,7 +522,7 @@ func v2API_CE03_MoveRetractPreviewAndSettings(t *testing.T) {
 
 func v2API_CE05_CE06_BudgetAndRevalidateStale(t *testing.T) {
 	t.Parallel()
-	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
+	api := newTestAPI(t, server.Options{})
 	admin := adminHeaders()
 	createTestSpaces(t, api, admin, "/public", "/zz-other")
 	v2SetupRootOntology(t, api, admin)
@@ -605,7 +605,7 @@ func v2API_CE05_CE06_BudgetAndRevalidateStale(t *testing.T) {
 
 func v2API_CE07_LinksEvidenceAndRetraction(t *testing.T) {
 	t.Parallel()
-	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
+	api := newTestAPI(t, server.Options{})
 	admin := adminHeaders()
 	createTestSpaces(t, api, admin, "/public", "/other", "/vault")
 	grantTestPermission(t, api, admin, "/vault", "user:admin", 7)
@@ -760,7 +760,7 @@ func v2API_CE07_LinksEvidenceAndRetraction(t *testing.T) {
 
 func v2API_CE08_BoundedCostAndUnrelatedFacts(t *testing.T) {
 	t.Parallel()
-	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
+	api := newTestAPI(t, server.Options{})
 	admin := adminHeaders()
 	createTestSpaces(t, api, admin, "/public", "/bulk")
 	v2SetupRootOntology(t, api, admin)
@@ -831,7 +831,7 @@ func BenchmarkV2API_CE08_Bulk2000Facts(b *testing.B) {
 		if err != nil {
 			b.Fatalf("NewMemCluster: %v", err)
 		}
-		srv, err := server.NewServer(cluster.Invoker(), server.Options{EnableV2WriteGate: true})
+		srv, err := server.NewServer(cluster.Invoker(), server.Options{})
 		if err != nil {
 			_ = cluster.Close()
 			b.Fatalf("NewServer: %v", err)
@@ -987,7 +987,7 @@ func newFailingV2API(
 
 func v2API_CatalogPrivacyImportsAndCaseOntology(t *testing.T) {
 	t.Parallel()
-	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
+	api := newTestAPI(t, server.Options{})
 	admin := adminHeaders()
 	createTestSpaces(t, api, admin, "/public", "/other", "/vault")
 	grantTestPermission(t, api, admin, "/vault", "user:admin", 7)
@@ -1085,7 +1085,7 @@ func v2API_CatalogPrivacyImportsAndCaseOntology(t *testing.T) {
 
 func TestV2API_ImportValidationSourceFailureKeepsPriorImports(t *testing.T) {
 	t.Parallel()
-	api, failer := newFailingV2API(t, server.Options{EnableV2WriteGate: true}, "/source")
+	api, failer := newFailingV2API(t, server.Options{}, "/source")
 	admin := adminHeaders()
 	createTestSpaces(t, api, admin, "/dest", "/source")
 	v2SetupRootOntology(t, api, admin)

@@ -46,10 +46,9 @@ func TestStage6_CI_Counterexamples(t *testing.T) {
 	}
 }
 
-// The gate option lets the acceptance fixtures exercise v2 before retirement.
-func newStage6API(tb testing.TB, backend search.ProjectionBackend, v2 bool) *testAPI {
+func newStage6API(tb testing.TB, backend search.ProjectionBackend) *testAPI {
 	tb.Helper()
-	return newStage6APIWithOptions(tb, server.Options{EnableV2WriteGate: v2, SearchBackend: backend})
+	return newStage6APIWithOptions(tb, server.Options{SearchBackend: backend})
 }
 
 func newStage6APIWithOptions(tb testing.TB, opts server.Options) *testAPI {
@@ -146,7 +145,7 @@ func stage6DirectoryLayout(t *testing.T) {
 	} {
 		paths := slices.Compact(slices.Clone(layout))
 		t.Run(fmt.Sprintf("%d_directories", len(paths)), func(t *testing.T) {
-			api := newStage6API(t, nil, true)
+			api := newStage6API(t, nil)
 			stage6Setup(t, api, paths...)
 			v2ApplyMutation(t, api, admin, "/", "relationships", domain.WriteMutation{Terms: []domain.TermDef{
 				spaceTerm("trail", domain.TermPredicate, []domain.RoleDef{
@@ -224,7 +223,7 @@ func stage6AssertGrounded(t *testing.T, snap *domain.EvalSnapshot, key string, s
 func stage6ImportBoundary(t *testing.T) {
 	t.Parallel()
 	delegator := &validatingV2NibDelegator{}
-	api := newStage6APIWithOptions(t, server.Options{EnableV2WriteGate: true, NibDelegator: delegator})
+	api := newStage6APIWithOptions(t, server.Options{NibDelegator: delegator})
 	admin := adminHeaders()
 	stage6Setup(t, api, "/reader", "/package")
 	// The local rule and the imported vip rule create two results from the
@@ -330,7 +329,7 @@ func newStage6Search(t *testing.T) (*testAPI, *search.Indexer) {
 			t.Error(err)
 		}
 	})
-	api := newStage6API(t, backend, true)
+	api := newStage6API(t, backend)
 	source, err := server.NewJournalSource(api.cluster.Invoker())
 	if err != nil {
 		t.Fatal(err)
@@ -462,7 +461,7 @@ func stage6MovePrivacy(t *testing.T) {
 
 func stage6BudgetSafety(t *testing.T) {
 	t.Parallel()
-	api := newStage6API(t, nil, true)
+	api := newStage6API(t, nil)
 	admin := adminHeaders()
 	stage6Setup(t, api, "/source", "/zz-refutation")
 	const entity = "person:budget"
@@ -525,7 +524,7 @@ func stage6Revalidate(t *testing.T, api *testAPI, headers map[string]string, req
 
 func stage6LateResult(t *testing.T) {
 	t.Parallel()
-	api := newStage6API(t, nil, true)
+	api := newStage6API(t, nil)
 	admin := adminHeaders()
 	bob := headersFor(protocol.PrincipalUser, "user:bob")
 	stage6Setup(t, api, "/reader", "/evidence", "/independent")
@@ -556,7 +555,7 @@ func stage6Approval(t *testing.T) {
 
 func stage6ReviewVisibility(t *testing.T) {
 	t.Parallel()
-	api := newStage6API(t, nil, true)
+	api := newStage6API(t, nil)
 	admin := adminHeaders()
 	alice := headersFor(protocol.PrincipalUser, "user:alice")
 	stage6Setup(t, api, "/review", "/unrelated")
@@ -611,7 +610,7 @@ func stage6ReviewVisibility(t *testing.T) {
 
 func stage6LinkIDs(t *testing.T) {
 	t.Parallel()
-	api := newStage6API(t, nil, true)
+	api := newStage6API(t, nil)
 	admin := adminHeaders()
 	stage6Setup(t, api, "/source", "/target")
 	stage6Flag(t, api, "/source", "link-evidence", "person:source", domain.PolarityPositive)
@@ -658,7 +657,7 @@ func stage6CostAndWrite(t *testing.T) {
 
 func stage6CostAndPaging(t *testing.T) {
 	t.Parallel()
-	api := newStage6API(t, nil, true)
+	api := newStage6API(t, nil)
 	admin := adminHeaders()
 	stage6Setup(t, api, "/cost", "/unrelated")
 	stage6Flag(t, api, "/cost", "cost-root", "person:cost", domain.PolarityPositive)
@@ -728,7 +727,7 @@ func stage6CheckPages(t *testing.T, api *testAPI, total, limit int) {
 
 func stage6DiffBudget(t *testing.T) {
 	t.Parallel()
-	api := newStage6API(t, nil, true)
+	api := newStage6API(t, nil)
 	admin := adminHeaders()
 	stage6Setup(t, api, "/write")
 	cat, _ := fetchCatalog(t, api, admin)
@@ -748,7 +747,7 @@ func stage6DiffBudget(t *testing.T) {
 		HeadPredicate: "pairs", HeadArity: 2, Lifecycle: domain.LifecycleActive, OriginSpace: "/write", Version: 1}}
 	write, err := client.ApplySpaceMutation(t.Context(), "/write", space.ApplyMutationReq{
 		SpacePath: "/write", Catalog: cat.Catalog, AncestorOntologies: onto, Principal: adminPrincipal,
-		UseV2WriteGate: true, WriteDiffMaxFacts: 1, Summary: "write over diff budget", Mutation: mut,
+		WriteDiffMaxFacts: 1, Summary: "write over diff budget", Mutation: mut,
 	})
 	if err != nil || !write.Accepted || write.Result.Outcome != domain.OutcomeCommitted || write.Result.Revision == nil || !write.NeedsReeval {
 		t.Fatalf("over-budget write = %+v, err=%v", write, err)
@@ -769,9 +768,7 @@ func stage6DiffBudget(t *testing.T) {
 
 func TestStage6Retirement_RemovedV1RoutesReturn404(t *testing.T) {
 	t.Parallel()
-	// Remove this skip when s039_impl removes the legacy routes.
-	t.Skip("pending implementation in next worker")
-	api := newStage6API(t, nil, false)
+	api := newStage6API(t, nil)
 	for _, route := range []struct{ method, path string }{
 		{http.MethodPost, "/api/v1/symlinks"},
 		{http.MethodDelete, "/api/v1/symlinks/x"},
@@ -921,7 +918,7 @@ func BenchmarkStage6_RootsEval_CostIsolation(b *testing.B) {
 	var baseline stage6CostSample
 	for _, count := range []int{100, 5000} {
 		b.Run(fmt.Sprintf("unrelated=%d", count), func(b *testing.B) {
-			api := newStage6API(b, nil, true)
+			api := newStage6API(b, nil)
 			admin := adminHeaders()
 			call := func(method, path string, body any, want int) []byte {
 				b.Helper()
@@ -962,9 +959,9 @@ func BenchmarkStage6_RootsEval_CostIsolation(b *testing.B) {
 					result.Status != domain.EvalComplete || !result.Publishable || !result.Manifest.Complete ||
 					metrics.RowsRead <= 0 || metrics.PayloadBytes <= 0 || elapsed >= maxEvalTime ||
 					metrics.TotalElapsedMs >= maxEvalTime.Milliseconds() {
-					b.Fatalf("default-budget ROOTS did not produce a complete publishable result in %s: status=%s publishable=%t truncated_by=%q rows=%d wire_bytes=%d elapsed=%s",
+					b.Fatalf("default-budget ROOTS did not produce a complete publishable result in %s: status=%s publishable=%t truncated_by=%q rows=%d wire_bytes=%d elapsed=%s usage=%+v manifest_budget=%+v",
 						maxEvalTime, result.Status, result.Publishable, result.Manifest.TruncatedBy,
-						metrics.RowsRead, metrics.PayloadBytes, elapsed)
+						metrics.RowsRead, metrics.PayloadBytes, elapsed, result.Usage, result.Manifest.Budget)
 				}
 				return metrics
 			}

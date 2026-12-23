@@ -342,12 +342,6 @@ func (p *spacePublisher) snapshotOutbox() []protocol.OutboxEnvelope {
 	return out
 }
 
-func (p *spacePublisher) snapshotWakes() []protocol.WakeEnvelope {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return slices.Clone(p.wakes)
-}
-
 func (p *spacePublisher) clear() {
 	p.mu.Lock()
 	p.outbox = nil

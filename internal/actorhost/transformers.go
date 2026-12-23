@@ -24,8 +24,7 @@ func CatalogOutboxTransformer(
 	if hasCatalogHistory(dom, env) {
 		return catalogDurableTransformer(ctrl, dom, env)
 	}
-	switch env.TargetMethod {
-	case "AppendBatch":
+	if env.TargetMethod == "AppendBatch" {
 		if dom.LastEvent == nil {
 			return env
 		}

@@ -260,8 +260,7 @@ func setAgentCeiling(
 		http.StatusOK)
 }
 
-func seedCLIOntology(t *testing.T, env *cliTestEnv) {
-	t.Helper()
+func cliOntologyTerms(originSpace string) []domain.TermDef {
 	terms := []domain.TermDef{
 		cliTerm("person", domain.TermEntityKind, nil, false),
 		cliTerm("event", domain.TermEntityKind, nil, false),
@@ -286,10 +285,37 @@ func seedCLIOntology(t *testing.T, env *cliTestEnv) {
 			{Name: "what", EntityKind: "string"},
 		}, false),
 	}
+	for i := range terms {
+		terms[i].OriginSpace = originSpace
+	}
+	return terms
+}
+
+func seedCLIOntology(t *testing.T, env *cliTestEnv) {
+	t.Helper()
 	mustRawHTTP(t, env, http.MethodPost, "/api/v1/spaces/mutations", userHeaders("user:admin"), map[string]any{
 		"space_path": "/",
 		"summary":    "seed ontology",
-		"mutation":   domain.WriteMutation{Terms: terms},
+		"mutation":   domain.WriteMutation{Terms: cliOntologyTerms("/")},
+	}, http.StatusOK)
+}
+
+func cliImportRoot(t *testing.T, env *cliTestEnv, admin map[string]string, paths ...string) {
+	t.Helper()
+	for _, path := range paths {
+		mustRawHTTP(t, env, http.MethodPut, "/api/v1/spaces/imports", admin, map[string]any{
+			"space_path": path,
+			"imports":    []domain.PackageImport{{SpacePath: "/", Mode: domain.ImportOntologyAndRules}},
+		}, http.StatusOK)
+	}
+}
+
+func cliSeedOntologyAt(t *testing.T, env *cliTestEnv, spacePath string) {
+	t.Helper()
+	mustRawHTTP(t, env, http.MethodPost, "/api/v1/spaces/mutations", userHeaders("user:admin"), map[string]any{
+		"space_path": spacePath,
+		"summary":    "seed ontology",
+		"mutation":   domain.WriteMutation{Terms: cliOntologyTerms(spacePath)},
 	}, http.StatusOK)
 }
 
@@ -410,6 +436,7 @@ func TestSpaceCLI_FourActEpistemicWorkflow_AndSearch(t *testing.T) {
 	createSpace(t, env, admin, "/cases", false)
 	createSpace(t, env, admin, "/cases/poi", false)
 	seedCLIOntology(t, env)
+	cliImportRoot(t, env, admin, "/cases", "/cases/poi")
 
 	act1Seq := fourActIngest(t, env)
 	fourActQueryAndRecant(t, env, act1Seq)
@@ -646,7 +673,7 @@ func TestSpaceCLI_ReviewRequired_ApproveRejectAndBotRollback(t *testing.T) {
 	env := newCLIEnv(t, false)
 	admin := userHeaders("user:admin")
 	createSpace(t, env, admin, "/eng", false)
-	seedCLIOntology(t, env)
+	cliSeedOntologyAt(t, env, "/eng")
 	setSpaceMode(t, env, admin, "/eng", "REVIEW_REQUIRED")
 	setAgentCeiling(t, env, admin, "agent:bot-1", 3, []string{"/eng"})
 
@@ -810,6 +837,7 @@ func TestSpaceMutate_PreservesExactPayloadPathWithTrailingWhitespace(t *testing.
 	admin := userHeaders("user:admin")
 	createSpace(t, env, admin, "/ops", false)
 	seedCLIOntology(t, env)
+	cliImportRoot(t, env, admin, "/ops")
 	dir := t.TempDir()
 	trimmedPath := filepath.Join(dir, "payload.json")
 	exactPath := trimmedPath + "\u00a0"
@@ -865,6 +893,7 @@ func TestSpaceMutate_WhitespaceOnlyPayloadFilenameAllowed(t *testing.T) {
 	admin := userHeaders("user:admin")
 	createSpace(t, env, admin, "/ops", false)
 	seedCLIOntology(t, env)
+	cliImportRoot(t, env, admin, "/ops")
 	raw, err := json.Marshal(domain.WriteMutation{
 		Observations: []domain.Observation{
 			cliObservation("obs-space-name", "/ops", "whitespace filename", cliAdminPrincipal),
@@ -1214,6 +1243,7 @@ func TestSpaceCLI_QueryTextModes_RenderDiffAndReplayReport(t *testing.T) {
 	createSpace(t, env, admin, "/cases", false)
 	createSpace(t, env, admin, "/cases/poi", false)
 	seedCLIOntology(t, env)
+	cliImportRoot(t, env, admin, "/cases", "/cases/poi")
 	rev1 := applyCLINamedMutation(t, env, "obs-a", "person:a", "claim-a")
 	rev2 := applyCLINamedMutation(t, env, "obs-b", "person:b", "claim-b")
 
@@ -1602,6 +1632,7 @@ func setupVaultFenceCase(t *testing.T) *cliTestEnv {
 	admin := userHeaders("user:admin")
 	createSpace(t, env, admin, "/vault", true)
 	seedCLIOntology(t, env)
+	cliImportRoot(t, env, admin, "/vault")
 	grantPermission(t, env, admin, "/vault", "user:admin", 7)
 	grantPermission(t, env, admin, "/", "user:bob", 3)
 	mustRawHTTP(t, env, http.MethodPost, "/api/v1/spaces/mutations", admin, map[string]any{

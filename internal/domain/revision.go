@@ -44,15 +44,15 @@ type ReviewAnnotation struct {
 }
 
 type PendingRevision struct {
-	ID               string                   `json:"id"`
-	SpacePath        string                   `json:"space_path"`
-	Author           protocol.CallerPrincipal `json:"author"`
-	Summary          string                   `json:"summary"`
-	Mutation         WriteMutation            `json:"mutation"`
-	TargetEntityIDs  []string                 `json:"target_entity_ids,omitempty"`
-	QueuedSeq        uint64                   `json:"queued_seq"`
-	Status           PendingStatus            `json:"status"`
-	Annotation       *ReviewAnnotation        `json:"annotation,omitempty"`
+	ID              string                   `json:"id"`
+	SpacePath       string                   `json:"space_path"`
+	Author          protocol.CallerPrincipal `json:"author"`
+	Summary         string                   `json:"summary"`
+	Mutation        WriteMutation            `json:"mutation"`
+	TargetEntityIDs []string                 `json:"target_entity_ids,omitempty"`
+	QueuedSeq       uint64                   `json:"queued_seq"`
+	Status          PendingStatus            `json:"status"`
+	Annotation      *ReviewAnnotation        `json:"annotation,omitempty"`
 }
 
 type Revision struct {

@@ -15,7 +15,6 @@ type Options struct {
 	Authenticator     PrincipalAuthenticator
 	EventPollInterval time.Duration
 	SearchBackend     search.ProjectionBackend
-	EnableV2WriteGate bool
 	EvalTimeout       time.Duration
 	NibDelegator      domain.NibDelegator
 }
@@ -35,7 +34,6 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 	coordinator := newEvalCoordinator(client, opts)
 	handlers := newCatalogHandlers(client)
 	spaces := newSpaceHandlers(client)
-	spaces.enableV2WriteGate = opts.EnableV2WriteGate
 	graph := newGraphHandlers(client)
 	graph.coordinator = coordinator
 	events := newEventServer(client, opts.EventPollInterval)
@@ -51,13 +49,10 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 		r.Put("/spaces/vault-fence", handlers.handleSetVaultFence)
 		r.Put("/spaces/grants", handlers.handleGrantPermission)
 		r.Put("/agents/ceilings", handlers.handleSetAgentCeiling)
-		r.Post("/symlinks", handlers.handleRegisterSymlink)
-		r.Delete("/symlinks/{linkID}", handlers.handleUnlinkSymlink)
 		r.Post("/spaces/mutations", spaces.handleApplyMutation)
 		r.Post("/spaces/pending/{pendingID}/review", spaces.handleReviewPending)
 		r.Post("/spaces/rollback-bot", spaces.handleRollbackBot)
 		r.Post("/spaces/query", spaces.handleQuerySpace)
-		r.Post("/spaces/hoist", spaces.handleHoist)
 		r.Post("/entities/preview", graph.handlePreview)
 		r.Get("/events/poll", events.handlePoll)
 		r.Get("/events/stream", events.handleStream)

@@ -72,30 +72,6 @@ func (c *ActorClient) PollEvents(
 	return &resp, nil
 }
 
-// BeginCoordination starts an exclusive hoist coordination transaction.
-func (c *ActorClient) BeginCoordination(
-	ctx context.Context,
-	req catalog.BeginCoordReq,
-) (*catalog.BeginCoordResp, error) {
-	var resp catalog.BeginCoordResp
-	if err := c.invoke(ctx, "BeginCoordination", req, &resp); err != nil {
-		return nil, err
-	}
-	return &resp, nil
-}
-
-// FinishCoordination commits or aborts an active hoist coordination transaction.
-func (c *ActorClient) FinishCoordination(
-	ctx context.Context,
-	req catalog.FinishCoordReq,
-) (*catalog.FinishCoordResp, error) {
-	var resp catalog.FinishCoordResp
-	if err := c.invoke(ctx, "FinishCoordination", req, &resp); err != nil {
-		return nil, err
-	}
-	return &resp, nil
-}
-
 // ApplySpaceMutation dispatches a write mutation to a SpaceActor.
 func (c *ActorClient) ApplySpaceMutation(
 	ctx context.Context,
@@ -130,20 +106,6 @@ func (c *ActorClient) RollbackBotBatch(
 ) (*space.RollbackBotResp, error) {
 	var resp space.RollbackBotResp
 	if err := c.invokeActor(ctx, spaceActorType, spacePath, "RollbackBotBatch", req, &resp); err != nil {
-		return nil, err
-	}
-	return &resp, nil
-}
-
-// ReceiveSpaceProjection delivers a catalog projection or unlink fence to a
-// SpaceActor.
-func (c *ActorClient) ReceiveSpaceProjection(
-	ctx context.Context,
-	spacePath string,
-	req space.ReceiveProjReq,
-) (*space.ReceiveProjResp, error) {
-	var resp space.ReceiveProjResp
-	if err := c.invokeActor(ctx, spaceActorType, spacePath, "ReceiveProjection", req, &resp); err != nil {
 		return nil, err
 	}
 	return &resp, nil
@@ -210,37 +172,6 @@ func (c *ActorClient) QuerySpaceMeasured(
 		return nil, acct, fmt.Errorf("server: decode QuerySpace response: %w", err)
 	}
 	return &resp, acct, nil
-}
-
-// CollectAncestorOntologies gathers the ontology layers of the strict
-// ancestors of spacePath from root to direct parent.
-func (c *ActorClient) CollectAncestorOntologies(
-	ctx context.Context,
-	spacePath string,
-) ([]domain.OntologyLayer, error) {
-	norm, err := domain.NormalizeSpacePath(spacePath)
-	if err != nil {
-		return nil, err
-	}
-	chain, err := domain.AncestorChain(norm)
-	if err != nil {
-		return nil, err
-	}
-	layers := make([]domain.OntologyLayer, 0, len(chain))
-	for _, ancestor := range chain {
-		if ancestor == norm {
-			continue
-		}
-		state, err := c.rawState(ctx, ancestor)
-		if err != nil {
-			return nil, err
-		}
-		if state == nil || state.SpacePath == "" {
-			continue
-		}
-		layers = append(layers, state.Ontology)
-	}
-	return layers, nil
 }
 
 // CollectImportedOntologies merges a space's local ontology and its explicit

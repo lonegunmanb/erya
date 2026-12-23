@@ -220,6 +220,13 @@ func (l *Logic) QuerySpace(
 	case space.QueryRawState:
 		clone := state.Clone()
 		return &space.QuerySpaceResp{State: &clone}, nil
+	case space.QueryOntology:
+		return queryOntology(req, state), nil
+	case space.QueryEpoch:
+		return &space.QuerySpaceResp{
+			Epoch:    domaincore.SpaceEpoch(state.NextSeq, state.NextRevID),
+			RowsRead: 1,
+		}, nil
 	case space.QueryEvalSnapshot:
 		onto := effectiveOntology(req.AncestorOntologies, state, req.CaseID)
 		snap, err := domaincore.EvaluateSpace(
@@ -399,6 +406,11 @@ func entitySliceScanClaims(s *entitySliceScan, start int) bool {
 		}
 		s.matched++
 		if active {
+			if s.req.IncludeGroundedFacts {
+				if fact, ok := groundedFactForClaim(s.state, s.idx.canon, s.activity, claimID); ok {
+					s.resp.GroundedFacts = append(s.resp.GroundedFacts, fact)
+				}
+			}
 			s.resp.Claims = append(s.resp.Claims, cloneClaim(claim))
 		} else {
 			s.resp.TombstonedClaims = append(s.resp.TombstonedClaims, claimID)
@@ -456,7 +468,11 @@ func queryEntitySlice(req space.QuerySpaceReq, state domaincore.SpaceState) (*sp
 	}
 	claimStart := min(req.Offset, scan.claimCount)
 	entitySliceScanClaims(scan, claimStart)
-	return entitySliceFinish(scan), nil
+	resp := entitySliceFinish(scan)
+	if req.IncludeGroundedFacts {
+		resp.Claims = nil
+	}
+	return resp, nil
 }
 
 func canonicalMention(canon domaincore.MentionResolution, raw string) string {
@@ -484,6 +500,115 @@ func cloneClaim(claim domaincore.Claim) domaincore.Claim {
 	claim.ArgMentionIDs = slices.Clone(claim.ArgMentionIDs)
 	claim.ScalarArgIndexes = slices.Clone(claim.ScalarArgIndexes)
 	return claim
+}
+
+func queryOntology(req space.QuerySpaceReq, state domaincore.SpaceState) *space.QuerySpaceResp {
+	layer := state.Ontology.Clone()
+	if req.CaseID != "" {
+		if overlay, exists := state.CaseOverlays[req.CaseID]; exists {
+			mergeQueryOntology(&layer, overlay)
+		}
+	}
+	return &space.QuerySpaceResp{
+		Epoch:    domaincore.SpaceEpoch(state.NextSeq, state.NextRevID),
+		Ontology: &layer,
+		RowsRead: 1,
+	}
+}
+
+func mergeQueryOntology(dst *domaincore.OntologyLayer, src domaincore.OntologyLayer) {
+	if dst.Terms == nil {
+		dst.Terms = make(map[string]domaincore.TermDef)
+	}
+	if dst.Rules == nil {
+		dst.Rules = make(map[string]domaincore.RuleDef)
+	}
+	if dst.Principles == nil {
+		dst.Principles = make(map[string]domaincore.PrincipleCard)
+	}
+	for name, term := range src.Terms {
+		dst.Terms[name] = term
+	}
+	for id, rule := range src.Rules {
+		dst.Rules[id] = rule
+	}
+	for id, card := range src.Principles {
+		dst.Principles[id] = card
+	}
+}
+
+func groundedFactForClaim(
+	state domaincore.SpaceState,
+	canon domaincore.MentionResolution,
+	activity domaincore.LedgerActivityIndex,
+	claimID string,
+) (domaincore.SignedFactRecord, bool) {
+	if !activity.IsClaimActive(claimID) {
+		return domaincore.SignedFactRecord{}, false
+	}
+	claim, ok := state.Ledger.Claims[claimID]
+	if !ok {
+		return domaincore.SignedFactRecord{}, false
+	}
+	roots := domaincore.ResolveIndependentRoots(state.Ledger, claim.ObsID, 0)
+	if len(roots) == 0 {
+		return domaincore.SignedFactRecord{}, false
+	}
+	args := slices.Clone(claim.ArgMentionIDs)
+	scalar := make(map[int]bool, len(claim.ScalarArgIndexes))
+	for _, idx := range claim.ScalarArgIndexes {
+		scalar[idx] = true
+	}
+	for i := range args {
+		if scalar[i] {
+			continue
+		}
+		if resolved := canonicalMention(canon, args[i]); resolved != "" {
+			args[i] = resolved
+		}
+	}
+	origin := state.SpacePath
+	namespaced := make([]string, 0, len(roots))
+	for _, root := range roots {
+		namespaced = append(namespaced, namespaceQueryRoot(origin, root))
+	}
+	return domaincore.SignedFactRecord{
+		Predicate:        claim.Predicate,
+		Args:             args,
+		EntityArgIndexes: queryNonScalarIndexes(len(args), claim.ScalarArgIndexes),
+		Polarity:         claim.Polarity,
+		NamespacedRoots:  namespaced,
+		OriginSpacePath:  origin,
+		ClaimID:          claim.ID,
+	}, true
+}
+
+func namespaceQueryRoot(origin, root string) string {
+	if root == "" || origin == "" || strings.Contains(root, "#") {
+		return root
+	}
+	return origin + "#" + root
+}
+
+func queryNonScalarIndexes(argCount int, scalar []int) []int {
+	if len(scalar) == 0 {
+		out := make([]int, 0, argCount)
+		for i := 0; i < argCount; i++ {
+			out = append(out, i)
+		}
+		return out
+	}
+	skip := make(map[int]bool, len(scalar))
+	for _, idx := range scalar {
+		skip[idx] = true
+	}
+	out := make([]int, 0, argCount-len(scalar))
+	for i := 0; i < argCount; i++ {
+		if !skip[i] {
+			out = append(out, i)
+		}
+	}
+	return out
 }
 
 func queryRevisions(req space.QuerySpaceReq, state domaincore.SpaceState) (*space.QuerySpaceResp, error) {
@@ -535,16 +660,28 @@ func queryActiveClaims(req space.QuerySpaceReq, state domaincore.SpaceState) (*s
 		count = maxQueryScanRows
 	}
 	end := start + count
-	claims := make([]domaincore.Claim, 0, count)
-	for _, claimID := range active[start:end] {
-		claims = append(claims, cloneClaim(state.Ledger.Claims[claimID]))
+	var claims []domaincore.Claim
+	var grounded []domaincore.SignedFactRecord
+	if req.IncludeGroundedFacts {
+		activity := domaincore.NewLedgerActivityIndex(state.Ledger, 0)
+		for _, claimID := range active[start:end] {
+			if fact, ok := groundedFactForClaim(state, idx.canon, activity, claimID); ok {
+				grounded = append(grounded, fact)
+			}
+		}
+	} else {
+		claims = make([]domaincore.Claim, 0, count)
+		for _, claimID := range active[start:end] {
+			claims = append(claims, cloneClaim(state.Ledger.Claims[claimID]))
+		}
 	}
 	rowsRead := count
 	resp := &space.QuerySpaceResp{
-		Claims:   claims,
-		Total:    total,
-		HasMore:  end < total,
-		RowsRead: rowsRead,
+		Claims:        claims,
+		GroundedFacts: grounded,
+		Total:         total,
+		HasMore:       end < total,
+		RowsRead:      rowsRead,
 	}
 	if resp.HasMore {
 		resp.NextOffset = end

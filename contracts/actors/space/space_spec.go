@@ -37,6 +37,8 @@ type QueryKind string
 
 const (
 	QueryEvalSnapshot QueryKind = "EVAL_SNAPSHOT"
+	QueryOntology     QueryKind = "ONTOLOGY"
+	QueryEpoch        QueryKind = "EPOCH"
 	QueryRevisionDiff QueryKind = "REVISION_DIFF"
 	QueryReplayRule   QueryKind = "REPLAY_RULE"
 	QueryRawState     QueryKind = "RAW_STATE"
@@ -108,6 +110,7 @@ type QuerySpaceReq struct {
 	EntityIDs               []string               `json:"entity_ids,omitempty"`
 	AllowedClaimIDs         []string               `json:"allowed_claim_ids"`
 	IncludeSpaceFacts       bool                   `json:"include_space_facts,omitempty"`
+	IncludeGroundedFacts    bool                   `json:"include_grounded_facts,omitempty"`
 	IncludeTombstonedClaims bool                   `json:"include_tombstoned_claims,omitempty"`
 	MaxRows                 int                    `json:"max_rows,omitempty"`
 	Offset                  int                    `json:"offset,omitempty"`
@@ -115,18 +118,21 @@ type QuerySpaceReq struct {
 }
 
 type QuerySpaceResp struct {
-	State            *domain.SpaceState    `json:"state,omitempty"`
-	Snapshot         *domain.EvalSnapshot  `json:"snapshot,omitempty"`
-	Diff             *domain.RevisionDiff  `json:"diff,omitempty"`
-	ReplayReport     *domain.ReplayReport  `json:"replay_report,omitempty"`
-	Claims           []domain.Claim        `json:"claims,omitempty"`
-	TombstonedClaims []string              `json:"tombstoned_claims,omitempty"`
-	SpaceFacts       []domain.BaselineFact `json:"space_facts,omitempty"`
-	Revisions        []domain.Revision     `json:"revisions,omitempty"`
-	RowsRead         int                   `json:"rows_read,omitempty"`
-	HasMore          bool                  `json:"has_more,omitempty"`
-	Total            int                   `json:"total,omitempty"`
-	NextOffset       int                   `json:"next_offset,omitempty"`
+	State            *domain.SpaceState        `json:"state,omitempty"`
+	Snapshot         *domain.EvalSnapshot      `json:"snapshot,omitempty"`
+	Diff             *domain.RevisionDiff      `json:"diff,omitempty"`
+	ReplayReport     *domain.ReplayReport      `json:"replay_report,omitempty"`
+	Claims           []domain.Claim            `json:"claims,omitempty"`
+	TombstonedClaims []string                  `json:"tombstoned_claims,omitempty"`
+	SpaceFacts       []domain.BaselineFact     `json:"space_facts,omitempty"`
+	Revisions        []domain.Revision         `json:"revisions,omitempty"`
+	Epoch            uint64                    `json:"epoch,omitempty"`
+	Ontology         *domain.OntologyLayer     `json:"ontology,omitempty"`
+	GroundedFacts    []domain.SignedFactRecord `json:"grounded_facts,omitempty"`
+	RowsRead         int                       `json:"rows_read,omitempty"`
+	HasMore          bool                      `json:"has_more,omitempty"`
+	Total            int                       `json:"total,omitempty"`
+	NextOffset       int                       `json:"next_offset,omitempty"`
 }
 
 type SpaceCtrl struct {
@@ -150,7 +156,6 @@ type SpaceSpec struct {
 
 //erya:rpc trigger=rpc
 func (s *SpaceSpec) ApplyMutation(req ApplyMutationReq) ApplyMutationResp {
-	//nolint:gocritic // specgen requires an exhaustive outcome switch over the domain enum.
 	switch actorspec.Eval(s.dom.DecideApplyMutation(req)) {
 	case MutCommitted:
 		s.ctrl.RevisionEpoch = s.ctrl.RevisionEpoch + 1
@@ -168,7 +173,6 @@ func (s *SpaceSpec) ApplyMutation(req ApplyMutationReq) ApplyMutationResp {
 
 //erya:rpc trigger=rpc
 func (s *SpaceSpec) ReviewPending(req ReviewPendingReq) ReviewPendingResp {
-	//nolint:gocritic // specgen requires an exhaustive outcome switch over the domain enum.
 	switch actorspec.Eval(s.dom.DecideReviewPending(req)) {
 	case ReviewApproved:
 		s.ctrl.RevisionEpoch = s.ctrl.RevisionEpoch + 1
@@ -186,7 +190,6 @@ func (s *SpaceSpec) ReviewPending(req ReviewPendingReq) ReviewPendingResp {
 
 //erya:rpc trigger=rpc
 func (s *SpaceSpec) RollbackBotBatch(req RollbackBotReq) RollbackBotResp {
-	//nolint:gocritic // specgen requires an exhaustive outcome switch over the domain enum.
 	switch actorspec.Eval(s.dom.DecideRollbackBot(req)) {
 	case RollbackDone:
 		s.ctrl.RevisionEpoch = s.ctrl.RevisionEpoch + 1
@@ -208,5 +211,6 @@ func (s *SpaceSpec) QuerySpace(req QuerySpaceReq) QuerySpaceResp {
 
 //tla:invariant name=RevisionNonNegative
 func (s *SpaceSpec) InvRevisionNonNegative() bool {
+	//nolint:staticcheck // RevisionEpoch is uint64 in Go; the invariant is retained in TLA+ per slice 039.
 	return s.ctrl.RevisionEpoch >= 0
 }

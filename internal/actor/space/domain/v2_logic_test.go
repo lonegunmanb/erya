@@ -350,18 +350,6 @@ func TestActorV2_Adversarial(t *testing.T) {
 	})
 }
 
-func v2SpaceQueryAt(
-	t *testing.T,
-	f *spaceFixture,
-	spacePath string,
-	req space.QuerySpaceReq,
-) (*space.QuerySpaceResp, error) {
-	t.Helper()
-	req.SpacePath = spacePath
-	req.AncestorOntologies = f.layers
-	return f.actor(spacePath).QuerySpace(context.Background(), req)
-}
-
 func v2SpaceEntityMutation(
 	spacePath, entityID, claimID, predicate string,
 	author protocol.CallerPrincipal,

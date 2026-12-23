@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lonegunmanb/erya/internal/actor/catalog"
 	"github.com/lonegunmanb/erya/internal/actor/space"
 	"github.com/lonegunmanb/erya/internal/actorhost"
 	"github.com/lonegunmanb/erya/internal/domain"
@@ -185,7 +186,7 @@ func padQueryRawState(raw []byte, padding int) ([]byte, error) {
 	return json.Marshal(obj)
 }
 
-func tamperProjectionRaw(raw []byte) ([]byte, error) {
+func tamperEpochRaw(raw []byte) ([]byte, error) {
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &obj); err != nil {
 		return nil, err
@@ -198,7 +199,17 @@ func tamperProjectionRaw(raw []byte) ([]byte, error) {
 	if err := json.Unmarshal(stateRaw, &state); err != nil {
 		return nil, err
 	}
-	state["symlink_projections"] = json.RawMessage(`{"link-tamper":[]}`)
+	var nextSeq uint64
+	if rawSeq, ok := state["next_seq"]; ok {
+		if err := json.Unmarshal(rawSeq, &nextSeq); err != nil {
+			return nil, err
+		}
+	}
+	tamperedSeq, err := json.Marshal(nextSeq + 1)
+	if err != nil {
+		return nil, err
+	}
+	state["next_seq"] = tamperedSeq
 	nextState, err := json.Marshal(state)
 	if err != nil {
 		return nil, err
@@ -233,7 +244,7 @@ func applyScalarNotice(
 
 func TestV2API_QC022_NativeSnapshotRevalidateRoundTrip(t *testing.T) {
 	t.Parallel()
-	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
+	api := newTestAPI(t, server.Options{})
 	admin := adminHeaders()
 	createTestSpaces(t, api, admin, "/public")
 	v2SetupRootOntology(t, api, admin)
@@ -350,7 +361,7 @@ func TestV2API_QC024_LegacyNestedNullDecoding(t *testing.T) {
 
 func TestV2API_QC002_ScalarOnlyDirectoryAndImport(t *testing.T) {
 	t.Parallel()
-	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
+	api := newTestAPI(t, server.Options{})
 	admin := adminHeaders()
 	createTestSpaces(t, api, admin, "/public", "/consumer")
 	v2SetupRootOntology(t, api, admin)
@@ -401,7 +412,7 @@ func TestV2API_QC002_ScalarOnlyDirectoryAndImport(t *testing.T) {
 
 func TestV2API_QC023_SettingsMaskedAuthorization(t *testing.T) {
 	t.Parallel()
-	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
+	api := newTestAPI(t, server.Options{})
 	admin := adminHeaders()
 	createTestSpaces(t, api, admin, "/public", "/vault")
 	grantTestPermission(t, api, admin, "/vault", "user:admin", 7)
@@ -470,14 +481,14 @@ func TestV2API_QC001_ExactActorAccountingAndRetry(t *testing.T) {
 	var a *accountingQueryInvoker
 	var tampered atomic.Int32
 	var armed atomic.Bool
-	api := newWrappedTestAPI(t, server.Options{EnableV2WriteGate: true}, func(inner relayInvoker) relayInvoker {
+	api := newWrappedTestAPI(t, server.Options{}, func(inner relayInvoker) relayInvoker {
 		a = &accountingQueryInvoker{
 			inner: inner,
 			delay: 2 * time.Millisecond,
 			tamper: func(spacePath string, kind space.QueryKind, occurrence int, raw []byte) ([]byte, error) {
 				if armed.Load() && spacePath == "/public" && kind == space.QueryRawState && occurrence == 2 {
 					tampered.Add(1)
-					return tamperProjectionRaw(raw)
+					return tamperEpochRaw(raw)
 				}
 				return raw, nil
 			},
@@ -527,8 +538,7 @@ func TestV2API_QC001_ExactActorAccountingAndRetry(t *testing.T) {
 func TestV2API_QC001_TimeoutAccountingIncludesFailedCall(t *testing.T) {
 	var a *accountingQueryInvoker
 	api := newWrappedTestAPI(t, server.Options{
-		EnableV2WriteGate: true,
-		EvalTimeout:       50 * time.Millisecond,
+		EvalTimeout: 50 * time.Millisecond,
 	}, func(inner relayInvoker) relayInvoker {
 		a = &accountingQueryInvoker{inner: inner}
 		return a
@@ -574,7 +584,7 @@ func TestV2API_QC001_TimeoutAccountingIncludesFailedCall(t *testing.T) {
 
 func TestV2API_QC001_FreshReplyPayloadOverageStopsNonPublishably(t *testing.T) {
 	var a *accountingQueryInvoker
-	api := newWrappedTestAPI(t, server.Options{EnableV2WriteGate: true}, func(inner relayInvoker) relayInvoker {
+	api := newWrappedTestAPI(t, server.Options{}, func(inner relayInvoker) relayInvoker {
 		a = &accountingQueryInvoker{inner: inner}
 		return a
 	})
@@ -640,7 +650,7 @@ func TestV2API_QC001_FreshReplyPayloadOverageStopsNonPublishably(t *testing.T) {
 func TestV2API_QC001_SparseAllowlistClipping(t *testing.T) {
 	t.Parallel()
 	var a *accountingQueryInvoker
-	api := newWrappedTestAPI(t, server.Options{EnableV2WriteGate: true}, func(inner relayInvoker) relayInvoker {
+	api := newWrappedTestAPI(t, server.Options{}, func(inner relayInvoker) relayInvoker {
 		a = &accountingQueryInvoker{inner: inner}
 		return a
 	})
@@ -719,16 +729,15 @@ func TestV2API_QC003_RetryHandoffExactlyOnce(t *testing.T) {
 	var armed atomic.Bool
 	delegator := &validatingV2NibDelegator{}
 	api := newWrappedTestAPI(t, server.Options{
-		EnableV2WriteGate: true,
-		EvalTimeout:       5 * time.Second,
-		NibDelegator:      delegator,
+		EvalTimeout:  5 * time.Second,
+		NibDelegator: delegator,
 	}, func(inner relayInvoker) relayInvoker {
 		a = &accountingQueryInvoker{
 			inner: inner,
 			tamper: func(spacePath string, kind space.QueryKind, occurrence int, raw []byte) ([]byte, error) {
 				if armed.Load() && spacePath == "/public" && kind == space.QueryRawState && occurrence == 2 {
 					tampered.Add(1)
-					return tamperProjectionRaw(raw)
+					return tamperEpochRaw(raw)
 				}
 				return raw, nil
 			},
@@ -766,7 +775,8 @@ func TestV2API_QC004_ProjectionDriftRevalidate(t *testing.T) {
 	var once sync.Once
 	var api *testAPI
 	var roots []domain.OntologyLayer
-	api = newWrappedTestAPI(t, server.Options{EnableV2WriteGate: true}, func(inner relayInvoker) relayInvoker {
+	var catSnap domain.CatalogState
+	api = newWrappedTestAPI(t, server.Options{}, func(inner relayInvoker) relayInvoker {
 		a = &accountingQueryInvoker{
 			inner: inner,
 			afterQuery: func(ctx context.Context, req space.QuerySpaceReq) error {
@@ -774,26 +784,25 @@ func TestV2API_QC004_ProjectionDriftRevalidate(t *testing.T) {
 					return nil
 				}
 				once.Do(func() {
-					resp, err := api.cluster.Space("/public").ReceiveProjection(context.Background(),
-						space.ReceiveProjReq{
+					resp, err := api.cluster.Space("/public").ApplyMutation(context.Background(),
+						space.ApplyMutationReq{
 							SpacePath:          "/public",
+							Catalog:            catSnap,
 							AncestorOntologies: roots,
-							LinkID:             "link-proj-drift",
-							Epoch:              1,
-							Facts: []domain.BaselineFact{{
-								Predicate:         "flagged",
-								Args:              []string{"person:late"},
-								RootObsIDs:        []string{"obs-proj"},
-								OriginSpace:       "/public",
-								EntityRoleIndexes: []int{0},
-								EntityRoleKinds:   []string{"person"},
-							}},
+							Principal:          adminPrincipal,
+							Summary:            "drift injection",
+							Mutation: v2FactMutation("/public", "obs-proj-drift", "claim-proj-drift", "flagged",
+								domain.PolarityPositive, adminPrincipal, v2Person("person:late-drift", "Late Drift")),
 						})
 					injectMu.Lock()
 					if err != nil {
 						injectErr = err
 					} else if resp == nil || !resp.Accepted {
-						injectErr = errors.New("projection was not accepted")
+						if resp != nil {
+							injectErr = fmt.Errorf("mutation was not accepted: %s", resp.ErrorCode)
+						} else {
+							injectErr = errors.New("mutation was not accepted")
+						}
 					}
 					injectMu.Unlock()
 				})
@@ -823,6 +832,13 @@ func TestV2API_QC004_ProjectionDriftRevalidate(t *testing.T) {
 		t.Fatalf("public raw state=%+v err=%v", pubResp, err)
 	}
 	roots = []domain.OntologyLayer{rootResp.State.Ontology, pubResp.State.Ontology}
+	catResp, err := api.cluster.Catalog().GetCatalogSnapshot(ctx, catalog.GetCatalogReq{
+		Caller: &adminPrincipal,
+	})
+	if err != nil || catResp == nil {
+		t.Fatalf("catalog snapshot=%+v err=%v", catResp, err)
+	}
+	catSnap = catResp.Catalog
 
 	reqBody := v2EvalReq("ROOTS", "/public", []string{"person:late"}, map[string]any{"max_hops": 1})
 	initial := v2Eval(t, api, admin, reqBody, http.StatusOK)
@@ -858,7 +874,7 @@ func TestV2API_QC004_ProjectionDriftRevalidate(t *testing.T) {
 
 func TestV2API_QC007_OpaqueEvidenceAtUnreadablePeer(t *testing.T) {
 	t.Parallel()
-	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
+	api := newTestAPI(t, server.Options{})
 	admin := adminHeaders()
 	createTestSpaces(t, api, admin, "/public", "/vault")
 	grantTestPermission(t, api, admin, "/vault", "user:admin", 7)
@@ -950,7 +966,7 @@ func TestV2API_QC007_OpaqueEvidenceAtUnreadablePeer(t *testing.T) {
 func TestV2API_QC001_BudgetEdgeNoOverBudgetProbe(t *testing.T) {
 	t.Parallel()
 	var a *accountingQueryInvoker
-	api := newWrappedTestAPI(t, server.Options{EnableV2WriteGate: true}, func(inner relayInvoker) relayInvoker {
+	api := newWrappedTestAPI(t, server.Options{}, func(inner relayInvoker) relayInvoker {
 		a = &accountingQueryInvoker{inner: inner}
 		return a
 	})
@@ -990,9 +1006,8 @@ func TestV2API_QC003_PopulatedDirectoryTimeoutBeforeCollection(t *testing.T) {
 	var a *accountingQueryInvoker
 	delegator := &validatingV2NibDelegator{}
 	api := newWrappedTestAPI(t, server.Options{
-		EnableV2WriteGate: true,
-		EvalTimeout:       350 * time.Millisecond,
-		NibDelegator:      delegator,
+		EvalTimeout:  350 * time.Millisecond,
+		NibDelegator: delegator,
 	}, func(inner relayInvoker) relayInvoker {
 		a = &accountingQueryInvoker{inner: inner}
 		return a
@@ -1033,9 +1048,8 @@ func TestV2API_QC003_FinalProbeTimeoutBounded(t *testing.T) {
 	var a *accountingQueryInvoker
 	delegator := &validatingV2NibDelegator{}
 	api := newWrappedTestAPI(t, server.Options{
-		EnableV2WriteGate: true,
-		EvalTimeout:       350 * time.Millisecond,
-		NibDelegator:      delegator,
+		EvalTimeout:  350 * time.Millisecond,
+		NibDelegator: delegator,
 	}, func(inner relayInvoker) relayInvoker {
 		a = &accountingQueryInvoker{inner: inner}
 		return a
@@ -1088,7 +1102,7 @@ func TestV2API_QC003_FinalProbeTimeoutBounded(t *testing.T) {
 
 func TestV2API_QC007_OpaqueMovedPeerEvidence(t *testing.T) {
 	t.Parallel()
-	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
+	api := newTestAPI(t, server.Options{})
 	admin := adminHeaders()
 	createTestSpaces(t, api, admin, "/public", "/vault")
 	grantTestPermission(t, api, admin, "/vault", "user:admin", 7)

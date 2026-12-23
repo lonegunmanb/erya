@@ -292,14 +292,14 @@ func enqueuePendingRevision(
 	}
 	next.NextSeq = seq + 1
 	pending := PendingRevision{
-		ID:               fmt.Sprintf("pend-%d", pendingNum),
-		SpacePath:        next.SpacePath,
-		Author:           principal,
-		Summary:          summary,
-		Mutation:         cloneWriteMutation(mut),
-		TargetEntityIDs:  extractTargetEntityIDs(ancestors, state, mut),
-		QueuedSeq:        seq,
-		Status:           PendingQueued,
+		ID:              fmt.Sprintf("pend-%d", pendingNum),
+		SpacePath:       next.SpacePath,
+		Author:          principal,
+		Summary:         summary,
+		Mutation:        cloneWriteMutation(mut),
+		TargetEntityIDs: extractTargetEntityIDs(ancestors, state, mut),
+		QueuedSeq:       seq,
+		Status:          PendingQueued,
 	}
 	next.PendingQueue = append(next.PendingQueue, clonePendingRevision(pending))
 	resultPending := clonePendingRevision(pending)

@@ -1,7 +1,6 @@
 package actorhost
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -35,20 +34,20 @@ const (
 	utf8Surface = "张三"
 )
 
-func TestMemCluster_EndToEndCognitivePipelineAndSymlinkProjection(t *testing.T) {
+func TestMemCluster_EndToEndCognitivePipeline(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
 	cluster := mustNewCluster(t)
 	admin := adminPrincipal()
-	snapshot := seedSymlinkCluster(t, ctx, cluster, admin)
+	snapshot := seedSpaces(t, ctx, cluster, admin)
 
 	hostResp := applyHostEvidence(t, ctx, cluster, admin, snapshot.Catalog)
 	if !hostResp.Accepted || hostResp.Result.Outcome != domain.OutcomeCommitted {
 		t.Fatalf("host mutation not committed: %+v", hostResp)
 	}
-	if hostResp.Result.Revision == nil || hostResp.Result.Revision.ViaSymlink != "/overseas/sg" {
-		t.Fatalf("host revision did not record via_symlink: %+v", hostResp.Result.Revision)
+	if hostResp.Result.Revision == nil {
+		t.Fatalf("host revision missing: %+v", hostResp.Result)
 	}
 	mustDrain(t, cluster)
 
@@ -57,189 +56,7 @@ func TestMemCluster_EndToEndCognitivePipelineAndSymlinkProjection(t *testing.T) 
 	assertHostRevisionRecord(t, records, "/china/pudong")
 	latest := mustCatalogSnapshot(t, ctx, cluster)
 	assertEntityFootprints(t, latest)
-	assertViaProjection(t, ctx, cluster, true)
 	assertHostRawEvidence(t, ctx, cluster)
-
-	unlink := applyCatalog(t, ctx, cluster, catalog.CatalogCommandReq{
-		Kind: catalog.CmdUnlinkSymlink, Actor: admin,
-		SpacePath: "/overseas/sg", ViaSpacePath: "/overseas/sg", LinkID: "link-zhang",
-	})
-	if !unlink.Accepted {
-		t.Fatalf("unlink rejected: %+v", unlink)
-	}
-	mustDrain(t, cluster)
-	assertViaProjection(t, ctx, cluster, false)
-}
-
-func TestMemCluster_TwoLinksSameViaDeliverEachDirtyLink(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	cluster := mustNewCluster(t)
-	admin := adminPrincipal()
-	seedSymlinkCluster(t, ctx, cluster, admin)
-
-	second := applyCatalog(t, ctx, cluster, catalog.CatalogCommandReq{
-		Kind: catalog.CmdRegisterSymlink, Actor: admin, SpacePath: "/overseas/sg",
-		Symlink: &domain.SymlinkDef{
-			LinkID: "link-zz", HostSpacePath: "/china/pudong", ViaSpacePath: "/overseas/sg",
-			EntityID: "person:zz", Mode: domain.SymlinkRW,
-			AllowedPredicates: []string{"public_note", "prefers", "private_call"}, Epoch: 1,
-		},
-	})
-	if !second.Accepted {
-		t.Fatalf("register second symlink rejected: %+v", second)
-	}
-	mustDrain(t, cluster)
-
-	cat := mustCatalogSnapshot(t, ctx, cluster).Catalog
-	firstMutation := domain.WriteMutation{
-		Observations: []domain.Observation{{
-			ID: "obs-both", SpacePath: "/china/pudong", SourceID: "src-both",
-			SourceKind: domain.SourceDirectRecord, Excerpt: "双实体证据", Author: admin,
-		}},
-		Mentions: []domain.ScopedMention{
-			{ID: "person:zhang", ObsID: "obs-both", EntityKind: "person", SurfaceText: "张三"},
-			{ID: "person:zz", ObsID: "obs-both", EntityKind: "person", SurfaceText: "赵六"},
-		},
-		Claims: []domain.Claim{
-			{ID: "claim-zhang", ObsID: "obs-both", Predicate: "public_note", ArgMentionIDs: []string{"person:zhang", "note-zhang"}, Polarity: domain.PolarityPositive, Author: admin},
-			{ID: "claim-zz", ObsID: "obs-both", Predicate: "public_note", ArgMentionIDs: []string{"person:zz", "note-zz"}, Polarity: domain.PolarityPositive, Author: admin},
-		},
-	}
-	resp, err := cluster.Space("/china/pudong").ApplyMutation(ctx, space.ApplyMutationReq{
-		SpacePath: "/china/pudong", Catalog: cat, Principal: admin,
-		NotifyViaSpace: "/overseas/sg", NotifyLinkID: "link-zhang",
-		Summary: "投影张三", Mutation: firstMutation,
-	})
-	if err != nil || resp == nil || !resp.Accepted || resp.Result.Outcome != domain.OutcomeCommitted {
-		t.Fatalf("first projected mutation failed: resp=%+v err=%v", resp, err)
-	}
-	mustDrain(t, cluster)
-	raw := queryRawState(t, ctx, cluster, "/overseas/sg")
-	if _, ok := raw.SymlinkProjections["link-zhang"]; !ok {
-		t.Fatalf("link-zhang projection missing: %+v", raw.SymlinkProjections)
-	}
-	if _, ok := raw.SymlinkProjections["link-zz"]; ok {
-		t.Fatalf("link-zz unexpectedly projected before its link was dirty")
-	}
-
-	cat = mustCatalogSnapshot(t, ctx, cluster).Catalog
-	secondMutation := domain.WriteMutation{Claims: []domain.Claim{{
-		ID: "claim-zz2", ObsID: "obs-both", Predicate: "public_note",
-		ArgMentionIDs: []string{"person:zz", "note-zz-2"}, Polarity: domain.PolarityPositive, Author: admin,
-	}}}
-	resp, err = cluster.Space("/china/pudong").ApplyMutation(ctx, space.ApplyMutationReq{
-		SpacePath: "/china/pudong", Catalog: cat, Principal: admin,
-		NotifyViaSpace: "/overseas/sg", NotifyLinkID: "link-zz",
-		Summary: "投影赵六", Mutation: secondMutation,
-	})
-	if err != nil || resp == nil || !resp.Accepted || resp.Result.Outcome != domain.OutcomeCommitted {
-		t.Fatalf("second projected mutation failed: resp=%+v err=%v", resp, err)
-	}
-	mustDrain(t, cluster)
-	raw = queryRawState(t, ctx, cluster, "/overseas/sg")
-	facts, ok := raw.SymlinkProjections["link-zz"]
-	if !ok {
-		t.Fatalf("link-zz projection missing after dirty write: %+v", raw.SymlinkProjections)
-	}
-	if !hasFact(facts, "public_note", "person:zz") {
-		t.Fatalf("link-zz projection missing public_note(person:zz): %+v", facts)
-	}
-	if _, ok := raw.SymlinkProjections["link-zhang"]; !ok {
-		t.Fatalf("link-zhang projection lost after second dirty link: %+v", raw.SymlinkProjections)
-	}
-}
-
-func TestMemCluster_UnlinkRetractsWhenHostRevisionAhead(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	cluster := mustNewCluster(t)
-	admin := adminPrincipal()
-	seedSymlinkCluster(t, ctx, cluster, admin)
-
-	for i := 0; i < 3; i++ {
-		cat := mustCatalogSnapshot(t, ctx, cluster).Catalog
-		letter := string(rune('a' + i))
-		obsID := "obs-plain-" + letter
-		claimID := "claim-plain-" + letter
-		resp, err := cluster.Space("/china/pudong").ApplyMutation(ctx, space.ApplyMutationReq{
-			SpacePath: "/china/pudong", Catalog: cat, Principal: admin,
-			Summary: "推进主机修订", Mutation: evidenceMutationFor(admin, "/china/pudong", obsID, "person:plain-"+letter, "张三"+letter, claimID, "public_note", "plain-note"),
-		})
-		if err != nil || resp == nil || !resp.Accepted || resp.Result.Outcome != domain.OutcomeCommitted {
-			t.Fatalf("plain mutation %d failed: resp=%+v err=%v", i, resp, err)
-		}
-	}
-	mustDrain(t, cluster)
-
-	resp := applyHostEvidence(t, ctx, cluster, admin, mustCatalogSnapshot(t, ctx, cluster).Catalog)
-	if !resp.Accepted || resp.Result.Outcome != domain.OutcomeCommitted {
-		t.Fatalf("projection mutation failed: %+v", resp)
-	}
-	mustDrain(t, cluster)
-	assertViaProjection(t, ctx, cluster, true)
-
-	unlink := applyCatalog(t, ctx, cluster, catalog.CatalogCommandReq{
-		Kind: catalog.CmdUnlinkSymlink, Actor: admin,
-		SpacePath: "/overseas/sg", ViaSpacePath: "/overseas/sg", LinkID: "link-zhang",
-	})
-	if !unlink.Accepted {
-		t.Fatalf("unlink rejected: %+v", unlink)
-	}
-	latest := mustCatalogSnapshot(t, ctx, cluster)
-	if link := latest.Catalog.Symlinks["link-zhang"]; link.Active || link.Epoch != 2 {
-		t.Fatalf("catalog link must be inactive at epoch 2: %+v", link)
-	}
-	mustDrain(t, cluster)
-	assertViaProjection(t, ctx, cluster, false)
-
-	stale, err := cluster.Space("/overseas/sg").ReceiveProjection(ctx, space.ReceiveProjReq{
-		SpacePath: "/overseas/sg", LinkID: "link-zhang", Epoch: 1,
-		Facts: []domain.BaselineFact{{Predicate: "public_note", Args: []string{"person:zhang", "stale-note"}}},
-	})
-	if err != nil || stale == nil {
-		t.Fatalf("stale projection call failed: resp=%+v err=%v", stale, err)
-	}
-	if stale.Accepted || !stale.StaleEpoch {
-		t.Fatalf("delayed old-generation snapshot must be rejected stale: %+v", stale)
-	}
-	assertViaProjection(t, ctx, cluster, false)
-}
-
-func evidenceMutationFor(admin protocol.CallerPrincipal, spacePath, obsID, mentionID, surface, claimID, predicate, value string) domain.WriteMutation {
-	return domain.WriteMutation{
-		Observations: []domain.Observation{{
-			ID: obsID, SpacePath: spacePath, SourceID: "src-" + obsID,
-			SourceKind: domain.SourceDirectRecord, Excerpt: "excerpt-" + obsID, Author: admin,
-		}},
-		Mentions: []domain.ScopedMention{{
-			ID: mentionID, ObsID: obsID, EntityKind: "person", SurfaceText: surface,
-		}},
-		Claims: []domain.Claim{{
-			ID: claimID, ObsID: obsID, Predicate: predicate,
-			ArgMentionIDs: []string{mentionID, value}, Polarity: domain.PolarityPositive, Author: admin,
-		}},
-	}
-}
-
-func queryRawState(t *testing.T, ctx context.Context, cluster *MemCluster, path string) *domain.SpaceState {
-	t.Helper()
-	rawResp, err := cluster.Space(path).QuerySpace(ctx, space.QuerySpaceReq{
-		Kind: space.QueryRawState, SpacePath: path,
-	})
-	if err != nil || rawResp == nil || rawResp.State == nil {
-		t.Fatalf("raw query %s failed: resp=%+v err=%v", path, rawResp, err)
-	}
-	return rawResp.State
-}
-
-func hasFact(facts []domain.BaselineFact, predicate, firstArg string) bool {
-	for _, fact := range facts {
-		if fact.Predicate == predicate && len(fact.Args) > 0 && fact.Args[0] == firstArg {
-			return true
-		}
-	}
-	return false
 }
 
 func TestActorHost_Adversarial(t *testing.T) {
@@ -251,9 +68,6 @@ func TestActorHost_Adversarial(t *testing.T) {
 		{"empty_state_dir_fails_closed", adversarialEmptyStateDir},
 		{"agent_governance_denied", adversarialAgentGovernanceDenied},
 		{"utf8_evidence_roundtrip", adversarialUTF8Evidence},
-		{"stale_epoch_projection_rejected", adversarialStaleEpoch},
-		{"empty_link_projection_fails_closed", adversarialEmptyLinkProjection},
-		{"deterministic_multi_link_selection", adversarialMultiLinkSelection},
 	}
 	for _, tc := range cases {
 		tc := tc
@@ -281,7 +95,7 @@ func adversarialAgentGovernanceDenied(t *testing.T) {
 	defer cancel()
 	cluster := mustNewCluster(t)
 	admin := adminPrincipal()
-	seedSymlinkCluster(t, ctx, cluster, admin)
+	seedSpaces(t, ctx, cluster, admin)
 	agent := protocol.CallerPrincipal{
 		Kind: protocol.PrincipalAgent, IdentityID: "agent:bot", OnBehalfOfUser: admin.IdentityID,
 	}
@@ -292,16 +106,19 @@ func adversarialAgentGovernanceDenied(t *testing.T) {
 	if createResp.Accepted || createResp.ErrorCode != "PERMISSION_DENIED" {
 		t.Fatalf("agent create space should be denied: %+v", createResp)
 	}
-	unlinkResp := applyCatalog(t, ctx, cluster, catalog.CatalogCommandReq{
-		Kind: catalog.CmdUnlinkSymlink, Actor: agent,
-		SpacePath: "/overseas/sg", ViaSpacePath: "/overseas/sg", LinkID: "link-zhang",
+	modeResp := applyCatalog(t, ctx, cluster, catalog.CatalogCommandReq{
+		Kind: catalog.CmdSetAgentMode, Actor: agent,
+		SpacePath: "/overseas/sg", ExplicitMode: autoMode(),
 	})
-	if unlinkResp.Accepted || unlinkResp.ErrorCode != "PERMISSION_DENIED" {
-		t.Fatalf("agent unlink should be denied: %+v", unlinkResp)
+	if modeResp.Accepted || modeResp.ErrorCode != "PERMISSION_DENIED" {
+		t.Fatalf("agent set agent mode should be denied: %+v", modeResp)
 	}
 	latest := mustCatalogSnapshot(t, ctx, cluster)
-	if link, ok := latest.Catalog.Symlinks["link-zhang"]; !ok || !link.Active {
-		t.Fatalf("link must remain active after denied unlink: %+v", latest.Catalog.Symlinks)
+	if _, ok := latest.Catalog.Spaces["/agent-escape"]; ok {
+		t.Fatalf("agent escape space must not exist after denied create: %+v", latest.Catalog.Spaces)
+	}
+	if mode := latest.Catalog.Spaces["/overseas/sg"].ExplicitAgentMode; mode == nil || *mode != domain.AgentModeAutopilot {
+		t.Fatalf("agent mode must remain unchanged after denied set: %+v", mode)
 	}
 }
 
@@ -350,100 +167,6 @@ func adversarialUTF8Evidence(t *testing.T) {
 		t.Fatalf("public_note status=%s want SUPPORTED", got)
 	}
 	assertHostRevisionRecord(t, pollRecords(t, ctx, cluster, admin), "/utf8")
-}
-
-func adversarialStaleEpoch(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	cluster := mustNewCluster(t)
-	fresh, err := cluster.Space("/via").ReceiveProjection(ctx, space.ReceiveProjReq{
-		SpacePath: "/via", LinkID: "link-epoch", Epoch: 5,
-	})
-	if err != nil || fresh == nil || !fresh.Accepted || fresh.StaleEpoch {
-		t.Fatalf("fresh projection rejected: resp=%+v err=%v", fresh, err)
-	}
-	stale, err := cluster.Space("/via").ReceiveProjection(ctx, space.ReceiveProjReq{
-		SpacePath: "/via", LinkID: "link-epoch", Epoch: 3,
-	})
-	if err != nil || stale == nil || stale.Accepted || !stale.StaleEpoch {
-		t.Fatalf("stale projection should be rejected: resp=%+v err=%v", stale, err)
-	}
-}
-
-func adversarialEmptyLinkProjection(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	cluster := mustNewCluster(t)
-	resp, err := cluster.Space("/empty-link").ReceiveProjection(ctx, space.ReceiveProjReq{
-		SpacePath: "/empty-link", Epoch: 1,
-	})
-	if err != nil || resp == nil || resp.Accepted || resp.StaleEpoch {
-		t.Fatalf("empty link projection should fail closed: resp=%+v err=%v", resp, err)
-	}
-}
-
-func adversarialMultiLinkSelection(t *testing.T) {
-	dom := space.SpaceDomain{
-		State: domain.SpaceState{SpacePath: "/host"},
-		PendingProjections: map[string]map[string]space.PendingProjPayload{
-			"/via": {
-				"b": {LinkID: "b", Epoch: 1},
-				"a": {LinkID: "a", Epoch: 2},
-			},
-		},
-	}
-	ctrl := space.SpaceCtrl{RevisionEpoch: 7}
-	cases := []struct {
-		name      string
-		payload   json.RawMessage
-		want      string
-		wantEpoch uint64
-	}{
-		{"greatest_epoch_wins", json.RawMessage(`{"via_space":"/via"}`), "a", 2},
-		{"explicit_hint_wins", json.RawMessage(`{"via_space":"/via","link_id":"b"}`), "b", 1},
-		{"empty_payload_uses_target_actor", nil, "a", 2},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			env := protocol.OutboxEnvelope{
-				MessageID: "msg-link", TargetActorID: "/via",
-				TargetMethod: "ReceiveProjection", Payload: tc.payload,
-			}
-			got := SpaceOutboxTransformer(ctrl, dom, env)
-			var req space.ReceiveProjReq
-			if err := json.Unmarshal(got.Payload, &req); err != nil {
-				t.Fatalf("unmarshal transformer payload: %v", err)
-			}
-			if req.LinkID != tc.want || req.Epoch != tc.wantEpoch || req.SpacePath != "/via" {
-				t.Fatalf("transformed request=%+v want link=%q epoch=%d path=/via", req, tc.want, tc.wantEpoch)
-			}
-			again := SpaceOutboxTransformer(ctrl, dom, env)
-			if !bytes.Equal(got.Payload, again.Payload) {
-				t.Fatalf("non-deterministic payload: %s vs %s", got.Payload, again.Payload)
-			}
-		})
-	}
-	tie := space.SpaceDomain{
-		State: domain.SpaceState{SpacePath: "/host"},
-		PendingProjections: map[string]map[string]space.PendingProjPayload{
-			"/via": {
-				"b": {LinkID: "b", Epoch: 3},
-				"a": {LinkID: "a", Epoch: 3},
-			},
-		},
-	}
-	env := protocol.OutboxEnvelope{
-		MessageID: "msg-tie", TargetActorID: "/via",
-		TargetMethod: "ReceiveProjection", Payload: json.RawMessage(`{"via_space":"/via"}`),
-	}
-	got := SpaceOutboxTransformer(ctrl, tie, env)
-	var req space.ReceiveProjReq
-	if err := json.Unmarshal(got.Payload, &req); err != nil {
-		t.Fatalf("unmarshal tie payload: %v", err)
-	}
-	if req.LinkID != "a" || req.Epoch != 3 {
-		t.Fatalf("tie must pick lexicographically smallest link at epoch 3, got %+v", req)
-	}
 }
 
 func adminPrincipal() protocol.CallerPrincipal {
@@ -500,7 +223,7 @@ func mustDrain(t *testing.T, cluster *MemCluster) {
 	}
 }
 
-func seedSymlinkCluster(t *testing.T, ctx context.Context, cluster *MemCluster, admin protocol.CallerPrincipal) catalog.GetCatalogResp {
+func seedSpaces(t *testing.T, ctx context.Context, cluster *MemCluster, admin protocol.CallerPrincipal) catalog.GetCatalogResp {
 	t.Helper()
 	for _, path := range []string{"/china", "/china/pudong", "/overseas", "/overseas/sg"} {
 		resp := applyCatalog(t, ctx, cluster, catalog.CatalogCommandReq{
@@ -509,18 +232,6 @@ func seedSymlinkCluster(t *testing.T, ctx context.Context, cluster *MemCluster, 
 		if !resp.Accepted {
 			t.Fatalf("create space %s rejected: %+v", path, resp)
 		}
-	}
-	mustDrain(t, cluster)
-	linkResp := applyCatalog(t, ctx, cluster, catalog.CatalogCommandReq{
-		Kind: catalog.CmdRegisterSymlink, Actor: admin, SpacePath: "/overseas/sg",
-		Symlink: &domain.SymlinkDef{
-			LinkID: "link-zhang", ViaSpacePath: "/overseas/sg", HostSpacePath: "/china/pudong",
-			EntityID: "person:zhang", Mode: domain.SymlinkRW,
-			AllowedPredicates: []string{"public_note", "prefers", "private_call"}, Epoch: 1,
-		},
-	})
-	if !linkResp.Accepted {
-		t.Fatalf("register symlink rejected: %+v", linkResp)
 	}
 	mustDrain(t, cluster)
 	for _, path := range []string{"/china/pudong", "/overseas/sg"} {
@@ -562,8 +273,6 @@ func applyHostEvidence(t *testing.T, ctx context.Context, cluster *MemCluster, a
 	t.Helper()
 	resp, err := cluster.Space("/china/pudong").ApplyMutation(ctx, space.ApplyMutationReq{
 		SpacePath: "/china/pudong", Catalog: cat, Principal: admin,
-		ViaSymlink:     "/overseas/sg",
-		NotifyViaSpace: "/overseas/sg", NotifyLinkID: "link-zhang",
 		Summary: "境内证据入库", Mutation: hostEvidenceMutation(admin),
 	})
 	if err != nil {
@@ -647,36 +356,6 @@ func assertEntityFootprints(t *testing.T, snapshot catalog.GetCatalogResp) {
 	t.Fatalf("no entity footprint synced for /china/pudong: %+v", snapshot.Catalog.EntityFootprints)
 }
 
-func assertViaProjection(t *testing.T, ctx context.Context, cluster *MemCluster, linked bool) {
-	t.Helper()
-	resp, err := cluster.Space("/overseas/sg").QuerySpace(ctx, space.QuerySpaceReq{
-		Kind: space.QueryEvalSnapshot, SpacePath: "/overseas/sg",
-	})
-	if err != nil || resp == nil || resp.Snapshot == nil {
-		t.Fatalf("via QuerySpace: resp=%+v err=%v", resp, err)
-	}
-	wantPublic := domain.StatusUnknown
-	if linked {
-		wantPublic = domain.StatusSupported
-	}
-	checks := []struct {
-		pred string
-		args []string
-		want domain.EpistemicStatus
-	}{
-		{"public_note", []string{"person:zhang", "safe"}, wantPublic},
-		{"vip", []string{"person:zhang"}, wantPublic},
-		{"private_call", []string{"person:zhang", "secret"}, domain.StatusUnknown},
-		{"prefers", []string{"person:zhang", "vegetarian"}, domain.StatusUnknown},
-	}
-	for _, check := range checks {
-		got := domain.QueryFactStatus(*resp.Snapshot, check.pred, check.args...).Status
-		if got != check.want {
-			t.Fatalf("%s%v status=%s want %s", check.pred, check.args, got, check.want)
-		}
-	}
-}
-
 func assertHostRawEvidence(t *testing.T, ctx context.Context, cluster *MemCluster) {
 	t.Helper()
 	resp, err := cluster.Space("/china/pudong").QuerySpace(ctx, space.QuerySpaceReq{
@@ -751,19 +430,14 @@ func TestCatalogOutbox_BacklogPreservesMessagePayloads(t *testing.T) {
 	})
 	actor := harness.GetOrActivate(globalActorID)
 	admin := testAdmin()
+	review := domain.AgentModeReviewRequired
 	commands := []catalog.CatalogCommandReq{
 		{Kind: catalog.CmdCreateSpace, Actor: admin, SpacePath: "/host", ExplicitMode: autopilot()},
 		{Kind: catalog.CmdCreateSpace, Actor: admin, SpacePath: "/via", ExplicitMode: autopilot()},
-		{Kind: catalog.CmdRegisterSymlink, Actor: admin, SpacePath: "/via", Symlink: &domain.SymlinkDef{
-			LinkID: "link-a", HostSpacePath: "/host", ViaSpacePath: "/via",
-			EntityID: "person:a", Mode: domain.SymlinkRW, AllowedPredicates: []string{"public_note"}, Epoch: 1,
-		}},
-		{Kind: catalog.CmdUnlinkSymlink, Actor: admin, SpacePath: "/via", ViaSpacePath: "/via", LinkID: "link-a"},
-		{Kind: catalog.CmdRegisterSymlink, Actor: admin, SpacePath: "/via", Symlink: &domain.SymlinkDef{
-			LinkID: "link-b", HostSpacePath: "/host", ViaSpacePath: "/via",
-			EntityID: "person:b", Mode: domain.SymlinkRW, AllowedPredicates: []string{"public_note"}, Epoch: 1,
-		}},
-		{Kind: catalog.CmdUnlinkSymlink, Actor: admin, SpacePath: "/via", ViaSpacePath: "/via", LinkID: "link-b"},
+		{Kind: catalog.CmdSetAgentMode, Actor: admin, SpacePath: "/via", ExplicitMode: &review},
+		{Kind: catalog.CmdSetVaultFence, Actor: admin, SpacePath: "/via", VaultFence: true},
+		{Kind: catalog.CmdSetAgentMode, Actor: admin, SpacePath: "/via", ExplicitMode: autopilot()},
+		{Kind: catalog.CmdSetVaultFence, Actor: admin, SpacePath: "/via", VaultFence: false},
 	}
 	for i, req := range commands {
 		resp, err := actor.ApplyCatalogCommand(ctx, req)
@@ -777,10 +451,12 @@ func TestCatalogOutbox_BacklogPreservesMessagePayloads(t *testing.T) {
 		t.Fatalf("read catalog envelope: %v", err)
 	}
 	appendPayloads := make(map[string]struct{})
-	projectedLinks := make(map[string]uint64)
+	appendCount := 0
+	sawHostCreate := false
 	for _, entry := range env.Outbox {
 		switch entry.TargetMethod {
 		case "AppendBatch":
+			appendCount++
 			var req journal.AppendBatchReq
 			if err := json.Unmarshal(entry.Payload, &req); err != nil {
 				t.Fatalf("unmarshal AppendBatch %s: %v", entry.MessageID, err)
@@ -790,27 +466,17 @@ func TestCatalogOutbox_BacklogPreservesMessagePayloads(t *testing.T) {
 			}
 			appendPayloads[string(entry.Payload)] = struct{}{}
 			if req.Events[0].SpacePath == "/host" {
-				appendPayloads["host-create"] = struct{}{}
+				sawHostCreate = true
 			}
 		case "ReceiveProjection":
-			var req space.ReceiveProjReq
-			if err := json.Unmarshal(entry.Payload, &req); err != nil {
-				t.Fatalf("unmarshal ReceiveProjection %s: %v", entry.MessageID, err)
-			}
-			projectedLinks[req.LinkID] = req.Epoch
+			t.Fatalf("v1 ReceiveProjection outbox entry must not exist: %+v", entry)
 		}
 	}
-	if _, ok := appendPayloads["host-create"]; !ok {
+	if !sawHostCreate {
 		t.Fatalf("original /host AppendBatch payload was rewritten during backlog: %d distinct payloads", len(appendPayloads))
 	}
-	if _, ok := projectedLinks["link-a"]; !ok || projectedLinks["link-a"] != 2 {
-		t.Fatalf("original link-a unlink payload not preserved: %+v", projectedLinks)
-	}
-	if _, ok := projectedLinks["link-b"]; !ok || projectedLinks["link-b"] != 2 {
-		t.Fatalf("link-b unlink payload missing: %+v", projectedLinks)
-	}
-	if len(projectedLinks) != 2 {
-		t.Fatalf("expected exactly two unlink payloads, got %+v", projectedLinks)
+	if appendCount != len(commands) || len(appendPayloads) != appendCount {
+		t.Fatalf("catalog AppendBatch payloads were rewritten: count=%d distinct=%d want=%d", appendCount, len(appendPayloads), len(commands))
 	}
 }
 
@@ -845,7 +511,6 @@ func TestSpaceOutbox_BacklogPreservesRevisionPayloads(t *testing.T) {
 			ReminderScheduler: spaceHarness.Reminders(),
 			RelayPublisher:    bus,
 			TransformOutgoing: SpaceOutboxTransformer,
-			BeforeSave:        assignSpaceProjectionLink,
 		}, &spacedomain.Logic{})
 	})
 	actor := spaceHarness.GetOrActivate("/host")
@@ -1502,4 +1167,15 @@ func TestActorHost_ProcessHostLeaseRejectsSecondHostAndReleases(t *testing.T) {
 		t.Fatalf("lease not released after teardown: %v", err)
 	}
 	nextRelease()
+}
+
+func TestActorrtReminderDispatchContextMarker(t *testing.T) {
+	t.Parallel()
+	if actorrt.IsReminderDispatch(context.Background()) {
+		t.Fatal("plain context must not be marked as reminder dispatch")
+	}
+	ctx := actorrt.WithReminderDispatch(context.Background())
+	if !actorrt.IsReminderDispatch(ctx) {
+		t.Fatal("WithReminderDispatch context must be marked as reminder dispatch")
+	}
 }

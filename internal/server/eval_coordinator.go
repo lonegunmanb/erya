@@ -2,11 +2,9 @@ package server
 
 import (
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hash/fnv"
 	"slices"
 	"sort"
 	"strings"
@@ -258,8 +256,6 @@ func (c *EvalCoordinator) newReader(
 		cost:           cost,
 		epochs:         make(map[string]uint64),
 		metaMemo:       make(map[string]spaceMeta),
-		states:         make(map[string]*domain.SpaceState),
-		stateLoaded:    make(map[string]bool),
 		afterTransport: c.afterTransport,
 	}
 }
@@ -906,9 +902,6 @@ func (c *EvalCoordinator) consistentAfter(
 		if reader.budget != nil && reader.budget.exceeded() {
 			return consistencyBudgetStop, snap.Catalog, nil
 		}
-		if !reader.canAffordRawState(path, true) {
-			return consistencyBudgetStop, snap.Catalog, nil
-		}
 		fresh, err := reader.readSpaceEpochFresh(path)
 		if err != nil {
 			if errors.Is(err, errQueryBudgetExhausted) || (reader.budget != nil && reader.budget.exceeded()) {
@@ -927,34 +920,7 @@ func (c *EvalCoordinator) consistentAfter(
 }
 
 func catalogEpochStable(initial, fresh domain.CatalogState) bool {
-	if initial.Generation != fresh.Generation {
-		return false
-	}
-	return symlinksEqual(initial.Symlinks, fresh.Symlinks)
-}
-
-func symlinksEqual(a, b map[string]domain.SymlinkDef) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for id, left := range a {
-		right, ok := b[id]
-		if !ok {
-			return false
-		}
-		if left.LinkID != right.LinkID ||
-			left.ViaSpacePath != right.ViaSpacePath ||
-			left.HostSpacePath != right.HostSpacePath ||
-			left.EntityID != right.EntityID ||
-			left.Mode != right.Mode ||
-			left.Epoch != right.Epoch ||
-			left.Active != right.Active ||
-			left.ApprovedByUser != right.ApprovedByUser ||
-			!slices.Equal(left.AllowedPredicates, right.AllowedPredicates) {
-			return false
-		}
-	}
-	return true
+	return initial.Generation == fresh.Generation
 }
 
 // Revalidate evaluates current scope and applies RevalidateAsyncResult only from
@@ -1056,11 +1022,6 @@ type actorBoundedGraphReader struct {
 	mu                         sync.Mutex
 	epochs                     map[string]uint64
 	metaMemo                   map[string]spaceMeta
-	states                     map[string]*domain.SpaceState
-	stateLoaded                map[string]bool
-	rawWire                    map[string]int
-	canonicalMemo              map[string]map[string]string
-	rootMemo                   map[string][]string
 	includeUnreadablePeerLinks bool
 	afterTransport             func()
 }
@@ -1159,74 +1120,6 @@ func (r *actorBoundedGraphReader) canAffordQuery(spacePath string, req space.Que
 	return rows >= 1 && payload >= r.requestWireBytes(spacePath, req)
 }
 
-func (r *actorBoundedGraphReader) canAffordRawState(spacePath string, probe bool) bool {
-	if r.budget == nil {
-		return true
-	}
-	rows, payload := r.budget.remaining()
-	if rows < 1 {
-		return false
-	}
-	need := r.requestWireBytes(spacePath, space.QuerySpaceReq{SpacePath: spacePath, Kind: space.QueryRawState})
-	if probe {
-		r.mu.Lock()
-		known := r.rawWire[spacePath]
-		r.mu.Unlock()
-		if known > need {
-			need = known
-		}
-	}
-	return payload >= need
-}
-
-func (r *actorBoundedGraphReader) canonicalMentions(spacePath string, state *domain.SpaceState) map[string]string {
-	if state == nil {
-		return nil
-	}
-	r.mu.Lock()
-	if r.canonicalMemo != nil {
-		if cached, ok := r.canonicalMemo[spacePath]; ok {
-			r.mu.Unlock()
-			return cached
-		}
-	}
-	r.mu.Unlock()
-	resolved := domain.ResolveCanonicalMentions(state.Ledger, 0).CanonicalByMention
-	r.mu.Lock()
-	if r.canonicalMemo == nil {
-		r.canonicalMemo = make(map[string]map[string]string)
-	}
-	r.canonicalMemo[spacePath] = resolved
-	r.mu.Unlock()
-	return resolved
-}
-
-func (r *actorBoundedGraphReader) independentRoots(spacePath, obsID string, state *domain.SpaceState) []string {
-	if state == nil {
-		return nil
-	}
-	if obsID == "" {
-		return nil
-	}
-	key := spacePath + "\x1f" + obsID
-	r.mu.Lock()
-	if r.rootMemo != nil {
-		if cached, ok := r.rootMemo[key]; ok {
-			r.mu.Unlock()
-			return cached
-		}
-	}
-	r.mu.Unlock()
-	roots := domain.ResolveIndependentRoots(state.Ledger, obsID, 0)
-	r.mu.Lock()
-	if r.rootMemo == nil {
-		r.rootMemo = make(map[string][]string)
-	}
-	r.rootMemo[key] = roots
-	r.mu.Unlock()
-	return roots
-}
-
 func (r *actorBoundedGraphReader) epochSnapshot() map[string]uint64 {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -1254,192 +1147,24 @@ func epochOfState(state *domain.SpaceState) uint64 {
 	if state == nil {
 		return 0
 	}
-	return epochOfFields(state.NextSeq, state.NextRevID, state.InheritedBaseline, state.SymlinkProjections)
+	return epochOfFields(state.NextSeq, state.NextRevID)
 }
 
-func epochOfFields(
-	nextSeq, nextRevID uint64,
-	inherited []domain.BaselineFact,
-	projections map[string][]domain.BaselineFact,
-) uint64 {
-	hash := fnv.New64a()
-	var counters [16]byte
-	binary.BigEndian.PutUint64(counters[:8], nextSeq)
-	binary.BigEndian.PutUint64(counters[8:], nextRevID)
-	_, _ = hash.Write(counters[:])
-	projection := struct {
-		Inherited  []domain.BaselineFact            `json:"inherited_baseline,omitempty"`
-		Projection map[string][]domain.BaselineFact `json:"symlink_projections,omitempty"`
-	}{
-		Inherited:  inherited,
-		Projection: projections,
-	}
-	if raw, err := json.Marshal(projection); err == nil {
-		_, _ = hash.Write(raw)
-	}
-	epoch := hash.Sum64()
-	if epoch == 0 {
-		epoch = 1
-	}
-	return epoch
-}
-
-func (r *actorBoundedGraphReader) queryRawStateMeasured(
-	spacePath string,
-	store bool,
-) (*domain.SpaceState, uint64, int, int, error) {
-	if err := r.checkContext(); err != nil {
-		return nil, 0, 0, 0, err
-	}
-	if store {
-		r.mu.Lock()
-		if r.stateLoaded[spacePath] {
-			state := r.states[spacePath]
-			epoch := r.epochs[spacePath]
-			r.mu.Unlock()
-			if state != nil {
-				epoch = epochOfState(state)
-			}
-			return state, epoch, 0, 0, nil
-		}
-		r.mu.Unlock()
-	}
-	if !r.canAffordRawState(spacePath, !store) {
-		return nil, 0, 0, 0, errQueryBudgetExhausted
-	}
-	req := space.QuerySpaceReq{
-		SpacePath: spacePath,
-		Kind:      space.QueryRawState,
-	}
-	reqBytes, rpcID := r.chargeRequest(spacePath, req)
-	raw, acct, err := r.client.QuerySpaceRawMeasured(r.ctx, spacePath, req)
-	r.chargeTransport(acct, reqBytes, rpcID)
-	if err != nil {
-		if r.budgetExceeded() {
-			return nil, 0, 0, acct.WireBytes, errQueryBudgetExhausted
-		}
-		return nil, 0, 0, acct.WireBytes, err
-	}
-	r.runAfterTransport()
-	var resp space.QuerySpaceResp
-	if decodeErr := json.Unmarshal(raw, &resp); decodeErr != nil {
-		return nil, 0, 0, acct.WireBytes,
-			fmt.Errorf("server: decode QuerySpace response: %w", decodeErr)
-	}
-	rows := 0
-	if resp.State != nil {
-		rows = 1
-	}
-	r.chargeDecodedRows(rows)
-	r.mu.Lock()
-	if r.rawWire == nil {
-		r.rawWire = make(map[string]int)
-	}
-	r.rawWire[spacePath] = acct.WireBytes
-	r.mu.Unlock()
-	if r.budgetExceeded() {
-		return nil, 0, rows, acct.WireBytes, errQueryBudgetExhausted
-	}
-	if resp.State == nil {
-		if store {
-			r.mu.Lock()
-			r.states[spacePath] = nil
-			r.stateLoaded[spacePath] = true
-			r.mu.Unlock()
-		}
-		return nil, 0, rows, acct.WireBytes, nil
-	}
-	state := resp.State
-	epoch := epochOfState(state)
-	r.recordEpoch(spacePath, epoch)
-	if store {
-		r.mu.Lock()
-		r.states[spacePath] = state
-		r.stateLoaded[spacePath] = true
-		r.mu.Unlock()
-	}
-	return state, epoch, rows, acct.WireBytes, nil
+func epochOfFields(nextSeq, nextRevID uint64) uint64 {
+	return domain.SpaceEpoch(nextSeq, nextRevID)
 }
 
 func (r *actorBoundedGraphReader) readSpaceEpochFresh(spacePath string) (uint64, error) {
 	if err := r.checkContext(); err != nil {
 		return 0, err
 	}
-	if !r.canAffordRawState(spacePath, true) {
-		return 0, errQueryBudgetExhausted
-	}
-	req := space.QuerySpaceReq{
-		SpacePath: spacePath,
-		Kind:      space.QueryRawState,
-	}
-	reqBytes, rpcID := r.chargeRequest(spacePath, req)
-	raw, acct, err := r.client.QuerySpaceRawMeasured(r.ctx, spacePath, req)
-	r.chargeTransport(acct, reqBytes, rpcID)
+	resp, _, err := r.querySpaceMeasured(spacePath, space.QuerySpaceReq{Kind: space.QueryEpoch})
 	if err != nil {
-		if r.budgetExceeded() {
-			return 0, errQueryBudgetExhausted
-		}
 		return 0, err
 	}
-	r.runAfterTransport()
-	var epochResp struct {
-		State *struct {
-			NextSeq            uint64                           `json:"next_seq"`
-			NextRevID          uint64                           `json:"next_rev_id"`
-			InheritedBaseline  []domain.BaselineFact            `json:"inherited_baseline"`
-			SymlinkProjections map[string][]domain.BaselineFact `json:"symlink_projections"`
-		} `json:"state"`
-	}
-	if decodeErr := json.Unmarshal(raw, &epochResp); decodeErr != nil {
-		return 0, fmt.Errorf("server: decode QuerySpace epoch response: %w", decodeErr)
-	}
-	epoch := uint64(0)
-	hasState := epochResp.State != nil
-	if hasState {
-		epoch = epochOfFields(
-			epochResp.State.NextSeq,
-			epochResp.State.NextRevID,
-			epochResp.State.InheritedBaseline,
-			epochResp.State.SymlinkProjections,
-		)
-	}
-	rows := 0
-	if hasState {
-		rows = 1
-	}
-	r.chargeDecodedRows(rows)
-	r.mu.Lock()
-	if r.rawWire == nil {
-		r.rawWire = make(map[string]int)
-	}
-	r.rawWire[spacePath] = acct.WireBytes
-	r.mu.Unlock()
-	if r.budgetExceeded() {
-		return 0, errQueryBudgetExhausted
-	}
+	epoch := resp.Epoch
 	r.recordEpoch(spacePath, epoch)
 	return epoch, nil
-}
-
-func mergeOntologyLayer(dst *domain.OntologyLayer, src domain.OntologyLayer) {
-	if dst.Terms == nil {
-		dst.Terms = make(map[string]domain.TermDef)
-	}
-	if dst.Rules == nil {
-		dst.Rules = make(map[string]domain.RuleDef)
-	}
-	if dst.Principles == nil {
-		dst.Principles = make(map[string]domain.PrincipleCard)
-	}
-	for name, term := range src.Terms {
-		dst.Terms[name] = term
-	}
-	for id, rule := range src.Rules {
-		dst.Rules[id] = rule
-	}
-	for id, card := range src.Principles {
-		dst.Principles[id] = card
-	}
 }
 
 func (r *actorBoundedGraphReader) readSpaceMeta(
@@ -1455,24 +1180,23 @@ func (r *actorBoundedGraphReader) readSpaceMeta(
 	if ok {
 		return cached, 0, 0, nil
 	}
-	state, epoch, rows, payload, err := r.queryRawStateMeasured(spacePath, true)
+	resp, acct, err := r.querySpaceMeasured(spacePath, space.QuerySpaceReq{
+		Kind:   space.QueryOntology,
+		CaseID: caseID,
+	})
 	if err != nil {
-		return spaceMeta{}, rows, payload, err
+		return spaceMeta{}, 0, 0, err
 	}
 	layer := domain.NewOntologyLayer()
-	if state != nil {
-		layer = state.Ontology.Clone()
-		if caseID != "" {
-			if overlay, exists := state.CaseOverlays[caseID]; exists {
-				mergeOntologyLayer(&layer, overlay)
-			}
-		}
+	if resp.Ontology != nil {
+		layer = resp.Ontology.Clone()
 	}
-	meta := spaceMeta{epoch: epoch, layer: layer}
+	r.recordEpoch(spacePath, resp.Epoch)
+	meta := spaceMeta{epoch: resp.Epoch, layer: layer}
 	r.mu.Lock()
 	r.metaMemo[key] = meta
 	r.mu.Unlock()
-	return meta, rows, payload, nil
+	return meta, resp.RowsRead, acct.WireBytes, nil
 }
 
 // ReadSpaceEpochAndOntologyBounded reads bounded ontology metadata for a space.
@@ -1659,15 +1383,25 @@ func budgetExhausted(records, rows, payload int, limits domain.ReadLimits) bool 
 }
 
 type groupClaimFetch struct {
-	reader    *actorBoundedGraphReader
-	spacePath string
-	group     *locatorGroup
-	limits    domain.ReadLimits
-	claims    []domain.Claim
-	seen      map[string]bool
-	rows      int
-	payload   int
-	truncated bool
+	reader          *actorBoundedGraphReader
+	spacePath       string
+	group           *locatorGroup
+	limits          domain.ReadLimits
+	claims          []domain.Claim
+	facts           []domain.SignedFactRecord
+	seen            map[string]bool
+	seenFacts       map[string]bool
+	includeGrounded bool
+	rows            int
+	payload         int
+	truncated       bool
+}
+
+func (s *groupClaimFetch) recordCount() int {
+	if s.includeGrounded {
+		return len(s.facts)
+	}
+	return len(s.claims)
 }
 
 func (r *actorBoundedGraphReader) fetchGroupClaimsBounded(
@@ -1675,55 +1409,89 @@ func (r *actorBoundedGraphReader) fetchGroupClaimsBounded(
 	group *locatorGroup,
 	limits domain.ReadLimits,
 ) ([]domain.Claim, int, int, bool, error) {
-	allowed := sortedClaimIDs(group.locators)
-	state := &groupClaimFetch{
-		reader:    r,
-		spacePath: spacePath,
-		group:     group,
-		limits:    limits,
-		claims:    make([]domain.Claim, 0),
-		seen:      make(map[string]bool, len(allowed)),
-	}
-	if len(allowed) == 0 {
-		return state.claims, 0, 0, false, nil
-	}
-	clipped, exhausted := r.clipLimits(limits)
-	state.limits = clipped
-	if exhausted {
-		return state.claims, 0, 0, true, nil
-	}
-	for start := 0; start < len(allowed) && !state.truncated; {
-		if state.budgetExhausted() {
-			state.truncated = true
-			return state.claims, state.rows, state.payload, true, nil
-		}
-		rowRemain := state.limits.MaxRows - state.rows
-		recordRemain := state.limits.MaxRecords - len(state.claims)
-		chunkLen := min(maxEvalClaimChunk, len(allowed)-start, rowRemain, recordRemain)
-		if chunkLen <= 0 {
-			state.truncated = true
-			return state.claims, state.rows, state.payload, true, nil
-		}
-		chunk := allowed[start : start+chunkLen]
-		if err := state.fetchChunk(chunk); err != nil {
-			return nil, state.rows, state.payload, false, err
-		}
-		start += chunkLen
-	}
-	if !state.truncated && len(state.claims) >= limits.MaxRecords && len(state.seen) < len(allowed) {
-		state.truncated = true
+	state, err := r.fetchGroupBounded(spacePath, group, limits, false)
+	if err != nil {
+		return nil, state.rows, state.payload, false, err
 	}
 	return state.claims, state.rows, state.payload, state.truncated, nil
 }
 
+func (r *actorBoundedGraphReader) fetchGroupGroundedFactsBounded(
+	spacePath string,
+	group *locatorGroup,
+	limits domain.ReadLimits,
+) ([]domain.SignedFactRecord, int, int, bool, error) {
+	state, err := r.fetchGroupBounded(spacePath, group, limits, true)
+	if err != nil {
+		return nil, state.rows, state.payload, false, err
+	}
+	return state.facts, state.rows, state.payload, state.truncated, nil
+}
+
+func (r *actorBoundedGraphReader) fetchGroupBounded(
+	spacePath string,
+	group *locatorGroup,
+	limits domain.ReadLimits,
+	includeGrounded bool,
+) (*groupClaimFetch, error) {
+	allowed := sortedClaimIDs(group.locators)
+	state := &groupClaimFetch{
+		reader:          r,
+		spacePath:       spacePath,
+		group:           group,
+		limits:          limits,
+		claims:          make([]domain.Claim, 0),
+		facts:           make([]domain.SignedFactRecord, 0),
+		seen:            make(map[string]bool, len(allowed)),
+		seenFacts:       make(map[string]bool, len(allowed)),
+		includeGrounded: includeGrounded,
+	}
+	if len(allowed) == 0 {
+		return state, nil
+	}
+	clipped, exhausted := r.clipLimits(limits)
+	state.limits = clipped
+	if exhausted {
+		state.truncated = true
+		return state, nil
+	}
+	for start := 0; start < len(allowed) && !state.truncated; {
+		if state.budgetExhausted() {
+			state.truncated = true
+			return state, nil
+		}
+		rowRemain := state.limits.MaxRows - state.rows
+		recordRemain := state.limits.MaxRecords - state.recordCount()
+		chunkLen := min(maxEvalClaimChunk, len(allowed)-start, rowRemain, recordRemain)
+		if chunkLen <= 0 {
+			state.truncated = true
+			return state, nil
+		}
+		chunk := allowed[start : start+chunkLen]
+		if err := state.fetchChunk(chunk); err != nil {
+			return state, err
+		}
+		start += chunkLen
+	}
+	if !state.truncated && !includeGrounded &&
+		len(state.claims) >= limits.MaxRecords && len(state.seen) < len(allowed) {
+		state.truncated = true
+	}
+	if !state.truncated && includeGrounded &&
+		len(state.facts) >= limits.MaxRecords && len(state.facts) < len(allowed) {
+		state.truncated = true
+	}
+	return state, nil
+}
+
 func (s *groupClaimFetch) budgetExhausted() bool {
-	return budgetExhausted(len(s.claims), s.rows, s.payload, s.limits)
+	return budgetExhausted(s.recordCount(), s.rows, s.payload, s.limits)
 }
 
 func (s *groupClaimFetch) pageMax(remainingCandidates int) int {
 	pageMax := min(
 		remainingCandidates,
-		s.limits.MaxRecords-len(s.claims),
+		s.limits.MaxRecords-s.recordCount(),
 		maxEvalPageRows,
 		s.limits.MaxRows-s.rows,
 	)
@@ -1752,10 +1520,11 @@ func (s *groupClaimFetch) fetchChunk(chunk []string) error {
 			return nil
 		}
 		resp, acct, err := s.reader.querySliceMeasured(s.spacePath, space.QuerySpaceReq{
-			EntityIDs:       s.group.entityIDs,
-			AllowedClaimIDs: chunk,
-			MaxRows:         pageMax,
-			Offset:          offset,
+			EntityIDs:            s.group.entityIDs,
+			AllowedClaimIDs:      chunk,
+			IncludeGroundedFacts: s.includeGrounded,
+			MaxRows:              pageMax,
+			Offset:               offset,
 		})
 		if err != nil {
 			if errors.Is(err, errQueryBudgetExhausted) {
@@ -1766,7 +1535,11 @@ func (s *groupClaimFetch) fetchChunk(chunk []string) error {
 		}
 		s.rows += resp.RowsRead
 		s.payload += acct.WireBytes
-		s.appendClaims(resp.Claims)
+		if s.includeGrounded {
+			s.appendGroundedFacts(resp.GroundedFacts)
+		} else {
+			s.appendClaims(resp.Claims)
+		}
 		if s.rows > s.limits.MaxRows || s.payload > s.limits.MaxPayloadBytes {
 			s.truncated = true
 			return nil
@@ -1793,6 +1566,29 @@ func (s *groupClaimFetch) appendClaims(claims []domain.Claim) {
 		}
 		s.seen[claim.ID] = true
 		s.claims = append(s.claims, claim)
+	}
+}
+
+func (s *groupClaimFetch) appendGroundedFacts(facts []domain.SignedFactRecord) {
+	for _, fact := range facts {
+		loc, allowedClaim := s.group.locators[fact.ClaimID]
+		if !allowedClaim || s.seenFacts[fact.ClaimID] {
+			continue
+		}
+		if factsLimit := s.limits.MaxRecords - len(s.facts); factsLimit <= 0 {
+			s.truncated = true
+			return
+		}
+		if fact.OriginSpacePath != "" && fact.OriginSpacePath != s.spacePath {
+			continue
+		}
+		if !s.reader.locatorReadable(loc) {
+			continue
+		}
+		s.seen[fact.ClaimID] = true
+		s.seenFacts[fact.ClaimID] = true
+		fact.PeerLinkID = loc.PeerLinkID
+		s.facts = append(s.facts, fact)
 	}
 }
 
@@ -1844,10 +1640,6 @@ func (r *actorBoundedGraphReader) BatchReadEntityFactsBounded(
 
 func (s *entityFactRead) readGroup(sp string, group *locatorGroup) error {
 	scanRows := s.limits.MaxRows - s.rows
-	if !s.reader.stateLoadedFor(sp) {
-		// Grounding any matched claim requires one raw-state ledger row.
-		scanRows--
-	}
 	if scanRows <= 0 {
 		s.truncated = true
 		return nil
@@ -1857,7 +1649,7 @@ func (s *entityFactRead) readGroup(sp string, group *locatorGroup) error {
 		MaxRows:         scanRows,
 		MaxPayloadBytes: s.limits.MaxPayloadBytes - s.payload,
 	}
-	claims, cRows, cPayload, cTrunc, err := s.reader.fetchGroupClaimsBounded(sp, group, rem)
+	facts, cRows, cPayload, cTrunc, err := s.reader.fetchGroupGroundedFactsBounded(sp, group, rem)
 	if err != nil {
 		return err
 	}
@@ -1866,48 +1658,23 @@ func (s *entityFactRead) readGroup(sp string, group *locatorGroup) error {
 	if cTrunc {
 		s.truncated = true
 	}
-	for _, claim := range claims {
-		stop, appendErr := s.appendClaim(sp, group, claim)
-		if appendErr != nil {
-			return appendErr
-		}
-		if stop {
+	if s.rows > s.limits.MaxRows || s.payload > s.limits.MaxPayloadBytes {
+		s.truncated = true
+		return nil
+	}
+	for _, fact := range facts {
+		if len(s.facts) >= s.limits.MaxRecords {
 			s.truncated = true
 			break
 		}
-	}
-	return nil
-}
-
-func (s *entityFactRead) appendClaim(
-	sp string,
-	group *locatorGroup,
-	claim domain.Claim,
-) (bool, error) {
-	if len(s.facts) >= s.limits.MaxRecords {
-		return true, nil
-	}
-	if !s.reader.stateLoadedFor(sp) &&
-		(s.rows >= s.limits.MaxRows || s.payload >= s.limits.MaxPayloadBytes) {
-		return true, nil
-	}
-	loc := group.locators[claim.ID]
-	fact, grounded, gRows, gPayload, err := s.reader.signedFactFromClaim(claim, loc, sp)
-	s.rows += gRows
-	s.payload += gPayload
-	if err != nil {
-		if errors.Is(err, errQueryBudgetExhausted) {
-			return true, nil
+		loc, allowed := group.locators[fact.ClaimID]
+		if !allowed || !s.reader.locatorReadable(loc) || loc.OriginSpacePath != sp {
+			continue
 		}
-		return false, err
-	}
-	if s.rows > s.limits.MaxRows || s.payload > s.limits.MaxPayloadBytes {
-		return true, nil
-	}
-	if grounded {
+		fact.PeerLinkID = loc.PeerLinkID
 		s.facts = append(s.facts, fact)
 	}
-	return false, nil
+	return nil
 }
 
 // BatchReadEntityFacts fetches active fact slices for visible locators.
@@ -2337,61 +2104,6 @@ func peerLinkPairs(link domain.PeerLink, requested map[string]bool) []peerPair {
 	return pairs
 }
 
-func (r *actorBoundedGraphReader) signedFactFromClaim(
-	claim domain.Claim,
-	loc domain.FactLocator,
-	spacePath string,
-) (domain.SignedFactRecord, bool, int, int, error) {
-	state, _, rawRows, rawPayload, err := r.queryRawStateMeasured(spacePath, true)
-	if err != nil {
-		return domain.SignedFactRecord{}, false, rawRows, rawPayload, err
-	}
-	if state == nil {
-		return domain.SignedFactRecord{}, false, rawRows, rawPayload, nil
-	}
-	if !domain.IsClaimActive(state.Ledger, claim.ID, 0) {
-		return domain.SignedFactRecord{}, false, rawRows, rawPayload, nil
-	}
-	canonical := r.canonicalMentions(spacePath, state)
-	args := append([]string(nil), claim.ArgMentionIDs...)
-	scalar := make(map[int]bool, len(claim.ScalarArgIndexes))
-	for _, idx := range claim.ScalarArgIndexes {
-		scalar[idx] = true
-	}
-	for i := range args {
-		if scalar[i] {
-			continue
-		}
-		if resolved := canonical[args[i]]; resolved != "" {
-			args[i] = resolved
-		}
-	}
-	roots := r.independentRoots(spacePath, claim.ObsID, state)
-	if len(roots) == 0 {
-		return domain.SignedFactRecord{}, false, rawRows, rawPayload, nil
-	}
-	namespaced := make([]string, 0, len(roots))
-	for _, root := range roots {
-		namespaced = append(namespaced, namespaceRoot(spacePath, root))
-	}
-	return domain.SignedFactRecord{
-		Predicate:        claim.Predicate,
-		Args:             args,
-		EntityArgIndexes: nonScalarIndexes(len(args), claim.ScalarArgIndexes),
-		Polarity:         claim.Polarity,
-		NamespacedRoots:  namespaced,
-		OriginSpacePath:  spacePath,
-		ClaimID:          claim.ID,
-		PeerLinkID:       loc.PeerLinkID,
-	}, true, rawRows, rawPayload, nil
-}
-
-func (r *actorBoundedGraphReader) stateLoadedFor(spacePath string) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.stateLoaded[spacePath]
-}
-
 func nonScalarIndexes(argCount int, scalar []int) []int {
 	if len(scalar) == 0 {
 		out := make([]int, 0, argCount)
@@ -2418,33 +2130,6 @@ func namespaceRoot(origin, root string) string {
 		return root
 	}
 	return origin + "#" + root
-}
-
-func signedFactFromBaseline(
-	fact domain.BaselineFact,
-	spacePath, caseID string,
-) domain.SignedFactRecord {
-	origin := fact.OriginSpace
-	if origin == "" {
-		origin = spacePath
-	}
-	roots := make([]string, 0, len(fact.RootObsIDs))
-	for _, root := range fact.RootObsIDs {
-		roots = append(roots, namespaceRoot(origin, root))
-	}
-	indexes := append([]int(nil), fact.EntityRoleIndexes...)
-	if len(indexes) == 0 {
-		indexes = nonScalarIndexes(len(fact.Args), nil)
-	}
-	return domain.SignedFactRecord{
-		Predicate:        fact.Predicate,
-		Args:             append([]string(nil), fact.Args...),
-		EntityArgIndexes: indexes,
-		Polarity:         domain.PolarityPositive,
-		NamespacedRoots:  roots,
-		OriginSpacePath:  origin,
-		CaseID:           caseID,
-	}
 }
 
 func (r *actorBoundedGraphReader) readableLocatorsForOrigin(
@@ -2506,14 +2191,7 @@ func (r *actorBoundedGraphReader) ReadSpaceFactsBounded(
 	if acc.truncated {
 		return acc.facts, acc.rows, acc.payload, true, nil
 	}
-	if !r.stateLoadedFor(spacePath) &&
-		(acc.rows >= limits.MaxRows || acc.payload >= limits.MaxPayloadBytes) {
-		return acc.facts, acc.rows, acc.payload, true, nil
-	}
-	if err := acc.readBaselines(); err != nil {
-		return nil, acc.rows, acc.payload, false, err
-	}
-	return acc.facts, acc.rows, acc.payload, acc.truncated, nil
+	return acc.facts, acc.rows, acc.payload, false, nil
 }
 
 func (s *spaceFactRead) readClaimPages() error {
@@ -2537,9 +2215,10 @@ func (s *spaceFactRead) readClaimPages() error {
 			return nil
 		}
 		resp, acct, err := s.reader.querySpaceMeasured(s.spacePath, space.QuerySpaceReq{
-			Kind:   space.QueryActiveClaims,
-			Offset: offset,
-			Limit:  limit,
+			Kind:                 space.QueryActiveClaims,
+			IncludeGroundedFacts: true,
+			Offset:               offset,
+			Limit:                limit,
 		})
 		if err != nil {
 			if errors.Is(err, errQueryBudgetExhausted) {
@@ -2551,19 +2230,9 @@ func (s *spaceFactRead) readClaimPages() error {
 		s.rows += resp.RowsRead
 		s.payload += acct.WireBytes
 		var pageTruncated bool
-		var pageRows, pagePayload int
-		s.facts, pageRows, pagePayload, pageTruncated, err = s.reader.appendSpaceClaimFacts(
-			s.facts, resp.Claims, s.spacePath, s.locators, s.limits, s.rows, s.payload,
+		s.facts, pageTruncated = s.reader.appendSpaceGroundedFacts(
+			s.facts, resp.GroundedFacts, s.spacePath, s.locators, s.limits,
 		)
-		s.rows += pageRows
-		s.payload += pagePayload
-		if err != nil {
-			if errors.Is(err, errQueryBudgetExhausted) {
-				s.truncated = true
-				return nil
-			}
-			return err
-		}
 		if pageTruncated || s.rows > s.limits.MaxRows || s.payload > s.limits.MaxPayloadBytes {
 			s.truncated = true
 			return nil
@@ -2579,146 +2248,59 @@ func (s *spaceFactRead) readClaimPages() error {
 	}
 }
 
-func (s *spaceFactRead) readBaselines() error {
-	state, _, stateRows, stateBytes, err := s.reader.queryRawStateMeasured(s.spacePath, true)
-	if err != nil {
-		if errors.Is(err, errQueryBudgetExhausted) {
-			s.truncated = true
-			return nil
-		}
-		return err
-	}
-	s.rows += stateRows
-	s.payload += stateBytes
-	if state == nil {
-		return nil
-	}
-	if s.rows > s.limits.MaxRows || s.payload > s.limits.MaxPayloadBytes {
-		s.truncated = true
-		return nil
-	}
-	s.appendBaselines(state.InheritedBaseline)
-	if s.truncated {
-		return nil
-	}
-	keys := make([]string, 0, len(state.SymlinkProjections))
-	for key := range state.SymlinkProjections {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	for _, key := range keys {
-		s.appendBaselines(state.SymlinkProjections[key])
-		if s.truncated {
-			return nil
-		}
-	}
-	return nil
-}
-
-func (s *spaceFactRead) appendBaselines(baselines []domain.BaselineFact) {
-	for _, baseline := range baselines {
-		if s.truncated {
-			return
-		}
-		origin := baseline.OriginSpace
-		if origin == "" {
-			origin = s.spacePath
-		}
-		if origin != s.spacePath && !s.reader.originReadable(origin) {
-			continue
-		}
-		if len(s.facts) >= s.limits.MaxRecords {
-			s.truncated = true
-			return
-		}
-		s.facts = append(s.facts, signedFactFromBaseline(baseline, s.spacePath, s.caseID))
-	}
-}
-
-func (r *actorBoundedGraphReader) appendSpaceClaimFacts(
+func (r *actorBoundedGraphReader) appendSpaceGroundedFacts(
 	facts []domain.SignedFactRecord,
-	claims []domain.Claim,
+	grounded []domain.SignedFactRecord,
 	spacePath string,
 	locators map[string]domain.FactLocator,
 	limits domain.ReadLimits,
-	rowsUsed, payloadUsed int,
-) ([]domain.SignedFactRecord, int, int, bool, error) {
-	rowsAdd, payloadAdd := 0, 0
-	for _, claim := range claims {
+) ([]domain.SignedFactRecord, bool) {
+	for _, fact := range grounded {
 		if len(facts) >= limits.MaxRecords {
-			return facts, rowsAdd, payloadAdd, true, nil
+			return facts, true
 		}
-		if r.claimBudgetStop(spacePath, limits, rowsUsed+rowsAdd, payloadUsed+payloadAdd, true) {
-			return facts, rowsAdd, payloadAdd, true, nil
-		}
-		loc, authorized, lRows, lPayload, truncated, err := r.resolveClaimLocatorForFacts(
-			spacePath, claim, locators,
-		)
-		rowsAdd += lRows
-		payloadAdd += lPayload
-		if err != nil {
-			return facts, rowsAdd, payloadAdd, false, err
-		}
-		if truncated || r.claimBudgetStop(spacePath, limits, rowsUsed+rowsAdd, payloadUsed+payloadAdd, false) {
-			return facts, rowsAdd, payloadAdd, true, nil
-		}
-		if !authorized || loc.OriginSpacePath != spacePath {
+		if fact.OriginSpacePath != "" && fact.OriginSpacePath != spacePath {
 			continue
 		}
-		if r.claimBudgetStop(spacePath, limits, rowsUsed+rowsAdd, payloadUsed+payloadAdd, true) {
-			return facts, rowsAdd, payloadAdd, true, nil
-		}
-		fact, grounded, gRows, gPayload, err := r.signedFactFromClaim(claim, loc, spacePath)
-		rowsAdd += gRows
-		payloadAdd += gPayload
-		if err != nil {
-			if errors.Is(err, errQueryBudgetExhausted) {
-				return facts, rowsAdd, payloadAdd, true, nil
+		loc, authorized := locators[fact.ClaimID]
+		if !authorized {
+			if !r.originReadable(spacePath) {
+				continue
 			}
-			return facts, rowsAdd, payloadAdd, false, err
+			entities := make([]string, 0, len(fact.EntityArgIndexes))
+			valid := true
+			for _, idx := range fact.EntityArgIndexes {
+				if idx < 0 || idx >= len(fact.Args) {
+					valid = false
+					break
+				}
+				entity := fact.Args[idx]
+				if entity == "" || !r.entityReadable(entity) {
+					valid = false
+					break
+				}
+				entities = append(entities, entity)
+			}
+			if !valid {
+				continue
+			}
+			loc = domain.FactLocator{
+				OriginSpacePath: spacePath,
+				ClaimID:         fact.ClaimID,
+				Predicate:       fact.Predicate,
+				Polarity:        fact.Polarity,
+				EntityArgIDs:    entities,
+			}
+			if !r.locatorReadable(loc) {
+				continue
+			}
+		} else if loc.OriginSpacePath != spacePath {
+			continue
 		}
-		if r.claimBudgetStop(spacePath, limits, rowsUsed+rowsAdd, payloadUsed+payloadAdd, false) {
-			return facts, rowsAdd, payloadAdd, true, nil
-		}
-		if grounded {
-			facts = append(facts, fact)
-		}
+		fact.PeerLinkID = loc.PeerLinkID
+		facts = append(facts, fact)
 	}
-	return facts, rowsAdd, payloadAdd, false, nil
-}
-
-func (r *actorBoundedGraphReader) claimBudgetStop(
-	spacePath string,
-	limits domain.ReadLimits,
-	rows, payload int,
-	inclusive bool,
-) bool {
-	if r.stateLoadedFor(spacePath) {
-		return false
-	}
-	if inclusive {
-		return rows >= limits.MaxRows || payload >= limits.MaxPayloadBytes
-	}
-	return rows > limits.MaxRows || payload > limits.MaxPayloadBytes
-}
-
-func (r *actorBoundedGraphReader) resolveClaimLocatorForFacts(
-	spacePath string,
-	claim domain.Claim,
-	locators map[string]domain.FactLocator,
-) (domain.FactLocator, bool, int, int, bool, error) {
-	loc, authorized := locators[claim.ID]
-	if authorized {
-		return loc, true, 0, 0, false, nil
-	}
-	loc, authorized, lRows, lPayload, err := r.authorizedClaimLocator(spacePath, claim)
-	if err != nil {
-		if errors.Is(err, errQueryBudgetExhausted) {
-			return loc, authorized, lRows, lPayload, true, nil
-		}
-		return loc, authorized, lRows, lPayload, false, err
-	}
-	return loc, authorized, lRows, lPayload, false, nil
+	return facts, false
 }
 
 // ReadSpaceFacts reads bounded space-level facts for a directory.
@@ -2735,48 +2317,6 @@ func (r *actorBoundedGraphReader) ReadSpaceFacts(
 		MaxPayloadBytes: unboundedLimit,
 	})
 	return facts, rows, truncated, err
-}
-
-func (r *actorBoundedGraphReader) authorizedClaimLocator(
-	spacePath string,
-	claim domain.Claim,
-) (domain.FactLocator, bool, int, int, error) {
-	if !r.originReadable(spacePath) {
-		return domain.FactLocator{}, false, 0, 0, nil
-	}
-	state, _, stateRows, stateBytes, err := r.queryRawStateMeasured(spacePath, true)
-	if err != nil {
-		return domain.FactLocator{}, false, stateRows, stateBytes, err
-	}
-	if state == nil {
-		return domain.FactLocator{}, false, stateRows, stateBytes, nil
-	}
-	canon := r.canonicalMentions(spacePath, state)
-	entities := make([]string, 0)
-	for i, raw := range claim.ArgMentionIDs {
-		if slices.Contains(claim.ScalarArgIndexes, i) {
-			continue
-		}
-		canonical := canon[raw]
-		if canonical == "" {
-			canonical = raw
-		}
-		if canonical == "" || !r.entityReadable(canonical) {
-			return domain.FactLocator{}, false, stateRows, stateBytes, nil
-		}
-		entities = append(entities, canonical)
-	}
-	loc := domain.FactLocator{
-		OriginSpacePath: spacePath,
-		ClaimID:         claim.ID,
-		Predicate:       claim.Predicate,
-		Polarity:        claim.Polarity,
-		EntityArgIDs:    entities,
-	}
-	if !r.locatorReadable(loc) {
-		return domain.FactLocator{}, false, stateRows, stateBytes, nil
-	}
-	return loc, true, stateRows, stateBytes, nil
 }
 
 func linkReadableBy(

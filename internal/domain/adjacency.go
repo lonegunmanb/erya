@@ -175,50 +175,6 @@ func canonicalID(canon MentionResolution, entityID string) string {
 	return entityID
 }
 
-func withBaselineRoleMetadata(onto EffectiveOntology, fact BaselineFact) BaselineFact {
-	if _, _, ok := durableRoleMetadata(fact); ok {
-		return fact
-	}
-	term, ok := onto.Terms[fact.Predicate]
-	if !ok {
-		return fact
-	}
-	indexes, kinds := roleMetadataFromTerm(term, len(fact.Args))
-	if len(indexes) == 0 {
-		return fact
-	}
-	fact.EntityRoleIndexes = slices.Clone(indexes)
-	fact.EntityRoleKinds = slices.Clone(kinds)
-	return fact
-}
-
-func durableRoleMetadata(fact BaselineFact) ([]int, []string, bool) {
-	if len(fact.EntityRoleIndexes) == 0 || len(fact.EntityRoleIndexes) != len(fact.EntityRoleKinds) {
-		return nil, nil, false
-	}
-	for _, idx := range fact.EntityRoleIndexes {
-		if idx < 0 || idx >= len(fact.Args) {
-			return nil, nil, false
-		}
-	}
-	return fact.EntityRoleIndexes, fact.EntityRoleKinds, true
-}
-
-func roleMetadataFromTerm(term TermDef, argCount int) ([]int, []string) {
-	if len(term.Roles) != argCount {
-		return nil, nil
-	}
-	indexes, kinds := make([]int, 0, len(term.Roles)), make([]string, 0, len(term.Roles))
-	for idx, role := range term.Roles {
-		if isScalarRoleKind(role.EntityKind) {
-			continue
-		}
-		indexes = append(indexes, idx)
-		kinds = append(kinds, role.EntityKind)
-	}
-	return indexes, kinds
-}
-
 func addClaimAdjacency(
 	adj *AdjacencyIndex,
 	onto EffectiveOntology,
@@ -636,39 +592,6 @@ func displayedFootprintDegree(adj AdjacencyIndex, entityID string) int {
 		return len(edges)
 	}
 	return adj.DegreeByEntity[entityID]
-}
-
-func baselineRoleMetadata(fact BaselineFact, onto EffectiveOntology) ([]int, []string) {
-	if indexes, kinds, ok := durableRoleMetadata(fact); ok {
-		return indexes, kinds
-	}
-	if term, ok := onto.Terms[fact.Predicate]; ok {
-		if indexes, kinds := roleMetadataFromTerm(term, len(fact.Args)); len(indexes) > 0 {
-			return indexes, kinds
-		}
-	}
-	return nil, nil
-}
-
-// BaselineFactEntityRoleIndexes resolves entity-bearing argument positions
-// from durable baseline role metadata or the effective ontology. Unknown
-// predicates fail closed so scalar literals never masquerade as entity IDs.
-func BaselineFactEntityRoleIndexes(fact BaselineFact, onto EffectiveOntology) []int {
-	indexes, kinds := baselineRoleMetadata(fact, onto)
-	if len(indexes) == 0 {
-		return nil
-	}
-	out := make([]int, 0, len(indexes))
-	for i, idx := range indexes {
-		if i < len(kinds) && isScalarRoleKind(kinds[i]) {
-			continue
-		}
-		out = append(out, idx)
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
 }
 
 func removeSpaceFootprintEntries(footprints map[string][]FootprintEntry, spacePath string) {
