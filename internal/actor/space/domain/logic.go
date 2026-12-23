@@ -257,6 +257,20 @@ func (l *Logic) QuerySpace(
 	}
 }
 
+func queryIndexForSlice(state domaincore.SpaceState, allowed map[string]bool) *queryIndex {
+	if allowed == nil {
+		return queryIndexForState(state)
+	}
+	if idx := queryIndexFromAdjacency(state); idx != nil {
+		return idx
+	}
+	idx := &queryIndex{}
+	if len(state.Ledger.MentionLinks) > 0 {
+		idx.canon = domaincore.ResolveCanonicalMentions(state.Ledger, 0)
+	}
+	return idx
+}
+
 func queryIndexForState(state domaincore.SpaceState) *queryIndex {
 	if idx := queryIndexFromAdjacency(state); idx != nil {
 		return idx
@@ -446,12 +460,12 @@ func queryEntitySlice(req space.QuerySpaceReq, state domaincore.SpaceState) (*sp
 	if len(req.EntityIDs) == 0 {
 		return nil, fmt.Errorf("%w: entity_ids are required", domaincore.ErrInvalidInput)
 	}
-	idx := queryIndexForState(state)
-	entitySet, err := canonicalEntitySet(req.EntityIDs, idx.canon)
+	allowed, err := parseAllowedClaimIDs(req.AllowedClaimIDs)
 	if err != nil {
 		return nil, err
 	}
-	allowed, err := parseAllowedClaimIDs(req.AllowedClaimIDs)
+	idx := queryIndexForSlice(state, allowed)
+	entitySet, err := canonicalEntitySet(req.EntityIDs, idx.canon)
 	if err != nil {
 		return nil, err
 	}

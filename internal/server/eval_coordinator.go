@@ -500,7 +500,7 @@ func (c *EvalCoordinator) consistencyGate(
 	state *evalAttemptState,
 	budget *evalIOBudget,
 ) (domain.UnionEvalResult, bool, bool, error) {
-	status, _, err := c.runBoundedConsistentAfter(workCtx, cat, scope, reader)
+	status, _, err := c.runBoundedConsistentAfter(workCtx, cat, scope, reader, false)
 	if err != nil {
 		return domain.UnionEvalResult{}, false, false, err
 	}
@@ -853,13 +853,14 @@ func (c *EvalCoordinator) runBoundedConsistentAfter(
 	initial domain.CatalogState,
 	scope domain.CollectedScope,
 	reader *actorBoundedGraphReader,
+	fetchFreshOnDrift bool,
 ) (consistencyStatus, domain.CatalogState, error) {
 	if err := ctx.Err(); err != nil {
 		return consistencyDrifted, domain.CatalogState{}, err
 	}
 	done := make(chan evalConsistencyOutcome, 1)
 	go func() {
-		status, fresh, err := c.consistentAfter(ctx, initial, scope, reader)
+		status, fresh, err := c.consistentAfter(ctx, initial, scope, reader, fetchFreshOnDrift)
 		done <- evalConsistencyOutcome{status: status, cat: fresh, err: err}
 	}()
 	select {
@@ -878,18 +879,27 @@ func (c *EvalCoordinator) consistentAfter(
 	initial domain.CatalogState,
 	scope domain.CollectedScope,
 	reader *actorBoundedGraphReader,
+	fetchFreshOnDrift bool,
 ) (consistencyStatus, domain.CatalogState, error) {
 	if reader.budget != nil && reader.budget.exceeded() {
 		return consistencyBudgetStop, initial, nil
 	}
 	principal := reader.caller
-	snap, err := c.client.GetCatalogSnapshot(ctx, catalog.GetCatalogReq{Caller: &principal})
+	snap, err := c.client.GetCatalogSnapshot(ctx, catalog.GetCatalogReq{Caller: &principal, GenerationOnly: true})
 	if err != nil {
 		return consistencyDrifted, domain.CatalogState{}, err
 	}
-	if !catalogEpochStable(initial, snap.Catalog) {
-		return consistencyDrifted, snap.Catalog, nil
+	if initial.Generation != snap.Generation {
+		if fetchFreshOnDrift {
+			full, fullErr := c.client.GetCatalogSnapshot(ctx, catalog.GetCatalogReq{Caller: &principal})
+			if fullErr != nil {
+				return consistencyDrifted, domain.CatalogState{}, fullErr
+			}
+			return consistencyDrifted, full.Catalog, nil
+		}
+		return consistencyDrifted, domain.CatalogState{}, nil
 	}
+	freshCat := initial
 	paths := make([]string, 0, len(scope.Manifest.SpaceEpochs))
 	for path := range scope.Manifest.SpaceEpochs {
 		paths = append(paths, path)
@@ -897,26 +907,26 @@ func (c *EvalCoordinator) consistentAfter(
 	sort.Strings(paths)
 	for _, path := range paths {
 		if err := ctx.Err(); err != nil {
-			return consistencyDrifted, snap.Catalog, err
+			return consistencyDrifted, freshCat, err
 		}
 		if reader.budget != nil && reader.budget.exceeded() {
-			return consistencyBudgetStop, snap.Catalog, nil
+			return consistencyBudgetStop, freshCat, nil
 		}
 		fresh, err := reader.readSpaceEpochFresh(path)
 		if err != nil {
 			if errors.Is(err, errQueryBudgetExhausted) || (reader.budget != nil && reader.budget.exceeded()) {
-				return consistencyBudgetStop, snap.Catalog, nil
+				return consistencyBudgetStop, freshCat, nil
 			}
-			return consistencyDrifted, snap.Catalog, err
+			return consistencyDrifted, freshCat, err
 		}
 		if reader.budget != nil && reader.budget.exceeded() {
-			return consistencyBudgetStop, snap.Catalog, nil
+			return consistencyBudgetStop, freshCat, nil
 		}
 		if fresh != scope.Manifest.SpaceEpochs[path] {
-			return consistencyDrifted, snap.Catalog, nil
+			return consistencyDrifted, freshCat, nil
 		}
 	}
-	return consistencyVerified, snap.Catalog, nil
+	return consistencyVerified, freshCat, nil
 }
 
 func catalogEpochStable(initial, fresh domain.CatalogState) bool {
@@ -955,7 +965,7 @@ func (c *EvalCoordinator) Revalidate(
 		if budget.exceeded() {
 			return domain.VerdictStaleMustReeval, nil
 		}
-		status, freshCat, err := c.runBoundedConsistentAfter(evalCtx, snap.Catalog, scope, reader)
+		status, freshCat, err := c.runBoundedConsistentAfter(evalCtx, snap.Catalog, scope, reader, true)
 		if err != nil {
 			return "", err
 		}
@@ -1746,19 +1756,6 @@ func (r *actorBoundedGraphReader) BatchReadEntityNeighborsBounded(
 		}
 		if truncated {
 			break
-		}
-	}
-	if !budgetExhausted(len(edges), rows, payload, limits) {
-		bRows, bPayload, bTrunc, err := r.appendProjectedBaselineEdgesBounded(
-			&edges, seen, entityIDs, limits, rows, payload,
-		)
-		if err != nil {
-			return nil, rows + bRows, payload + bPayload, false, err
-		}
-		rows += bRows
-		payload += bPayload
-		if bTrunc {
-			truncated = true
 		}
 	}
 	if budgetExhausted(len(edges), rows, payload, limits) {

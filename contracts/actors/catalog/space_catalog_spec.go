@@ -80,11 +80,13 @@ type SyncFootprintResp struct {
 }
 
 type GetCatalogReq struct {
-	Caller *protocol.CallerPrincipal `json:"caller,omitempty"`
+	Caller         *protocol.CallerPrincipal `json:"caller,omitempty"`
+	GenerationOnly bool                      `json:"generation_only,omitempty"`
 }
 
 type GetCatalogResp struct {
 	Catalog           domain.CatalogState `json:"catalog"`
+	Generation        uint64              `json:"generation,omitempty"`
 	AllowedPrefixes   []string            `json:"allowed_prefixes,omitempty"`
 	DeniedVaultFences []string            `json:"denied_vault_fences,omitempty"`
 }
