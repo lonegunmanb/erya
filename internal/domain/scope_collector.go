@@ -2073,16 +2073,12 @@ func catalogEpochOf(cat CatalogState, touches catalogTouches) uint64 {
 
 // versionedCatalogEpoch keeps the epoch bounded to catalog-level metadata for
 // generation-bearing catalogs. Per-entity maps such as PeerLinks and
-// EntityFactIndex are never scanned; domain mutations advance Generation. The
-// Catalog Actor unlink path mutates Symlinks without bumping Generation, so a
-// compact catalog-level symlink fingerprint is mixed in as well.
+// EntityFactIndex are never scanned; domain mutations advance Generation.
 func versionedCatalogEpoch(cat CatalogState) uint64 {
 	digest := struct {
-		Generation uint64                 `json:"generation"`
-		Symlinks   []catalogSymlinkDigest `json:"symlinks"`
+		Generation uint64 `json:"generation"`
 	}{
 		Generation: cat.Generation,
-		Symlinks:   buildCatalogSymlinks(cat.Symlinks),
 	}
 	encoded, err := json.Marshal(digest)
 	if err != nil {
@@ -2096,7 +2092,6 @@ type catalogDigest struct {
 	Generation           uint64                   `json:"generation,omitempty"`
 	Spaces               []catalogSpaceDigest     `json:"spaces"`
 	AgentCeilings        []catalogCeilingDigest   `json:"agent_ceilings"`
-	Symlinks             []catalogSymlinkDigest   `json:"symlinks"`
 	EntityFootprints     []catalogFootprintDigest `json:"entity_footprints"`
 	EntityRegistry       []catalogEntityDigest    `json:"entity_registry"`
 	PeerLinks            []catalogPeerLinkDigest  `json:"peer_links"`
@@ -2135,18 +2130,6 @@ type catalogCeilingDigest struct {
 	AgentID         string         `json:"agent_id"`
 	MaxPerm         PermissionMask `json:"max_perm"`
 	AllowedPrefixes []string       `json:"allowed_prefixes"`
-}
-
-type catalogSymlinkDigest struct {
-	LinkID            string      `json:"link_id"`
-	ViaSpacePath      string      `json:"via_space_path"`
-	HostSpacePath     string      `json:"host_space_path"`
-	EntityID          string      `json:"entity_id"`
-	Mode              SymlinkMode `json:"mode"`
-	AllowedPredicates []string    `json:"allowed_predicates"`
-	Epoch             uint64      `json:"epoch"`
-	Active            bool        `json:"active"`
-	ApprovedByUser    string      `json:"approved_by_user"`
 }
 
 type catalogFootprintDigest struct {
@@ -2193,7 +2176,6 @@ func buildCatalogDigest(cat CatalogState, touches catalogTouches) catalogDigest 
 		Generation:           cat.Generation,
 		Spaces:               buildCatalogSpaces(cat.Spaces, touches.spaces),
 		AgentCeilings:        buildCatalogCeilings(cat.AgentCeilings),
-		Symlinks:             buildCatalogSymlinks(cat.Symlinks),
 		EntityFootprints:     buildCatalogFootprints(cat.EntityFootprints, touches.entities),
 		EntityRegistry:       buildCatalogEntities(cat.EntityRegistry, touches.entities),
 		PeerLinks:            buildCatalogPeerLinks(cat.PeerLinks, touches),
@@ -2277,16 +2259,6 @@ func buildCatalogCeilings(ceilings map[string]AgentCeiling) []catalogCeilingDige
 		ceiling := ceilings[id].Clone()
 		slices.Sort(ceiling.AllowedPrefixes)
 		out = append(out, catalogCeilingDigest(ceiling))
-	}
-	return out
-}
-
-func buildCatalogSymlinks(links map[string]SymlinkDef) []catalogSymlinkDigest {
-	out := make([]catalogSymlinkDigest, 0, len(links))
-	for _, id := range slices.Sorted(maps.Keys(links)) {
-		link := cloneSymlinkDef(links[id])
-		slices.Sort(link.AllowedPredicates)
-		out = append(out, catalogSymlinkDigest(link))
 	}
 	return out
 }

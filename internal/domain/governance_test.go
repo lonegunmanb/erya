@@ -74,7 +74,7 @@ func gov013Write(
 func gov013Snapshot(t *testing.T, state domain.SpaceState) domain.EvalSnapshot {
 	t.Helper()
 	onto := domain.ResolveEffectiveOntology(nil, state.Ontology, nil, "")
-	snap, err := domain.EvaluateSpace(onto, domain.EffectiveBaselineFacts(state), state.Ledger, domain.EvalOptions{})
+	snap, err := domain.EvaluateSpace(onto, nil, state.Ledger, domain.EvalOptions{})
 	if err != nil {
 		t.Fatalf("EvaluateSpace: %v", err)
 	}
@@ -196,52 +196,6 @@ func TestGovernance_ThreeGearAgentModesAndHumanAnnotation(t *testing.T) {
 	}
 	if got := gov013FactStatus(t, rejected, "flagged", "person:r2"); got != domain.StatusUnknown {
 		t.Fatalf("rejected fact status = %s, want UNKNOWN", got)
-	}
-}
-
-func TestGovernance_CrossDirectoryTwoGateRule(t *testing.T) {
-	t.Parallel()
-	cat, admin := gov013BaseCatalog(t)
-	alice := userPrincipal("user:alice")
-	agent := gov013Agent(alice.IdentityID, "")
-	cat = mustCreateSpace(t, cat, admin, "/portal", newModePtr(domain.AgentModeReadOnly), false)
-	cat = mustCreateSpace(t, cat, admin, "/portal-review", newModePtr(domain.AgentModeReviewRequired), false)
-	cat = mustCreateSpace(t, cat, admin, "/host", newModePtr(domain.AgentModeAutopilot), false)
-	cat = mustCreateSpace(t, cat, admin, "/host-ro", newModePtr(domain.AgentModeReadOnly), false)
-
-	hostState := gov013BaseState(t, "/host")
-	entryMut := gov013Write("/host", "obs-entry", "person:entry", "claim-entry", "经只读入口写入", agent)
-	afterEntry, _, err := domain.ApplySpaceMutation(cat, nil, hostState, agent, "/portal", "只读入口阻断", entryMut)
-	if !errors.Is(err, domain.ErrAgentModeReadOnly) {
-		t.Fatalf("READ_ONLY entry gate error = %v, want ErrAgentModeReadOnly", err)
-	}
-	if len(afterEntry.Ledger.Claims) != 0 || len(afterEntry.Revisions) != 0 {
-		t.Fatalf("entry-gate rejection mutated state: %+v", afterEntry)
-	}
-
-	hostROState := gov013BaseState(t, "/host-ro")
-	hostGateMut := gov013Write("/host-ro", "obs-host-ro", "person:host-ro", "claim-host-ro", "经自动入口写入只读宿主", agent)
-	_, _, err = domain.ApplySpaceMutation(cat, nil, hostROState, agent, "/host", "只读宿主阻断", hostGateMut)
-	if !errors.Is(err, domain.ErrAgentModeReadOnly) {
-		t.Fatalf("READ_ONLY host gate error = %v, want ErrAgentModeReadOnly", err)
-	}
-
-	crossMut := gov013Write("/host", "obs-cross", "person:cross", "claim-cross", "跨目录批准后自动放行", agent)
-	committed, res, err := domain.ApplySpaceMutation(cat, nil, hostState, agent, "/portal-review", "宿主自动放行", crossMut)
-	if err != nil {
-		t.Fatalf("two-gate autopilot write error: %v", err)
-	}
-	if res.Outcome != domain.OutcomeCommitted || res.Revision == nil || res.Pending != nil {
-		t.Fatalf("REVIEW_REQUIRED via + AUTOPILOT host should commit directly: %+v", res)
-	}
-	if res.Revision.ViaSymlink != "/portal-review" {
-		t.Fatalf("revision via_symlink = %q, want /portal-review", res.Revision.ViaSymlink)
-	}
-	if len(committed.PendingQueue) != 0 {
-		t.Fatalf("autopilot host unexpectedly queued pending: %+v", committed.PendingQueue)
-	}
-	if got := gov013FactStatus(t, committed, "flagged", "person:cross"); got != domain.StatusSupported {
-		t.Fatalf("cross-directory fact = %s, want SUPPORTED", got)
 	}
 }
 
@@ -591,26 +545,6 @@ func TestGovernance_Adversarial(t *testing.T) {
 		}
 		if st.NextSeq != 1 || st.NextRevID != 1 || st.NextPendingID != 1 {
 			t.Fatalf("NewSpaceState counters not 1-indexed: seq=%d rev=%d pend=%d", st.NextSeq, st.NextRevID, st.NextPendingID)
-		}
-		var zero domain.SpaceState
-		clonedZero := zero.Clone()
-		clonedZero.CaseOverlays["case-X"] = domain.NewOntologyLayer()
-		clonedZero.SymlinkProjections["/x"] = []domain.BaselineFact{{Predicate: "p", Args: []string{"a"}}}
-		st.InheritedBaseline = []domain.BaselineFact{{
-			Predicate: "inherited", Args: []string{"base"}, RootObsIDs: []string{"o0"}, OriginSpace: "/",
-		}}
-		st.SymlinkProjections = map[string][]domain.BaselineFact{
-			"/z": {{Predicate: "projected", Args: []string{"z"}, RootObsIDs: []string{"oz"}, OriginSpace: "/z"}},
-			"/a": {{Predicate: "projected", Args: []string{"a"}, RootObsIDs: []string{"oa"}, OriginSpace: "/a"}},
-		}
-		facts := domain.EffectiveBaselineFacts(st)
-		if len(facts) != 3 || facts[0].OriginSpace != "/" || facts[1].OriginSpace != "/a" || facts[2].OriginSpace != "/z" {
-			t.Fatalf("EffectiveBaselineFacts order not deterministic: %+v", facts)
-		}
-		cloned := st.Clone()
-		cloned.SymlinkProjections["/a"][0].Args[0] = "mutated"
-		if st.SymlinkProjections["/a"][0].Args[0] != "a" {
-			t.Fatal("SpaceState.Clone did not deep-copy symlink projection args")
 		}
 	})
 

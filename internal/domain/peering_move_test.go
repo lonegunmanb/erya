@@ -578,7 +578,7 @@ func TestPendingRevision_TargetEntityIDsExtraction(t *testing.T) {
 	mut := domain.WriteMutation{
 		Mentions: []domain.ScopedMention{
 			{ID: "ent:a", ObsID: "obs:1", EntityKind: "person", SurfaceText: "甲"},
-			{ID: "ent:b", ObsID: "obs:1", EntityKind: "person", SurfaceText: "乙", HoistedAnchor: "anchor:global"},
+			{ID: "ent:b", ObsID: "obs:1", EntityKind: "person", SurfaceText: "乙"},
 		},
 		Claims: []domain.Claim{{
 			ID: "claim:1", ObsID: "obs:1", Predicate: "noted",
@@ -597,7 +597,7 @@ func TestPendingRevision_TargetEntityIDsExtraction(t *testing.T) {
 	if res.Outcome != domain.OutcomeQueuedForReview || res.Pending == nil {
 		t.Fatalf("unexpected queue result: %+v", res)
 	}
-	want := []string{"anchor:global", "ent:a", "ent:b", "ent:customer"}
+	want := []string{"ent:a", "ent:b", "ent:customer"}
 	if !slices.Equal(res.Pending.TargetEntityIDs, want) {
 		t.Fatalf("TargetEntityIDs = %v, want %v", res.Pending.TargetEntityIDs, want)
 	}

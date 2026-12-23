@@ -202,8 +202,7 @@ func ApplySpaceMutationV2(
 	case WriteGateReject:
 		return state, ApplyResult{}, writeGateRejectionError(decision)
 	case WriteGatePending:
-		next, result := enqueuePendingRevision(ancestorOntologies, state, principal, summary, mut)
-		return next, result, nil
+		return enqueuePendingRevision(ancestorOntologies, state, principal, summary, mut)
 	default:
 		return applyDirectV2Mutation(
 			ancestorOntologies, state, principal, summary, mut, writeDiffMaxFacts,
@@ -271,7 +270,10 @@ func enqueuePendingRevision(
 	principal protocol.CallerPrincipal,
 	summary string,
 	mut WriteMutation,
-) (SpaceState, ApplyResult) {
+) (SpaceState, ApplyResult, error) {
+	if _, _, err := commitMutationOntoState(ancestors, state, principal, summary, cloneWriteMutation(mut), nil); err != nil {
+		return state, ApplyResult{}, err
+	}
 	next := state.Clone()
 	pendingNum := next.NextPendingID
 	if pendingNum == 0 {
@@ -295,7 +297,7 @@ func enqueuePendingRevision(
 	}
 	next.PendingQueue = append(next.PendingQueue, clonePendingRevision(pending))
 	resultPending := clonePendingRevision(pending)
-	return next, ApplyResult{Outcome: OutcomeQueuedForReview, Pending: &resultPending}
+	return next, ApplyResult{Outcome: OutcomeQueuedForReview, Pending: &resultPending}, nil
 }
 
 func ReviewPendingRevision(

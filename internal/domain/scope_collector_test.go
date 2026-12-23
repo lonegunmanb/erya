@@ -51,7 +51,6 @@ func scCatalogWithEntities(
 	cat := domain.CatalogState{
 		Spaces:           spaces,
 		AgentCeilings:    map[string]domain.AgentCeiling{},
-		Symlinks:         map[string]domain.SymlinkDef{},
 		EntityFootprints: map[string][]domain.FootprintEntry{},
 		EntityRegistry:   map[string]domain.EntityMeta{},
 		PeerLinks:        map[string]domain.PeerLink{},
@@ -1750,25 +1749,6 @@ func TestScopeCollector_QC004_CatalogVersion(t *testing.T) {
 	generation := run(func(cat *domain.CatalogState) { cat.Generation = 424242 })
 	if generation.Manifest.CatalogEpoch == base || generation.Manifest.CatalogEpoch == 0 {
 		t.Fatalf("source Generation not mixed into catalog epoch: base=%d got=%d", base, generation.Manifest.CatalogEpoch)
-	}
-	linkBase := run(func(cat *domain.CatalogState) {
-		cat.Generation = 424242
-		cat.Symlinks["sl-unlink"] = domain.SymlinkDef{
-			LinkID: "sl-unlink", ViaSpacePath: "/", HostSpacePath: "/public",
-			EntityID: "root", Mode: domain.SymlinkRO, Epoch: 1, Active: true,
-			ApprovedByUser: "user:owner",
-		}
-	})
-	actorUnlinked := run(func(cat *domain.CatalogState) {
-		cat.Generation = 424242
-		cat.Symlinks["sl-unlink"] = domain.SymlinkDef{
-			LinkID: "sl-unlink", ViaSpacePath: "/", HostSpacePath: "/public",
-			EntityID: "root", Mode: domain.SymlinkRO, Epoch: 2, Active: false,
-			ApprovedByUser: "user:owner",
-		}
-	})
-	if actorUnlinked.Manifest.CatalogEpoch == linkBase.Manifest.CatalogEpoch {
-		t.Fatalf("catalog unlink without generation bump must change CatalogEpoch: %d", linkBase.Manifest.CatalogEpoch)
 	}
 	mutations := map[string]func(*domain.CatalogState){
 		"user_grants": func(cat *domain.CatalogState) {
