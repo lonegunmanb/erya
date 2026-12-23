@@ -260,29 +260,6 @@ func setAgentCeiling(
 		http.StatusOK)
 }
 
-func registerSymlink(
-	t *testing.T,
-	env *cliTestEnv,
-	admin map[string]string,
-	linkID, via, host, entityID, mode string,
-	allowedPredicates []string,
-	epoch uint64,
-) {
-	t.Helper()
-	if allowedPredicates == nil {
-		allowedPredicates = []string{}
-	}
-	mustRawHTTP(t, env, http.MethodPost, "/api/v1/symlinks", admin, map[string]any{
-		"link_id":            linkID,
-		"via_space_path":     via,
-		"host_space_path":    host,
-		"entity_id":          entityID,
-		"mode":               mode,
-		"allowed_predicates": allowedPredicates,
-		"epoch":              epoch,
-	}, http.StatusCreated)
-}
-
 func seedCLIOntology(t *testing.T, env *cliTestEnv) {
 	t.Helper()
 	terms := []domain.TermDef{
@@ -826,118 +803,6 @@ func pendingStatus(queue []domain.PendingRevision, pendingID string) domain.Pend
 		}
 	}
 	return ""
-}
-
-func TestSpaceCLI_RWSymlinkWriteThrough_AndHoist(t *testing.T) {
-	env := newCLIEnv(t, false)
-	admin := userHeaders("user:admin")
-	createSpace(t, env, admin, "/team-a", false)
-	createSpace(t, env, admin, "/team-b", false)
-	createSpace(t, env, admin, "/eng", false)
-	createSpace(t, env, admin, "/eng/sub", false)
-	seedCLIOntology(t, env)
-	registerSymlink(t, env, admin, "link-rw", "/team-b", "/team-a", "person:alice", "RW", []string{"public_note"}, 1)
-
-	rwMutation := domain.WriteMutation{
-		Observations: []domain.Observation{
-			cliObservation("obs-rw", "/team-a", "public note via symlink", cliAdminPrincipal),
-		},
-		Mentions: []domain.ScopedMention{
-			cliMention("person:alice", "obs-rw", "person", "Alice"),
-		},
-		Claims: []domain.Claim{
-			cliClaim("claim-rw", "obs-rw", "public_note",
-				[]string{"person:alice", "public-safe"}, domain.PolarityPositive, cliAdminPrincipal),
-		},
-	}
-	rwFile := writePayloadFile(t, t.TempDir(), "rw.json", rwMutation)
-	rwRes := runCLIOnEnv(t, env, "",
-		"--identity", "user:admin",
-		"space", "mutate", "/team-b",
-		"--summary", "rw symlink write through",
-		"--via-symlink", "link-rw",
-		"--expected-epoch", "1",
-		"--file", rwFile,
-	)
-	requireCLIExit(t, rwRes, ExitOK)
-	if !strings.Contains(rwRes.stdout, "COMMITTED (rev=") {
-		t.Fatalf("RW mutate stdout = %q, want COMMITTED output", rwRes.stdout)
-	}
-	hostRawRes := runCLIOnEnv(t, env, "",
-		"--identity", "user:admin", "--json",
-		"space", "query", "/team-a", "--kind", "RAW_STATE",
-	)
-	requireCLIExit(t, hostRawRes, ExitOK)
-	hostRaw := decodeCLIJSON[space.QuerySpaceResp](t, hostRawRes.stdout)
-	if hostRaw.State == nil {
-		t.Fatalf("host raw state is nil: %s", hostRawRes.stdout)
-	}
-	if _, ok := hostRaw.State.Ledger.Claims["claim-rw"]; !ok {
-		t.Fatalf("host /team-a missing write-through claim-rw: %+v", hostRaw.State.Ledger.Claims)
-	}
-
-	baseMutation := domain.WriteMutation{
-		Observations: []domain.Observation{
-			cliObservation("obs-hoist", "/eng/sub", "client prefers vegetarian", cliAdminPrincipal),
-		},
-		Mentions: []domain.ScopedMention{
-			cliMention("person:zhang", "obs-hoist", "person", "Zhang"),
-		},
-		Claims: []domain.Claim{
-			cliClaim("claim-public", "obs-hoist", "prefers",
-				[]string{"person:zhang", "vegetarian"}, domain.PolarityPositive, cliAdminPrincipal),
-		},
-	}
-	mustRawHTTP(t, env, http.MethodPost, "/api/v1/spaces/mutations", admin, map[string]any{
-		"space_path": "/eng/sub",
-		"summary":    "child evidence",
-		"mutation":   baseMutation,
-	}, http.StatusOK)
-	hoistPayload := domain.HoistEntityReq{
-		CanonicalEntityID: "person:zhang",
-		GlobalAnchorID:    "anchor:client_zhang",
-		SelectedClaimIDs:  []string{"claim-public"},
-		Summary:           "hoisted client preference",
-	}
-	hoistFile := writePayloadFile(t, t.TempDir(), "hoist.json", hoistPayload)
-	hoistRes := runCLIOnEnv(t, env, "",
-		"--identity", "user:admin",
-		"space", "hoist",
-		"--child", "/eng/sub",
-		"--ancestor", "/eng",
-		"--op-id", "op-1",
-		"--file", hoistFile,
-	)
-	requireCLIExit(t, hoistRes, ExitOK)
-	if !strings.Contains(hoistRes.stdout, "COMMITTED (rev=") {
-		t.Fatalf("hoist stdout = %q, want COMMITTED output", hoistRes.stdout)
-	}
-	ancestorRes := runCLIOnEnv(t, env, "",
-		"--identity", "user:admin", "--json",
-		"space", "query", "/eng", "--kind", "RAW_STATE",
-	)
-	requireCLIExit(t, ancestorRes, ExitOK)
-	ancestor := decodeCLIJSON[space.QuerySpaceResp](t, ancestorRes.stdout)
-	if ancestor.State == nil {
-		t.Fatalf("ancestor raw state is nil: %s", ancestorRes.stdout)
-	}
-	if !ledgerHasHoistedPrefers(ancestor.State.Ledger.Claims) {
-		t.Fatalf("ancestor /eng missing hoisted prefers claim: %+v", ancestor.State.Ledger.Claims)
-	}
-}
-
-func ledgerHasHoistedPrefers(claims map[string]domain.Claim) bool {
-	for _, claim := range claims {
-		if claim.Predicate != "prefers" {
-			continue
-		}
-		if len(claim.ArgMentionIDs) == 2 &&
-			claim.ArgMentionIDs[0] == "anchor:client_zhang" &&
-			claim.ArgMentionIDs[1] == "vegetarian" {
-			return true
-		}
-	}
-	return false
 }
 
 func TestSpaceMutate_PreservesExactPayloadPathWithTrailingWhitespace(t *testing.T) {
@@ -1641,57 +1506,6 @@ func TestSpaceSearchCLI_Adversarial(t *testing.T) {
 			},
 		},
 		{
-			name:  "ro_symlink_write_through_refused",
-			setup: setupROLinkCase,
-			run: func(t *testing.T, env *cliTestEnv) []cliAttempt {
-				res := runCLIOnEnv(t, env, "{}",
-					"--identity", "user:admin",
-					"space", "mutate", "/overseas/ro",
-					"--summary", "write through ro",
-					"--via-symlink", "link-ro",
-					"--expected-epoch", "1",
-					"--file", "-",
-				)
-				return []cliAttempt{{res: res, want: ExitAuth, wantAPI: "SYMLINK_READ_ONLY"}}
-			},
-		},
-		{
-			name:  "stale_symlink_epoch_conflict",
-			setup: setupRWLinkCase,
-			run: func(t *testing.T, env *cliTestEnv) []cliAttempt {
-				res := runCLIOnEnv(t, env, "{}",
-					"--identity", "user:admin",
-					"space", "mutate", "/via",
-					"--summary", "stale epoch write",
-					"--via-symlink", "link-rw",
-					"--expected-epoch", "999",
-					"--file", "-",
-				)
-				return []cliAttempt{{res: res, want: ExitConflict, wantAPI: "STALE_EPOCH"}}
-			},
-		},
-		{
-			name:  "downward_hoist_demotion_forbidden",
-			setup: setupHoistCase,
-			run: func(t *testing.T, env *cliTestEnv) []cliAttempt {
-				hoistFile := writePayloadFile(t, t.TempDir(), "bad-hoist.json", domain.HoistEntityReq{
-					CanonicalEntityID: "person:zhang",
-					GlobalAnchorID:    "anchor:client_zhang",
-					SelectedClaimIDs:  []string{"claim-public"},
-					Summary:           "downward hoist",
-				})
-				res := runCLIOnEnv(t, env, "",
-					"--identity", "user:admin",
-					"space", "hoist",
-					"--child", "/eng",
-					"--ancestor", "/eng/sub",
-					"--op-id", "bad-op",
-					"--file", hoistFile,
-				)
-				return []cliAttempt{{res: res, want: ExitAuth, wantAPI: "DEMOTION_FORBIDDEN"}}
-			},
-		},
-		{
 			name:  "oversized_payload_file_rejected_locally",
 			setup: setupCountingCase,
 			run: func(t *testing.T, env *cliTestEnv) []cliAttempt {
@@ -1716,7 +1530,7 @@ func TestSpaceSearchCLI_Adversarial(t *testing.T) {
 		},
 		{
 			name:  "review_pending_id_path_traversal_escaped",
-			setup: setupHoistCase,
+			setup: setupReviewCase,
 			run: func(t *testing.T, env *cliTestEnv) []cliAttempt {
 				res := runCLIOnEnv(t, env, "",
 					"--identity", "user:admin",
@@ -1842,31 +1656,7 @@ func setupGovernanceOnlyCase(t *testing.T) *cliTestEnv {
 	return env
 }
 
-func setupROLinkCase(t *testing.T) *cliTestEnv {
-	t.Helper()
-	env := newCLIEnv(t, false)
-	admin := userHeaders("user:admin")
-	createSpace(t, env, admin, "/china", false)
-	createSpace(t, env, admin, "/china/other", false)
-	createSpace(t, env, admin, "/overseas", false)
-	createSpace(t, env, admin, "/overseas/ro", false)
-	seedCLIOntology(t, env)
-	registerSymlink(t, env, admin, "link-ro", "/overseas/ro", "/china/other", "person:other", "RO", nil, 1)
-	return env
-}
-
-func setupRWLinkCase(t *testing.T) *cliTestEnv {
-	t.Helper()
-	env := newCLIEnv(t, false)
-	admin := userHeaders("user:admin")
-	createSpace(t, env, admin, "/host", false)
-	createSpace(t, env, admin, "/via", false)
-	seedCLIOntology(t, env)
-	registerSymlink(t, env, admin, "link-rw", "/via", "/host", "person:alice", "RW", []string{"public_note"}, 1)
-	return env
-}
-
-func setupHoistCase(t *testing.T) *cliTestEnv {
+func setupReviewCase(t *testing.T) *cliTestEnv {
 	t.Helper()
 	env := newCLIEnv(t, false)
 	admin := userHeaders("user:admin")

@@ -56,6 +56,17 @@ type setAgentCeilingRequest struct {
 	AllowedPrefixes []string              `json:"allowed_prefixes"`
 }
 
+type setSpaceVisibilityRequest struct {
+	SpacePath               string            `json:"space_path"`
+	PackageVisibility       domain.Visibility `json:"package_visibility"`
+	DefaultObjectVisibility domain.Visibility `json:"default_object_visibility"`
+}
+
+type setSpaceImportsRequest struct {
+	SpacePath string                 `json:"space_path"`
+	Imports   []domain.PackageImport `json:"imports"`
+}
+
 func newCatalogCmd(rt *Runtime) *cobra.Command {
 	cmd := newGroupCommand("catalog", "Inspect the space catalog")
 	cmd.AddCommand(newCatalogGetCmd(rt))
@@ -105,7 +116,14 @@ func writeRawJSON(cmd *cobra.Command, raw json.RawMessage) error {
 
 func writeCatalogText(cmd *cobra.Command, resp catalogGetResponse) error {
 	out := cmd.OutOrStdout()
-	if err := WriteTable(out, []string{"SPACE", "MODE", "VAULT_FENCE"}, catalogSpaceRows(resp)); err != nil {
+	if err := WriteTable(
+		out,
+		[]string{
+			"SPACE", "MODE", "VAULT_FENCE",
+			"PACKAGE_VISIBILITY", "DEFAULT_OBJECT_VISIBILITY", "IMPORTS",
+		},
+		catalogSpaceRows(resp),
+	); err != nil {
 		return generalError(err, "failed to write catalog spaces")
 	}
 	if _, err := fmt.Fprintln(out); err != nil {
@@ -113,10 +131,10 @@ func writeCatalogText(cmd *cobra.Command, resp catalogGetResponse) error {
 	}
 	if err := WriteTable(
 		out,
-		[]string{"LINK_ID", "MODE", "HOST", "VIA", "ENTITY", "ACTIVE"},
-		catalogSymlinkRows(resp),
+		[]string{"LINK_ID", "STATUS", "SOURCE", "TARGET", "PREDICATE", "VERSION"},
+		catalogPeerLinkRows(resp),
 	); err != nil {
-		return generalError(err, "failed to write catalog symlinks")
+		return generalError(err, "failed to write catalog peer links")
 	}
 	return nil
 }
@@ -138,27 +156,65 @@ func catalogSpaceRows(resp catalogGetResponse) [][]string {
 			escapeTextValue(path),
 			mode,
 			strconv.FormatBool(node.VaultFence),
+			visibilityText(node.PackageVisibility),
+			visibilityText(node.DefaultObjectVisibility),
+			formatSpaceImports(node.Imports),
 		})
 	}
 	return rows
 }
 
-func catalogSymlinkRows(resp catalogGetResponse) [][]string {
-	ids := make([]string, 0, len(resp.Catalog.Symlinks))
-	for id := range resp.Catalog.Symlinks {
+func visibilityText(v domain.Visibility) string {
+	if v == "" {
+		return "-"
+	}
+	return string(v)
+}
+
+func formatSpaceImports(imports []domain.PackageImport) string {
+	if len(imports) == 0 {
+		return "-"
+	}
+	parts := make([]string, 0, len(imports))
+	for _, imp := range imports {
+		mode := imp.Mode
+		if mode == "" {
+			mode = domain.ImportOntologyAndRules
+		}
+		part := escapeTextValue(imp.SpacePath) + ":" + string(mode)
+		if len(imp.PredicateAliases) > 0 {
+			keys := make([]string, 0, len(imp.PredicateAliases))
+			for old := range imp.PredicateAliases {
+				keys = append(keys, old)
+			}
+			sort.Strings(keys)
+			aliasParts := make([]string, 0, len(keys))
+			for _, old := range keys {
+				aliasParts = append(aliasParts, old+"="+imp.PredicateAliases[old])
+			}
+			part += "(" + escapeTextValue(strings.Join(aliasParts, ",")) + ")"
+		}
+		parts = append(parts, part)
+	}
+	return strings.Join(parts, ";")
+}
+
+func catalogPeerLinkRows(resp catalogGetResponse) [][]string {
+	ids := make([]string, 0, len(resp.Catalog.PeerLinks))
+	for id := range resp.Catalog.PeerLinks {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
 	rows := make([][]string, 0, len(ids))
 	for _, id := range ids {
-		link := resp.Catalog.Symlinks[id]
+		link := resp.Catalog.PeerLinks[id]
 		rows = append(rows, []string{
 			escapeTextValue(link.LinkID),
-			string(link.Mode),
-			escapeTextValue(link.HostSpacePath),
-			escapeTextValue(link.ViaSpacePath),
-			escapeTextValue(link.EntityID),
-			strconv.FormatBool(link.Active),
+			string(link.Status),
+			escapeTextValue(link.SourceSpacePath + "#" + link.SourceEntityID),
+			escapeTextValue(link.TargetSpacePath + "#" + link.TargetEntityID),
+			escapeTextValue(link.Predicate),
+			strconv.FormatUint(link.Version, 10),
 		})
 	}
 	return rows
@@ -255,9 +311,209 @@ func newSpaceCmd(rt *Runtime) *cobra.Command {
 		newSpaceModeCmd(rt),
 		newSpaceVaultFenceCmd(rt),
 		newSpaceGrantCmd(rt),
+		newSpaceVisibilityCmd(rt),
+		newSpaceImportsCmd(rt),
 	)
 	addSpaceMutationCmds(cmd, rt)
 	return cmd
+}
+
+func newSpaceVisibilityCmd(rt *Runtime) *cobra.Command {
+	var packageRaw, defaultRaw string
+	cmd := &cobra.Command{
+		Use:   "visibility <space-path>",
+		Short: "Set space package and default object visibility",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			pkg, err := parseVisibility(packageRaw)
+			if err != nil {
+				return err
+			}
+			def, err := parseVisibility(defaultRaw)
+			if err != nil {
+				return err
+			}
+			payload := setSpaceVisibilityRequest{
+				SpacePath:               args[0],
+				PackageVisibility:       pkg,
+				DefaultObjectVisibility: def,
+			}
+			return runCatalogCommand(
+				cmd, rt, http.MethodPut, "/api/v1/spaces/visibility", payload, true,
+				func(resp catalogCommandResponse) string {
+					return fmt.Sprintf(
+						"space %s visibility package=%s default_object=%s (accepted=%t epoch=%d)",
+						escapeTextValue(args[0]), pkg, def, resp.Accepted, resp.Epoch,
+					)
+				},
+			)
+		},
+	}
+	cmd.Flags().StringVar(&packageRaw, "package", "", "package visibility: PUBLIC, INTERNAL, PRIVATE (required)")
+	cmd.Flags().StringVar(&defaultRaw, "default-object", "", "default object visibility: PUBLIC, INTERNAL, PRIVATE (required)")
+	_ = cmd.MarkFlagRequired("package")
+	_ = cmd.MarkFlagRequired("default-object")
+	return cmd
+}
+
+func parseVisibility(raw string) (domain.Visibility, error) {
+	visibility := domain.Visibility(strings.ToUpper(strings.TrimSpace(raw)))
+	if !visibility.Valid() {
+		return "", usageError("invalid visibility %q", raw)
+	}
+	return visibility, nil
+}
+
+type spaceImportsFlags struct {
+	imports []string
+	aliases []string
+	file    string
+	clear   bool
+}
+
+func newSpaceImportsCmd(rt *Runtime) *cobra.Command {
+	flags := &spaceImportsFlags{}
+	cmd := &cobra.Command{
+		Use:   "imports <space-path>",
+		Short: "Set space package imports",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			imports, err := buildSpaceImports(cmd, flags)
+			if err != nil {
+				return err
+			}
+			payload := setSpaceImportsRequest{SpacePath: args[0], Imports: imports}
+			return runCatalogCommand(
+				cmd, rt, http.MethodPut, "/api/v1/spaces/imports", payload, true,
+				func(resp catalogCommandResponse) string {
+					return fmt.Sprintf(
+						"space %s imports=%d (accepted=%t epoch=%d)",
+						escapeTextValue(args[0]), len(imports), resp.Accepted, resp.Epoch,
+					)
+				},
+			)
+		},
+	}
+	f := cmd.Flags()
+	f.StringArrayVar(&flags.imports, "import", nil,
+		"import spec <space>[:ONTOLOGY_AND_RULES|ONTOLOGY_RULES_AND_FACTS] (repeatable)")
+	f.StringArrayVar(&flags.aliases, "alias", nil, "predicate alias <space>:<old>=<new> (repeatable)")
+	f.StringVar(&flags.file, "file", "", "path to PackageImport JSON array, or - for stdin")
+	f.BoolVar(&flags.clear, "clear", false, "clear all imports")
+	return cmd
+}
+
+func buildSpaceImports(cmd *cobra.Command, flags *spaceImportsFlags) ([]domain.PackageImport, error) {
+	if flags.clear {
+		if len(flags.imports) > 0 || len(flags.aliases) > 0 || strings.TrimSpace(flags.file) != "" {
+			return nil, usageError("--clear cannot be combined with --import, --alias, or --file")
+		}
+		return []domain.PackageImport{}, nil
+	}
+	if strings.TrimSpace(flags.file) != "" {
+		if len(flags.imports) > 0 || len(flags.aliases) > 0 {
+			return nil, usageError("--file cannot be combined with --import or --alias")
+		}
+		var imports []domain.PackageImport
+		if err := readJSONArrayPayload(flags.file, cmd.InOrStdin(), &imports); err != nil {
+			return nil, err
+		}
+		if imports == nil {
+			imports = []domain.PackageImport{}
+		}
+		return imports, nil
+	}
+	if len(flags.imports) == 0 && len(flags.aliases) == 0 {
+		return nil, usageError("one of --import, --alias, --file, or --clear is required")
+	}
+	imports, err := parseImportSpecs(flags.imports)
+	if err != nil {
+		return nil, err
+	}
+	if err := applyImportAliases(imports, flags.aliases); err != nil {
+		return nil, err
+	}
+	return imports, nil
+}
+
+func parseImportSpecs(specs []string) ([]domain.PackageImport, error) {
+	imports := make([]domain.PackageImport, 0, len(specs))
+	for _, spec := range specs {
+		imp, err := parseImportSpec(spec)
+		if err != nil {
+			return nil, err
+		}
+		imports = append(imports, imp)
+	}
+	return imports, nil
+}
+
+func parseImportSpec(spec string) (domain.PackageImport, error) {
+	raw := strings.TrimSpace(spec)
+	if raw == "" || !strings.HasPrefix(raw, "/") {
+		return domain.PackageImport{}, usageError("invalid --import spec %q", spec)
+	}
+	spacePath := raw
+	mode := domain.ImportOntologyAndRules
+	if idx := strings.LastIndex(raw, ":"); idx > 0 {
+		candidate := domain.ImportMode(strings.ToUpper(raw[idx+1:]))
+		if !candidate.Valid() {
+			return domain.PackageImport{}, usageError("invalid import mode in %q", spec)
+		}
+		spacePath = raw[:idx]
+		mode = candidate
+	}
+	if strings.TrimSpace(spacePath) == "" {
+		return domain.PackageImport{}, usageError("invalid --import spec %q", spec)
+	}
+	return domain.PackageImport{SpacePath: spacePath, Mode: mode}, nil
+}
+
+func applyImportAliases(imports []domain.PackageImport, aliases []string) error {
+	for _, alias := range aliases {
+		space, oldName, newName, err := parseImportAlias(alias)
+		if err != nil {
+			return err
+		}
+		if !attachImportAlias(imports, space, oldName, newName) {
+			return usageError("--alias space %q does not match any --import", space)
+		}
+	}
+	return nil
+}
+
+func attachImportAlias(imports []domain.PackageImport, space, oldName, newName string) bool {
+	for i := range imports {
+		if imports[i].SpacePath != space {
+			continue
+		}
+		if imports[i].PredicateAliases == nil {
+			imports[i].PredicateAliases = map[string]string{}
+		}
+		imports[i].PredicateAliases[oldName] = newName
+		return true
+	}
+	return false
+}
+
+func parseImportAlias(alias string) (space, oldName, newName string, err error) {
+	raw := strings.TrimSpace(alias)
+	idx := strings.LastIndex(raw, ":")
+	if idx <= 0 {
+		return "", "", "", usageError("invalid --alias spec %q", alias)
+	}
+	space = raw[:idx]
+	mapping := raw[idx+1:]
+	eq := strings.Index(mapping, "=")
+	if eq <= 0 || eq == len(mapping)-1 {
+		return "", "", "", usageError("invalid --alias spec %q", alias)
+	}
+	oldName = strings.TrimSpace(mapping[:eq])
+	newName = strings.TrimSpace(mapping[eq+1:])
+	if oldName == "" || newName == "" {
+		return "", "", "", usageError("invalid --alias spec %q", alias)
+	}
+	return space, oldName, newName, nil
 }
 
 func newSpaceCreateCmd(rt *Runtime) *cobra.Command {

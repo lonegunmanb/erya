@@ -124,8 +124,9 @@ func buildRootCmd(rt *Runtime) *cobra.Command {
 		newCatalogCmd(rt),
 		newSpaceCmd(rt),
 		newAgentCmd(rt),
-		newSymlinkCmd(rt),
+		newLinkCmd(rt),
 		newEntityCmd(rt),
+		newEvalCmd(rt),
 		newSearchCmd(rt),
 		newEventsCmd(rt),
 	)
@@ -245,10 +246,15 @@ func sanitizeReturnedError(err error, executed, root *cobra.Command, tokens []st
 		if containsToken(apiCode, tokens) {
 			apiCode = ""
 		}
+		details := make([]string, 0, len(cliErr.Details))
+		for _, detail := range cliErr.Details {
+			details = append(details, redactTokens(detail, tokens))
+		}
 		return &CLIError{
 			Code:    cliErr.Code,
 			APICode: apiCode,
 			Message: sanitizeErrorText(redactTokens(message, tokens), ""),
+			Details: details,
 		}
 	}
 	path := root.CommandPath()

@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/lonegunmanb/erya/internal/domain"
 	"github.com/lonegunmanb/erya/internal/server"
 )
 
@@ -289,8 +290,9 @@ func handleResponse(status int, raw []byte, respDst any, token string) error {
 func decodeAPIError(status int, raw []byte, token string) error {
 	code := exitCodeForHTTPStatus(status)
 	var envelope struct {
-		Code    string `json:"code"`
-		Message string `json:"message"`
+		Code    string          `json:"code"`
+		Message string          `json:"message"`
+		Details json.RawMessage `json:"details"`
 	}
 	if err := json.Unmarshal(raw, &envelope); err == nil && (envelope.Code != "" || envelope.Message != "") {
 		message := envelope.Message
@@ -298,10 +300,17 @@ func decodeAPIError(status int, raw []byte, token string) error {
 			message = http.StatusText(status)
 		}
 		message = sanitizeErrorText(message, token)
+		conflictDetails := formatPredicateConflictDetails(envelope.Details, token)
+		if len(conflictDetails) == 0 {
+			if details := formatErrorDetails(envelope.Details, token); details != "" {
+				message = message + ": " + details
+			}
+		}
 		return &CLIError{
 			Code:    code,
 			APICode: sanitizeAPICode(envelope.Code, token),
 			Message: message,
+			Details: conflictDetails,
 		}
 	}
 	snippet := sanitizeSnippet(raw, token)
@@ -309,6 +318,51 @@ func decodeAPIError(status int, raw []byte, token string) error {
 		Code:    code,
 		Message: fmt.Sprintf("server returned HTTP %d: %s", status, snippet),
 	}
+}
+
+func formatErrorDetails(raw json.RawMessage, token string) string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return ""
+	}
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, trimmed); err != nil {
+		return sanitizeErrorText(string(trimmed), token)
+	}
+	return sanitizeErrorText(compact.String(), token)
+}
+
+func formatPredicateConflictDetails(raw json.RawMessage, token string) []string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil
+	}
+	var payload struct {
+		Conflicts []domain.PredicateConflict `json:"conflicts"`
+	}
+	if err := json.Unmarshal(trimmed, &payload); err != nil || len(payload.Conflicts) == 0 {
+		return nil
+	}
+	lines := make([]string, 0, len(payload.Conflicts))
+	for _, conflict := range payload.Conflicts {
+		spaces := make([]string, len(conflict.Spaces))
+		for i, space := range conflict.Spaces {
+			spaces[i] = escapeTextValue(redactTokenText(space, token))
+		}
+		lines = append(lines, fmt.Sprintf(
+			"conflict predicate=%s spaces=%s",
+			escapeTextValue(redactTokenText(conflict.Predicate, token)),
+			strings.Join(spaces, ","),
+		))
+	}
+	return lines
+}
+
+func redactTokenText(text, token string) string {
+	if token == "" {
+		return text
+	}
+	return strings.ReplaceAll(text, token, "[REDACTED]")
 }
 
 func sanitizeSnippet(raw []byte, token string) string {

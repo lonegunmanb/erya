@@ -1590,18 +1590,18 @@ func TestClient_BaseURLComposition(t *testing.T) {
 		if err := client.DoJSON(
 			ctx,
 			http.MethodGet,
-			"/v1/symlinks/"+segment,
+			"/v1/links/"+segment,
 			nil,
 			nil,
 			&dst,
 		); err != nil {
 			t.Fatalf("DoJSON: %v", err)
 		}
-		wantEscaped := "/api/v1/symlinks/" + segment
+		wantEscaped := "/api/v1/links/" + segment
 		assertRequest(
 			t,
 			readCaptured(),
-			"/api/v1/symlinks/a/b?evil=1#frag",
+			"/api/v1/links/a/b?evil=1#frag",
 			wantEscaped,
 			wantEscaped,
 			"gateway=1",
