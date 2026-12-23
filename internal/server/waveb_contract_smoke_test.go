@@ -346,6 +346,7 @@ type waveBCollabStore struct {
 	leaseNum int
 	draft    collab.UserDraft
 	comment  collab.ReviewComment
+	saga     collab.WikiSagaOperation
 }
 
 func (s *waveBCollabStore) GetWikiDocument(_ context.Context, entityID string, version uint64) (collab.WikiDocument, error) {
@@ -402,6 +403,26 @@ func (s *waveBCollabStore) ReleaseProposalApproval(_ context.Context, lease coll
 	}
 	s.proposal.Status = collab.ProposalPending
 	return nil
+}
+
+func (s *waveBCollabStore) ReclaimStaleProposalApproval(_ context.Context, id string) (bool, error) {
+	if id != s.proposal.ProposalID || s.proposal.Status != collab.ProposalApproving {
+		return false, nil
+	}
+	s.proposal.Status = collab.ProposalPending
+	return true, nil
+}
+
+func (s *waveBCollabStore) PutWikiSagaOperation(_ context.Context, operation collab.WikiSagaOperation) error {
+	s.saga = operation
+	return nil
+}
+
+func (s *waveBCollabStore) GetWikiSagaOperation(_ context.Context, operationID string) (collab.WikiSagaOperation, error) {
+	if operationID == "" || s.saga.OperationID != operationID {
+		return collab.WikiSagaOperation{}, collab.ErrNotFound
+	}
+	return s.saga, nil
 }
 
 func (s *waveBCollabStore) CommitProposalApproval(ctx context.Context, lease collab.ProposalApprovalLease, doc collab.WikiDocument, reviewer protocol.CallerPrincipal, comment string) (collab.WikiDocument, collab.WikiProposal, error) {

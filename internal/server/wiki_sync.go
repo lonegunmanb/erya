@@ -736,14 +736,227 @@ func wikiPeerLinkMatchesPropose(link domain.PeerLink, req domain.ProposePeerLink
 		link.EvidenceOriginSpace == req.EvidenceOriginSpace && link.EvidenceClaimID == req.EvidenceClaimID
 }
 
+type wikiOperationRef struct {
+	store       collab.Store
+	operationID string
+	proposalID  string
+}
+
+type wikiOperationOwnership struct {
+	marker       *collab.WikiSagaOperation
+	observations map[string]struct{}
+	claims       map[string]struct{}
+	tombstones   map[string]struct{}
+	links        map[string]struct{}
+}
+
+func wikiIDSet(ids []string) map[string]struct{} {
+	set := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		if id != "" {
+			set[id] = struct{}{}
+		}
+	}
+	return set
+}
+
+func wikiSetHas(set map[string]struct{}, id string) bool {
+	_, ok := set[id]
+	return ok
+}
+
+func newWikiOperationOwnership(marker *collab.WikiSagaOperation) *wikiOperationOwnership {
+	ownership := &wikiOperationOwnership{marker: marker}
+	if marker == nil {
+		return ownership
+	}
+	ownership.observations = wikiIDSet(marker.ObservationIDs)
+	ownership.claims = wikiIDSet(marker.ClaimIDs)
+	ownership.tombstones = wikiIDSet(marker.TombstoneIDs)
+	ownership.links = wikiIDSet(marker.LinkIDs)
+	return ownership
+}
+
+func wikiRevisionContains(
+	state *domain.SpaceState,
+	revisionID uint64,
+	match func(domain.Revision) bool,
+) bool {
+	if state == nil || revisionID == 0 {
+		return false
+	}
+	for _, rev := range state.Revisions {
+		if rev.RevID == revisionID {
+			return match(rev)
+		}
+	}
+	return false
+}
+
+func (o *wikiOperationOwnership) ownsObservation(state *domain.SpaceState, id string) bool {
+	if o.marker == nil || !wikiSetHas(o.observations, id) {
+		return false
+	}
+	return wikiRevisionContains(state, o.marker.RevisionID, func(rev domain.Revision) bool {
+		return slices.Contains(rev.AddedObsIDs, id)
+	})
+}
+
+func (o *wikiOperationOwnership) ownsClaim(state *domain.SpaceState, id string) bool {
+	if o.marker == nil || !wikiSetHas(o.claims, id) {
+		return false
+	}
+	return wikiRevisionContains(state, o.marker.RevisionID, func(rev domain.Revision) bool {
+		return slices.Contains(rev.AddedClaimIDs, id)
+	})
+}
+
+func (o *wikiOperationOwnership) ownsTombstone(state *domain.SpaceState, id string) bool {
+	if o.marker == nil || !wikiSetHas(o.tombstones, id) {
+		return false
+	}
+	return wikiRevisionContains(state, o.marker.RevisionID, func(rev domain.Revision) bool {
+		return slices.Contains(rev.AddedTombstoneIDs, id)
+	})
+}
+
+func (o *wikiOperationOwnership) ownsLink(id string) bool {
+	return o.marker != nil && wikiSetHas(o.links, id)
+}
+
+func loadWikiOperation(
+	ctx context.Context,
+	op wikiOperationRef,
+	plan *wikiPlan,
+) (*collab.WikiSagaOperation, *wikiError) {
+	if op.store == nil || op.operationID == "" {
+		return nil, internalWikiError()
+	}
+	marker, err := op.store.GetWikiSagaOperation(ctx, op.operationID)
+	if errors.Is(err, collab.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, internalWikiError()
+	}
+	if marker.OperationID != op.operationID || marker.EntityID != plan.EntityID ||
+		marker.BaseVersion != plan.BaseVersion || marker.TargetVersion != plan.TargetVersion ||
+		marker.OwnerSpacePath != plan.OwnerSpacePath || marker.ProposalID != op.proposalID {
+		return nil, wikiReplayConflictError()
+	}
+	return &marker, nil
+}
+
+func wikiMergeOperationIDs(existing, planned []string) []string {
+	merged := make([]string, 0, len(existing)+len(planned))
+	merged = append(merged, existing...)
+	merged = append(merged, planned...)
+	slices.Sort(merged)
+	return slices.Compact(merged)
+}
+
+func wikiPlanObservationIDs(plan *wikiPlan) []string {
+	ids := make([]string, 0, len(plan.Mutation.Observations))
+	for _, obs := range plan.Mutation.Observations {
+		ids = append(ids, obs.ID)
+	}
+	return ids
+}
+
+func wikiPlanClaimIDs(plan *wikiPlan) []string {
+	ids := make([]string, 0, len(plan.Mutation.Claims))
+	for _, claim := range plan.Mutation.Claims {
+		ids = append(ids, claim.ID)
+	}
+	return ids
+}
+
+func wikiPlanTombstoneIDs(plan *wikiPlan) []string {
+	ids := make([]string, 0, len(plan.Mutation.Tombstones))
+	for _, tomb := range plan.Mutation.Tombstones {
+		ids = append(ids, tomb.ID)
+	}
+	return ids
+}
+
+func wikiPlanLinkIDs(plan *wikiPlan) []string {
+	ids := make([]string, 0, len(plan.Proposes))
+	for _, op := range plan.Proposes {
+		if op.Req != nil {
+			ids = append(ids, op.Req.LinkID)
+		}
+	}
+	return ids
+}
+
+func persistWikiOperation(
+	ctx context.Context,
+	op wikiOperationRef,
+	plan *wikiPlan,
+	existing *collab.WikiSagaOperation,
+	revisionID uint64,
+) *wikiError {
+	if op.store == nil || op.operationID == "" {
+		return internalWikiError()
+	}
+	marker := collab.WikiSagaOperation{
+		OperationID:    op.operationID,
+		ProposalID:     op.proposalID,
+		EntityID:       plan.EntityID,
+		BaseVersion:    plan.BaseVersion,
+		TargetVersion:  plan.TargetVersion,
+		OwnerSpacePath: plan.OwnerSpacePath,
+		RevisionID:     revisionID,
+	}
+	if existing != nil {
+		marker.ObservationIDs = existing.ObservationIDs
+		marker.ClaimIDs = existing.ClaimIDs
+		marker.TombstoneIDs = existing.TombstoneIDs
+		marker.LinkIDs = existing.LinkIDs
+		if marker.RevisionID == 0 {
+			marker.RevisionID = existing.RevisionID
+		}
+	}
+	marker.ObservationIDs = wikiMergeOperationIDs(marker.ObservationIDs, wikiPlanObservationIDs(plan))
+	marker.ClaimIDs = wikiMergeOperationIDs(marker.ClaimIDs, wikiPlanClaimIDs(plan))
+	marker.TombstoneIDs = wikiMergeOperationIDs(marker.TombstoneIDs, wikiPlanTombstoneIDs(plan))
+	marker.LinkIDs = wikiMergeOperationIDs(marker.LinkIDs, wikiPlanLinkIDs(plan))
+	if err := op.store.PutWikiSagaOperation(ctx, marker); err != nil {
+		return internalWikiError()
+	}
+	return nil
+}
+
+func wikiResolveRevisionID(
+	ctx context.Context,
+	client *ActorClient,
+	spacePath string,
+	resp *space.ApplyMutationResp,
+) uint64 {
+	if resp != nil && resp.Result.Revision != nil && resp.Result.Revision.RevID != 0 {
+		return resp.Result.Revision.RevID
+	}
+	state, err := client.rawState(ctx, spacePath)
+	if err != nil || state == nil || len(state.Revisions) == 0 {
+		return 0
+	}
+	return state.Revisions[len(state.Revisions)-1].RevID
+}
+
 //nolint:funlen,gocognit // Execution applies ordered idempotent ledger and catalog mutations.
 func executeWikiPlan(
 	ctx context.Context,
 	client *ActorClient,
+	operation wikiOperationRef,
 	acting protocol.CallerPrincipal,
 	plan *wikiPlan,
 	summary string,
 ) *wikiError {
+	marker, werr := loadWikiOperation(ctx, operation, plan)
+	if werr != nil {
+		return werr
+	}
+	ownership := newWikiOperationOwnership(marker)
 	state, err := client.rawState(ctx, plan.OwnerSpacePath)
 	if err != nil || state == nil {
 		return internalWikiError()
@@ -752,7 +965,9 @@ func executeWikiPlan(
 	filtered := domain.WriteMutation{}
 	for _, obs := range plan.Mutation.Observations {
 		if existing, exists := ledger.Observations[obs.ID]; exists {
-			if !wikiObservationPayloadEqual(existing, obs) || !domain.IsObservationActive(ledger, obs.ID, 0) {
+			if !wikiObservationPayloadEqual(existing, obs) ||
+				!domain.IsObservationActive(ledger, obs.ID, 0) ||
+				!ownership.ownsObservation(state, obs.ID) {
 				return wikiReplayConflictError()
 			}
 			continue
@@ -761,7 +976,9 @@ func executeWikiPlan(
 	}
 	for _, claim := range plan.Mutation.Claims {
 		if existing, exists := ledger.Claims[claim.ID]; exists {
-			if !wikiClaimPayloadEqual(existing, claim) || !domain.IsClaimActive(ledger, claim.ID, 0) {
+			if !wikiClaimPayloadEqual(existing, claim) ||
+				!domain.IsClaimActive(ledger, claim.ID, 0) ||
+				!ownership.ownsClaim(state, claim.ID) {
 				return wikiReplayConflictError()
 			}
 			continue
@@ -770,7 +987,9 @@ func executeWikiPlan(
 	}
 	for _, tomb := range plan.Mutation.Tombstones {
 		if existing, exists := ledger.Tombstones[tomb.ID]; exists {
-			if !wikiTombstonePayloadEqual(existing, tomb) || !domain.IsTombstoneEffective(ledger, tomb.ID, 0) {
+			if !wikiTombstonePayloadEqual(existing, tomb) ||
+				!domain.IsTombstoneEffective(ledger, tomb.ID, 0) ||
+				!ownership.ownsTombstone(state, tomb.ID) {
 				return wikiReplayConflictError()
 			}
 			continue
@@ -779,6 +998,9 @@ func executeWikiPlan(
 		for _, existing := range ledger.Tombstones {
 			if existing.TargetKind == tomb.TargetKind && existing.TargetID == tomb.TargetID &&
 				domain.IsTombstoneEffective(ledger, existing.ID, 0) {
+				if !ownership.ownsTombstone(state, existing.ID) {
+					return wikiReplayConflictError()
+				}
 				duplicateTarget = true
 				break
 			}
@@ -797,9 +1019,14 @@ func executeWikiPlan(
 				continue
 			}
 			if existing, exists := snap.Catalog.PeerLinks[op.Req.LinkID]; exists &&
-				!wikiPeerLinkMatchesPropose(existing, *op.Req) {
+				(!wikiPeerLinkMatchesPropose(existing, *op.Req) || !ownership.ownsLink(op.Req.LinkID)) {
 				return wikiReplayConflictError()
 			}
+		}
+	}
+	if !filtered.IsEmpty() || len(plan.Proposes) > 0 {
+		if werr := persistWikiOperation(ctx, operation, plan, marker, 0); werr != nil {
+			return werr
 		}
 	}
 	if !filtered.IsEmpty() {
@@ -821,8 +1048,14 @@ func executeWikiPlan(
 		if !resp.Accepted {
 			return wikiCommandError(resp.ErrorCode)
 		}
+		revisionID := wikiResolveRevisionID(ctx, client, plan.OwnerSpacePath, resp)
+		if revisionID == 0 {
+			return internalWikiError()
+		}
+		if werr := persistWikiOperation(ctx, operation, plan, marker, revisionID); werr != nil {
+			return werr
+		}
 	}
-
 	for _, rev := range plan.Revokes {
 		snap, snapErr := client.GetCatalogSnapshot(ctx, catalog.GetCatalogReq{Caller: &acting})
 		if snapErr != nil {
@@ -849,7 +1082,6 @@ func executeWikiPlan(
 			return wikiCommandError(resp.ErrorCode)
 		}
 	}
-
 	for _, op := range plan.Proposes {
 		if op.Req == nil {
 			continue
@@ -859,7 +1091,7 @@ func executeWikiPlan(
 			return internalWikiError()
 		}
 		if existing, exists := snap.Catalog.PeerLinks[op.Req.LinkID]; exists {
-			if !wikiPeerLinkMatchesPropose(existing, *op.Req) {
+			if !wikiPeerLinkMatchesPropose(existing, *op.Req) || !ownership.ownsLink(op.Req.LinkID) {
 				return wikiReplayConflictError()
 			}
 			continue

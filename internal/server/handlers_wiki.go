@@ -611,7 +611,11 @@ func (h *wikiHandlers) handlePutWiki(w http.ResponseWriter, r *http.Request) {
 	if summary == "" {
 		summary = fmt.Sprintf("Wiki edit v%d", req.BaseVersion+1)
 	}
-	if werr := executeWikiPlan(ctx, h.client, principal, plan, summary); werr != nil {
+	operation := wikiOperationRef{
+		store:       h.store,
+		operationID: directWikiOperationID(entityID, req.BaseVersion+1, principal),
+	}
+	if werr := executeWikiPlan(ctx, h.client, operation, principal, plan, summary); werr != nil {
 		writeWikiFailure(w, werr)
 		return
 	}
@@ -845,6 +849,34 @@ func (h *wikiHandlers) recoverAbandonedApproval(proposalID string) (bool, *wikiE
 	return true, nil
 }
 
+func (h *wikiHandlers) recoverApprovingProposal(ctx context.Context, proposalID string) (*collab.WikiProposal, *wikiError) {
+	if _, abandoned := h.abandonedLeases.Load(proposalID); abandoned {
+		if _, werr := h.recoverAbandonedApproval(proposalID); werr != nil {
+			return nil, werr
+		}
+	} else {
+		reclaimed, err := h.store.ReclaimStaleProposalApproval(ctx, proposalID)
+		if err != nil {
+			return nil, internalWikiError()
+		}
+		if !reclaimed {
+			return nil, nil
+		}
+	}
+	proposal, err := h.store.GetWikiProposal(ctx, proposalID)
+	if errors.Is(err, collab.ErrNotFound) {
+		return nil, &wikiError{Status: http.StatusNotFound, Code: "NOT_FOUND", Message: "proposal not found"}
+	}
+	if err != nil {
+		return nil, internalWikiError()
+	}
+	return &proposal, nil
+}
+
+func directWikiOperationID(entityID string, targetVersion uint64, acting protocol.CallerPrincipal) string {
+	return fmt.Sprintf("direct:%s:v%d:%s:%s", entityID, targetVersion, acting.Kind, acting.IdentityID)
+}
+
 func (h *wikiHandlers) handleReviewProposal(w http.ResponseWriter, r *http.Request) {
 	principal, ok := principalFromRequest(w, r)
 	if !ok {
@@ -874,20 +906,13 @@ func (h *wikiHandlers) handleReviewProposal(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if req.Approve && proposal.Status == collab.ProposalApproving {
-		if _, abandoned := h.abandonedLeases.Load(proposalID); abandoned {
-			if _, werr := h.recoverAbandonedApproval(proposalID); werr != nil {
-				writeWikiFailure(w, werr)
-				return
-			}
-			proposal, err = h.store.GetWikiProposal(ctx, proposalID)
-			if errors.Is(err, collab.ErrNotFound) {
-				WriteError(w, http.StatusNotFound, "NOT_FOUND", "proposal not found")
-				return
-			}
-			if err != nil {
-				writeInternalError(w)
-				return
-			}
+		recovered, werr := h.recoverApprovingProposal(ctx, proposalID)
+		if werr != nil {
+			writeWikiFailure(w, werr)
+			return
+		}
+		if recovered != nil {
+			proposal = *recovered
 		}
 	}
 	if proposal.Status != collab.ProposalPending {
@@ -1009,7 +1034,12 @@ func (h *wikiHandlers) executeApprovedProposal(
 		return
 	}
 	summary := fmt.Sprintf("Approve wiki proposal %s submitted by %s", acquired.ProposalID, acquired.AuthorPrincipal.IdentityID)
-	if werr := executeWikiPlan(ctx, h.client, principal, plan, summary); werr != nil {
+	operation := wikiOperationRef{
+		store:       h.store,
+		operationID: "proposal:" + acquired.ProposalID,
+		proposalID:  acquired.ProposalID,
+	}
+	if werr := executeWikiPlan(ctx, h.client, operation, principal, plan, summary); werr != nil {
 		h.failApprovedProposal(w, lease, werr)
 		return
 	}

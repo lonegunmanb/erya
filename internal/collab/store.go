@@ -42,7 +42,22 @@ var collabSchema = []string{
 		review_comment TEXT NOT NULL DEFAULT '',
 		reviewed_by TEXT,
 		created_at TEXT NOT NULL,
-		lease_token TEXT NOT NULL DEFAULT ''
+		lease_token TEXT NOT NULL DEFAULT '',
+		lease_expires_at TEXT NOT NULL DEFAULT ''
+	)`,
+	`CREATE TABLE IF NOT EXISTS wiki_saga_operations (
+		operation_id TEXT PRIMARY KEY,
+		proposal_id TEXT NOT NULL DEFAULT '',
+		entity_id TEXT NOT NULL,
+		base_version INTEGER NOT NULL,
+		target_version INTEGER NOT NULL,
+		owner_space_path TEXT NOT NULL,
+		revision_id INTEGER NOT NULL DEFAULT 0,
+		observation_ids_json TEXT NOT NULL DEFAULT '[]',
+		claim_ids_json TEXT NOT NULL DEFAULT '[]',
+		tombstone_ids_json TEXT NOT NULL DEFAULT '[]',
+		link_ids_json TEXT NOT NULL DEFAULT '[]',
+		updated_at TEXT NOT NULL
 	)`,
 	`CREATE TABLE IF NOT EXISTS user_drafts (
 		owner_user_id TEXT NOT NULL,
@@ -68,6 +83,8 @@ var collabSchema = []string{
 	`CREATE INDEX IF NOT EXISTS idx_wiki_proposals_entity_status ON wiki_proposals(entity_id, status)`,
 	`CREATE INDEX IF NOT EXISTS idx_review_comments_target ON review_comments(target_kind, target_id, space_path)`,
 }
+
+const proposalApprovalLeaseTTL = 30 * time.Second
 
 const proposalSelectColumns = `SELECT proposal_id, entity_id, linked_pending_id, base_version,
 	proposed_markdown, retract_links_json, pending_adds_json, summary, author_principal,
@@ -136,6 +153,39 @@ func initCollabSchema(ctx context.Context, db *sql.DB) error {
 		if _, err := db.ExecContext(ctx, stmt); err != nil {
 			return fmt.Errorf("collab: init sqlite schema: %w", err)
 		}
+	}
+	if err := ensureProposalLeaseExpiryColumn(ctx, db); err != nil {
+		return err
+	}
+	return nil
+}
+
+func ensureProposalLeaseExpiryColumn(ctx context.Context, db *sql.DB) error {
+	rows, err := db.QueryContext(ctx, `PRAGMA table_info(wiki_proposals)`)
+	if err != nil {
+		return fmt.Errorf("collab: inspect wiki_proposals columns: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	hasLeaseExpiry := false
+	for rows.Next() {
+		var cid, notNull, pk int
+		var name, columnType string
+		var defaultValue sql.NullString
+		if err := rows.Scan(&cid, &name, &columnType, &notNull, &defaultValue, &pk); err != nil {
+			return fmt.Errorf("collab: scan wiki_proposals columns: %w", err)
+		}
+		if name == "lease_expires_at" {
+			hasLeaseExpiry = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("collab: iterate wiki_proposals columns: %w", err)
+	}
+	if hasLeaseExpiry {
+		return nil
+	}
+	if _, err := db.ExecContext(ctx, `ALTER TABLE wiki_proposals ADD COLUMN lease_expires_at TEXT NOT NULL DEFAULT ''`); err != nil {
+		return fmt.Errorf("collab: add wiki_proposals lease expiry column: %w", err)
 	}
 	return nil
 }
@@ -463,9 +513,10 @@ func (s *sqliteStore) AcquireProposalApproval(ctx context.Context, proposalID st
 	if err != nil {
 		return WikiProposal{}, ProposalApprovalLease{}, err
 	}
-	res, err := tx.ExecContext(ctx, `UPDATE wiki_proposals SET status = ?, lease_token = ?
+	expiresAt := formatTime(time.Now().UTC().Add(proposalApprovalLeaseTTL))
+	res, err := tx.ExecContext(ctx, `UPDATE wiki_proposals SET status = ?, lease_token = ?, lease_expires_at = ?
 		WHERE proposal_id = ? AND status = ?`,
-		string(ProposalApproving), token, proposalID, string(ProposalPending))
+		string(ProposalApproving), token, expiresAt, proposalID, string(ProposalPending))
 	if err != nil {
 		return WikiProposal{}, ProposalApprovalLease{}, fmt.Errorf("collab: acquire proposal approval: %w", err)
 	}
@@ -489,7 +540,7 @@ func (s *sqliteStore) ReleaseProposalApproval(ctx context.Context, lease Proposa
 		return fmt.Errorf("collab: begin release approval: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	res, err := tx.ExecContext(ctx, `UPDATE wiki_proposals SET status = ?, lease_token = ''
+	res, err := tx.ExecContext(ctx, `UPDATE wiki_proposals SET status = ?, lease_token = '', lease_expires_at = ''
 		WHERE proposal_id = ? AND status = ? AND lease_token = ?`,
 		string(ProposalPending), lease.ProposalID, string(ProposalApproving), lease.Token)
 	if err != nil {
@@ -506,6 +557,119 @@ func (s *sqliteStore) ReleaseProposalApproval(ctx context.Context, lease Proposa
 		return fmt.Errorf("collab: commit release approval: %w", err)
 	}
 	return nil
+}
+
+func (s *sqliteStore) ReclaimStaleProposalApproval(ctx context.Context, proposalID string) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("collab: begin reclaim approval lease: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	now := formatTime(time.Now().UTC())
+	res, err := tx.ExecContext(ctx, `UPDATE wiki_proposals
+		SET status = ?, lease_token = '', lease_expires_at = ''
+		WHERE proposal_id = ? AND status = ? AND lease_expires_at != '' AND lease_expires_at <= ?`,
+		string(ProposalPending), proposalID, string(ProposalApproving), now)
+	if err != nil {
+		return false, fmt.Errorf("collab: reclaim stale proposal approval: %w", err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("collab: check reclaim rows: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("collab: commit reclaim approval: %w", err)
+	}
+	return affected == 1, nil
+}
+
+func (s *sqliteStore) PutWikiSagaOperation(ctx context.Context, operation WikiSagaOperation) error {
+	if strings.TrimSpace(operation.OperationID) == "" {
+		return errors.New("collab: saga operation id must not be empty")
+	}
+	obsJSON, err := json.Marshal(append([]string(nil), operation.ObservationIDs...))
+	if err != nil {
+		return fmt.Errorf("collab: marshal saga observations: %w", err)
+	}
+	claimJSON, err := json.Marshal(append([]string(nil), operation.ClaimIDs...))
+	if err != nil {
+		return fmt.Errorf("collab: marshal saga claims: %w", err)
+	}
+	tombJSON, err := json.Marshal(append([]string(nil), operation.TombstoneIDs...))
+	if err != nil {
+		return fmt.Errorf("collab: marshal saga tombstones: %w", err)
+	}
+	linkJSON, err := json.Marshal(append([]string(nil), operation.LinkIDs...))
+	if err != nil {
+		return fmt.Errorf("collab: marshal saga links: %w", err)
+	}
+	_, err = s.db.ExecContext(ctx, `INSERT INTO wiki_saga_operations(
+		operation_id, proposal_id, entity_id, base_version, target_version, owner_space_path,
+		revision_id, observation_ids_json, claim_ids_json, tombstone_ids_json, link_ids_json, updated_at)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(operation_id) DO UPDATE SET
+			proposal_id = excluded.proposal_id,
+			entity_id = excluded.entity_id,
+			base_version = excluded.base_version,
+			target_version = excluded.target_version,
+			owner_space_path = excluded.owner_space_path,
+			revision_id = excluded.revision_id,
+			observation_ids_json = excluded.observation_ids_json,
+			claim_ids_json = excluded.claim_ids_json,
+			tombstone_ids_json = excluded.tombstone_ids_json,
+			link_ids_json = excluded.link_ids_json,
+			updated_at = excluded.updated_at`,
+		operation.OperationID, operation.ProposalID, operation.EntityID, operation.BaseVersion,
+		operation.TargetVersion, operation.OwnerSpacePath, operation.RevisionID,
+		string(obsJSON), string(claimJSON), string(tombJSON), string(linkJSON), formatTime(time.Now()))
+	if err != nil {
+		return fmt.Errorf("collab: put wiki saga operation: %w", err)
+	}
+	return nil
+}
+
+func (s *sqliteStore) GetWikiSagaOperation(ctx context.Context, operationID string) (WikiSagaOperation, error) {
+	var operation WikiSagaOperation
+	var baseRaw, targetRaw, revisionRaw int64
+	var obsJSON, claimJSON, tombJSON, linkJSON string
+	err := s.db.QueryRowContext(ctx, `SELECT operation_id, proposal_id, entity_id, base_version,
+		target_version, owner_space_path, revision_id, observation_ids_json, claim_ids_json,
+		tombstone_ids_json, link_ids_json FROM wiki_saga_operations WHERE operation_id = ?`,
+		operationID).Scan(&operation.OperationID, &operation.ProposalID, &operation.EntityID,
+		&baseRaw, &targetRaw, &operation.OwnerSpacePath, &revisionRaw,
+		&obsJSON, &claimJSON, &tombJSON, &linkJSON)
+	if errors.Is(err, sql.ErrNoRows) {
+		return WikiSagaOperation{}, ErrNotFound
+	}
+	if err != nil {
+		return WikiSagaOperation{}, fmt.Errorf("collab: get wiki saga operation: %w", err)
+	}
+	base, err := versionFromInt64(baseRaw)
+	if err != nil {
+		return WikiSagaOperation{}, err
+	}
+	target, err := versionFromInt64(targetRaw)
+	if err != nil {
+		return WikiSagaOperation{}, err
+	}
+	revision, err := versionFromInt64(revisionRaw)
+	if err != nil {
+		return WikiSagaOperation{}, err
+	}
+	operation.BaseVersion, operation.TargetVersion, operation.RevisionID = base, target, revision
+	if err := json.Unmarshal([]byte(obsJSON), &operation.ObservationIDs); err != nil {
+		return WikiSagaOperation{}, fmt.Errorf("collab: unmarshal saga observations: %w", err)
+	}
+	if err := json.Unmarshal([]byte(claimJSON), &operation.ClaimIDs); err != nil {
+		return WikiSagaOperation{}, fmt.Errorf("collab: unmarshal saga claims: %w", err)
+	}
+	if err := json.Unmarshal([]byte(tombJSON), &operation.TombstoneIDs); err != nil {
+		return WikiSagaOperation{}, fmt.Errorf("collab: unmarshal saga tombstones: %w", err)
+	}
+	if err := json.Unmarshal([]byte(linkJSON), &operation.LinkIDs); err != nil {
+		return WikiSagaOperation{}, fmt.Errorf("collab: unmarshal saga links: %w", err)
+	}
+	return operation, nil
 }
 
 func (s *sqliteStore) CommitProposalApproval(
@@ -541,7 +705,8 @@ func (s *sqliteStore) CommitProposalApproval(
 	if err != nil {
 		return WikiDocument{}, WikiProposal{}, err
 	}
-	res, err := tx.ExecContext(ctx, `UPDATE wiki_proposals SET status = ?, review_comment = ?, reviewed_by = ?, lease_token = ''
+	res, err := tx.ExecContext(ctx, `UPDATE wiki_proposals SET status = ?, review_comment = ?, reviewed_by = ?,
+		lease_token = '', lease_expires_at = ''
 		WHERE proposal_id = ? AND status = ? AND lease_token = ?`,
 		string(ProposalApproved), comment, reviewedArg, lease.ProposalID, string(ProposalApproving), lease.Token)
 	if err != nil {
@@ -584,7 +749,8 @@ func (s *sqliteStore) RejectWikiProposal(
 	if err != nil {
 		return WikiProposal{}, err
 	}
-	res, err := tx.ExecContext(ctx, `UPDATE wiki_proposals SET status = ?, review_comment = ?, reviewed_by = ?, lease_token = ''
+	res, err := tx.ExecContext(ctx, `UPDATE wiki_proposals SET status = ?, review_comment = ?, reviewed_by = ?,
+		lease_token = '', lease_expires_at = ''
 		WHERE proposal_id = ? AND status = ?`,
 		string(ProposalRejected), comment, reviewedArg, proposalID, string(ProposalPending))
 	if err != nil {
