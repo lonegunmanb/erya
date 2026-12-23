@@ -81,7 +81,6 @@ func formalVerify(t *testing.T, ir *specgen.ActorSpecIR, force bool) (*tlcrunner
 }
 
 func TestFormal_PositiveSpecPassesTLCAndHitsLockCache(t *testing.T) {
-	t.Parallel()
 	ir := tlaTestLoadFixture(t)
 	tlaBytes, cfgBytes, err := specgen.GenerateTLA(ir, specgen.TLAGenOptions{})
 	if err != nil {

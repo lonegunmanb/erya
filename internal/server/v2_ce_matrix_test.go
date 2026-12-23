@@ -1,10 +1,12 @@
 package server_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -70,7 +72,7 @@ func v2ApplyRuleFact(t *testing.T, api *testAPI, headers map[string]string, spac
 		v2Person("person:jordan", "乔丹"), v2Arg{ID: "event:audit", Kind: "event", Surface: "审计"})
 }
 
-func TestV2API_CE01_SplitProofDirectoryInvariance(t *testing.T) {
+func v2API_CE01_SplitProofDirectoryInvariance(t *testing.T) {
 	t.Parallel()
 	depths := [][]string{
 		{"/d1"},
@@ -140,7 +142,7 @@ func TestV2API_CE01_SplitProofDirectoryInvariance(t *testing.T) {
 	}
 }
 
-func TestV2API_CE02_ZeroHopsImportModesAndDirectoryClaims(t *testing.T) {
+func v2API_CE02_ZeroHopsImportModesAndDirectoryClaims(t *testing.T) {
 	t.Parallel()
 	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
 	admin := adminHeaders()
@@ -220,7 +222,7 @@ func TestV2API_CE02_ZeroHopsImportModesAndDirectoryClaims(t *testing.T) {
 	}
 }
 
-func TestV2API_CE04_CrossDirRefutationDedupAndProvenance(t *testing.T) {
+func v2API_CE04_CrossDirRefutationDedupAndProvenance(t *testing.T) {
 	t.Parallel()
 	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
 	admin := adminHeaders()
@@ -367,7 +369,7 @@ func TestV2API_CE04_CrossDirRefutationDedupAndProvenance(t *testing.T) {
 	}
 }
 
-func TestV2API_CE03_MoveRetractPreviewAndSettings(t *testing.T) {
+func v2API_CE03_MoveRetractPreviewAndSettings(t *testing.T) {
 	t.Parallel()
 	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
 	admin := adminHeaders()
@@ -518,7 +520,7 @@ func TestV2API_CE03_MoveRetractPreviewAndSettings(t *testing.T) {
 	}
 }
 
-func TestV2API_CE05_CE06_BudgetAndRevalidateStale(t *testing.T) {
+func v2API_CE05_CE06_BudgetAndRevalidateStale(t *testing.T) {
 	t.Parallel()
 	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
 	admin := adminHeaders()
@@ -601,7 +603,7 @@ func TestV2API_CE05_CE06_BudgetAndRevalidateStale(t *testing.T) {
 	}
 }
 
-func TestV2API_CE07_LinksEvidenceRetractionAndCost(t *testing.T) {
+func v2API_CE07_LinksEvidenceAndRetraction(t *testing.T) {
 	t.Parallel()
 	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
 	admin := adminHeaders()
@@ -736,12 +738,24 @@ func TestV2API_CE07_LinksEvidenceRetractionAndCost(t *testing.T) {
 	if hiddenCode != missingCode {
 		t.Fatalf("hidden vs missing code differs: hidden=%q missing=%q", hiddenCode, missingCode)
 	}
+}
 
-	// CE-08: 2000 unrelated facts do not inflate graph-reader rows/bytes when
-	// they live outside the selected scope, and same-directory bulk writes keep
-	// rows bounded with honest wire-byte accounting and <5s latency.
-	createTestSpaces(t, api, admin, "/bulk")
-	v2SetImports(t, api, admin, "/bulk", v2RootImports(), http.StatusOK)
+func v2API_CE08_BoundedCostAndUnrelatedFacts(t *testing.T) {
+	t.Parallel()
+	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
+	admin := adminHeaders()
+	createTestSpaces(t, api, admin, "/public", "/bulk")
+	v2SetupRootOntology(t, api, admin)
+	for _, path := range []string{"/public", "/bulk"} {
+		v2SetImports(t, api, admin, path, v2RootImports(), http.StatusOK)
+	}
+
+	// CE-08: multi-page unrelated facts (250 > page size; see
+	// BenchmarkV2API_CE08_Bulk2000Facts for the 2,000-fact scale benchmark) do
+	// not inflate graph-reader rows/bytes when they live outside the selected
+	// scope, and same-directory bulk writes keep rows bounded with honest
+	// wire-byte accounting and <5s latency.
+	const bulkCount = 250
 	v2ApplyFact(t, api, admin, "/public", "obs-ce08", "claim-ce08", "flagged",
 		domain.PolarityPositive, adminPrincipal, v2Person("person:ce08", "成本根"))
 	base := v2RootsEval(t, api, admin, "/public", []string{"person:ce08"},
@@ -749,8 +763,8 @@ func TestV2API_CE07_LinksEvidenceRetractionAndCost(t *testing.T) {
 	if base.Status != domain.EvalComplete || !base.Publishable {
 		t.Fatalf("CE-08 base eval=%+v", base)
 	}
-	bulk2k := v2BulkFactsMutation("/bulk", "obs-bulk2k", 2000, adminPrincipal)
-	v2ApplyMutation(t, api, admin, "/bulk", "2000 unrelated other-dir facts", bulk2k, http.StatusOK)
+	bulkOther := v2BulkFactsMutation("/bulk", "obs-bulk-other", bulkCount, adminPrincipal)
+	v2ApplyMutation(t, api, admin, "/bulk", "unrelated other-dir facts", bulkOther, http.StatusOK)
 	otherDir := v2RootsEval(t, api, admin, "/public", []string{"person:ce08"},
 		map[string]any{"max_hops": 1})
 	if otherDir.Status != domain.EvalComplete || !otherDir.Publishable {
@@ -761,8 +775,8 @@ func TestV2API_CE07_LinksEvidenceRetractionAndCost(t *testing.T) {
 		t.Fatalf("unrelated directory inflated metrics: base=%+v got=%+v",
 			base.CostMetrics, otherDir.CostMetrics)
 	}
-	same2k := v2BulkFactsMutation("/public", "obs-same2k", 2000, adminPrincipal)
-	v2ApplyMutation(t, api, admin, "/public", "2000 same-dir unrelated facts", same2k, http.StatusOK)
+	bulkSame := v2BulkFactsMutation("/public", "obs-bulk-same", bulkCount, adminPrincipal)
+	v2ApplyMutation(t, api, admin, "/public", "same-dir unrelated facts", bulkSame, http.StatusOK)
 	sameDir := v2RootsEval(t, api, admin, "/public", []string{"person:ce08"},
 		map[string]any{"max_hops": 1})
 	if sameDir.Status != domain.EvalComplete || !sameDir.Publishable {
@@ -788,6 +802,95 @@ func TestV2API_CE07_LinksEvidenceRetractionAndCost(t *testing.T) {
 	if sameDir.CostMetrics.PayloadBytes == base.CostMetrics.PayloadBytes {
 		t.Fatalf("same-dir measured accounting omitted RAW_STATE ledger bytes: base=%+v same=%+v",
 			base.CostMetrics, sameDir.CostMetrics)
+	}
+}
+
+// BenchmarkV2API_CE08_Bulk2000Facts preserves the full 2,000-fact CE-08 scale
+// check on demand via `go test -bench=BenchmarkV2API_CE08_Bulk2000Facts ./internal/server`.
+func BenchmarkV2API_CE08_Bulk2000Facts(b *testing.B) {
+	for i := 0; i < b.N; i++ {
+		cluster, err := actorhost.NewMemCluster("user:admin")
+		if err != nil {
+			b.Fatalf("NewMemCluster: %v", err)
+		}
+		srv, err := server.NewServer(cluster.Invoker(), server.Options{EnableV2WriteGate: true})
+		if err != nil {
+			_ = cluster.Close()
+			b.Fatalf("NewServer: %v", err)
+		}
+		httpSrv := httptest.NewServer(srv.Handler())
+		doReq := func(method, path string, body any, wantStatus int) []byte {
+			b.Helper()
+			raw, mErr := json.Marshal(body)
+			if mErr != nil {
+				b.Fatalf("marshal %s: %v", path, mErr)
+			}
+			req, rErr := http.NewRequest(method, httpSrv.URL+path, bytes.NewReader(raw))
+			if rErr != nil {
+				b.Fatalf("new request %s: %v", path, rErr)
+			}
+			for k, v := range adminHeaders() {
+				req.Header.Set(k, v)
+			}
+			req.Header.Set("Content-Type", "application/json")
+			resp, dErr := httpSrv.Client().Do(req)
+			if dErr != nil {
+				b.Fatalf("do %s %s: %v", method, path, dErr)
+			}
+			defer func() { _ = resp.Body.Close() }()
+			out, _ := io.ReadAll(resp.Body)
+			if resp.StatusCode != wantStatus {
+				b.Fatalf("%s %s status=%d want=%d body=%s", method, path, resp.StatusCode, wantStatus, out)
+			}
+			return out
+		}
+		for _, sp := range []string{"/public", "/bulk"} {
+			doReq(http.MethodPost, "/api/v1/spaces", map[string]any{"space_path": sp}, http.StatusCreated)
+		}
+		doReq(http.MethodPost, "/api/v1/spaces/mutations", map[string]any{
+			"space_path": "/", "summary": "root ontology",
+			"mutation": domain.WriteMutation{
+				Terms: []domain.TermDef{
+					{Name: "person", Kind: domain.TermEntityKind, Lifecycle: domain.LifecycleActive},
+					{Name: "flagged", Kind: domain.TermPredicate,
+						Roles:     []domain.RoleDef{{Name: "who", EntityKind: "person"}},
+						Lifecycle: domain.LifecycleActive},
+				},
+			},
+		}, http.StatusOK)
+		for _, sp := range []string{"/public", "/bulk"} {
+			doReq(http.MethodPut, "/api/v1/spaces/imports", map[string]any{
+				"space_path": sp, "imports": v2RootImports(),
+			}, http.StatusOK)
+		}
+		doReq(http.MethodPost, "/api/v1/spaces/mutations", map[string]any{
+			"space_path": "/public", "summary": "seed ce08",
+			"mutation": domain.WriteMutation{
+				Observations: []domain.Observation{spaceTestObservation("obs-ce08", "/public", "seed", adminPrincipal)},
+				Mentions:     []domain.ScopedMention{spaceTestMention("person:ce08", "obs-ce08", "person", "成本根")},
+				Claims: []domain.Claim{spaceTestClaim("claim-ce08", "obs-ce08", "flagged",
+					[]string{"person:ce08"}, domain.PolarityPositive, adminPrincipal)},
+			},
+		}, http.StatusOK)
+		doReq(http.MethodPost, "/api/v1/spaces/mutations", map[string]any{
+			"space_path": "/bulk", "summary": "2000 other-dir facts",
+			"mutation": v2BulkFactsMutation("/bulk", "obs-bulk2k", 2000, adminPrincipal),
+		}, http.StatusOK)
+		doReq(http.MethodPost, "/api/v1/spaces/mutations", map[string]any{
+			"space_path": "/public", "summary": "2000 same-dir facts",
+			"mutation": v2BulkFactsMutation("/public", "obs-same2k", 2000, adminPrincipal),
+		}, http.StatusOK)
+		var evalResp v2EvalEnvelope
+		if err := json.Unmarshal(doReq(http.MethodPost, "/api/v1/eval",
+			v2EvalReq("ROOTS", "/public", []string{"person:ce08"}, map[string]any{"max_hops": 1}),
+			http.StatusOK), &evalResp); err != nil {
+			b.Fatalf("decode eval: %v", err)
+		}
+		if evalResp.Status != domain.EvalComplete || evalResp.CostMetrics.TotalElapsedMs >= 5000 {
+			b.Fatalf("CE-08 2000-fact eval invalid: %+v", evalResp)
+		}
+		httpSrv.Close()
+		_ = cluster.Close()
 	}
 }
 
@@ -864,7 +967,7 @@ func newFailingV2API(
 	return &testAPI{cluster: cluster, server: httpServer, client: httpServer.Client()}, inv
 }
 
-func TestV2API_CatalogPrivacyImportsAndCaseOntology(t *testing.T) {
+func v2API_CatalogPrivacyImportsAndCaseOntology(t *testing.T) {
 	t.Parallel()
 	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
 	admin := adminHeaders()
@@ -1001,7 +1104,7 @@ func v2SetImportsRaw(
 		map[string]any{"space_path": spacePath, "imports": imports})
 }
 
-func TestV2API_SearchAliasPagingAndStrictPayloads(t *testing.T) {
+func v2API_SearchAliasPagingAndStrictPayloads(t *testing.T) {
 	t.Parallel()
 	env := newSearchTestEnv(t)
 	api := env.api

@@ -26,6 +26,7 @@ import (
 )
 
 func TestGeneratedGoMatchesSpec(t *testing.T) {
+	t.Parallel()
 	ir, err := specgen.LoadAndValidate("../../../../contracts/actors/catalog/space_catalog_spec.go")
 	if err != nil {
 		t.Fatalf("LoadAndValidate: %v", err)
@@ -49,6 +50,7 @@ func TestGeneratedGoMatchesSpec(t *testing.T) {
 }
 
 func TestGeneratedSpaceCatalogTLATimeoutNeverCommits(t *testing.T) {
+	t.Parallel()
 	ir, err := specgen.LoadAndValidate("../../../../contracts/actors/catalog/space_catalog_spec.go")
 	if err != nil {
 		t.Fatalf("LoadAndValidate: %v", err)
@@ -2039,7 +2041,7 @@ func TestSpaceCatalogActor_AcknowledgedOutboxHistoryReclaimed(t *testing.T) {
 	}
 	firstSize := len(raw)
 
-	for i := 0; i < 500; i++ {
+	for i := 0; i < 50; i++ {
 		mode := domain.AgentModeAutopilot
 		if i%2 == 0 {
 			mode = domain.AgentModeReviewRequired

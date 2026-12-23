@@ -726,7 +726,7 @@ func TestV2API_MalformedNullAndEmptyRoots(t *testing.T) {
 	}
 }
 
-func TestV2API_WriteGateAndZeroVaultLeak(t *testing.T) {
+func v2API_WriteGateAndZeroVaultLeak(t *testing.T) {
 	t.Parallel()
 	api := newTestAPI(t, server.Options{EnableV2WriteGate: true})
 	admin := adminHeaders()

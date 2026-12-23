@@ -128,7 +128,7 @@ func run(opts options) error {
 	if err := ensurePinnedTLA2ToolsJar(); err != nil {
 		return err
 	}
-	if err := runAllGatesParallel(env, opts); err != nil {
+	if err := runAllGatesParallel(env, opts, pkgs); err != nil {
 		return err
 	}
 	return runProofsOnDemand(env, opts)
@@ -464,9 +464,9 @@ func buildStaticLinterChecks(env []string) []parallelCheck {
 	return checks
 }
 
-func runAllGatesParallel(env []string, opts options) error {
+func runAllGatesParallel(env []string, opts options, pkgs []string) error {
 	checks := buildStaticLinterChecks(env)
-	checks = append(checks, buildTestChecks(env, opts)...)
+	checks = append(checks, buildTestChecks(env, opts, pkgs)...)
 	return runParallelChecks(checks)
 }
 
@@ -781,7 +781,43 @@ func testParallelism() int {
 	return n
 }
 
-func buildTestChecks(env []string, opts options) []parallelCheck {
+// orderPackagesForTest schedules historically heaviest packages first (LPT) so
+// long-tail packages like tools/specgen start at t=0 rather than after all
+// alphabetically earlier packages finish. Every package in pkgs is preserved.
+func orderPackagesForTest(pkgs []string) []string {
+	if len(pkgs) == 0 {
+		return []string{"./..."}
+	}
+	priority := map[string]int{
+		"/tools/specgen":                 1,
+		"/internal/actor/space/domain":   2,
+		"/internal/server":               3,
+		"/tools/hookspurity":             4,
+		"/internal/cli":                  5,
+		"/internal/domain":               6,
+		"/internal/tlcrunner":            7,
+		"/internal/actor/catalog/domain": 8,
+	}
+	rank := func(pkg string) int {
+		for suffix, r := range priority {
+			if strings.HasSuffix(pkg, suffix) {
+				return r
+			}
+		}
+		return 100
+	}
+	ordered := append([]string(nil), pkgs...)
+	sort.SliceStable(ordered, func(i, j int) bool {
+		ri, rj := rank(ordered[i]), rank(ordered[j])
+		if ri != rj {
+			return ri < rj
+		}
+		return ordered[i] < ordered[j]
+	})
+	return ordered
+}
+
+func buildTestChecks(env []string, opts options, pkgs []string) []parallelCheck {
 	useRace, testEnv := raceDetectorSupported(env)
 	if !useRace {
 		fmt.Fprintln(os.Stderr, "check-go-quality: C compiler not found (or CGO_ENABLED=0); running full go test suite without -race")
@@ -808,7 +844,7 @@ func buildTestChecks(env []string, opts options) []parallelCheck {
 		}
 	}
 
-	checks := []parallelCheck{makeSuite("go test ./...", "./...")}
+	checks := []parallelCheck{makeSuite("go test ./...", orderPackagesForTest(pkgs)...)}
 
 	if _, err := os.Stat(filepath.Join("internal", "actorrt", "trace_tla.go")); err == nil {
 		checks = append(checks, makeSuite("go test -tags=with_tla", "-tags=with_tla", "./internal/actorrt/..."))

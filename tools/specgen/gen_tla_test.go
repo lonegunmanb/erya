@@ -30,6 +30,7 @@ func tlaTestBuildCLI(t *testing.T) string {
 }
 
 func TestGenerateTLA_RendersWorkerTicketModel(t *testing.T) {
+	t.Parallel()
 	ir := tlaTestLoadFixture(t)
 	tlaBytes, cfgBytes, err := specgen.GenerateTLA(ir, specgen.TLAGenOptions{})
 	if err != nil {
@@ -110,6 +111,7 @@ func TestGenerateTLA_RendersWorkerTicketModel(t *testing.T) {
 }
 
 func TestGenerateTLA_RequestFieldsAreInputsNotState(t *testing.T) {
+	t.Parallel()
 	src, err := os.ReadFile(filepath.Join("testdata", "worker_ticket_spec.go"))
 	if err != nil {
 		t.Fatalf("read fixture: %v", err)
@@ -158,6 +160,7 @@ func TestGenerateTLA_RequestFieldsAreInputsNotState(t *testing.T) {
 }
 
 func TestGenerateTLA_StagedRequestFieldIsPersistedState(t *testing.T) {
+	t.Parallel()
 	src, err := os.ReadFile(filepath.Join("testdata", "worker_ticket_spec.go"))
 	if err != nil {
 		t.Fatalf("read fixture: %v", err)
@@ -220,7 +223,7 @@ func TestGenerateTLA_StagedRequestFieldIsPersistedState(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolve tla2tools.jar: %v", err)
 	}
-	cmd := exec.Command("java", "-cp", jar, "tla2sany.SANY", "WorkerTicket.tla")
+	cmd := exec.Command("java", "-Djava.io.tmpdir="+t.TempDir(), "-cp", jar, "tla2sany.SANY", "WorkerTicket.tla")
 	cmd.Dir = dir
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("SANY rejected staged model: %v\n%s", err, out)
@@ -228,6 +231,7 @@ func TestGenerateTLA_StagedRequestFieldIsPersistedState(t *testing.T) {
 }
 
 func TestGenerateTLA_DurableReminderDeadlineSemantics(t *testing.T) {
+	t.Parallel()
 	actionBlock := func(t *testing.T, model, header string) string {
 		t.Helper()
 		start := strings.Index(model, header)
@@ -303,6 +307,7 @@ func TestGenerateTLA_DurableReminderDeadlineSemantics(t *testing.T) {
 }
 
 func TestGenerateTLA_DroppedWakeRetryModel(t *testing.T) {
+	t.Parallel()
 	actionBlock := func(t *testing.T, model, header string) string {
 		t.Helper()
 		start := strings.Index(model, header)
@@ -388,6 +393,7 @@ func TestGenerateTLA_DroppedWakeRetryModel(t *testing.T) {
 }
 
 func TestGenerateTLA_ExplicitReminderRPCDisabledAfterExpiry(t *testing.T) {
+	t.Parallel()
 	src, err := os.ReadFile(filepath.Join("testdata", "worker_ticket_spec.go"))
 	if err != nil {
 		t.Fatalf("read fixture: %v", err)
@@ -444,7 +450,7 @@ func sanyCheckModel(t *testing.T, name string, tlaBytes []byte) {
 	if err != nil {
 		t.Fatalf("resolve tla2tools.jar: %v", err)
 	}
-	cmd := exec.Command("java", "-cp", jar, "tla2sany.SANY", name)
+	cmd := exec.Command("java", "-Djava.io.tmpdir="+t.TempDir(), "-cp", jar, "tla2sany.SANY", name)
 	cmd.Dir = dir
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("SANY rejected %s: %v\n%s", name, err, out)
@@ -452,6 +458,7 @@ func sanyCheckModel(t *testing.T, name string, tlaBytes []byte) {
 }
 
 func TestGenerateTLA_CustomModuleName(t *testing.T) {
+	t.Parallel()
 	ir := tlaTestLoadFixture(t)
 	tlaBytes, cfgBytes, err := specgen.GenerateTLA(ir, specgen.TLAGenOptions{ModuleName: "CustomWorkerModel"})
 	if err != nil {
@@ -466,6 +473,7 @@ func TestGenerateTLA_CustomModuleName(t *testing.T) {
 }
 
 func TestCLI_TLAGenerateCheckAndVerifyFlags(t *testing.T) {
+	t.Parallel()
 	bin := tlaTestBuildCLI(t)
 	specPath := filepath.Join("testdata", "worker_ticket_spec.go")
 	outDir := t.TempDir()
@@ -527,6 +535,7 @@ func TestCLI_TLAGenerateCheckAndVerifyFlags(t *testing.T) {
 }
 
 func TestGenTLA_Adversarial(t *testing.T) {
+	t.Parallel()
 	ir := tlaTestLoadFixture(t)
 	tlaBytes, cfgBytes, err := specgen.GenerateTLA(ir, specgen.TLAGenOptions{})
 	if err != nil {

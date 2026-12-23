@@ -1166,15 +1166,16 @@ func TestV2API_Adversarial(t *testing.T) {
 		name string
 		run  func(*testing.T)
 	}{
-		{"CE01_split_proof_directory_invariance", TestV2API_CE01_SplitProofDirectoryInvariance},
-		{"CE02_zero_hop_and_import_modes", TestV2API_CE02_ZeroHopsImportModesAndDirectoryClaims},
-		{"CE03_move_retract_preview_and_settings", TestV2API_CE03_MoveRetractPreviewAndSettings},
-		{"CE04_canonical_grounding_and_shared_witness", TestV2API_CE04_CrossDirRefutationDedupAndProvenance},
-		{"CE05_CE06_budget_and_revalidate_stale", TestV2API_CE05_CE06_BudgetAndRevalidateStale},
-		{"CE07_CE08_links_evidence_and_cost", TestV2API_CE07_LinksEvidenceRetractionAndCost},
-		{"catalog_privacy_imports_and_case_ontology", TestV2API_CatalogPrivacyImportsAndCaseOntology},
-		{"write_gate_and_zero_vault_leak", TestV2API_WriteGateAndZeroVaultLeak},
-		{"search_alias_paging_and_strict_payloads", TestV2API_SearchAliasPagingAndStrictPayloads},
+		{"CE01_split_proof_directory_invariance", v2API_CE01_SplitProofDirectoryInvariance},
+		{"CE02_zero_hop_and_import_modes", v2API_CE02_ZeroHopsImportModesAndDirectoryClaims},
+		{"CE03_move_retract_preview_and_settings", v2API_CE03_MoveRetractPreviewAndSettings},
+		{"CE04_canonical_grounding_and_shared_witness", v2API_CE04_CrossDirRefutationDedupAndProvenance},
+		{"CE05_CE06_budget_and_revalidate_stale", v2API_CE05_CE06_BudgetAndRevalidateStale},
+		{"CE07_links_evidence_and_retraction", v2API_CE07_LinksEvidenceAndRetraction},
+		{"CE08_bounded_cost_and_unrelated_facts", v2API_CE08_BoundedCostAndUnrelatedFacts},
+		{"catalog_privacy_imports_and_case_ontology", v2API_CatalogPrivacyImportsAndCaseOntology},
+		{"write_gate_and_zero_vault_leak", v2API_WriteGateAndZeroVaultLeak},
+		{"search_alias_paging_and_strict_payloads", v2API_SearchAliasPagingAndStrictPayloads},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, tc.run)

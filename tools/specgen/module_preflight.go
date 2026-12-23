@@ -29,7 +29,7 @@ func PreflightModuleNames(specs, composes []string) error {
 		return nil
 	}
 	for _, spec := range specs {
-		ir, err := LoadAndValidate(spec)
+		ir, err := loadValidatedMemberSpecCached(spec)
 		if err != nil {
 			return fmt.Errorf("preflight actor spec %s: %w", spec, err)
 		}

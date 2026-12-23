@@ -26,6 +26,7 @@ import (
 )
 
 func TestGeneratedGoMatchesSpec(t *testing.T) {
+	t.Parallel()
 	ir, err := specgen.LoadAndValidate("../../../../contracts/actors/space/space_spec.go")
 	if err != nil {
 		t.Fatalf("LoadAndValidate: %v", err)

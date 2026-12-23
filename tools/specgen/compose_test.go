@@ -74,7 +74,6 @@ func composeVerifyTLA(t *testing.T, name string, tlaBytes, cfgBytes []byte, dir 
 }
 
 func TestCompose_EryaClusterPassesRealTLCAndLockCache(t *testing.T) {
-	t.Parallel()
 	ir := composeLoadErya(t)
 	if ir.Name != "EryaCluster" || ir.MaxInFlight != 2 {
 		t.Fatalf("compose header = (%q, %d), want (EryaCluster, 2)", ir.Name, ir.MaxInFlight)

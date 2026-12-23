@@ -1,13 +1,17 @@
 package specgen
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"go/scanner"
 	"go/token"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // ComposeIR is the declarative cross-actor joint specification parsed from a
@@ -277,20 +281,90 @@ func composeDirectiveValue(raw string) (string, error) {
 	return raw, nil
 }
 
+var composeMemberSpecCache sync.Map
+
+func loadValidatedMemberSpecCached(specPath string) (*ActorSpecIR, error) {
+	key, ok := specDirContentKey(specPath)
+	if ok {
+		if cached, hit := composeMemberSpecCache.Load(key); hit {
+			if ir, valid := cached.(*ActorSpecIR); valid {
+				return ir, nil
+			}
+		}
+	}
+	spec, err := LoadAndValidate(specPath)
+	if err != nil {
+		return nil, err
+	}
+	if ok {
+		composeMemberSpecCache.Store(key, spec)
+	}
+	return spec, nil
+}
+
+func specDirContentKey(specPath string) (string, bool) {
+	absPath, err := filepath.Abs(specPath)
+	if err != nil {
+		return "", false
+	}
+	dir := filepath.Dir(absPath)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", false
+	}
+	var goFiles []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".go") {
+			goFiles = append(goFiles, e.Name())
+		}
+	}
+	sort.Strings(goFiles)
+	h := sha256.New()
+	_, _ = h.Write([]byte(absPath))
+	_, _ = h.Write([]byte{0})
+	for _, name := range goFiles {
+		//nolint:gosec // G304: name comes from os.ReadDir on the spec's own directory.
+		data, readErr := os.ReadFile(filepath.Join(dir, name))
+		if readErr != nil {
+			return "", false
+		}
+		_, _ = h.Write([]byte(name))
+		_, _ = h.Write([]byte{0})
+		_, _ = h.Write(data)
+		_, _ = h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil)), true
+}
+
 func resolveComposeMembers(ir *ComposeIR) error {
 	composeDir := filepath.Dir(ir.File)
 	repoRoot := findComposeRepoRoot(composeDir)
 	if repoRoot == "" {
 		repoRoot = findComposeRepoRoot(".")
 	}
+	specs := make([]*ActorSpecIR, len(ir.Members))
+	errs := make([]error, len(ir.Members))
+	var wg sync.WaitGroup
 	for i := range ir.Members {
-		member := &ir.Members[i]
-		specPath := resolveComposeSpecPath(member.SpecPath, composeDir, repoRoot)
-		spec, err := LoadAndValidate(specPath)
-		if err != nil {
-			return specDiag(ir.File, member.Line, 1, "SPEC007", "member %q spec %q failed validation: %v", member.Name, member.SpecPath, err)
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			member := ir.Members[idx]
+			specPath := resolveComposeSpecPath(member.SpecPath, composeDir, repoRoot)
+			spec, err := loadValidatedMemberSpecCached(specPath)
+			if err != nil {
+				errs[idx] = specDiag(ir.File, member.Line, 1, "SPEC007", "member %q spec %q failed validation: %v", member.Name, member.SpecPath, err)
+				return
+			}
+			specs[idx] = spec
+		}(i)
+	}
+	wg.Wait()
+	for i := range ir.Members {
+		if errs[i] != nil {
+			return errs[i]
 		}
-		member.Spec = spec
+		ir.Members[i].Spec = specs[i]
 	}
 	return nil
 }

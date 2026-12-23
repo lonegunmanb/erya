@@ -935,6 +935,7 @@ func v2SeedLargeSpaceState(
 }
 
 func TestSpaceActor_QueryActiveClaims_ContinuationBeyondScanCapAndTombstonePrefix(t *testing.T) {
+	t.Parallel()
 	f := newSpaceFixture(t)
 	const tombstoneCount = 500
 	const activeCount = 4097
@@ -992,6 +993,7 @@ func TestSpaceActor_QueryActiveClaims_ContinuationBeyondScanCapAndTombstonePrefi
 }
 
 func TestSpaceActor_QueryEntitySlice_ContinuationBeyondScanCapAndTombstonePrefix(t *testing.T) {
+	t.Parallel()
 	f := newSpaceFixture(t)
 	const tombstoneCount = 2200
 	const activeCount = 2000
@@ -1055,6 +1057,7 @@ func TestSpaceActor_QueryEntitySlice_ContinuationBeyondScanCapAndTombstonePrefix
 }
 
 func TestSpaceActor_QueryEntitySlice_FactScanBudgetAdvancesCursor(t *testing.T) {
+	t.Parallel()
 	f := newSpaceFixture(t)
 	facts := make([]domain.BaselineFact, 0, 5003)
 	for i := 0; i < 5000; i++ {

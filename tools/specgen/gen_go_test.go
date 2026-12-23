@@ -578,18 +578,21 @@ func runInnerGoTest(t *testing.T, runPattern string) {
 }
 
 func TestGenerateGo_CompilesAndRunsOnMemHarness(t *testing.T) {
+	t.Parallel()
 	files := generateFixtureFiles(t)
 	assertGeneratedHeaderAndFormat(t, files)
 	runInnerGoTest(t, "TestDriver_CompilesAndRunsOnMemHarness")
 }
 
 func TestGenerateGo_ReminderAndAckRetryViaMemHarness(t *testing.T) {
+	t.Parallel()
 	files := generateFixtureFiles(t)
 	assertGeneratedHeaderAndFormat(t, files)
 	runInnerGoTest(t, "TestDriver_ReminderAndAckRetryViaMemHarness")
 }
 
 func TestGenGo_Adversarial(t *testing.T) {
+	t.Parallel()
 	t.Run("generatorBoundaries", func(t *testing.T) {
 		if _, err := specgen.GenerateGo(nil, specgen.GoGenOptions{}); err == nil {
 			t.Fatal("GenerateGo(nil) should error")
