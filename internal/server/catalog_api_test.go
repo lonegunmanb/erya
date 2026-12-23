@@ -35,6 +35,7 @@ type apiErrorEnvelope struct {
 }
 
 type testAPI struct {
+	handler http.Handler
 	cluster *actorhost.MemCluster
 	server  *httptest.Server
 	client  *http.Client
@@ -108,6 +109,9 @@ func (api *testAPI) do(
 	body any,
 ) (int, []byte) {
 	t.Helper()
+	if api.handler != nil {
+		return stage6Record(t, api.handler, method, path, headers, body)
+	}
 	return doHTTP(t, api.client, method, api.server.URL+path, headers, body)
 }
 

@@ -644,16 +644,8 @@ func v2API_CE07_LinksEvidenceAndRetraction(t *testing.T) {
 		"predicate": "flagged", "evidence_origin_space": "/public", "evidence_claim_id": "claim-src",
 	}, http.StatusCreated)
 	cat, _ = fetchCatalog(t, api, admin)
-	link := cat.Catalog.PeerLinks["link-active"]
-	if link.Status != domain.PeerLinkActive {
-		v2Call(t, api, http.MethodPost, "/api/v1/links/link-active/review", admin, map[string]any{
-			"side": "TARGET", "expected_version": link.Version, "approve": true, "comment": "accept",
-		}, http.StatusOK)
-		cat, _ = fetchCatalog(t, api, admin)
-		link = cat.Catalog.PeerLinks["link-active"]
-	}
-	if link.Status != domain.PeerLinkActive {
-		t.Fatalf("link-active status=%s", link.Status)
+	if link := cat.Catalog.PeerLinks["link-active"]; link.Status != domain.PeerLinkActive || !link.AutoAccepted {
+		t.Fatalf("Owner's proposal must be immediately auto-accepted, got %+v", link)
 	}
 	before := v2RootsEval(t, api, admin, "/public", []string{"person:src"},
 		map[string]any{"max_hops": 1})
@@ -681,28 +673,54 @@ func v2API_CE07_LinksEvidenceAndRetraction(t *testing.T) {
 		t.Fatalf("peer liveness I/O not counted: %+v", afterRetract.CostMetrics)
 	}
 
-	// Stale expected version after modify returns 409 STALE_LINK_VERSION.
-	v2ApplyMutation(t, api, admin, "/public", "second source fact", domain.WriteMutation{
-		Observations: []domain.Observation{
-			spaceTestObservation("obs-src2", "/public", "second source", adminPrincipal),
-		},
-		Claims: []domain.Claim{spaceTestClaim("claim-src2", "obs-src2", "flagged",
-			[]string{"person:src"}, domain.PolarityPositive, adminPrincipal)},
+	// Use a manual target review so the current version can be approved.
+	v2Call(t, api, http.MethodPut, "/api/v1/entities/person:tgt/settings", admin, map[string]any{
+		"space_path": "/other", "auto_accept_links": false,
 	}, http.StatusOK)
-	v2Call(t, api, http.MethodPost, "/api/v1/links/link-active/modify", admin, map[string]any{
-		"predicate": "flagged", "evidence_origin_space": "/public", "evidence_claim_id": "claim-src2",
-	}, http.StatusOK)
-	cat, _ = fetchCatalog(t, api, admin)
-	bumped := cat.Catalog.PeerLinks["link-active"].Version
-	staleVersion := link.Version
-	if bumped <= staleVersion {
-		staleVersion = bumped - 1
+	grantTestPermission(t, api, admin, "/public", "user:bob", 1)
+	grantTestPermission(t, api, admin, "/other", "user:bob", 7)
+	bob := headersFor(protocol.PrincipalUser, "user:bob")
+	addSourceEvidence := func(id, excerpt string) {
+		t.Helper()
+		v2ApplyMutation(t, api, admin, "/public", excerpt, domain.WriteMutation{
+			Observations: []domain.Observation{spaceTestObservation("obs-"+id, "/public", excerpt, adminPrincipal)},
+			Claims: []domain.Claim{spaceTestClaim("claim-"+id, "obs-"+id, "flagged",
+				[]string{"person:src"}, domain.PolarityPositive, adminPrincipal)},
+		}, http.StatusOK)
 	}
-	staleRaw := v2Call(t, api, http.MethodPost, "/api/v1/links/link-active/review", admin, map[string]any{
-		"side": "TARGET", "expected_version": staleVersion, "approve": true, "comment": "stale",
+	addSourceEvidence("src2", "second source")
+	v2Call(t, api, http.MethodPost, "/api/v1/links", admin, map[string]any{
+		"link_id": "link-review", "source_space_path": "/public", "source_entity_id": "person:src",
+		"target_space_path": "/other", "target_entity_id": "person:tgt",
+		"predicate": "flagged", "evidence_origin_space": "/public", "evidence_claim_id": "claim-src2",
+	}, http.StatusCreated)
+	cat, _ = fetchCatalog(t, api, bob)
+	pending := cat.Catalog.PeerLinks["link-review"]
+	if pending.Status != domain.PeerLinkPendingTarget || pending.Version == 0 {
+		t.Fatalf("target reviewer must see a pending version, got %+v", pending)
+	}
+	addSourceEvidence("src3", "replacement source")
+	v2Call(t, api, http.MethodPost, "/api/v1/links/link-review/modify", admin, map[string]any{
+		"predicate": "flagged", "evidence_origin_space": "/public", "evidence_claim_id": "claim-src3",
+	}, http.StatusOK)
+	cat, _ = fetchCatalog(t, api, bob)
+	updated := cat.Catalog.PeerLinks["link-review"]
+	if updated.Version <= pending.Version || updated.Status != domain.PeerLinkPendingTarget || updated.EvidenceClaimID != "claim-src3" {
+		t.Fatalf("evidence edit must advance pending version %d, got %+v", pending.Version, updated)
+	}
+	const reviewPath = "/api/v1/links/link-review/review"
+	staleRaw := v2Call(t, api, http.MethodPost, reviewPath, bob, map[string]any{
+		"side": "TARGET", "expected_version": pending.Version, "approve": true, "comment": "stale",
 	}, http.StatusConflict)
 	if env := v2DecodeError(t, staleRaw); env.Code != "STALE_LINK_VERSION" {
 		t.Fatalf("stale link code=%q body=%s", env.Code, staleRaw)
+	}
+	v2Call(t, api, http.MethodPost, reviewPath, bob, map[string]any{
+		"side": "TARGET", "expected_version": updated.Version, "approve": true, "comment": "reviewed new evidence",
+	}, http.StatusOK)
+	cat, _ = fetchCatalog(t, api, bob)
+	if link := cat.Catalog.PeerLinks["link-review"]; link.Status != domain.PeerLinkActive || link.TargetReviewedBy != "user:bob" {
+		t.Fatalf("current version approval did not activate the edited link: %+v", link)
 	}
 
 	// QC-014 evidence referencing an entity moved out of caller scope is
