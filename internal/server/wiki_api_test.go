@@ -2,10 +2,12 @@ package server_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -115,12 +117,18 @@ func wikiServerOptions(store collab.Store) server.Options {
 
 func newWikiFixture(t *testing.T) *wikiFixture {
 	t.Helper()
-	store, err := collab.OpenSQLiteStore(t.Context(), ":memory:")
+	return newWikiFixtureWithDB(t, ":memory:")
+}
+
+func newWikiFixtureWithDB(t *testing.T, dbPath string) *wikiFixture {
+	t.Helper()
+	store, err := collab.OpenSQLiteStore(t.Context(), dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
+	f := &wikiFixture{store: &wikiStoreFaults{Store: store}}
 	t.Cleanup(func() {
-		if err := store.Close(); err != nil {
+		if err := f.store.Close(); err != nil {
 			t.Error(err)
 		}
 	})
@@ -136,7 +144,7 @@ func newWikiFixture(t *testing.T) *wikiFixture {
 			t.Error(err)
 		}
 	})
-	f := &wikiFixture{store: &wikiStoreFaults{Store: store}, actor: &wikiActorFaults{relayInvoker: cluster.Invoker()}}
+	f.actor = &wikiActorFaults{relayInvoker: cluster.Invoker()}
 	srv, err := server.NewServer(f.actor, wikiServerOptions(f.store))
 	if err != nil {
 		t.Fatal(err)
@@ -161,6 +169,23 @@ func newWikiFixture(t *testing.T) *wikiFixture {
 			map[string]any{"space_path": entry.path, "visibility": "PUBLIC", "auto_accept_links": true}, http.StatusOK)
 	}
 	return f
+}
+
+func (f *wikiFixture) restart(t *testing.T, dbPath string) {
+	t.Helper()
+	if err := f.store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err := collab.OpenSQLiteStore(t.Context(), dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.store = &wikiStoreFaults{Store: store}
+	srv, err := server.NewServer(f.actor, wikiServerOptions(f.store))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.handler = srv.Handler()
 }
 
 func (f *wikiFixture) spaceState(t *testing.T, path string) *domain.SpaceState {
@@ -494,7 +519,9 @@ func TestWikiAPI_Adversarial(t *testing.T) {
 		{"replay honors countermanded tombstones", wikiReplayCountermandedTombstone},
 		{"approval cancellation releases lease", wikiApprovalCancellationRelease},
 		{"approval release failure stays recoverable", wikiApprovalReleaseFailure},
+		{"approval stale lease recovers after restart", wikiApprovalRestartReclaim},
 		{"approval handoff completes failed commit replay", wikiApprovalReviewerHandoff},
+		{"distinct proposal cannot reuse failed replay rows", wikiApprovalDistinctProposalReplay},
 		{"hydration skips unrelated readable spaces", wikiHydrationSkipsUnrelatedSpace},
 		{"proposal filters and redaction", wikiProposalVisibility},
 		{"precommit retry keeps one independent root", wikiRetryRoot},
@@ -929,6 +956,129 @@ func wikiApprovalReviewerHandoff(t *testing.T) {
 	if _, err := f.store.GetWikiDocument(t.Context(), wikiPage, 3); !errors.Is(err, collab.ErrNotFound) {
 		t.Fatalf("handoff appended an extra document version: %v", err)
 	}
+}
+
+func wikiApprovalRestartReclaim(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "collab.sqlite")
+	f := newWikiFixtureWithDB(t, dbPath)
+	admin := adminHeaders()
+	f.publish(t, wikiPage, 0, "## Initial")
+	p := f.submit(t, server.WikiPutReq{BaseVersion: 1, ContentMarkdown: wikiLocal})
+	grantTestPermission(t, f.testAPI, admin, "/a", "user:carol", 7)
+	// Exhaust all cleanup attempts so the persisted row remains APPROVING.
+	f.store.releaseFailures.Store(3)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f.store.beforeCommit = func(context.Context) { cancel() }
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, wikiReviewPath(p),
+		strings.NewReader(`{"approve":true,"comment":"Canceled before restart"}`))
+	req.Header.Set("Content-Type", "application/json")
+	for key, value := range admin {
+		req.Header.Set(key, value)
+	}
+	rec := httptest.NewRecorder()
+	f.handler.ServeHTTP(rec, req)
+	f.store.beforeCommit = nil
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("review with exhausted release = %d %s, want 500", rec.Code, rec.Body.String())
+	}
+	f.proposalStatus(t, p, collab.ProposalApproving)
+
+	// Restart against the same SQLite file; the new handler has no in-memory
+	// abandoned lease token, but the persisted lease can still be reclaimed.
+	f.restart(t, dbPath)
+	carol := headersFor(protocol.PrincipalUser, "user:carol")
+	status, raw := f.do(t, http.MethodPost, wikiReviewPath(p), carol,
+		server.WikiReviewReq{Approve: true, Comment: "Before lease expiry"})
+	assertAPIError(t, status, http.StatusConflict, server.ErrCodeProposalNotPending, raw)
+	f.proposalStatus(t, p, collab.ProposalApproving)
+
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE wiki_proposals SET lease_expires_at = ? WHERE proposal_id = ?`,
+		"2000-01-01T00:00:00.000000000Z", p.ProposalID); err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	raw = v2Call(t, f.testAPI, http.MethodPost, wikiReviewPath(p), carol,
+		server.WikiReviewReq{Approve: true, Comment: "Recovered after restart"}, http.StatusOK)
+	r := stage6Decode[server.WikiReviewResp](t, raw)
+	if r.Document == nil || r.Document.Version != 2 ||
+		r.Proposal.Status != collab.ProposalApproved || r.Proposal.ReviewedBy == nil ||
+		r.Proposal.ReviewedBy.IdentityID != "user:carol" {
+		t.Fatalf("restart recovery result unexpected: %+v", r)
+	}
+	f.proposalStatus(t, p, collab.ProposalApproved)
+	reclaimed, err := f.store.ReclaimStaleProposalApproval(t.Context(), p.ProposalID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reclaimed {
+		t.Fatal("stale reclaim changed an APPROVED proposal")
+	}
+	f.proposalStatus(t, p, collab.ProposalApproved)
+}
+
+func wikiApprovalDistinctProposalReplay(t *testing.T) {
+	f := newWikiFixture(t)
+	admin := adminHeaders()
+	bob := headersFor(protocol.PrincipalUser, "user:bob")
+	carol := headersFor(protocol.PrincipalUser, "user:carol")
+	f.publish(t, wikiPage, 0, "## Initial")
+	grantTestPermission(t, f.testAPI, admin, "/a", "user:bob", 3)
+	grantTestPermission(t, f.testAPI, admin, "/a", "user:carol", 7)
+	grantTestPermission(t, f.testAPI, admin, "/b", "user:carol", 1)
+	proposalA := f.submit(t, server.WikiPutReq{
+		BaseVersion: 1, ContentMarkdown: wikiLocal + "\n" + wikiRel, Summary: "Add claim and relation",
+	})
+	respB := stage6Decode[server.WikiPutResp](t, v2Call(t, f.testAPI, http.MethodPut, wikiAPI+wikiPage, bob,
+		server.WikiPutReq{BaseVersion: 1, ContentMarkdown: wikiLocal, Summary: "Add only first claim"}, http.StatusAccepted))
+	if respB.Proposal == nil || respB.Proposal.Status != collab.ProposalPending {
+		t.Fatalf("second proposal was not pending: %+v", respB)
+	}
+	proposalB := *respB.Proposal
+
+	f.store.failCommit.Store(true)
+	v2Call(t, f.testAPI, http.MethodPost, wikiReviewPath(proposalA), admin,
+		server.WikiReviewReq{Approve: true, Comment: "Failed commit after actor write"}, http.StatusInternalServerError)
+	if f.store.failCommit.Load() {
+		t.Fatal("first proposal never reached document commit")
+	}
+	f.proposalStatus(t, proposalA, collab.ProposalPending)
+	failedLedger, failedLinks := f.ledger(t, "/a"), f.links(t)
+	claimX := "clm-wiki-" + wikiPage + "-v2-0"
+	claimY := "clm-wiki-" + wikiPage + "-v2-1"
+	if !domain.IsClaimActive(failedLedger, claimX, 0) || !domain.IsClaimActive(failedLedger, claimY, 0) {
+		t.Fatalf("first proposal did not write both claims: %+v", failedLedger.Claims)
+	}
+
+	status, raw := f.do(t, http.MethodPost, wikiReviewPath(proposalB), carol,
+		server.WikiReviewReq{Approve: true, Comment: "Attempt second proposal"})
+	assertAPIError(t, status, http.StatusConflict, "CONFLICT", raw)
+	f.proposalStatus(t, proposalB, collab.ProposalPending)
+	f.proposalStatus(t, proposalA, collab.ProposalPending)
+	wikiEqual(t, "distinct proposal did not mutate ledger", f.ledger(t, "/a"), failedLedger)
+	wikiEqual(t, "distinct proposal did not mutate links", f.links(t), failedLinks)
+	latest, err := f.store.GetWikiDocument(t.Context(), wikiPage, 0)
+	if err != nil || latest.Version != 1 {
+		t.Fatalf("second proposal published a document: %+v, %v", latest, err)
+	}
+
+	raw = v2Call(t, f.testAPI, http.MethodPost, wikiReviewPath(proposalA), carol,
+		server.WikiReviewReq{Approve: true, Comment: "Complete original proposal"}, http.StatusOK)
+	r := stage6Decode[server.WikiReviewResp](t, raw)
+	if r.Document == nil || r.Document.Version != 2 || r.Proposal.Status != collab.ProposalApproved ||
+		r.Proposal.ReviewedBy == nil || r.Proposal.ReviewedBy.IdentityID != "user:carol" {
+		t.Fatalf("original proposal handoff result unexpected: %+v", r)
+	}
+	wikiEqual(t, "original proposal reused existing ledger rows", f.ledger(t, "/a"), failedLedger)
+	wikiEqual(t, "original proposal reused existing links", f.links(t), failedLinks)
 }
 
 func wikiHydrationSkipsUnrelatedSpace(t *testing.T) {

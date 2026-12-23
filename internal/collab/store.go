@@ -565,11 +565,29 @@ func (s *sqliteStore) ReclaimStaleProposalApproval(ctx context.Context, proposal
 		return false, fmt.Errorf("collab: begin reclaim approval lease: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	now := formatTime(time.Now().UTC())
+	var token, expiresRaw string
+	err = tx.QueryRowContext(ctx, `SELECT lease_token, lease_expires_at FROM wiki_proposals
+		WHERE proposal_id = ? AND status = ?`, proposalID, string(ProposalApproving)).Scan(&token, &expiresRaw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("collab: read stale approval lease: %w", err)
+	}
+	if token == "" || expiresRaw == "" {
+		return false, nil
+	}
+	expiresAt, err := time.Parse(time.RFC3339Nano, expiresRaw)
+	if err != nil {
+		return false, fmt.Errorf("collab: parse approval lease expiry: %w", err)
+	}
+	if expiresAt.After(time.Now().UTC()) {
+		return false, nil
+	}
 	res, err := tx.ExecContext(ctx, `UPDATE wiki_proposals
 		SET status = ?, lease_token = '', lease_expires_at = ''
-		WHERE proposal_id = ? AND status = ? AND lease_expires_at != '' AND lease_expires_at <= ?`,
-		string(ProposalPending), proposalID, string(ProposalApproving), now)
+		WHERE proposal_id = ? AND status = ? AND lease_token = ? AND lease_expires_at = ?`,
+		string(ProposalPending), proposalID, string(ProposalApproving), token, expiresRaw)
 	if err != nil {
 		return false, fmt.Errorf("collab: reclaim stale proposal approval: %w", err)
 	}
@@ -577,10 +595,13 @@ func (s *sqliteStore) ReclaimStaleProposalApproval(ctx context.Context, proposal
 	if err != nil {
 		return false, fmt.Errorf("collab: check reclaim rows: %w", err)
 	}
+	if affected != 1 {
+		return false, nil
+	}
 	if err := tx.Commit(); err != nil {
 		return false, fmt.Errorf("collab: commit reclaim approval: %w", err)
 	}
-	return affected == 1, nil
+	return true, nil
 }
 
 func (s *sqliteStore) PutWikiSagaOperation(ctx context.Context, operation WikiSagaOperation) error {
