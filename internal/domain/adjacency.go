@@ -205,6 +205,14 @@ func canonicalID(canon MentionResolution, entityID string) string {
 	return entityID
 }
 
+func isSchemaBindingPredicate(predicate string) bool {
+	switch predicate {
+	case "instance_of", "subtype_of", "process_bind":
+		return true
+	}
+	return false
+}
+
 func addClaimAdjacency(
 	adj *AdjacencyIndex,
 	onto EffectiveOntology,
@@ -212,6 +220,9 @@ func addClaimAdjacency(
 	claim Claim,
 	canon MentionResolution,
 ) {
+	if isSchemaBindingPredicate(claim.Predicate) {
+		return
+	}
 	term, ok := onto.Terms[claim.Predicate]
 	if !ok || len(term.Roles) != len(claim.ArgMentionIDs) {
 		return
