@@ -1,6 +1,11 @@
 package domain
 
-import "slices"
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"slices"
+)
 
 type ArtifactLifecycle string
 
@@ -111,6 +116,55 @@ func cloneTermDef(term TermDef) TermDef {
 
 func cloneRuleDef(rule RuleDef) RuleDef {
 	return rule
+}
+
+// ImmutableRule returns a copy of the rule with runtime-only telemetry cleared
+// so it can be frozen inside a SemanticManifest without leaking execution
+// counters.
+func (r RuleDef) ImmutableRule() RuleDef {
+	r.Telemetry = RuleTelemetry{}
+	return r
+}
+
+// VersionSignature returns a canonical SHA-256 signature over the rule's frozen
+// semantic content (identity, version, head, clause, lifecycle, origin, and
+// case binding). Runtime telemetry and access visibility are excluded so
+// re-running the rule never changes its version signature while editing the
+// clause always does.
+func (r RuleDef) VersionSignature() string {
+	type ruleSignatureWire struct {
+		ID             string            `json:"id"`
+		MangleClause   string            `json:"mangle_clause"`
+		HeadPredicate  string            `json:"head_predicate"`
+		HeadArity      int               `json:"head_arity"`
+		WatchesInquiry bool              `json:"watches_inquiry,omitempty"`
+		Lifecycle      ArtifactLifecycle `json:"lifecycle"`
+		OriginSpace    string            `json:"origin_space"`
+		BoundCaseID    string            `json:"bound_case_id,omitempty"`
+		Version        uint64            `json:"version"`
+	}
+	payload, err := json.Marshal(ruleSignatureWire{
+		ID:             r.ID,
+		MangleClause:   r.MangleClause,
+		HeadPredicate:  r.HeadPredicate,
+		HeadArity:      r.HeadArity,
+		WatchesInquiry: r.WatchesInquiry,
+		Lifecycle:      r.Lifecycle,
+		OriginSpace:    r.OriginSpace,
+		BoundCaseID:    r.BoundCaseID,
+		Version:        r.Version,
+	})
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(payload)
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// HasSameVersionSignature reports whether two rules share the same identity,
+// version, and frozen semantic content.
+func (r RuleDef) HasSameVersionSignature(other RuleDef) bool {
+	return r.ID == other.ID && r.Version == other.Version && r.VersionSignature() == other.VersionSignature()
 }
 
 func clonePrincipleCard(card PrincipleCard) PrincipleCard {
