@@ -1,8 +1,8 @@
 import { createRouter, createWebHistory, type RouteRecordRaw, type RouterHistory } from 'vue-router'
 import KnowledgeGraphView from '../views/KnowledgeGraphView.vue'
-import WorkspacePlaceholder from '../views/WorkspacePlaceholder.vue'
 import WikiWorkspaceView from '../views/WikiWorkspaceView.vue'
 import ReviewInboxView from '../views/ReviewInboxView.vue'
+import SpaceExplorerView from '../views/SpaceExplorerView.vue'
 
 export const routes: RouteRecordRaw[] = [
   {
@@ -47,7 +47,7 @@ export const routes: RouteRecordRaw[] = [
   {
     path: '/spaces',
     name: 'spaces',
-    component: WorkspacePlaceholder,
+    component: SpaceExplorerView,
     meta: {
       title: '目录管理',
       description: '管理空间树、权限与协作配置。',

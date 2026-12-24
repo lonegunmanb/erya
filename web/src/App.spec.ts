@@ -90,7 +90,7 @@ describe('App HUD shell', () => {
 
     await wrapper.find('.hud-nav__tab[href="/spaces"]').trigger('click')
     await flushPromises()
-    expect(wrapper.find('.workspace-placeholder__title').text()).toBe('目录管理')
+    expect(wrapper.find('[data-testid="space-explorer"]').exists()).toBe(true)
 
     expect(StubWebSocket.instances).toHaveLength(0)
   })
