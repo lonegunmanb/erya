@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/lonegunmanb/erya/internal/collab"
@@ -161,6 +162,45 @@ type InboxItem struct {
 	Target                 *InboxPeerEndpoint            `json:"target,omitempty"`
 	Predicate              string                        `json:"predicate,omitempty"`
 	IsModificationReview   bool                          `json:"is_modification_review,omitempty"`
+}
+
+// MarshalJSON always emits the structured Wiki edit lists for WIKI_PROPOSAL
+// items, including empty arrays when no edits remain after redaction.
+func (item InboxItem) MarshalJSON() ([]byte, error) {
+	type inboxItemAlias InboxItem
+	if item.Kind != InboxWikiProposal {
+		return json.Marshal(inboxItemAlias(item))
+	}
+	type wikiInboxItem struct {
+		Kind                   InboxKind                     `json:"kind"`
+		SpacePath              string                        `json:"space_path"`
+		EntityID               string                        `json:"entity_id,omitempty"`
+		Summary                string                        `json:"summary,omitempty"`
+		AuthorPrincipal        *protocol.CallerPrincipal     `json:"author_principal,omitempty"`
+		ProposalID             string                        `json:"proposal_id,omitempty"`
+		UnresolvedCommentCount *int                          `json:"unresolved_comment_count,omitempty"`
+		PendingLedgerAdds      []collab.PendingLedgerAddSpec `json:"pending_ledger_adds"`
+		RetractLinks           []collab.RetractLinkSpec      `json:"retract_links"`
+	}
+	adds := item.PendingLedgerAdds
+	if adds == nil {
+		adds = []collab.PendingLedgerAddSpec{}
+	}
+	retracts := item.RetractLinks
+	if retracts == nil {
+		retracts = []collab.RetractLinkSpec{}
+	}
+	return json.Marshal(wikiInboxItem{
+		Kind:                   item.Kind,
+		SpacePath:              item.SpacePath,
+		EntityID:               item.EntityID,
+		Summary:                item.Summary,
+		AuthorPrincipal:        item.AuthorPrincipal,
+		ProposalID:             item.ProposalID,
+		UnresolvedCommentCount: item.UnresolvedCommentCount,
+		PendingLedgerAdds:      adds,
+		RetractLinks:           retracts,
+	})
 }
 
 // InboxResp carries an empty Items array if there are no visible tasks.

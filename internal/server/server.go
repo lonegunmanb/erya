@@ -7,6 +7,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/lonegunmanb/erya/internal/blob"
+	"github.com/lonegunmanb/erya/internal/collab"
 	"github.com/lonegunmanb/erya/internal/domain"
 	"github.com/lonegunmanb/erya/internal/relay"
 	"github.com/lonegunmanb/erya/internal/search"
@@ -21,6 +22,7 @@ type Options struct {
 	EvalTimeout       time.Duration
 	NibDelegator      domain.NibDelegator
 	BlobStore         blob.BlobStore
+	CollabStore       collab.Store
 	SessionTTL        time.Duration
 	PublicOrigin      string
 	TrustedProxies    []string
@@ -75,6 +77,8 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 	sessions := newSessionManager(opts.SessionTTL)
 	sessionHandlers := newSessionHandlers(sessions, opts.Authenticator, origins)
 	blobHandlers := newBlobHandlers(client, opts.BlobStore)
+	wiki := newWikiHandlers(client, opts.CollabStore)
+	inbox := newInboxHandlers(client, opts.CollabStore, wiki)
 	router := chi.NewRouter()
 	configureWebUI(router)
 	router.Get("/healthz", handleHealthz)
@@ -98,6 +102,10 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 			r.Put("/agents/ceilings", handlers.handleSetAgentCeiling)
 			r.Post("/spaces/mutations", spaces.handleApplyMutation)
 			r.Post("/spaces/pending/{pendingID}/review", spaces.handleReviewPending)
+			r.Get("/spaces/pending/{pendingID}/comments", inbox.handleListComments)
+			r.Post("/spaces/pending/{pendingID}/comments", inbox.handleAddComment)
+			r.Post("/spaces/pending/{pendingID}/comments/{commentID}/resolve", inbox.handleResolveComment)
+			r.Get("/inbox", inbox.handleInbox)
 			r.Post("/spaces/rollback-bot", spaces.handleRollbackBot)
 			r.Post("/spaces/query", spaces.handleQuerySpace)
 			r.Post("/entities/preview", graph.handlePreview)
@@ -118,6 +126,13 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 			r.Delete("/auth/session", sessionHandlers.handleDelete)
 			r.Post("/blobs", blobHandlers.handleUpload)
 			r.Get("/blobs/{blobID}/meta", blobHandlers.handleMeta)
+			r.Get("/wiki/proposals", wiki.handleListProposals)
+			r.Post("/wiki/proposals/{proposalID}/review", wiki.handleReviewProposal)
+			r.Get("/wiki/{entityID}", wiki.handleGetWiki)
+			r.Put("/wiki/{entityID}", wiki.handlePutWiki)
+			r.Get("/drafts", wiki.handleGetDrafts)
+			r.Put("/drafts", wiki.handlePutDraft)
+			r.Delete("/drafts", wiki.handleDeleteDraft)
 		})
 	})
 	return &Server{handler: router, coordinator: coordinator, client: client}, nil

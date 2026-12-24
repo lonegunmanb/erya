@@ -55,6 +55,7 @@ func addSpaceMutationCmds(cmd *cobra.Command, rt *Runtime) {
 		newSpaceReviewCmd(rt),
 		newSpaceRollbackBotCmd(rt),
 		newSpaceQueryCmd(rt),
+		newSpacePendingCommentCmd(rt),
 	)
 }
 

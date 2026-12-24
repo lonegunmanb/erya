@@ -131,6 +131,9 @@ func buildRootCmd(rt *Runtime) *cobra.Command {
 		newSearchCmd(rt),
 		newEventsCmd(rt),
 		newBlobCmd(rt),
+		newWikiCmd(rt),
+		newDraftCmd(rt),
+		newInboxCmd(rt),
 	)
 	root.SetHelpCommand(newHelpCmd(root))
 	return root

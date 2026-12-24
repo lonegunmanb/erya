@@ -203,6 +203,23 @@ type ProposalApprovalLease struct {
 	Token      string
 }
 
+// WikiSagaOperation records immutable ownership of deterministic actor rows
+// written for one proposal approval or direct wiki publish. Replay may reuse an
+// existing row only when the marker proves the same operation wrote it.
+type WikiSagaOperation struct {
+	OperationID    string
+	ProposalID     string
+	EntityID       string
+	BaseVersion    uint64
+	TargetVersion  uint64
+	OwnerSpacePath string
+	RevisionID     uint64
+	ObservationIDs []string
+	ClaimIDs       []string
+	TombstoneIDs   []string
+	LinkIDs        []string
+}
+
 // WikiProposalFilter restricts listing by stable entity IDs. A nil EntityIDs
 // means any entity, an explicitly empty slice means none. An empty status means
 // any status and a positive limit caps the response.
@@ -210,6 +227,15 @@ type WikiProposalFilter struct {
 	EntityIDs []string
 	Status    ProposalStatus
 	Limit     int
+}
+
+// WikiProposalCandidate is a lightweight review candidate. Expired APPROVING
+// rows are included so the inbox can reclaim them after a restart.
+type WikiProposalCandidate struct {
+	ProposalID string
+	EntityID   string
+	Status     ProposalStatus
+	CreatedAt  time.Time
 }
 
 // Store persists stable collaboration records. Callers authorize operations and
@@ -224,17 +250,29 @@ type Store interface {
 	CreateWikiProposal(ctx context.Context, proposal WikiProposal) (WikiProposal, error)
 	GetWikiProposal(ctx context.Context, proposalID string) (WikiProposal, error)
 	ListWikiProposals(ctx context.Context, filter WikiProposalFilter) ([]WikiProposal, error)
+	// ListWikiProposalCandidates returns lightweight PENDING candidates plus
+	// APPROVING rows whose lease has expired, scoped to entityIDs when non-nil
+	// and bounded by a positive limit. An explicitly empty slice returns none.
+	ListWikiProposalCandidates(ctx context.Context, entityIDs []string, limit int) ([]WikiProposalCandidate, error)
 	// AcquireProposalApproval atomically changes PENDING to APPROVING. Another
 	// attempt returns ErrProposalNotPending while the lease is held.
 	AcquireProposalApproval(ctx context.Context, proposalID string) (WikiProposal, ProposalApprovalLease, error)
 	// ReleaseProposalApproval returns the current lease to PENDING after failure.
 	ReleaseProposalApproval(ctx context.Context, lease ProposalApprovalLease) error
+	// ReclaimStaleProposalApproval clears an expired APPROVING lease back to
+	// PENDING. Active leases and non-APPROVING proposals are never changed.
+	ReclaimStaleProposalApproval(ctx context.Context, proposalID string) (bool, error)
 	// CommitProposalApproval checks the lease and proposal base version, appends
 	// the new document, and marks the proposal APPROVED in one transaction.
 	// The caller releases the lease if this operation fails.
 	CommitProposalApproval(ctx context.Context, lease ProposalApprovalLease, document WikiDocument, reviewer protocol.CallerPrincipal, comment string) (WikiDocument, WikiProposal, error)
 	// RejectWikiProposal atomically changes PENDING to REJECTED.
 	RejectWikiProposal(ctx context.Context, proposalID string, reviewer protocol.CallerPrincipal, comment string) (WikiProposal, error)
+
+	// PutWikiSagaOperation persists or updates the immutable Saga ownership marker.
+	PutWikiSagaOperation(ctx context.Context, operation WikiSagaOperation) error
+	// GetWikiSagaOperation returns ErrNotFound when no marker exists.
+	GetWikiSagaOperation(ctx context.Context, operationID string) (WikiSagaOperation, error)
 
 	GetUserDraft(ctx context.Context, ownerUserID, entityID string) (UserDraft, error)
 	ListUserDrafts(ctx context.Context, ownerUserID string) ([]UserDraft, error)

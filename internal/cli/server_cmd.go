@@ -20,6 +20,7 @@ import (
 	daprclient "github.com/dapr/go-sdk/client"
 	"github.com/lonegunmanb/erya/internal/actorhost"
 	"github.com/lonegunmanb/erya/internal/blob"
+	"github.com/lonegunmanb/erya/internal/collab"
 	"github.com/lonegunmanb/erya/internal/daprhost"
 	"github.com/lonegunmanb/erya/internal/protocol"
 	"github.com/lonegunmanb/erya/internal/relay"
@@ -421,6 +422,7 @@ type serverInstance struct {
 	backend       *search.SQLiteFTS5Backend
 	blobStore     blob.BlobStore
 	blobTempDir   string
+	collabStore   collab.Store
 	indexerCancel context.CancelFunc
 	indexerDone   chan error
 	streamCtx     context.Context
@@ -443,6 +445,11 @@ func (inst *serverInstance) start(ctx context.Context) error {
 	if err != nil {
 		return inst.wrapError("failed to open search backend", err)
 	}
+	collabStore, err := inst.openCollabStore(ctx)
+	if err != nil {
+		return inst.wrapError("failed to open collaboration store", err)
+	}
+	inst.collabStore = collabStore
 	handler, err := inst.buildHandler(invoker, backend)
 	if err != nil {
 		return inst.wrapError("failed to initialize server", err)
@@ -554,6 +561,17 @@ func (inst *serverInstance) openSearchBackend(
 	return backend, nil
 }
 
+func (inst *serverInstance) openCollabStore(ctx context.Context) (collab.Store, error) {
+	dbPath := ":memory:"
+	if !inst.opts.InMemory {
+		dbPath = filepath.Join(inst.opts.StateDir, "collab.sqlite")
+		if err := os.MkdirAll(filepath.Dir(dbPath), 0o750); err != nil {
+			return nil, err
+		}
+	}
+	return collab.OpenSQLiteStore(ctx, dbPath)
+}
+
 func (inst *serverInstance) resolveSearchDBPath() string {
 	if trimmed := strings.TrimSpace(inst.opts.SearchDB); trimmed != "" {
 		return trimmed
@@ -635,6 +653,7 @@ func (inst *serverInstance) buildHandler(
 		EventPollInterval: inst.opts.EventPollInterval,
 		SearchBackend:     backend,
 		BlobStore:         inst.blobStore,
+		CollabStore:       inst.collabStore,
 		PublicOrigin:      inst.opts.PublicOrigin,
 		TrustedProxies:    inst.opts.TrustedProxies,
 		StateDir:          stateDir,
@@ -781,6 +800,7 @@ func (inst *serverInstance) cleanupResources() {
 	inst.stopActorRuntime()
 	inst.closeBackend()
 	inst.closeBlobStore()
+	inst.closeCollabStore()
 }
 
 func (inst *serverInstance) closeServer() {
@@ -850,6 +870,16 @@ func (inst *serverInstance) closeBlobStore() {
 		}
 		inst.blobTempDir = ""
 	}
+}
+
+func (inst *serverInstance) closeCollabStore() {
+	if inst.collabStore == nil {
+		return
+	}
+	if err := inst.collabStore.Close(); err != nil {
+		inst.logf("erya: collaboration store close error: %s\n", inst.sanitize(err.Error()))
+	}
+	inst.collabStore = nil
 }
 
 func (inst *serverInstance) wrapError(prefix string, cause error) error {

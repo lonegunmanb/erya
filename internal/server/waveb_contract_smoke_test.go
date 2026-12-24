@@ -346,6 +346,7 @@ type waveBCollabStore struct {
 	leaseNum int
 	draft    collab.UserDraft
 	comment  collab.ReviewComment
+	saga     collab.WikiSagaOperation
 }
 
 func (s *waveBCollabStore) GetWikiDocument(_ context.Context, entityID string, version uint64) (collab.WikiDocument, error) {
@@ -382,6 +383,30 @@ func (s *waveBCollabStore) ListWikiProposals(_ context.Context, filter collab.Wi
 	return nil, nil
 }
 
+func (s *waveBCollabStore) ListWikiProposalCandidates(_ context.Context, entityIDs []string, limit int) ([]collab.WikiProposalCandidate, error) {
+	if s.proposal.ProposalID == "" || s.proposal.Status != collab.ProposalPending || limit == 0 {
+		return nil, nil
+	}
+	if entityIDs != nil {
+		found := false
+		for _, id := range entityIDs {
+			if id == s.proposal.EntityID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return nil, nil
+		}
+	}
+	return []collab.WikiProposalCandidate{{
+		ProposalID: s.proposal.ProposalID,
+		EntityID:   s.proposal.EntityID,
+		Status:     s.proposal.Status,
+		CreatedAt:  s.proposal.CreatedAt,
+	}}, nil
+}
+
 func (s *waveBCollabStore) AcquireProposalApproval(ctx context.Context, id string) (collab.WikiProposal, collab.ProposalApprovalLease, error) {
 	proposal, err := s.GetWikiProposal(ctx, id)
 	if err != nil {
@@ -402,6 +427,26 @@ func (s *waveBCollabStore) ReleaseProposalApproval(_ context.Context, lease coll
 	}
 	s.proposal.Status = collab.ProposalPending
 	return nil
+}
+
+func (s *waveBCollabStore) ReclaimStaleProposalApproval(_ context.Context, id string) (bool, error) {
+	if id != s.proposal.ProposalID || s.proposal.Status != collab.ProposalApproving {
+		return false, nil
+	}
+	s.proposal.Status = collab.ProposalPending
+	return true, nil
+}
+
+func (s *waveBCollabStore) PutWikiSagaOperation(_ context.Context, operation collab.WikiSagaOperation) error {
+	s.saga = operation
+	return nil
+}
+
+func (s *waveBCollabStore) GetWikiSagaOperation(_ context.Context, operationID string) (collab.WikiSagaOperation, error) {
+	if operationID == "" || s.saga.OperationID != operationID {
+		return collab.WikiSagaOperation{}, collab.ErrNotFound
+	}
+	return s.saga, nil
 }
 
 func (s *waveBCollabStore) CommitProposalApproval(ctx context.Context, lease collab.ProposalApprovalLease, doc collab.WikiDocument, reviewer protocol.CallerPrincipal, comment string) (collab.WikiDocument, collab.WikiProposal, error) {
