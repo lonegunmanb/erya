@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory, type RouteRecordRaw, type RouterHistory } from 'vue-router'
+import KnowledgeGraphView from '../views/KnowledgeGraphView.vue'
 import WorkspacePlaceholder from '../views/WorkspacePlaceholder.vue'
 import WikiWorkspaceView from '../views/WikiWorkspaceView.vue'
 
@@ -28,9 +29,9 @@ export const routes: RouteRecordRaw[] = [
     },
   },
   {
-    path: '/graph',
+    path: '/graph/:entityId?',
     name: 'graph',
-    component: WorkspacePlaceholder,
+    component: KnowledgeGraphView,
     meta: {
       title: '关联图谱',
       description: '探索实体关系与跨目录引用。',
