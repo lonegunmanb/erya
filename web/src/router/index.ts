@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory, type RouteRecordRaw, type RouterHistory } from 'vue-router'
 import WorkspacePlaceholder from '../views/WorkspacePlaceholder.vue'
+import WikiWorkspaceView from '../views/WikiWorkspaceView.vue'
 
 export const routes: RouteRecordRaw[] = [
   {
@@ -9,7 +10,7 @@ export const routes: RouteRecordRaw[] = [
   {
     path: '/wiki/:entityId?',
     name: 'wiki',
-    component: WorkspacePlaceholder,
+    component: WikiWorkspaceView,
     meta: {
       title: '词条百科',
       description: '浏览词条、实体及其来源证据的网络。',

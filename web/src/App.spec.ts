@@ -76,8 +76,7 @@ describe('App HUD shell', () => {
 
     const tabs = wrapper.findAll('.hud-nav__tab').map((tab) => tab.text())
     expect(tabs).toEqual(['词条百科', '审查与待办', '关联图谱', '目录管理'])
-    expect(wrapper.find('.workspace-placeholder__title').text()).toBe('词条百科')
-    expect(wrapper.find('.workspace-placeholder__note').text()).toContain('后续切片')
+    expect(wrapper.find('[data-testid="wiki-no-selection"]').text()).toContain('选择词条开始阅读')
 
     await wrapper.find('.hud-nav__tab[href="/inbox"]').trigger('click')
     await flushPromises()
