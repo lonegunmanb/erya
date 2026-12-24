@@ -65,11 +65,15 @@ export interface WikiSelection {
   phrase?: string
   args?: ClaimArg[]
   redacted?: boolean
+  raw?: string
+  sourceStart?: number
+  sourceEnd?: number
 }
 
 export interface WikiRenderContext {
   hydration?: Pick<WikiReadResp, 'entities' | 'claims' | 'links' | 'observations'>
   onSelect?: (selection: WikiSelection) => void
+  onEdit?: (selection: WikiSelection) => void
   currentEntityId?: string
   headings?: WikiHeading[]
 }
@@ -1941,7 +1945,13 @@ function renderEntityPrimitive(state: RenderState, prim: ParsedPrimitive): VNode
   }
   const hydrated = state.context.hydration?.entities?.[id]
   const name = prim.text && !hydrated ? prim.text : entityDisplayName(state, id)
-  const selection: WikiSelection = { kind: 'entity', entityId: id, targetName: name }
+  const selection: WikiSelection = {
+    kind: 'entity',
+    entityId: id,
+    targetName: name,
+    sourceStart: prim.jsStart,
+    sourceEnd: prim.jsEnd,
+  }
   return h(
     'button',
     {
@@ -1981,6 +1991,9 @@ function renderRelationPrimitive(state: RenderState, prim: ParsedPrimitive): VNo
     linkId: prim.link_id,
     phrase,
     redacted: targetRedacted,
+    raw: prim.raw,
+    sourceStart: prim.jsStart,
+    sourceEnd: prim.jsEnd,
   }
   const children: Array<string | VNode> = [
     h('span', { class: 'wiki-glyph', 'aria-hidden': 'true' }, negative ? '!◇' : '◇'),
@@ -2005,7 +2018,7 @@ function renderRelationPrimitive(state: RenderState, prim: ParsedPrimitive): VNo
   if (linkStatus === 'ACTIVE') {
     classes.push('is-linked')
   }
-  return h(
+  const capsule = h(
     'button',
     {
       type: 'button',
@@ -2023,6 +2036,28 @@ function renderRelationPrimitive(state: RenderState, prim: ParsedPrimitive): VNo
     },
     ['[', ...children, ']'],
   )
+  if (!state.context.onEdit) {
+    return capsule
+  }
+  return h('span', { class: 'wiki-capsule-wrap wiki-capsule-wrap--rel' }, [
+    capsule,
+    h(
+      'button',
+      {
+        type: 'button',
+        class: 'wiki-capsule__edit',
+        title: '编辑关系',
+        'aria-label': '编辑关系',
+        'data-testid': 'relation-capsule-edit',
+        onClick: (event: Event) => {
+          event.preventDefault()
+          event.stopPropagation()
+          state.context.onEdit?.(selection)
+        },
+      },
+      '✎',
+    ),
+  ])
 }
 
 function renderClaimPrimitive(state: RenderState, prim: ParsedPrimitive): VNode {
@@ -2054,6 +2089,9 @@ function renderClaimPrimitive(state: RenderState, prim: ParsedPrimitive): VNode 
     args: prim.args,
     claimId: prim.claim_id,
     observationId: prim.observation_id,
+    raw: prim.raw,
+    sourceStart: prim.jsStart,
+    sourceEnd: prim.jsEnd,
   }
   const children: Array<string | VNode> = [
     h('span', { class: 'wiki-glyph', 'aria-hidden': 'true' }, negative ? '!◇' : '◇'),
@@ -2118,6 +2156,8 @@ function renderObservationPrimitive(state: RenderState, prim: ParsedPrimitive): 
     kind: 'obs',
     observationId: obsId,
     phrase: prim.text,
+    sourceStart: prim.jsStart,
+    sourceEnd: prim.jsEnd,
   }
   return h(
     'sup',

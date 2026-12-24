@@ -184,6 +184,43 @@ export class EryaApiClient {
     }
   }
 
+  async uploadMultipart<T>(
+    path: string,
+    formData: FormData,
+    options: { credentials?: AuthCredentials; signal?: AbortSignal } = {},
+  ): Promise<T> {
+    const url = buildRestUrl(path, this.baseUrl)
+    const credentials = options.credentials ?? this.getCredentials?.()
+    let response: Response
+    try {
+      response = await this.fetchImpl(url, {
+        method: 'POST',
+        headers: { Accept: 'application/json', ...buildAuthHeaders(credentials) },
+        body: formData,
+        credentials: 'same-origin',
+        signal: options.signal,
+      })
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') {
+        throw error
+      }
+      throw new ApiError(0, 'NETWORK_ERROR', '无法连接 erya 服务，请确认服务已启动')
+    }
+    if (!response.ok) {
+      const raw = await response.text().catch(() => '')
+      throw parseApiError(response.status, raw)
+    }
+    const raw = await response.text()
+    if (raw.trim() === '') {
+      return undefined as T
+    }
+    try {
+      return JSON.parse(raw) as T
+    } catch {
+      throw new ApiError(response.status, 'INVALID_RESPONSE', '服务返回了无法解析的响应')
+    }
+  }
+
   search(
     query: SearchQuery,
     options: { signal?: AbortSignal; credentials?: AuthCredentials } = {},

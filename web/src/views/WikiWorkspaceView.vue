@@ -10,10 +10,15 @@ import type {
   EvalSnapshot,
   GroundedFact,
   InboxItem,
+  PackageImport,
   ScopeMode,
   ScopeRequest,
   WikiApi,
+  WikiProposal,
+  WikiPutResp,
   WikiReadResp,
+  RetractLinkSpec,
+  PendingLedgerAddSpec,
 } from '../api/wiki'
 import { HttpWikiApi, isApiError, visibilityLabel } from '../api/wiki'
 import { sessionState } from '../api/session'
@@ -22,13 +27,17 @@ import WikiTocSidebar from '../components/wiki/WikiTocSidebar.vue'
 import WikiReadPane from '../components/wiki/WikiReadPane.vue'
 import WikiInspectorPane from '../components/wiki/WikiInspectorPane.vue'
 import WikiHistoryDiffPane from '../components/wiki/WikiHistoryDiffPane.vue'
+import WikiEditorPane from '../components/wiki/WikiEditorPane.vue'
 import { resolveVerifiedTocHeadings, type WikiSelection } from '../components/wiki/markdown'
 
-const props = defineProps<{
-  api?: WikiApi
-  canGovern?: boolean
-  delegationCompletions?: DelegationCompletionSource
-}>()
+const props = withDefaults(
+  defineProps<{
+    api?: WikiApi
+    canGovern?: boolean
+    delegationCompletions?: DelegationCompletionSource
+  }>(),
+  { canGovern: undefined },
+)
 
 const route = useRoute()
 const router = useRouter()
@@ -179,28 +188,30 @@ function ancestorSpacePaths(path: string): string[] | null {
   return chain
 }
 
-function effectiveHumanGrant(spacePath: string): number | null {
+function humanGovernanceDecision(spacePath: string): 'govern' | 'non-govern' | 'unknown' {
   const identity = humanPrincipalIdentity()
   if (!identity) {
-    return null
+    return 'unknown'
   }
   const spaces = catalog.value?.catalog?.spaces
   if (!spaces) {
-    return null
+    return 'unknown'
   }
   const chain = ancestorSpacePaths(spacePath)
   if (!chain) {
-    return null
+    return 'unknown'
   }
   const target = chain[chain.length - 1]
   if (!spaces[target]) {
-    return null
+    return 'unknown'
   }
   let mask = 0
+  let complete = true
   for (let i = chain.length - 1; i >= 0; i--) {
     const path = chain[i]
     const node = spaces[path]
     if (!node) {
+      complete = false
       break
     }
     const grants = node.user_grants
@@ -211,15 +222,18 @@ function effectiveHumanGrant(spacePath: string): number | null {
       }
     }
     if (path !== '/' && node.vault_fence === true) {
+      complete = true
       break
     }
   }
-  return mask
+  if ((mask & PERM_GOVERN) !== 0) {
+    return 'govern'
+  }
+  return complete ? 'non-govern' : 'unknown'
 }
 
 function humanGovernsSpace(spacePath: string): boolean {
-  const mask = effectiveHumanGrant(spacePath)
-  return mask !== null && (mask & PERM_GOVERN) !== 0
+  return humanGovernanceDecision(spacePath) === 'govern'
 }
 
 function humanGovernsLink(linkId: string): boolean {
@@ -266,6 +280,379 @@ const isHumanAdmin = computed(() => {
 })
 
 const canGovernNow = computed(() => isHumanAdmin.value && !historical.value)
+const wikiEditorImports = computed<PackageImport[]>(() => {
+  const spaces = catalog.value?.catalog?.spaces
+  if (!spaces) {
+    return []
+  }
+  const node =
+    spaces[ownerSpacePath.value] ??
+    Object.values(spaces).find((item) => item?.path === ownerSpacePath.value)
+  return Array.isArray(node?.imports) ? node.imports : []
+})
+
+const selectedProposalId = ref('')
+const proposalDetailsMap = ref<Record<string, WikiProposal>>({})
+const proposalBaseMarkdownMap = ref<Record<string, string>>({})
+const proposalBaseVersionMap = ref<Record<string, number>>({})
+const locallyAdoptedProposals = ref<
+  Record<string, { proposal_id: string; summary: string; entity_id?: string }>
+>({})
+let proposalFetchSeq = 0
+let proposalBaseFetchSeq = 0
+
+const hydrationRefreshPending = ref(false)
+const hydrationRefreshVersion = ref<number | null>(null)
+let hydrationRefreshSeq = 0
+
+const proposalOptions = computed(() => {
+  const targetEntity = wiki.value?.entity_id ?? entityId.value
+  const options: Array<{ proposal_id: string; summary: string }> = []
+  const seen = new Set<string>()
+  for (const entry of pendingItems.value) {
+    if (entry.kind !== 'WIKI_PROPOSAL') {
+      continue
+    }
+    if (
+      entry.entity_id &&
+      entry.entity_id !== entityId.value &&
+      entry.entity_id !== targetEntity
+    ) {
+      continue
+    }
+    const id = entry.proposal_id ?? entry.pending_id ?? ''
+    if (id === '' || seen.has(id)) {
+      continue
+    }
+    seen.add(id)
+    options.push({ proposal_id: id, summary: entry.summary ?? id })
+  }
+  for (const [id, adopted] of Object.entries(locallyAdoptedProposals.value)) {
+    if (seen.has(id)) {
+      continue
+    }
+    if (
+      adopted.entity_id &&
+      adopted.entity_id !== entityId.value &&
+      adopted.entity_id !== targetEntity
+    ) {
+      continue
+    }
+    seen.add(id)
+    options.push({ proposal_id: id, summary: adopted.summary || id })
+  }
+  return options
+})
+
+watch(
+  proposalOptions,
+  (options) => {
+    if (options.length === 0) {
+      selectedProposalId.value = ''
+      return
+    }
+    if (!options.some((option) => option.proposal_id === selectedProposalId.value)) {
+      selectedProposalId.value = options[0].proposal_id
+    }
+  },
+  { immediate: true, deep: true },
+)
+
+const wikiProposalId = computed(() => {
+  if (
+    selectedProposalId.value &&
+    proposalOptions.value.some((option) => option.proposal_id === selectedProposalId.value)
+  ) {
+    return selectedProposalId.value
+  }
+  return proposalOptions.value[0]?.proposal_id ?? ''
+})
+
+const selectedProposalMarkdown = computed(() => {
+  const id = wikiProposalId.value
+  if (id === '') {
+    return ''
+  }
+  return proposalDetailsMap.value[id]?.proposed_markdown ?? ''
+})
+
+const selectedProposalBaseMarkdown = computed(() => {
+  const id = wikiProposalId.value
+  if (id === '') {
+    return ''
+  }
+  return proposalBaseMarkdownMap.value[id] ?? ''
+})
+
+const selectedProposalBaseVersion = computed(() => {
+  const id = wikiProposalId.value
+  if (id === '') {
+    return 0
+  }
+  const detail = proposalDetailsMap.value[id]
+  if (detail && typeof detail.base_version === 'number') {
+    return detail.base_version
+  }
+  return proposalBaseVersionMap.value[id] ?? 0
+})
+
+const editorPermission = computed<'govern' | 'non-govern' | 'unknown'>(() => {
+  if (historical.value) {
+    return 'unknown'
+  }
+  if (props.canGovern === true) {
+    return 'govern'
+  }
+  if (props.canGovern === false) {
+    return 'non-govern'
+  }
+  if (catalogStatus.value !== 'ready') {
+    return 'unknown'
+  }
+  return humanGovernanceDecision(ownerSpacePath.value)
+})
+
+async function handleEditorPublished(
+  response: WikiPutResp,
+  meta?: { draftSaved?: boolean },
+): Promise<void> {
+  if (!wiki.value) {
+    return
+  }
+  const id = entityId.value
+  const sess = sessionEpoch
+  const token = activeLoad
+  if (response.proposal) {
+    const proposal = response.proposal
+    if (proposal.proposal_id) {
+      selectedProposalId.value = proposal.proposal_id
+      locallyAdoptedProposals.value = {
+        ...locallyAdoptedProposals.value,
+        [proposal.proposal_id]: {
+          proposal_id: proposal.proposal_id,
+          summary: proposal.summary ?? proposal.proposal_id,
+          entity_id: wiki.value.entity_id,
+        },
+      }
+      if (
+        !pendingItems.value.some(
+          (entry) => (entry.proposal_id ?? entry.pending_id) === proposal.proposal_id,
+        )
+      ) {
+        pendingItems.value = [
+          ...pendingItems.value,
+          {
+            kind: 'WIKI_PROPOSAL',
+            space_path: wiki.value.owner_space_path,
+            entity_id: wiki.value.entity_id,
+            proposal_id: proposal.proposal_id,
+            summary: proposal.summary,
+            retract_links: proposal.retract_links,
+            pending_ledger_adds: proposal.pending_ledger_adds,
+          },
+        ]
+        pendingStatus.value = 'known'
+      }
+      void loadProposals(id, token, sess)
+      void loadProposalBase(proposal.proposal_id, token, sess)
+    }
+    wiki.value = {
+      ...wiki.value,
+      has_user_draft: meta?.draftSaved === true,
+    }
+    return
+  }
+  if (!response.document) {
+    return
+  }
+  const document = response.document
+  hydrationRefreshVersion.value = document.version
+  hydrationRefreshPending.value = true
+  await refreshCommittedWiki(document.version)
+}
+
+async function refreshCommittedWiki(version: number): Promise<void> {
+  const id = entityId.value
+  const sess = sessionEpoch
+  const token = activeLoad
+  if (id === '' || !wiki.value) {
+    return
+  }
+  const seq = ++hydrationRefreshSeq
+  hydrationRefreshVersion.value = version
+  hydrationRefreshPending.value = true
+  try {
+    const fresh = await apiClient.value.getWiki(id, { version })
+    if (
+      sess !== sessionEpoch ||
+      token !== activeLoad ||
+      id !== entityId.value ||
+      seq !== hydrationRefreshSeq
+    ) {
+      return
+    }
+    if (!fresh || fresh.entity_id !== id) {
+      return
+    }
+    if (wiki.value && wiki.value.version > fresh.version) {
+      if (wiki.value.version >= (hydrationRefreshVersion.value ?? version)) {
+        hydrationRefreshPending.value = false
+      }
+      return
+    }
+    wiki.value = fresh
+    hydrationRefreshPending.value = false
+  } catch {
+    if (
+      sess !== sessionEpoch ||
+      token !== activeLoad ||
+      id !== entityId.value ||
+      seq !== hydrationRefreshSeq
+    ) {
+      return
+    }
+    hydrationRefreshPending.value = true
+  }
+}
+
+async function retryCommittedHydration(): Promise<void> {
+  if (hydrationRefreshVersion.value === null) {
+    return
+  }
+  await refreshCommittedWiki(hydrationRefreshVersion.value)
+}
+
+function handleEditorSavedDraft(): void {
+  if (wiki.value) {
+    wiki.value = { ...wiki.value, has_user_draft: true }
+  }
+}
+
+async function handleEditorReload(): Promise<void> {
+  const id = entityId.value
+  if (id === '') {
+    return
+  }
+  const sess = sessionEpoch
+  const token = activeLoad
+  try {
+    const response = await apiClient.value.getWiki(id)
+    if (sess !== sessionEpoch || token !== activeLoad || id !== entityId.value) {
+      return
+    }
+    wiki.value = response
+    hydrationRefreshPending.value = false
+    activeTab.value = 'edit'
+  } catch {
+    if (sess !== sessionEpoch || token !== activeLoad || id !== entityId.value) {
+      return
+    }
+    activeTab.value = 'edit'
+  }
+}
+
+async function loadProposals(
+  id: string,
+  token: number,
+  sess: number,
+  signal?: AbortSignal,
+): Promise<void> {
+  const api = apiClient.value
+  if (!api || typeof api.listProposals !== 'function') {
+    return
+  }
+  const seq = ++proposalFetchSeq
+  try {
+    const response = await api.listProposals({ entity_id: id }, { signal })
+    if (
+      !isCurrentLoad(token, sess, id) ||
+      seq !== proposalFetchSeq
+    ) {
+      return
+    }
+    const map: Record<string, WikiProposal> = {}
+    for (const proposal of response?.proposals ?? []) {
+      if (proposal && proposal.proposal_id) {
+        map[proposal.proposal_id] = proposal
+      }
+    }
+    proposalDetailsMap.value = map
+  } catch {
+    if (!isCurrentLoad(token, sess, id) || seq !== proposalFetchSeq) {
+      return
+    }
+    proposalDetailsMap.value = {}
+  }
+}
+
+async function loadProposalBase(
+  proposalId?: string,
+  tokenArg?: number,
+  sessArg?: number,
+): Promise<void> {
+  const pid = proposalId ?? wikiProposalId.value
+  if (pid === '') {
+    return
+  }
+  const detail = proposalDetailsMap.value[pid]
+  if (!detail) {
+    return
+  }
+  const baseVersion = typeof detail.base_version === 'number' ? detail.base_version : 0
+  if (
+    proposalBaseMarkdownMap.value[pid] !== undefined &&
+    proposalBaseVersionMap.value[pid] === baseVersion
+  ) {
+    return
+  }
+  if (baseVersion <= 0) {
+    proposalBaseMarkdownMap.value = { ...proposalBaseMarkdownMap.value, [pid]: '' }
+    proposalBaseVersionMap.value = { ...proposalBaseVersionMap.value, [pid]: 0 }
+    return
+  }
+  const id = entityId.value
+  const sess = sessArg ?? sessionEpoch
+  const token = tokenArg ?? activeLoad
+  const seq = ++proposalBaseFetchSeq
+  try {
+    const baseDoc = await apiClient.value.getWiki(id, { version: baseVersion })
+    if (
+      !isCurrentLoad(token, sess, id) ||
+      seq !== proposalBaseFetchSeq ||
+      (proposalId === undefined && wikiProposalId.value !== pid)
+    ) {
+      return
+    }
+    proposalBaseMarkdownMap.value = {
+      ...proposalBaseMarkdownMap.value,
+      [pid]: baseDoc?.content_markdown ?? '',
+    }
+    proposalBaseVersionMap.value = {
+      ...proposalBaseVersionMap.value,
+      [pid]: baseVersion,
+    }
+  } catch {
+    if (
+      !isCurrentLoad(token, sess, id) ||
+      seq !== proposalBaseFetchSeq ||
+      (proposalId === undefined && wikiProposalId.value !== pid)
+    ) {
+      return
+    }
+  }
+}
+
+watch(
+  () => [wikiProposalId.value, proposalDetailsMap.value[wikiProposalId.value]] as const,
+  ([pid]) => {
+    if (pid === '') {
+      return
+    }
+    void loadProposalBase(pid)
+  },
+  { immediate: true },
+)
+
 const canRevokeSelectedLink = computed(
   () => !historical.value && humanGovernsLink(selection.value?.linkId ?? ''),
 )
@@ -348,6 +735,16 @@ function resetForEntity(): void {
   pendingItems.value = []
   pendingCapped.value = false
   pendingStatus.value = 'idle'
+  selectedProposalId.value = ''
+  proposalDetailsMap.value = {}
+  proposalBaseMarkdownMap.value = {}
+  proposalBaseVersionMap.value = {}
+  locallyAdoptedProposals.value = {}
+  proposalFetchSeq += 1
+  proposalBaseFetchSeq += 1
+  hydrationRefreshSeq += 1
+  hydrationRefreshPending.value = false
+  hydrationRefreshVersion.value = null
   historyTotal.value = 0
   historyTotalKnown.value = false
   activeHeadingId.value = ''
@@ -491,9 +888,32 @@ async function loadInbox(
     if (!isCurrentLoad(token, sess, id)) {
       return
     }
-    pendingItems.value = Array.isArray(response?.items) ? response.items : []
+    const items = Array.isArray(response?.items) ? [...response.items] : []
+    for (const adopted of Object.values(locallyAdoptedProposals.value)) {
+      if (adopted.entity_id && adopted.entity_id !== id) {
+        continue
+      }
+      if (
+        items.some(
+          (entry) =>
+            entry.kind === 'WIKI_PROPOSAL' &&
+            (entry.proposal_id ?? entry.pending_id) === adopted.proposal_id,
+        )
+      ) {
+        continue
+      }
+      items.push({
+        kind: 'WIKI_PROPOSAL',
+        space_path: wiki.value?.owner_space_path ?? '',
+        entity_id: id,
+        proposal_id: adopted.proposal_id,
+        summary: adopted.summary,
+      })
+    }
+    pendingItems.value = items
     pendingCapped.value = pendingItems.value.length >= INBOX_PAGE_LIMIT
     pendingStatus.value = 'known'
+    void loadProposals(id, token, sess, signal)
   } catch (error) {
     if (!isCurrentLoad(token, sess, id) || isAbortError(error)) {
       return
@@ -1100,6 +1520,36 @@ async function handleRevoke(payload: { linkId: string; reason: string }): Promis
   }
 }
 
+function asRetractLinks(item: InboxItem): RetractLinkSpec[] {
+  return Array.isArray(item.retract_links) ? (item.retract_links as RetractLinkSpec[]) : []
+}
+
+function asPendingLedgerAdds(item: InboxItem): PendingLedgerAddSpec[] {
+  return Array.isArray(item.pending_ledger_adds)
+    ? (item.pending_ledger_adds as PendingLedgerAddSpec[])
+    : []
+}
+
+function retractTargetLabel(spec: RetractLinkSpec): string {
+  return spec.kind === 'claim' ? (spec.claim_id ?? '') : (spec.link_id ?? '')
+}
+
+function ledgerAddLabel(spec: PendingLedgerAddSpec): string {
+  if (spec.kind === 'rel') {
+    const args = Array.isArray(spec.args)
+      ? spec.args.map((arg) => arg.value).join(', ')
+      : ''
+    return `${spec.negative ? '否定关系' : '关系'} ${spec.predicate ?? ''}${spec.direction ? ` ${spec.direction}` : ''} (${args})`
+  }
+  if (spec.kind === 'claim') {
+    return `断言 ${spec.predicate ?? ''}`
+  }
+  if (spec.kind === 'obs') {
+    return `观察 ${spec.observation_id ?? ''}`
+  }
+  return `实体 ${spec.entity_id ?? ''}`
+}
+
 function inboxKindLabel(kind: string): string {
   switch (kind) {
     case 'WIKI_PROPOSAL':
@@ -1296,6 +1746,21 @@ onUnmounted(() => {
       </header>
 
       <div class="wiki-workspace__body">
+        <div
+          v-if="hydrationRefreshPending"
+          class="wiki-toast wiki-toast--warn"
+          data-testid="hydration-refresh-pending"
+          role="status"
+        >
+          <span>修订已提交，但完整词条内容尚未刷新（当前显示内容保持为已授权版本）。</span>
+          <button
+            type="button"
+            data-testid="hydration-refresh-retry"
+            @click="retryCommittedHydration"
+          >
+            重试刷新
+          </button>
+        </div>
         <div v-if="activeTab === 'read'" class="wiki-read-layout">
           <WikiTocSidebar
             :headings="verifiedHeadings"
@@ -1345,10 +1810,42 @@ onUnmounted(() => {
           />
         </div>
 
-        <section v-else-if="activeTab === 'edit'" class="wiki-placeholder" data-testid="tab-edit-panel">
-          <h2>编辑词条</h2>
-          <p v-if="wiki.has_user_draft">你有 1 份未提交的个人草稿。</p>
-          <p>编辑工作台将在后续版本接入，当前可先在阅读态查看正文与修订历史。</p>
+        <section v-else-if="activeTab === 'edit'" class="wiki-editor-panel" data-testid="tab-edit-panel">
+          <div
+            v-if="proposalOptions.length > 0"
+            class="wiki-editor-proposal-picker"
+            data-testid="proposal-selector"
+          >
+            <label>
+              <span>正在查看提案</span>
+              <select v-model="selectedProposalId" data-testid="proposal-select">
+                <option
+                  v-for="option in proposalOptions"
+                  :key="option.proposal_id"
+                  :value="option.proposal_id"
+                >
+                  {{ option.summary || option.proposal_id }}
+                </option>
+              </select>
+            </label>
+          </div>
+          <WikiEditorPane
+            :wiki="wiki"
+            :api="apiClient"
+            :can-govern="canGovernNow"
+            :permission="editorPermission"
+            :historical="historical"
+            :imports="wikiEditorImports"
+            :proposal-id="wikiProposalId"
+            :proposal-markdown="selectedProposalMarkdown"
+            :proposal-base-markdown="selectedProposalBaseMarkdown"
+            :proposal-base-version="selectedProposalBaseVersion"
+            @published="handleEditorPublished"
+            @saved-draft="handleEditorSavedDraft"
+            @reload="handleEditorReload"
+            @open-entity="openEntity"
+            @back-to-latest="backToLatest"
+          />
         </section>
 
         <section
@@ -1378,6 +1875,33 @@ onUnmounted(() => {
               >
                 <span class="wiki-pending-list__kind">{{ inboxKindLabel(item.kind) }}</span>
                 <span>{{ item.summary || item.predicate || '待审项' }}</span>
+                <ul
+                  v-if="asRetractLinks(item).length > 0"
+                  class="wiki-pending-retracts"
+                  data-testid="pending-retract-links"
+                >
+                  <li
+                    v-for="(spec, rIdx) in asRetractLinks(item)"
+                    :key="`retract-${rIdx}`"
+                    :data-testid="`pending-retract-${rIdx}`"
+                  >
+                    <span>撤回 {{ retractTargetLabel(spec) }}</span>
+                    <span v-if="spec.reason"> · 原因：{{ spec.reason }}</span>
+                  </li>
+                </ul>
+                <ul
+                  v-if="asPendingLedgerAdds(item).length > 0"
+                  class="wiki-pending-ledger-adds"
+                  data-testid="pending-ledger-adds"
+                >
+                  <li
+                    v-for="(spec, aIdx) in asPendingLedgerAdds(item)"
+                    :key="`add-${aIdx}`"
+                    :data-testid="`pending-ledger-add-${aIdx}`"
+                  >
+                    {{ ledgerAddLabel(spec) }}
+                  </li>
+                </ul>
               </li>
             </ul>
             <p class="wiki-pending-hint">完整的审核操作将在待审核工作台接入后开放。</p>

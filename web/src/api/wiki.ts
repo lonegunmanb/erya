@@ -1,5 +1,6 @@
 import { ApiError, EryaApiClient } from './client'
 import { activeCredentials } from './session'
+import type { SearchQuery, SearchResponse } from './types'
 
 export interface WikiHeading {
   level: number
@@ -264,11 +265,39 @@ export interface BlobMeta {
   created_at: string
 }
 
+export interface PredicateAlias {
+  from: string
+  to: string
+}
+
+export interface PackageImport {
+  space_path?: string
+  mode?: string
+  predicate_aliases?: PredicateAlias[] | Record<string, string>
+  [key: string]: unknown
+}
+
 export interface CatalogSpaceNode {
   path?: string
   user_grants?: Record<string, number>
   vault_fence?: boolean
   archived?: boolean
+  package_visibility?: string
+  default_object_visibility?: string
+  imports?: PackageImport[]
+  predicates?: string[] | PredicateDefinition[]
+  terms?: unknown[] | Record<string, unknown>
+  ontology?: unknown
+  rules?: unknown[]
+  [key: string]: unknown
+}
+
+export interface PredicateDefinition {
+  name?: string
+  predicate?: string
+  arity?: number
+  space_path?: string
+  package?: string
   [key: string]: unknown
 }
 
@@ -320,6 +349,125 @@ export type DelegationCompletionSource =
   | Record<string, AsyncEvalResult>
   | DelegationCompletionResolver
 
+export type WikiValidationCode = 'INVALID_WIKI_SYNTAX' | 'PARTIAL_VISIBILITY_EDIT_FORBIDDEN' | string
+
+export interface WikiValidationError {
+  line: number
+  col: number
+  code: string
+  message: string
+}
+
+export interface RetractLinkSpec {
+  kind: 'claim' | 'peer_link'
+  claim_id?: string
+  link_id?: string
+  reason: string
+}
+
+export interface PrimitiveArg {
+  kind: 'ENTITY' | 'SELF' | 'SCALAR' | string
+  value: string
+}
+
+export interface PendingLedgerAddSpec {
+  kind: 'entity' | 'rel' | 'claim' | 'obs'
+  predicate?: string
+  direction?: '->' | '<-'
+  entity_id?: string
+  args?: PrimitiveArg[]
+  negative?: boolean
+  observation_id?: string
+  phrase?: string
+}
+
+export interface WikiDocument {
+  entity_id: string
+  version: number
+  content_markdown: string
+  author_principal?: CallerPrincipal
+  summary: string
+  created_at: string
+}
+
+export interface WikiProposal {
+  proposal_id: string
+  entity_id: string
+  linked_pending_id?: string
+  base_version: number
+  proposed_markdown: string
+  retract_links: RetractLinkSpec[]
+  pending_ledger_adds: PendingLedgerAddSpec[]
+  summary: string
+  author_principal?: CallerPrincipal
+  status: string
+  review_comment?: string
+  reviewed_by?: CallerPrincipal
+  created_at: string
+}
+
+export interface WikiPutResp {
+  document?: WikiDocument
+  proposal?: WikiProposal
+}
+
+export interface WikiProposalsResp {
+  proposals: WikiProposal[]
+}
+
+export interface WikiPutReq {
+  base_version: number
+  content_markdown: string
+  summary: string
+  retract_links?: RetractLinkSpec[]
+}
+
+export interface WikiReviewReq {
+  approve: boolean
+  comment: string
+}
+
+export type CommentTargetKind = 'SPACE_PENDING' | 'WIKI_PROPOSAL'
+
+export interface ReviewComment {
+  comment_id: string
+  space_path: string
+  target_kind: CommentTargetKind
+  target_id: string
+  parent_comment_id?: string | null
+  anchor_ref?: string | null
+  body: string
+  author_principal?: CallerPrincipal
+  resolved: boolean
+  resolved_by?: CallerPrincipal | null
+  created_at: string
+}
+
+export interface CommentsResp {
+  comments: ReviewComment[]
+}
+
+export interface CommentAddReq {
+  space_path: string
+  target_kind?: CommentTargetKind
+  parent_comment_id?: string
+  anchor_ref?: string
+  body: string
+}
+
+export interface CommentResolveReq {
+  space_path: string
+  target_kind?: CommentTargetKind
+  resolved: boolean
+}
+
+export interface BlobUploadOptions {
+  spacePath: string
+  title?: string
+  filename?: string
+  signal?: AbortSignal
+}
+
 export interface WikiApi {
   getWiki(
     entityId: string,
@@ -338,6 +486,29 @@ export interface WikiApi {
   updateEntitySettings(entityId: string, req: EntitySettingsRequest): Promise<unknown>
   getBlobMeta(blobId: string, options?: { signal?: AbortSignal }): Promise<BlobMeta>
   revokeLink?(linkId: string, reason: string): Promise<void>
+  putWiki?(entityId: string, req: WikiPutReq, options?: { signal?: AbortSignal }): Promise<WikiPutResp>
+  listProposals?(
+    query?: { entity_id?: string; space?: string; status?: string },
+    options?: { signal?: AbortSignal },
+  ): Promise<WikiProposalsResp>
+  listComments?(
+    targetId: string,
+    query: { spacePath: string; targetKind?: CommentTargetKind },
+    options?: { signal?: AbortSignal },
+  ): Promise<CommentsResp>
+  addComment?(
+    targetId: string,
+    req: CommentAddReq,
+    options?: { signal?: AbortSignal },
+  ): Promise<ReviewComment>
+  resolveComment?(
+    targetId: string,
+    commentId: string,
+    req: CommentResolveReq,
+    options?: { signal?: AbortSignal },
+  ): Promise<ReviewComment>
+  uploadBlob?(file: File | Blob, options: BlobUploadOptions): Promise<BlobMeta>
+  search?(query: SearchQuery, options?: { signal?: AbortSignal }): Promise<SearchResponse>
   getCatalog?(options?: { signal?: AbortSignal }): Promise<CatalogResp>
   getInbox?(
     query?: { space?: string; entity_id?: string; kind?: string; limit?: number },
@@ -451,6 +622,108 @@ export class HttpWikiApi implements WikiApi {
       `/api/v1/links/${encodeURIComponent(linkId)}/revoke`,
       { body: { reason } },
     )
+  }
+
+  putWiki(
+    entityId: string,
+    req: WikiPutReq,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<WikiPutResp> {
+    return this.client.request<WikiPutResp>(
+      'PUT',
+      `/api/v1/wiki/${wikiEntityPath(entityId)}`,
+      { body: req, signal: options.signal },
+    )
+  }
+
+  listProposals(
+    query: { entity_id?: string; space?: string; status?: string } = {},
+    options: { signal?: AbortSignal } = {},
+  ): Promise<WikiProposalsResp> {
+    const params = new URLSearchParams()
+    if (query.entity_id) {
+      params.set('entity_id', query.entity_id)
+    }
+    if (query.space) {
+      params.set('space', query.space)
+    }
+    if (query.status) {
+      params.set('status', query.status)
+    }
+    return this.client.request<WikiProposalsResp>('GET', '/api/v1/wiki/proposals', {
+      params: params.size > 0 ? params : undefined,
+      signal: options.signal,
+    })
+  }
+
+  listComments(
+    targetId: string,
+    query: { spacePath: string; targetKind?: CommentTargetKind },
+    options: { signal?: AbortSignal } = {},
+  ): Promise<CommentsResp> {
+    const params = new URLSearchParams()
+    params.set('space', query.spacePath)
+    params.set('target_kind', query.targetKind ?? 'WIKI_PROPOSAL')
+    return this.client.request<CommentsResp>(
+      'GET',
+      `/api/v1/spaces/pending/${encodeURIComponent(targetId)}/comments`,
+      { params, signal: options.signal },
+    )
+  }
+
+  addComment(
+    targetId: string,
+    req: CommentAddReq,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<ReviewComment> {
+    return this.client.request<ReviewComment>(
+      'POST',
+      `/api/v1/spaces/pending/${encodeURIComponent(targetId)}/comments`,
+      {
+        body: { target_kind: 'WIKI_PROPOSAL', ...req },
+        signal: options.signal,
+      },
+    )
+  }
+
+  resolveComment(
+    targetId: string,
+    commentId: string,
+    req: CommentResolveReq,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<ReviewComment> {
+    return this.client.request<ReviewComment>(
+      'POST',
+      `/api/v1/spaces/pending/${encodeURIComponent(targetId)}/comments/${encodeURIComponent(commentId)}/resolve`,
+      {
+        body: { target_kind: 'WIKI_PROPOSAL', ...req },
+        signal: options.signal,
+      },
+    )
+  }
+
+  uploadBlob(
+    file: File | Blob,
+    options: BlobUploadOptions,
+  ): Promise<BlobMeta> {
+    const form = new FormData()
+    form.set('space_path', options.spacePath)
+    if (options.title) {
+      form.set('title', options.title)
+    }
+    const filename =
+      options.filename ?? (file instanceof File ? file.name : 'upload.bin')
+    form.set('file', file, filename)
+    return this.client.uploadMultipart<BlobMeta>('/api/v1/blobs', form, {
+      signal: options.signal,
+    })
+  }
+
+  search(
+    query: SearchQuery,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<SearchResponse> {
+    return this.client.search(query, { signal: options.signal })
   }
 
   getCatalog(options: { signal?: AbortSignal } = {}): Promise<CatalogResp> {
