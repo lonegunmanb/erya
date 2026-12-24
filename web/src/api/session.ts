@@ -12,6 +12,7 @@ export interface SessionState {
   signOutUnconfirmed: boolean
   suspended: boolean
   generation: number
+  epoch: number
 }
 
 export const sessionState = reactive<SessionState>({
@@ -24,6 +25,7 @@ export const sessionState = reactive<SessionState>({
   signOutUnconfirmed: false,
   suspended: false,
   generation: 0,
+  epoch: 0,
 })
 
 // Credentials stay in module memory only: never in localStorage, sessionStorage,
@@ -48,6 +50,7 @@ export function resetSessionState(): void {
   sessionState.signOutUnconfirmed = false
   sessionState.suspended = false
   sessionState.generation = 0
+  sessionState.epoch += 1
 }
 
 function normalizeCredentials(credentials: AuthCredentials): AuthCredentials {
@@ -148,6 +151,7 @@ export async function establishBrowserSession(
         sessionState.signOutUnconfirmed = previousSignOutUnconfirmed
         if (wasAuthenticated) {
           sessionState.generation += 1
+          sessionState.epoch += 1
         }
       } else {
         clearLocalSession()
@@ -182,6 +186,7 @@ export async function establishBrowserSession(
     sessionState.expiresAt = ''
     sessionState.error = ''
     sessionState.generation += 1
+    sessionState.epoch += 1
 
     let expiresAt = ''
     try {
@@ -245,6 +250,7 @@ export async function clearBrowserSession(
     sessionState.error = ''
     if (hadExistingSession) {
       sessionState.generation += 1
+      sessionState.epoch += 1
     }
   } catch (error) {
     if (auth) {
@@ -256,6 +262,7 @@ export async function clearBrowserSession(
     sessionState.error = sessionErrorMessage(error, 'logout')
     if (wasAuthenticated) {
       sessionState.generation += 1
+      sessionState.epoch += 1
     }
     throw error
   } finally {

@@ -1,0 +1,667 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import type { LayoutEdge, LayoutNode, LayoutState, ViewportTransform } from './layoutEngine'
+import {
+  clipEdge,
+  fitViewport,
+  matchesStatusFilter,
+  polygonPointsAttr,
+  type GraphStatusFilter,
+} from './layoutEngine'
+
+const props = withDefaults(
+  defineProps<{
+    layout: LayoutState
+    selectedId?: string | null
+    statusFilter?: GraphStatusFilter
+    width?: number
+    height?: number
+  }>(),
+  {
+    selectedId: null,
+    statusFilter: 'all',
+    width: 1000,
+    height: 700,
+  },
+)
+
+const emit = defineEmits<{
+  select: [nodeId: string]
+  expand: [nodeId: string]
+  collapse: [nodeId: string]
+  'drag-node': [payload: { nodeId: string; x: number; y: number }]
+  'drag-end': []
+}>()
+
+const svgEl = ref<SVGSVGElement | null>(null)
+const transform = ref<ViewportTransform>({ scale: 1, x: 0, y: 0 })
+const canvasWidth = ref(props.width)
+const canvasHeight = ref(props.height)
+
+const dragging = ref<{
+  nodeId: string
+  startX: number
+  startY: number
+  originX: number
+  originY: number
+} | null>(null)
+let didDrag = false
+
+const panning = ref<{
+  startX: number
+  startY: number
+  originX: number
+  originY: number
+} | null>(null)
+
+const visibleNodes = computed<LayoutNode[]>(() => {
+  const nodes = Object.values(props.layout.nodes).filter((node) =>
+    matchesStatusFilter(node, props.statusFilter),
+  )
+  const priority: Record<string, number> = { claim: 0, observation: 1, entity: 2, opaque: 3 }
+  return nodes.sort((a, b) => {
+    const diff = (priority[a.kind] ?? 0) - (priority[b.kind] ?? 0)
+    if (diff !== 0) return diff
+    if (a.id === props.layout.rootId) return 1
+    if (b.id === props.layout.rootId) return -1
+    return a.id.localeCompare(b.id)
+  })
+})
+
+const visibleNodeIds = computed(() => new Set(visibleNodes.value.map((node) => node.id)))
+
+const visibleEdges = computed<LayoutEdge[]>(() =>
+  props.layout.edges.filter(
+    (edge) => visibleNodeIds.value.has(edge.from) && visibleNodeIds.value.has(edge.to),
+  ),
+)
+
+const renderEdges = computed(() =>
+  visibleEdges.value
+    .map((edge) => {
+      const from = props.layout.nodes[edge.from]
+      const to = props.layout.nodes[edge.to]
+      if (!from || !to) return null
+      return { edge, line: clipEdge(from, to) }
+    })
+    .filter((item): item is NonNullable<typeof item> => item !== null),
+)
+
+function markerFor(edge: LayoutEdge): string {
+  const bucket = edge.statusBucket ?? 'active'
+  return `url(#graph-arrow-${bucket})`
+}
+
+function edgeColor(edge: LayoutEdge): string {
+  const bucket = edge.statusBucket ?? 'active'
+  if (edge.kind === 'observation') return 'var(--erya-neutral-ash, #7d858f)'
+  if (bucket === 'pending') return 'var(--erya-signal-amber, #d6a84b)'
+  if (bucket === 'disconnected') return 'var(--erya-signal-crimson, #d05a5a)'
+  return 'var(--erya-neutral-slate, #8a949f)'
+}
+
+function edgeDash(edge: LayoutEdge): string | undefined {
+  const bucket = edge.statusBucket ?? 'active'
+  if (edge.kind === 'observation') return '3 3'
+  if (bucket === 'pending' || bucket === 'disconnected') return '5 4'
+  return undefined
+}
+
+function entityStroke(node: LayoutNode): string {
+  if (node.kind === 'opaque') return 'var(--erya-neutral-ash, #7d858f)'
+  if (node.id === props.layout.rootId) return 'var(--erya-signal-ice, #7aa7c7)'
+  if ((node.visibility ?? 'PUBLIC').toUpperCase() === 'PUBLIC') {
+    return 'var(--erya-signal-sage, #7fb08a)'
+  }
+  return 'var(--erya-signal-ice, #7aa7c7)'
+}
+
+function entityFill(node: LayoutNode): string {
+  if (node.kind === 'opaque') return 'rgba(125, 133, 143, 0.08)'
+  if (node.id === props.layout.rootId) return 'rgba(122, 167, 199, 0.16)'
+  if ((node.visibility ?? 'PUBLIC').toUpperCase() === 'PUBLIC') {
+    return 'rgba(127, 176, 138, 0.14)'
+  }
+  return 'rgba(122, 167, 199, 0.14)'
+}
+
+function claimStroke(node: LayoutNode): string {
+  const bucket = node.statusBucket ?? 'active'
+  if (bucket === 'pending') return 'var(--erya-signal-amber, #d6a84b)'
+  if (bucket === 'disconnected') return 'var(--erya-signal-crimson, #d05a5a)'
+  return 'var(--erya-signal-sage, #7fb08a)'
+}
+
+function claimFill(node: LayoutNode): string {
+  const bucket = node.statusBucket ?? 'active'
+  if (bucket === 'pending') return 'rgba(214, 168, 75, 0.14)'
+  if (bucket === 'disconnected') return 'rgba(208, 90, 90, 0.12)'
+  return 'rgba(127, 176, 138, 0.14)'
+}
+
+function claimDash(node: LayoutNode): string | undefined {
+  const bucket = node.statusBucket ?? 'active'
+  return bucket === 'active' ? undefined : '4 3'
+}
+
+function observationStroke(node: LayoutNode): string {
+  const category = (node.observation?.media_category ?? '').toUpperCase()
+  if (category === 'AUDIO' || category === 'VIDEO') {
+    return 'var(--erya-signal-ice, #7aa7c7)'
+  }
+  return 'var(--erya-signal-sage, #7fb08a)'
+}
+
+function observationFill(node: LayoutNode): string {
+  const category = (node.observation?.media_category ?? '').toUpperCase()
+  if (category === 'AUDIO' || category === 'VIDEO') {
+    return 'rgba(122, 167, 199, 0.2)'
+  }
+  return 'rgba(127, 176, 138, 0.2)'
+}
+
+function nodeLabel(node: LayoutNode): string {
+  if (node.kind === 'opaque') return '[无权查看]'
+  const raw = node.label || node.title || node.predicate || node.id
+  const compact = raw.replace(/\s+/g, ' ').trim()
+  if (compact.length <= 18) return compact
+  return `${compact.slice(0, 17)}…`
+}
+
+function isExpanded(node: LayoutNode): boolean {
+  return props.layout.expanded[node.id] === true
+}
+
+function nodeTransform(node: LayoutNode): string {
+  return `translate(${node.x.toFixed(2)}, ${node.y.toFixed(2)})`
+}
+
+
+function onNodeClick(node: LayoutNode): void {
+  if (didDrag) {
+    didDrag = false
+    return
+  }
+  emit('select', node.id)
+}
+
+function onToggle(node: LayoutNode): void {
+  if (node.kind !== 'entity' || node.opaque) return
+  if (isExpanded(node)) {
+    emit('collapse', node.id)
+  } else {
+    emit('expand', node.id)
+  }
+}
+
+function onNodeKeydown(event: KeyboardEvent, node: LayoutNode): void {
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault()
+    emit('select', node.id)
+  }
+}
+
+function clientToCanvas(clientX: number, clientY: number): { x: number; y: number } {
+  const rect = svgEl.value?.getBoundingClientRect?.()
+  const left = rect && rect.width > 0 ? rect.left : 0
+  const top = rect && rect.height > 0 ? rect.top : 0
+  const scaleX = rect && rect.width > 0 ? rect.width / canvasWidth.value : 1
+  const scaleY = rect && rect.height > 0 ? rect.height / canvasHeight.value : 1
+  return {
+    x: (clientX - left) / scaleX,
+    y: (clientY - top) / scaleY,
+  }
+}
+
+function clientToWorld(clientX: number, clientY: number): { x: number; y: number } {
+  const point = clientToCanvas(clientX, clientY)
+  return {
+    x: (point.x - transform.value.x) / transform.value.scale,
+    y: (point.y - transform.value.y) / transform.value.scale,
+  }
+}
+
+function worldBounds(): {
+  minX: number
+  minY: number
+  maxX: number
+  maxY: number
+  width: number
+  height: number
+} {
+  const scale = transform.value.scale
+  const minX = (0 - transform.value.x) / scale
+  const minY = (0 - transform.value.y) / scale
+  const maxX = (canvasWidth.value - transform.value.x) / scale
+  const maxY = (canvasHeight.value - transform.value.y) / scale
+  return { minX, minY, maxX, maxY, width: maxX - minX, height: maxY - minY }
+}
+
+function beginNodeDrag(event: PointerEvent, node: LayoutNode): void {
+  if (event.button !== undefined && event.button !== 0) return
+  didDrag = false
+  dragging.value = {
+    nodeId: node.id,
+    startX: event.clientX,
+    startY: event.clientY,
+    originX: node.x,
+    originY: node.y,
+  }
+}
+
+function beginPan(event: PointerEvent): void {
+  if (event.button !== undefined && event.button !== 0) return
+  panning.value = {
+    startX: event.clientX,
+    startY: event.clientY,
+    originX: transform.value.x,
+    originY: transform.value.y,
+  }
+}
+
+function handlePointerMove(event: PointerEvent): void {
+  if (dragging.value) {
+    const dx = event.clientX - dragging.value.startX
+    const dy = event.clientY - dragging.value.startY
+    if (Math.hypot(dx, dy) > 3) didDrag = true
+    emit('drag-node', {
+      nodeId: dragging.value.nodeId,
+      x: dragging.value.originX + dx / transform.value.scale,
+      y: dragging.value.originY + dy / transform.value.scale,
+    })
+    return
+  }
+  if (panning.value) {
+    transform.value = {
+      ...transform.value,
+      x: panning.value.originX + (event.clientX - panning.value.startX),
+      y: panning.value.originY + (event.clientY - panning.value.startY),
+    }
+  }
+}
+
+function handlePointerUp(): void {
+  if (dragging.value) {
+    emit('drag-end')
+  }
+  dragging.value = null
+  panning.value = null
+}
+
+function onWheel(event: WheelEvent): void {
+  const factor = event.deltaY < 0 ? 1.1 : 1 / 1.1
+  zoomBy(factor, event.clientX, event.clientY)
+}
+
+function zoomBy(factor: number, clientX?: number, clientY?: number): void {
+  const nextScale = Math.min(3, Math.max(0.25, transform.value.scale * factor))
+  if (clientX !== undefined && clientY !== undefined) {
+    const point = clientToCanvas(clientX, clientY)
+    const world = clientToWorld(clientX, clientY)
+    transform.value = {
+      scale: nextScale,
+      x: point.x - world.x * nextScale,
+      y: point.y - world.y * nextScale,
+    }
+    return
+  }
+  transform.value = { ...transform.value, scale: nextScale }
+}
+
+function fitToGraph(): void {
+  transform.value = fitViewport(props.layout, canvasWidth.value, canvasHeight.value)
+}
+
+function resetView(): void {
+  transform.value = {
+    scale: 1,
+    x: canvasWidth.value / 2,
+    y: canvasHeight.value / 2,
+  }
+}
+
+function measure(): void {
+  const el = svgEl.value
+  if (!el) return
+  const width = el.clientWidth || props.width
+  const height = el.clientHeight || props.height
+  canvasWidth.value = width
+  canvasHeight.value = height
+}
+
+watch(
+  () => props.layout.rootId,
+  () => {
+    fitToGraph()
+  },
+  { immediate: true },
+)
+
+onMounted(() => {
+  measure()
+  fitToGraph()
+  window.addEventListener('pointermove', handlePointerMove)
+  window.addEventListener('pointerup', handlePointerUp)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('pointermove', handlePointerMove)
+  window.removeEventListener('pointerup', handlePointerUp)
+})
+
+defineExpose({
+  fitToGraph,
+  resetView,
+  zoomBy,
+  transform,
+  worldBounds,
+})
+</script>
+
+<template>
+  <div class="graph-canvas-wrap" data-testid="graph-canvas-wrap">
+    <svg
+      ref="svgEl"
+      class="graph-canvas"
+      data-testid="graph-canvas"
+      :viewBox="`0 0 ${canvasWidth} ${canvasHeight}`"
+      role="application"
+      aria-label="关联图谱画布"
+      @wheel.prevent="onWheel"
+    >
+      <defs>
+        <marker
+          id="graph-arrow-active"
+          viewBox="0 0 10 10"
+          refX="9"
+          refY="5"
+          markerWidth="7"
+          markerHeight="7"
+          orient="auto-start-reverse"
+        >
+          <path d="M 0 1 L 9 5 L 0 9 z" fill="var(--erya-signal-sage, #7fb08a)" />
+        </marker>
+        <marker
+          id="graph-arrow-pending"
+          viewBox="0 0 10 10"
+          refX="9"
+          refY="5"
+          markerWidth="7"
+          markerHeight="7"
+          orient="auto-start-reverse"
+        >
+          <path d="M 0 1 L 9 5 L 0 9 z" fill="var(--erya-signal-amber, #d6a84b)" />
+        </marker>
+        <marker
+          id="graph-arrow-disconnected"
+          viewBox="0 0 10 10"
+          refX="9"
+          refY="5"
+          markerWidth="7"
+          markerHeight="7"
+          orient="auto-start-reverse"
+        >
+          <path d="M 0 1 L 9 5 L 0 9 z" fill="var(--erya-signal-crimson, #d05a5a)" />
+        </marker>
+      </defs>
+
+      <rect
+        class="graph-canvas__bg"
+        x="0"
+        y="0"
+        :width="canvasWidth"
+        :height="canvasHeight"
+        fill="transparent"
+        @pointerdown.stop="beginPan"
+      />
+
+      <g
+        class="graph-canvas__scene"
+        :transform="`translate(${transform.x}, ${transform.y}) scale(${transform.scale})`"
+      >
+        <g class="graph-canvas__edges">
+          <template v-for="item in renderEdges" :key="item.edge.id">
+            <line
+              class="graph-edge"
+              data-testid="graph-edge"
+              :data-edge-id="item.edge.id"
+              :data-edge-kind="item.edge.kind"
+              :data-status-bucket="item.edge.statusBucket ?? 'active'"
+              :x1="item.line.x1.toFixed(2)"
+              :y1="item.line.y1.toFixed(2)"
+              :x2="item.line.x2.toFixed(2)"
+              :y2="item.line.y2.toFixed(2)"
+              :stroke="edgeColor(item.edge)"
+              :stroke-width="item.edge.kind === 'observation' ? 1.2 : 1.5"
+              :stroke-dasharray="edgeDash(item.edge)"
+              :marker-end="markerFor(item.edge)"
+            />
+          </template>
+        </g>
+
+        <g class="graph-canvas__nodes">
+          <template v-for="node in visibleNodes" :key="node.id">
+            <g
+              class="graph-node"
+              :class="{
+                'graph-node--selected': selectedId === node.id,
+                'graph-node--root': node.id === layout.rootId,
+                'graph-node--opaque': node.kind === 'opaque',
+                'graph-node--super': node.foldedSuperNode === true,
+              }"
+              :data-testid="`graph-node-${node.id}`"
+              :data-node-id="node.id"
+              :data-node-kind="node.kind"
+              :data-opaque="node.opaque ? 'true' : undefined"
+              :data-status-bucket="node.statusBucket"
+              :transform="nodeTransform(node)"
+              role="button"
+              :tabindex="0"
+              :aria-label="node.kind === 'opaque' ? '[无权查看]' : nodeLabel(node)"
+              @click.stop="onNodeClick(node)"
+              @keydown="onNodeKeydown($event, node)"
+              @pointerdown.stop="beginNodeDrag($event, node)"
+            >
+              <rect
+                v-if="selectedId === node.id"
+                class="graph-node__reticle"
+                :x="-(node.radius + 8)"
+                :y="-(node.radius + 8)"
+                :width="(node.radius + 8) * 2"
+                :height="(node.radius + 8) * 2"
+                fill="none"
+                stroke="var(--erya-text-primary, #e6e9ed)"
+                stroke-width="1"
+                stroke-dasharray="4 4"
+              />
+
+              <template v-if="node.kind === 'entity' || node.kind === 'opaque'">
+                <polygon
+                  class="graph-node__shape"
+                  data-testid="graph-shape-hexagon"
+                  :points="polygonPointsAttr(node.kind, node.radius)"
+                  :fill="entityFill(node)"
+                  :stroke="entityStroke(node)"
+                  :stroke-width="node.kind === 'opaque' ? 1.4 : 2"
+                  :stroke-dasharray="node.kind === 'opaque' ? '5 4' : undefined"
+                />
+                <polygon
+                  v-if="node.foldedSuperNode && node.kind === 'entity'"
+                  class="graph-node__shape graph-node__shape--inner"
+                  data-testid="graph-shape-hexagon-inner"
+                  :points="polygonPointsAttr(node.kind, node.radius - 6)"
+                  fill="none"
+                  :stroke="entityStroke(node)"
+                  stroke-width="1.2"
+                />
+                <text
+                  v-if="node.kind === 'opaque'"
+                  class="graph-node__opaque-mark"
+                  y="4"
+                  text-anchor="middle"
+                  font-size="14"
+                  fill="var(--erya-neutral-ash, #7d858f)"
+                >
+                  ⊘
+                </text>
+                <text
+                  v-if="node.foldedSuperNode && node.kind === 'entity'"
+                  class="graph-node__degree"
+                  :y="-(node.radius + 8)"
+                  text-anchor="middle"
+                  font-size="10"
+                  fill="var(--erya-signal-amber, #d6a84b)"
+                  data-testid="graph-super-degree"
+                >
+                  ×{{ node.degree ?? 0 }}
+                </text>
+                <text
+                  class="graph-node__label"
+                  :y="node.radius + 17"
+                  text-anchor="middle"
+                  font-size="11"
+                  :fill="
+                    node.kind === 'opaque'
+                      ? 'var(--erya-neutral-ash, #7d858f)'
+                      : 'var(--erya-text-secondary, #aab2bc)'
+                  "
+                >
+                  {{ nodeLabel(node) }}
+                </text>
+              </template>
+
+              <template v-else-if="node.kind === 'claim'">
+                <polygon
+                  class="graph-node__shape"
+                  data-testid="graph-shape-diamond"
+                  :points="polygonPointsAttr(node.kind, node.radius)"
+                  :fill="claimFill(node)"
+                  :stroke="claimStroke(node)"
+                  stroke-width="1.8"
+                  :stroke-dasharray="claimDash(node)"
+                />
+                <text
+                  class="graph-node__label"
+                  :y="node.radius + 15"
+                  text-anchor="middle"
+                  font-size="10"
+                  fill="var(--erya-text-secondary, #aab2bc)"
+                >
+                  {{ nodeLabel(node) }}
+                </text>
+              </template>
+
+              <template v-else>
+                <circle
+                  class="graph-node__shape"
+                  data-testid="graph-shape-circle"
+                  :r="node.radius"
+                  :fill="observationFill(node)"
+                  :stroke="observationStroke(node)"
+                  stroke-width="1.6"
+                />
+                <circle
+                  class="graph-node__dot"
+                  :r="3"
+                  :fill="observationStroke(node)"
+                />
+                <text
+                  class="graph-node__label"
+                  :y="node.radius + 15"
+                  text-anchor="middle"
+                  font-size="10"
+                  fill="var(--erya-text-muted, #7d858f)"
+                >
+                  {{ nodeLabel(node) }}
+                </text>
+              </template>
+
+              <g
+                v-if="node.kind === 'entity' && !node.opaque"
+                class="graph-node__toggle"
+                :data-testid="`graph-toggle-${node.id}`"
+                :data-action="isExpanded(node) ? 'collapse' : 'expand'"
+                role="button"
+                tabindex="0"
+                :aria-label="isExpanded(node) ? '收起子树' : '展开相邻节点'"
+                :transform="`translate(${(node.radius * 0.72).toFixed(2)}, ${(-node.radius * 0.78).toFixed(2)})`"
+                @click.stop="onToggle(node)"
+                @keydown.enter.stop.prevent="onToggle(node)"
+                @keydown.space.stop.prevent="onToggle(node)"
+                @pointerdown.stop
+              >
+                <circle
+                  r="9"
+                  :fill="isExpanded(node) ? 'var(--erya-signal-amber, #d6a84b)' : 'var(--erya-signal-sage, #7fb08a)'"
+                  stroke="var(--erya-bg-void, #0f1114)"
+                  stroke-width="1.5"
+                />
+                <text
+                  y="3.5"
+                  text-anchor="middle"
+                  font-size="12"
+                  font-weight="700"
+                  fill="var(--erya-bg-void, #0f1114)"
+                >
+                  {{ isExpanded(node) ? '−' : '+' }}
+                </text>
+              </g>
+            </g>
+          </template>
+        </g>
+      </g>
+    </svg>
+  </div>
+</template>
+
+<style scoped>
+.graph-canvas-wrap {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 420px;
+  background:
+    radial-gradient(circle at 1px 1px, rgba(255, 255, 255, 0.06) 1px, transparent 0) 0 0 / 28px 28px,
+    var(--erya-bg-void, #0f1114);
+  overflow: hidden;
+}
+
+.graph-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 420px;
+  cursor: grab;
+  user-select: none;
+}
+
+.graph-canvas:active {
+  cursor: grabbing;
+}
+
+.graph-node {
+  cursor: pointer;
+}
+
+.graph-node__toggle {
+  cursor: pointer;
+}
+
+.graph-node__label {
+  pointer-events: none;
+  font-family: var(--erya-font-body, sans-serif);
+  paint-order: stroke;
+  stroke: var(--erya-bg-void, #0f1114);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+
+.graph-node__degree {
+  pointer-events: none;
+  font-family: var(--erya-font-mono, monospace);
+}
+
+.graph-edge {
+  pointer-events: none;
+}
+</style>

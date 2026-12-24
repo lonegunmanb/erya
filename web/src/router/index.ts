@@ -1,5 +1,8 @@
 import { createRouter, createWebHistory, type RouteRecordRaw, type RouterHistory } from 'vue-router'
-import WorkspacePlaceholder from '../views/WorkspacePlaceholder.vue'
+import KnowledgeGraphView from '../views/KnowledgeGraphView.vue'
+import WikiWorkspaceView from '../views/WikiWorkspaceView.vue'
+import ReviewInboxView from '../views/ReviewInboxView.vue'
+import SpaceExplorerView from '../views/SpaceExplorerView.vue'
 
 export const routes: RouteRecordRaw[] = [
   {
@@ -9,7 +12,7 @@ export const routes: RouteRecordRaw[] = [
   {
     path: '/wiki/:entityId?',
     name: 'wiki',
-    component: WorkspacePlaceholder,
+    component: WikiWorkspaceView,
     meta: {
       title: '词条百科',
       description: '浏览词条、实体及其来源证据的网络。',
@@ -19,7 +22,12 @@ export const routes: RouteRecordRaw[] = [
   {
     path: '/inbox',
     name: 'inbox',
-    component: WorkspacePlaceholder,
+    component: ReviewInboxView,
+    props: (route) => ({
+      spacePath: typeof route.query.space === 'string' ? route.query.space : undefined,
+      entityId: typeof route.query.entity_id === 'string' ? route.query.entity_id : undefined,
+      initialTab: typeof route.query.tab === 'string' ? route.query.tab : undefined,
+    }),
     meta: {
       title: '审查与待办',
       description: '处理待审修订、冲突与治理待办。',
@@ -27,9 +35,9 @@ export const routes: RouteRecordRaw[] = [
     },
   },
   {
-    path: '/graph',
+    path: '/graph/:entityId?',
     name: 'graph',
-    component: WorkspacePlaceholder,
+    component: KnowledgeGraphView,
     meta: {
       title: '关联图谱',
       description: '探索实体关系与跨目录引用。',
@@ -39,7 +47,7 @@ export const routes: RouteRecordRaw[] = [
   {
     path: '/spaces',
     name: 'spaces',
-    component: WorkspacePlaceholder,
+    component: SpaceExplorerView,
     meta: {
       title: '目录管理',
       description: '管理空间树、权限与协作配置。',
