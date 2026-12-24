@@ -46,6 +46,7 @@ type EvalBudget struct {
 	MaxRowsScanned     int  `json:"max_rows_scanned,omitempty"`
 	MaxPayloadBytes    int  `json:"max_payload_bytes,omitempty"`
 	MaxCreatedFacts    int  `json:"max_created_facts,omitempty"`
+	MaxSchemaRowsRead  int  `json:"max_schema_rows_read,omitempty"`
 }
 
 type ScopeRequest struct {
@@ -58,6 +59,7 @@ type ScopeRequest struct {
 
 type BudgetUsage struct {
 	RowsRead         int    `json:"rows_read"`
+	SchemaRowsRead   int    `json:"schema_rows_read,omitempty"`
 	PayloadBytes     int    `json:"payload_bytes"`
 	EntitiesVisited  int    `json:"entities_visited"`
 	FactsLoaded      int    `json:"facts_loaded"`
@@ -151,6 +153,33 @@ type WithdrawalHistoryReader interface {
 type BoundedWithdrawalHistoryReader interface {
 	ReadWithdrawnEntityFactsBounded(entityIDs []string, limits ReadLimits) (facts []SignedFactRecord, rowsScanned, payloadBytes int, truncated bool, err error)
 	ReadWithdrawnSpaceFactsBounded(spacePath string, limits ReadLimits) (facts []SignedFactRecord, rowsScanned, payloadBytes int, truncated bool, err error)
+}
+
+// SchemaDependencyReader is an optional adapter extension used by the read-side
+// two-phase scope collector to fetch instance_of, subtype_of, and process_bind
+// facts for target entities without mixing schema rows into business BFS.
+type SchemaDependencyReader interface {
+	LoadSchemaDependencies(entityIDs []string, maxRecords int) (facts []SignedFactRecord, rowsScanned int, truncated bool, err error)
+}
+
+// BoundedSchemaDependencyReader is the request-bound extension for schema
+// dependency loading. Implementations must honor ReadLimits before I/O.
+type BoundedSchemaDependencyReader interface {
+	LoadSchemaDependenciesBounded(entityIDs []string, limits ReadLimits) (facts []SignedFactRecord, rowsScanned, payloadBytes int, truncated bool, err error)
+}
+
+// HasSchemaDependencyReader reports whether a graph reader supports the optional
+// schema dependency SPI. Readers without it remain valid and are treated as
+// having no schema dependency capability.
+func HasSchemaDependencyReader(reader BoundedGraphReader) bool {
+	if reader == nil {
+		return false
+	}
+	if _, ok := reader.(BoundedSchemaDependencyReader); ok {
+		return true
+	}
+	_, ok := reader.(SchemaDependencyReader)
+	return ok
 }
 
 type CollectedScope struct {
@@ -321,8 +350,11 @@ func normalizeScopeRoots(
 }
 
 func normalizeScopeBudget(budget EvalBudget) (EvalBudget, int, error) {
+	// MaxSchemaRowsRead follows the same non-negative limit contract as every
+	// other EvalBudget counter; zero remains accepted as the omitted/default
+	// value (no positive schema-row allocation is requested).
 	if budget.MaxVisitedEntities < 0 || budget.MaxEdgesRead < 0 || budget.MaxFactsRead < 0 ||
-		budget.MaxRowsScanned < 0 || budget.MaxPayloadBytes < 0 || budget.MaxCreatedFacts < 0 {
+		budget.MaxRowsScanned < 0 || budget.MaxSchemaRowsRead < 0 || budget.MaxPayloadBytes < 0 || budget.MaxCreatedFacts < 0 {
 		return EvalBudget{}, 0, fmt.Errorf("%w: budget limits must be non-negative", ErrInvalidInput)
 	}
 	hops := DefaultExpandHops
@@ -2202,6 +2234,7 @@ type catalogEntityDigest struct {
 	ArchivedBy      string     `json:"archived_by,omitempty"`
 	ArchiveBatchID  string     `json:"archive_batch_id,omitempty"`
 	ArchiveMode     string     `json:"archive_mode,omitempty"`
+	ObjectKind      ObjectKind `json:"object_kind,omitempty"`
 }
 
 type catalogPeerLinkDigest struct {

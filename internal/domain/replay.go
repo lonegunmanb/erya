@@ -3,14 +3,33 @@ package domain
 import (
 	"slices"
 	"strings"
+	"time"
 )
 
 type ReplayReport struct {
-	MaskAfterSeq       uint64   `json:"mask_after_seq"`
-	BaselineFactCount  int      `json:"baseline_fact_count"`
-	CandidateFactCount int      `json:"candidate_fact_count"`
-	NewlyDerivedFacts  []string `json:"newly_derived_facts,omitempty"`
-	RuleFireCount      uint64   `json:"rule_fire_count"`
+	MaskAfterSeq            uint64                      `json:"mask_after_seq"`
+	BaselineFactCount       int                         `json:"baseline_fact_count"`
+	CandidateFactCount      int                         `json:"candidate_fact_count"`
+	NewlyDerivedFacts       []string                    `json:"newly_derived_facts,omitempty"`
+	RuleFireCount           uint64                      `json:"rule_fire_count"`
+	EffectiveAt             *time.Time                  `json:"effective_at,omitempty"`
+	KnownAt                 *time.Time                  `json:"known_at,omitempty"`
+	VerifiedSnapshotID      string                      `json:"verified_snapshot_id,omitempty"`
+	SemanticManifestVersion uint64                      `json:"semantic_manifest_version,omitempty"`
+	SemanticDigest          string                      `json:"semantic_digest,omitempty"`
+	Coverage                *CoverageProof              `json:"coverage,omitempty"`
+	SnapshotMetadata        *BitemporalSnapshotMetadata `json:"snapshot_metadata,omitempty"`
+}
+
+// BitemporalSnapshotMetadata freezes the replay metadata used when a report is
+// bound to a verified snapshot and an explicit effective/known time cut.
+type BitemporalSnapshotMetadata struct {
+	EffectiveAt        *time.Time        `json:"effective_at,omitempty"`
+	KnownAt            *time.Time        `json:"known_at,omitempty"`
+	VerifiedSnapshotID string            `json:"verified_snapshot_id,omitempty"`
+	VersionVector      map[string]uint64 `json:"version_vector,omitempty"`
+	TimeMapping        map[string]uint64 `json:"time_mapping,omitempty"`
+	Coverage           *CoverageProof    `json:"coverage,omitempty"`
 }
 
 func cloneEffectiveOntology(onto EffectiveOntology) EffectiveOntology {
