@@ -383,6 +383,30 @@ func (s *waveBCollabStore) ListWikiProposals(_ context.Context, filter collab.Wi
 	return nil, nil
 }
 
+func (s *waveBCollabStore) ListWikiProposalCandidates(_ context.Context, entityIDs []string, limit int) ([]collab.WikiProposalCandidate, error) {
+	if s.proposal.ProposalID == "" || s.proposal.Status != collab.ProposalPending || limit == 0 {
+		return nil, nil
+	}
+	if entityIDs != nil {
+		found := false
+		for _, id := range entityIDs {
+			if id == s.proposal.EntityID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return nil, nil
+		}
+	}
+	return []collab.WikiProposalCandidate{{
+		ProposalID: s.proposal.ProposalID,
+		EntityID:   s.proposal.EntityID,
+		Status:     s.proposal.Status,
+		CreatedAt:  s.proposal.CreatedAt,
+	}}, nil
+}
+
 func (s *waveBCollabStore) AcquireProposalApproval(ctx context.Context, id string) (collab.WikiProposal, collab.ProposalApprovalLease, error) {
 	proposal, err := s.GetWikiProposal(ctx, id)
 	if err != nil {

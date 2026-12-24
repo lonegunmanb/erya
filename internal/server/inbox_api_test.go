@@ -269,7 +269,6 @@ func assertInboxItemKeys(t *testing.T, items []server.InboxItem, want ...inboxIt
 }
 
 func TestInbox_AggregatesAll4PendingKindsAndFiltersBySpaceAndEntity(t *testing.T) {
-	t.Skip("pending implementation in next worker")
 	t.Parallel()
 	api, store := newInboxAPI(t, "/a", "/a-more", "/b", "/vault")
 	admin := adminHeaders()
@@ -470,7 +469,6 @@ func assertInboxWikiRedaction(t *testing.T, item server.InboxItem, raw []byte, w
 }
 
 func TestComments_ReplyResolveAndReopen_HappyPath(t *testing.T) {
-	t.Skip("pending implementation in next worker")
 	t.Parallel()
 	api, store := newInboxAPI(t, "/research")
 	stage6Flag(t, api, "/research", "source", inboxSourceEntity, domain.PolarityPositive)
@@ -568,7 +566,6 @@ func assertInboxResolvedJSON(t *testing.T, raw []byte, resolved bool) {
 }
 
 func TestComments_BlankBodyOrMissingSpace_Returns400(t *testing.T) {
-	t.Skip("pending implementation in next worker")
 	t.Parallel()
 	api, store := newInboxAPI(t, "/research")
 	pending := queueInboxRevision(t, api, "/research", "review fixture", inboxPendingEntity)
@@ -600,15 +597,24 @@ func TestComments_BlankBodyOrMissingSpace_Returns400(t *testing.T) {
 }
 
 func TestInbox_LimitClampedOrInvalid_Returns400(t *testing.T) {
-	t.Skip("pending implementation in next worker")
 	t.Parallel()
-	api, store := newInboxAPI(t, "/research")
+	base, err := collab.OpenSQLiteStore(t.Context(), ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := base.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	counting := &inboxCountingStore{Store: base}
+	api := newInboxAPIWithStore(t, counting, "/research")
 	stage6Flag(t, api, "/research", "source", inboxSourceEntity, domain.PolarityPositive)
 	pending := queueInboxRevision(t, api, "/research", "Review mixed inbox limits", inboxPendingEntity)
 	eligible := map[inboxItemKey]bool{inboxPendingKey(pending): true}
 	for i := range 201 {
 		id := fmt.Sprintf("proposal-%03d", i)
-		seedInboxProposal(t, store, collab.WikiProposal{ProposalID: id, EntityID: inboxSourceEntity})
+		seedInboxProposal(t, counting, collab.WikiProposal{ProposalID: id, EntityID: inboxSourceEntity})
 		eligible[inboxItemKey{kind: server.InboxWikiProposal, id: id}] = true
 	}
 	admin := adminHeaders()
@@ -624,6 +630,7 @@ func TestInbox_LimitClampedOrInvalid_Returns400(t *testing.T) {
 		{"", 50}, {"1", 1}, {"200", 200}, {"201", 200}, {"10000", 200},
 	} {
 		t.Run(fmt.Sprintf("limit_%s", tc.limit), func(t *testing.T) {
+			counting.reset()
 			query := url.Values{}
 			if tc.limit != "" {
 				query.Set("limit", tc.limit)
@@ -640,12 +647,24 @@ func TestInbox_LimitClampedOrInvalid_Returns400(t *testing.T) {
 				}
 				seen[key] = true
 			}
+			got := counting.snapshot()
+			if got.listProposalsCalls != 0 {
+				t.Fatalf("limit %q issued a global proposal scan: %+v", tc.limit, got)
+			}
+			if got.getProposalCalls != len(items)-1 {
+				t.Fatalf("limit %q hydrated %d wiki bodies for %d items: %+v", tc.limit, got.getProposalCalls, len(items), got)
+			}
+			if got.countUnresolvedCalls != len(items) {
+				t.Fatalf("limit %q counted comments for %d items, want %d: %+v", tc.limit, got.countUnresolvedCalls, len(items), got)
+			}
+			if tc.want == 1 && got.getProposalCalls != 0 {
+				t.Fatalf("limit=1 page filled by SPACE_PENDING still read a Wiki body: %+v", got)
+			}
 		})
 	}
 }
 
 func TestInboxComments_Adversarial(t *testing.T) {
-	t.Skip("pending implementation in next worker")
 	t.Parallel()
 	for _, tc := range []struct {
 		name string

@@ -42,6 +42,7 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 	searchHandlers := newSearchHandlers(client, opts.SearchBackend)
 	v2 := newV2Handlers(client, coordinator)
 	wiki := newWikiHandlers(client, opts.CollabStore)
+	inbox := newInboxHandlers(client, opts.CollabStore, wiki)
 	router := chi.NewRouter()
 	router.Get("/healthz", handleHealthz)
 	router.Route("/api/v1", func(r chi.Router) {
@@ -54,6 +55,10 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 		r.Put("/agents/ceilings", handlers.handleSetAgentCeiling)
 		r.Post("/spaces/mutations", spaces.handleApplyMutation)
 		r.Post("/spaces/pending/{pendingID}/review", spaces.handleReviewPending)
+		r.Get("/spaces/pending/{pendingID}/comments", inbox.handleListComments)
+		r.Post("/spaces/pending/{pendingID}/comments", inbox.handleAddComment)
+		r.Post("/spaces/pending/{pendingID}/comments/{commentID}/resolve", inbox.handleResolveComment)
+		r.Get("/inbox", inbox.handleInbox)
 		r.Post("/spaces/rollback-bot", spaces.handleRollbackBot)
 		r.Post("/spaces/query", spaces.handleQuerySpace)
 		r.Post("/entities/preview", graph.handlePreview)

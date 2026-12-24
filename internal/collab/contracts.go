@@ -229,6 +229,15 @@ type WikiProposalFilter struct {
 	Limit     int
 }
 
+// WikiProposalCandidate is a lightweight review candidate. Expired APPROVING
+// rows are included so the inbox can reclaim them after a restart.
+type WikiProposalCandidate struct {
+	ProposalID string
+	EntityID   string
+	Status     ProposalStatus
+	CreatedAt  time.Time
+}
+
 // Store persists stable collaboration records. Callers authorize operations and
 // redact data at the boundary. Missing records return ErrNotFound.
 type Store interface {
@@ -241,6 +250,10 @@ type Store interface {
 	CreateWikiProposal(ctx context.Context, proposal WikiProposal) (WikiProposal, error)
 	GetWikiProposal(ctx context.Context, proposalID string) (WikiProposal, error)
 	ListWikiProposals(ctx context.Context, filter WikiProposalFilter) ([]WikiProposal, error)
+	// ListWikiProposalCandidates returns lightweight PENDING candidates plus
+	// APPROVING rows whose lease has expired, scoped to entityIDs when non-nil
+	// and bounded by a positive limit. An explicitly empty slice returns none.
+	ListWikiProposalCandidates(ctx context.Context, entityIDs []string, limit int) ([]WikiProposalCandidate, error)
 	// AcquireProposalApproval atomically changes PENDING to APPROVING. Another
 	// attempt returns ErrProposalNotPending while the lease is held.
 	AcquireProposalApproval(ctx context.Context, proposalID string) (WikiProposal, ProposalApprovalLease, error)

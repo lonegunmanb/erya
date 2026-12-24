@@ -23,10 +23,6 @@ type wikiError struct {
 	Details any
 }
 
-func (e *wikiError) Error() string {
-	return e.Code + ": " + e.Message
-}
-
 func internalWikiError() *wikiError {
 	return &wikiError{Status: http.StatusInternalServerError, Code: "INTERNAL_ERROR", Message: "internal server error"}
 }

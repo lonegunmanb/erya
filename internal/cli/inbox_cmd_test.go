@@ -26,7 +26,6 @@ const (
 )
 
 func TestInboxCLI_CommentThreadAndInboxRoundTrip(t *testing.T) {
-	t.Skip("pending implementation in next worker")
 	env, pendingID := newInboxCLIEnv(t)
 	run := func(identity string, args ...string) string {
 		t.Helper()
@@ -131,7 +130,6 @@ func newInboxCLIEnv(t *testing.T) (*cliTestEnv, string) {
 }
 
 func TestInboxCLI_ReopenSendsExplicitFalseAndEscapesIDs(t *testing.T) {
-	t.Skip("pending implementation in next worker")
 	const id, commentID = "pending:研究/changes?", "comment:#1/part"
 	path := "/api/v1/spaces/pending/" + url.PathEscape(id) + "/comments/" + url.PathEscape(commentID) + "/resolve"
 	const principal = "user:admin"
@@ -159,7 +157,6 @@ func TestInboxCLI_ReopenSendsExplicitFalseAndEscapesIDs(t *testing.T) {
 }
 
 func TestInboxCLI_ListSendsAllFilters(t *testing.T) {
-	t.Skip("pending implementation in next worker")
 	const path, pendingID = "/api/v1/inbox", "pending:wire-fixture"
 	want := url.Values{"space": {"/research/引用"}, "entity_id": {"person:review+1"}, "kind": {"SPACE_PENDING"}, "limit": {"17"}}
 	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -181,5 +178,97 @@ func TestInboxCLI_ListSendsAllFilters(t *testing.T) {
 	}
 	if got := decodeCLIJSON[server.InboxResp](t, res.stdout).Items; len(got) != 1 || got[0].PendingID != pendingID {
 		t.Fatalf("expected the HTTP fixture item, got %s", res.stdout)
+	}
+}
+
+func TestInboxCLI_WikiProposalCommentThread(t *testing.T) {
+	env, _ := newInboxCLIEnv(t)
+	admin := userHeaders(cliAdminPrincipal.IdentityID)
+	adminPrincipal := protocol.CallerPrincipal{Kind: protocol.PrincipalUser, IdentityID: cliAdminPrincipal.IdentityID}
+	mut := domain.WriteMutation{
+		Observations: []domain.Observation{cliObservation("obs-wiki-cli", inboxCLISpace, "Wiki CLI evidence", adminPrincipal)},
+		Mentions:     []domain.ScopedMention{cliMention(inboxCLIEntity, "obs-wiki-cli", "person", "Wiki subject")},
+		Claims:       []domain.Claim{cliClaim("claim-wiki-cli", "obs-wiki-cli", "flagged", []string{inboxCLIEntity}, domain.PolarityPositive, adminPrincipal)},
+	}
+	mustRawHTTP(t, env, http.MethodPost, "/api/v1/spaces/mutations", admin, map[string]any{
+		"space_path": inboxCLISpace, "summary": "Register wiki subject", "mutation": mut,
+	}, http.StatusOK)
+	if err := env.cluster.WaitOutboxDrained(5 * time.Second); err != nil {
+		t.Fatal(err)
+	}
+	mustRawHTTP(t, env, http.MethodPut, "/api/v1/entities/"+url.PathEscape(inboxCLIEntity)+"/settings", admin,
+		map[string]any{"space_path": inboxCLISpace, "visibility": "PUBLIC", "auto_accept_links": true}, http.StatusOK)
+	wikiRoute := "/api/v1/wiki/" + url.PathEscape(inboxCLIEntity)
+	baseRaw := mustRawHTTP(t, env, http.MethodPut, wikiRoute, admin,
+		server.WikiPutReq{ContentMarkdown: "## Base"}, http.StatusOK)
+	base := decodeCLIJSON[server.WikiPutResp](t, string(baseRaw)).Document
+	if base == nil || base.Version == 0 {
+		t.Fatalf("wiki base was not published: %s", baseRaw)
+	}
+	proposalRaw := mustRawHTTP(t, env, http.MethodPut, wikiRoute, userHeaders(inboxCLIEditor),
+		server.WikiPutReq{BaseVersion: base.Version, ContentMarkdown: "## Proposed", Summary: "CLI wiki proposal"}, http.StatusAccepted)
+	proposal := decodeCLIJSON[server.WikiPutResp](t, string(proposalRaw)).Proposal
+	if proposal == nil || proposal.ProposalID == "" || proposal.Status != collab.ProposalPending {
+		t.Fatalf("wiki edit was not queued: %s", proposalRaw)
+	}
+	run := func(identity string, args ...string) string {
+		t.Helper()
+		flags := []string{"--principal-kind", "USER", "--identity", identity, "--json"}
+		res := runCLIOnEnv(t, env, "", append(flags, args...)...)
+		if res.err != nil || res.code != 0 || res.stderr != "" {
+			t.Fatalf("%v: exit=%d error=%v stderr=%q", args, res.code, res.err, res.stderr)
+		}
+		return res.stdout
+	}
+	comment := func(identity, action string, flags ...string) string {
+		t.Helper()
+		return run(identity, append([]string{"space", "pending", "comment", action, inboxCLISpace, proposal.ProposalID, "--target-kind", "WIKI_PROPOSAL"}, flags...)...)
+	}
+	inboxOut := run(cliAdminPrincipal.IdentityID, "inbox", "list", "--kind", "WIKI_PROPOSAL", "--space", inboxCLISpace)
+	items := decodeCLIJSON[server.InboxResp](t, inboxOut).Items
+	if len(items) != 1 || items[0].Kind != server.InboxWikiProposal || items[0].ProposalID != proposal.ProposalID {
+		t.Fatalf("inbox list did not return the wiki proposal: %s", inboxOut)
+	}
+	fields := decodeCLIJSON[map[string]json.RawMessage](t, inboxOut)
+	var rawItems []json.RawMessage
+	if err := json.Unmarshal(fields["items"], &rawItems); err != nil || len(rawItems) != 1 {
+		t.Fatalf("decode CLI inbox items: %v %s", err, inboxOut)
+	}
+	itemFields := decodeCLIJSON[map[string]json.RawMessage](t, string(rawItems[0]))
+	for _, key := range []string{"pending_ledger_adds", "retract_links"} {
+		value, ok := itemFields[key]
+		if !ok {
+			t.Fatalf("CLI wiki inbox item omitted %s: %s", key, inboxOut)
+		}
+		var list []json.RawMessage
+		if err := json.Unmarshal(value, &list); err != nil || list == nil || len(list) != 0 {
+			t.Fatalf("CLI wiki inbox %s must be []: %s", key, value)
+		}
+	}
+	listed := decodeCLIJSON[server.CommentsResp](t, comment(inboxCLIEditor, "list")).Comments
+	if len(listed) != 0 {
+		t.Fatalf("expected empty wiki thread: %+v", listed)
+	}
+	created := decodeCLIJSON[collab.ReviewComment](t, comment(inboxCLIEditor, "add", "--body", "Wiki review note"))
+	if created.CommentID == "" || created.TargetKind != collab.CommentTargetWikiProposal || created.TargetID != proposal.ProposalID ||
+		created.SpacePath != inboxCLISpace || created.Body != "Wiki review note" {
+		t.Fatalf("wiki comment add failed: %+v", created)
+	}
+	resolved := decodeCLIJSON[collab.ReviewComment](t, comment(cliAdminPrincipal.IdentityID, "resolve", created.CommentID, "--resolved=true"))
+	if !resolved.Resolved || resolved.SpacePath != inboxCLISpace {
+		t.Fatalf("wiki comment resolve failed: %+v", resolved)
+	}
+	reopened := decodeCLIJSON[collab.ReviewComment](t, comment(cliAdminPrincipal.IdentityID, "resolve", created.CommentID, "--resolved=false"))
+	if reopened.Resolved {
+		t.Fatalf("wiki comment reopen failed: %+v", reopened)
+	}
+	listed = decodeCLIJSON[server.CommentsResp](t, comment(inboxCLIEditor, "list")).Comments
+	if len(listed) != 1 || listed[0].CommentID != created.CommentID || listed[0].Resolved {
+		t.Fatalf("wiki thread list mismatch: %+v", listed)
+	}
+	inboxOut = run(cliAdminPrincipal.IdentityID, "inbox", "list", "--kind", "WIKI_PROPOSAL", "--entity", inboxCLIEntity)
+	items = decodeCLIJSON[server.InboxResp](t, inboxOut).Items
+	if len(items) != 1 || items[0].UnresolvedCommentCount == nil || *items[0].UnresolvedCommentCount != 1 {
+		t.Fatalf("inbox should show one unresolved wiki comment: %s", inboxOut)
 	}
 }

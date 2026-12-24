@@ -11,7 +11,7 @@ import (
 	"github.com/lonegunmanb/erya/internal/protocol"
 )
 
-func TestReviewComments_SQLiteThreadLifecycle(t *testing.T) {
+func TestComments_SQLiteThreadLifecycle(t *testing.T) {
 	t.Parallel()
 	db := filepath.Join(t.TempDir(), "comments.db")
 	target := collab.CommentTarget{Kind: collab.CommentTargetSpacePending, ID: "pending-1", SpacePath: "/research"}
@@ -33,7 +33,7 @@ func TestReviewComments_SQLiteThreadLifecycle(t *testing.T) {
 	}
 }
 
-func TestReviewComments_TargetIsolation(t *testing.T) {
+func TestComments_TargetIsolation(t *testing.T) {
 	t.Parallel()
 	store := openStore(t, ":memory:")
 	target := collab.CommentTarget{Kind: collab.CommentTargetSpacePending, ID: "pending-1", SpacePath: "/research"}
@@ -61,7 +61,7 @@ func TestReviewComments_TargetIsolation(t *testing.T) {
 	}
 }
 
-func TestReviewComments_WikiThreadFollowsProposalAcrossSpaces(t *testing.T) {
+func TestComments_WikiThreadFollowsProposalAcrossSpaces(t *testing.T) {
 	t.Parallel()
 	store := openStore(t, ":memory:")
 	original := collab.CommentTarget{Kind: collab.CommentTargetWikiProposal, ID: "proposal:O'Brien/研究?notes", SpacePath: "/old"}
