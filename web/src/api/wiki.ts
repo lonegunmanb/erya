@@ -270,6 +270,11 @@ export interface PredicateAlias {
   to: string
 }
 
+export interface PredicateConflict {
+  predicate: string
+  spaces: string[]
+}
+
 export interface PackageImport {
   space_path?: string
   mode?: string
@@ -284,6 +289,7 @@ export interface CatalogSpaceNode {
   archived?: boolean
   package_visibility?: string
   default_object_visibility?: string
+  explicit_agent_mode?: string | null
   imports?: PackageImport[]
   predicates?: string[] | PredicateDefinition[]
   terms?: unknown[] | Record<string, unknown>
@@ -310,10 +316,33 @@ export interface CatalogEntityMeta {
   [key: string]: unknown
 }
 
+export interface PeerLinkView {
+  link_id?: string
+  source_space_path?: string
+  source_entity_id?: string
+  target_space_path?: string
+  target_entity_id?: string
+  predicate?: string
+  evidence_origin_space?: string
+  evidence_claim_id?: string
+  status?: string
+  version?: number
+  auto_accepted?: boolean
+  proposed_by_principal?: CallerPrincipal
+  last_modified_by?: string
+  source_approved_by?: string
+  target_reviewed_by?: string
+  review_comment?: string
+  revoked_by_space?: string
+  revoked_by_actor?: string
+  revoke_reason?: string
+  [key: string]: unknown
+}
+
 export interface CatalogStateProjection {
   spaces?: Record<string, CatalogSpaceNode>
   entity_registry?: Record<string, CatalogEntityMeta>
-  peer_links?: Record<string, unknown>
+  peer_links?: Record<string, PeerLinkView>
   [key: string]: unknown
 }
 
@@ -324,21 +353,122 @@ export interface CatalogResp {
   [key: string]: unknown
 }
 
+export interface InboxPeerEndpoint {
+  entity_id?: string
+  space_path?: string
+  name?: string
+  opaque?: boolean
+}
+
 export interface InboxItem {
   kind: string
   space_path: string
   entity_id?: string
+  target_entity_ids?: string[]
   summary?: string
+  author_principal?: CallerPrincipal
   link_id?: string
   pending_id?: string
   proposal_id?: string
+  unresolved_comment_count?: number
+  pending_ledger_adds?: PendingLedgerAddSpec[]
+  retract_links?: RetractLinkSpec[]
   version?: number
+  source?: InboxPeerEndpoint
+  target?: InboxPeerEndpoint
   predicate?: string
+  is_modification_review?: boolean
   [key: string]: unknown
 }
 
 export interface InboxResp {
   items: InboxItem[]
+}
+
+export interface ProposeLinkReq {
+  link_id: string
+  source_space_path: string
+  source_entity_id: string
+  target_space_path: string
+  target_entity_id: string
+  predicate: string
+  evidence_origin_space: string
+  evidence_claim_id: string
+  [key: string]: unknown
+}
+
+export interface ReviewLinkReq {
+  side: 'SOURCE' | 'TARGET'
+  expected_version: number
+  approve: boolean
+  comment: string
+}
+
+export interface ReviewPendingReq {
+  space_path: string
+  approve: boolean
+  comment: string
+}
+
+export interface WikiReviewResp {
+  proposal: WikiProposal
+  document?: WikiDocument
+}
+
+export interface DraftsResp {
+  drafts: UserDraft[]
+}
+
+export interface RollbackBotReq {
+  agent_identity: string
+  batch_id?: string
+  from_rev_id?: number
+  to_rev_id?: number
+  reason: string
+  include_human_approved?: boolean
+  dry_run?: boolean
+}
+
+export interface RollbackBotResult {
+  rollback_revision?: Revision
+  rolled_back_rev_ids?: number[]
+  skipped_approved_ids?: number[]
+  tombstone_count: number
+  flagged_receipt_ids?: string[]
+  reopened_inquiries?: string[]
+}
+
+export interface RollbackBotResp {
+  accepted: boolean
+  error_code?: string
+  result: RollbackBotResult
+  events?: unknown[]
+}
+
+export interface RollbackBotHttpReq {
+  space_path: string
+  req: RollbackBotReq
+}
+
+export interface SpaceVisibilityReq {
+  space_path: string
+  package_visibility: string
+  default_object_visibility: string
+}
+
+export interface SetImportsReq {
+  space_path: string
+  imports: PackageImport[]
+}
+
+export interface SetAgentModeReq {
+  space_path: string
+  explicit_mode?: string | null
+}
+
+export interface SetVaultFenceReq {
+  space_path: string
+  vault_fence: boolean
 }
 
 export type DelegationCompletionResolver = (
@@ -359,7 +489,7 @@ export interface WikiValidationError {
 }
 
 export interface RetractLinkSpec {
-  kind: 'claim' | 'peer_link'
+  kind: string
   claim_id?: string
   link_id?: string
   reason: string
@@ -371,7 +501,7 @@ export interface PrimitiveArg {
 }
 
 export interface PendingLedgerAddSpec {
-  kind: 'entity' | 'rel' | 'claim' | 'obs'
+  kind: string
   predicate?: string
   direction?: '->' | '<-'
   entity_id?: string
@@ -486,6 +616,16 @@ export interface WikiApi {
   updateEntitySettings(entityId: string, req: EntitySettingsRequest): Promise<unknown>
   getBlobMeta(blobId: string, options?: { signal?: AbortSignal }): Promise<BlobMeta>
   revokeLink?(linkId: string, reason: string): Promise<void>
+  proposeLink?(req: ProposeLinkReq): Promise<unknown>
+  reviewLink?(linkId: string, req: ReviewLinkReq): Promise<unknown>
+  reviewPending?(pendingId: string, req: ReviewPendingReq): Promise<unknown>
+  reviewWikiProposal?(proposalId: string, req: WikiReviewReq): Promise<WikiReviewResp>
+  listDrafts?(options?: { signal?: AbortSignal }): Promise<DraftsResp>
+  rollbackBot?(req: RollbackBotHttpReq, options?: { signal?: AbortSignal }): Promise<RollbackBotResp>
+  setSpaceVisibility?(req: SpaceVisibilityReq): Promise<unknown>
+  setSpaceImports?(req: SetImportsReq): Promise<unknown>
+  setAgentMode?(req: SetAgentModeReq): Promise<unknown>
+  setVaultFence?(req: SetVaultFenceReq): Promise<unknown>
   putWiki?(entityId: string, req: WikiPutReq, options?: { signal?: AbortSignal }): Promise<WikiPutResp>
   listProposals?(
     query?: { entity_id?: string; space?: string; status?: string },
@@ -622,6 +762,68 @@ export class HttpWikiApi implements WikiApi {
       `/api/v1/links/${encodeURIComponent(linkId)}/revoke`,
       { body: { reason } },
     )
+  }
+
+  reviewLink(linkId: string, req: ReviewLinkReq): Promise<unknown> {
+    return this.client.request<unknown>(
+      'POST',
+      `/api/v1/links/${encodeURIComponent(linkId)}/review`,
+      { body: req },
+    )
+  }
+
+  reviewPending(pendingId: string, req: ReviewPendingReq): Promise<unknown> {
+    return this.client.request<unknown>(
+      'POST',
+      `/api/v1/spaces/pending/${encodeURIComponent(pendingId)}/review`,
+      { body: req },
+    )
+  }
+
+  reviewWikiProposal(proposalId: string, req: WikiReviewReq): Promise<WikiReviewResp> {
+    return this.client.request<WikiReviewResp>(
+      'POST',
+      `/api/v1/wiki/proposals/${encodeURIComponent(proposalId)}/review`,
+      { body: req },
+    )
+  }
+
+  listDrafts(options: { signal?: AbortSignal } = {}): Promise<DraftsResp> {
+    return this.client.request<DraftsResp>('GET', '/api/v1/drafts', {
+      signal: options.signal,
+    })
+  }
+
+  rollbackBot(
+    req: RollbackBotHttpReq,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<RollbackBotResp> {
+    return this.client.request<RollbackBotResp>('POST', '/api/v1/spaces/rollback-bot', {
+      body: req,
+      signal: options.signal,
+    })
+  }
+
+  proposeLink(req: ProposeLinkReq): Promise<unknown> {
+    return this.client.request<unknown>('POST', '/api/v1/links', { body: req })
+  }
+
+  setSpaceVisibility(req: SpaceVisibilityReq): Promise<unknown> {
+    return this.client.request<unknown>('PUT', '/api/v1/spaces/visibility', { body: req })
+  }
+
+  setSpaceImports(req: SetImportsReq): Promise<unknown> {
+    return this.client.request<unknown>('PUT', '/api/v1/spaces/imports', {
+      body: { space_path: req.space_path, imports: Array.isArray(req.imports) ? req.imports : [] },
+    })
+  }
+
+  setAgentMode(req: SetAgentModeReq): Promise<unknown> {
+    return this.client.request<unknown>('PUT', '/api/v1/spaces/mode', { body: req })
+  }
+
+  setVaultFence(req: SetVaultFenceReq): Promise<unknown> {
+    return this.client.request<unknown>('PUT', '/api/v1/spaces/vault-fence', { body: req })
   }
 
   putWiki(

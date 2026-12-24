@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import type {
   AsyncEvalResult,
@@ -11,14 +11,13 @@ import type {
   GroundedFact,
   InboxItem,
   PackageImport,
+  ProposeLinkReq,
   ScopeMode,
   ScopeRequest,
   WikiApi,
   WikiProposal,
   WikiPutResp,
   WikiReadResp,
-  RetractLinkSpec,
-  PendingLedgerAddSpec,
 } from '../api/wiki'
 import { HttpWikiApi, isApiError, visibilityLabel } from '../api/wiki'
 import { sessionState } from '../api/session'
@@ -28,6 +27,7 @@ import WikiReadPane from '../components/wiki/WikiReadPane.vue'
 import WikiInspectorPane from '../components/wiki/WikiInspectorPane.vue'
 import WikiHistoryDiffPane from '../components/wiki/WikiHistoryDiffPane.vue'
 import WikiEditorPane from '../components/wiki/WikiEditorPane.vue'
+import ApprovalQueuePane from '../components/review/ApprovalQueuePane.vue'
 import { resolveVerifiedTocHeadings, type WikiSelection } from '../components/wiki/markdown'
 
 const props = withDefaults(
@@ -64,6 +64,8 @@ const INBOX_PAGE_LIMIT = 50
 const pendingItems = ref<InboxItem[]>([])
 const pendingCapped = ref(false)
 const pendingStatus = ref<'idle' | 'loading' | 'known' | 'error' | 'unavailable'>('idle')
+const pendingGlobalScope = ref(false)
+let globalInboxToken = 0
 const pendingCount = computed(() =>
   pendingStatus.value === 'known' ? pendingItems.value.length : 0,
 )
@@ -81,6 +83,20 @@ const autoAcceptLinks = ref(false)
 const savingSettings = ref(false)
 const settingsError = ref('')
 const revokeMessage = ref('')
+const linkProposalOpen = ref(false)
+const linkProposalForm = reactive({
+  sourceSpacePath: '',
+  sourceEntityId: '',
+  targetSpacePath: '',
+  targetEntityId: '',
+  predicate: '',
+  evidenceOriginSpace: '',
+  evidenceClaimId: '',
+  revokedLinkId: '',
+  submitting: false,
+  error: '',
+  success: '',
+})
 
 const readPaneRef = ref<{ scrollToHeading?: (id: string) => boolean } | null>(null)
 const historical = ref(false)
@@ -280,6 +296,21 @@ const isHumanAdmin = computed(() => {
 })
 
 const canGovernNow = computed(() => isHumanAdmin.value && !historical.value)
+const pendingQueueCanGovern = computed(() => !historical.value && props.canGovern !== false)
+
+function pendingReviewScope(item: InboxItem): string {
+  const space = (item.space_path ?? '').trim()
+  return space !== '' ? space : ownerSpacePath.value
+}
+
+function authorizePendingItem(item: InboxItem): boolean {
+  if (historical.value) return false
+  if (props.canGovern === true) return true
+  if (props.canGovern === false) return false
+  const scope = pendingReviewScope(item)
+  if (scope === '') return false
+  return humanGovernsSpace(scope)
+}
 const wikiEditorImports = computed<PackageImport[]>(() => {
   const spaces = catalog.value?.catalog?.spaces
   if (!spaces) {
@@ -411,6 +442,170 @@ const editorPermission = computed<'govern' | 'non-govern' | 'unknown'>(() => {
   }
   return humanGovernanceDecision(ownerSpacePath.value)
 })
+
+function routeQueryString(value: unknown): string {
+  if (Array.isArray(value)) {
+    return typeof value[0] === 'string' ? value[0] : ''
+  }
+  return typeof value === 'string' ? value : ''
+}
+
+function clearRouteIntent(keys: string[]): void {
+  const nextQuery: Record<string, string | string[]> = {}
+  for (const [key, value] of Object.entries(route.query)) {
+    if (keys.includes(key)) continue
+    if (typeof value === 'string') {
+      nextQuery[key] = value
+    } else if (Array.isArray(value)) {
+      const list = value.filter((entry): entry is string => typeof entry === 'string')
+      if (list.length > 0) nextQuery[key] = list
+    }
+  }
+  void router.replace({ path: route.path, query: nextQuery, hash: route.hash })
+}
+
+function closeLinkProposal(): void {
+  linkProposalOpen.value = false
+  linkProposalForm.error = ''
+  linkProposalForm.success = ''
+}
+
+let linkIdSeq = 0
+
+function generateFreshLinkId(revokedId: string): string {
+  let id = ''
+  do {
+    linkIdSeq += 1
+    id = `lnk-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}-${linkIdSeq}`
+  } while (id === '' || id === revokedId)
+  return id
+}
+
+function consumeLinkRelaunchIntent(): void {
+  const action = routeQueryString(route.query.action)
+  if (action !== 'link') return
+  const sourceEntity = entityId.value.trim()
+  const targetEntity = routeQueryString(route.query.target).trim()
+  const revokedLinkId = routeQueryString(route.query.revoked_link_id).trim()
+  const registry = catalog.value?.catalog?.entity_registry
+  const sourceSpace =
+    routeQueryString(route.query.source_space).trim() ||
+    ownerSpacePath.value.trim() ||
+    (registry?.[sourceEntity]?.owner_space_path ?? '').trim()
+  const targetSpace =
+    routeQueryString(route.query.target_space).trim() ||
+    (registry?.[targetEntity]?.owner_space_path ?? '').trim()
+  const predicate = routeQueryString(route.query.predicate).trim()
+  clearRouteIntent([
+    'action',
+    'target',
+    'source_space',
+    'target_space',
+    'predicate',
+    'revoked_link_id',
+  ])
+  if (
+    sourceEntity === '' ||
+    targetEntity === '' ||
+    sourceSpace === '' ||
+    targetSpace === '' ||
+    sourceEntity === targetEntity
+  ) {
+    closeLinkProposal()
+    return
+  }
+  linkProposalForm.sourceSpacePath = sourceSpace
+  linkProposalForm.sourceEntityId = sourceEntity
+  linkProposalForm.targetSpacePath = targetSpace
+  linkProposalForm.targetEntityId = targetEntity
+  linkProposalForm.predicate = predicate
+  linkProposalForm.evidenceOriginSpace = sourceSpace
+  linkProposalForm.evidenceClaimId = ''
+  linkProposalForm.revokedLinkId = revokedLinkId
+  linkProposalForm.submitting = false
+  linkProposalForm.error = ''
+  linkProposalForm.success = ''
+  linkProposalOpen.value = true
+}
+
+async function submitLinkProposal(): Promise<void> {
+  if (linkProposalForm.submitting) return
+  linkProposalForm.error = ''
+  linkProposalForm.success = ''
+  const sourceSpace = linkProposalForm.sourceSpacePath.trim()
+  const sourceEntity = linkProposalForm.sourceEntityId.trim()
+  const targetSpace = linkProposalForm.targetSpacePath.trim()
+  const targetEntity = linkProposalForm.targetEntityId.trim()
+  const predicate = linkProposalForm.predicate.trim()
+  const evidenceOriginSpace = linkProposalForm.evidenceOriginSpace.trim()
+  const evidenceClaimId = linkProposalForm.evidenceClaimId.trim()
+  if (
+    sourceSpace === '' ||
+    sourceEntity === '' ||
+    targetSpace === '' ||
+    targetEntity === '' ||
+    predicate === '' ||
+    evidenceOriginSpace === '' ||
+    evidenceClaimId === ''
+  ) {
+    linkProposalForm.error = '请填写完整的关系名称与依据信息。'
+    return
+  }
+  if (sourceEntity === targetEntity) {
+    linkProposalForm.error = '关联双方不能是同一个词条。'
+    return
+  }
+  const proposer = apiClient.value.proposeLink
+  if (!proposer) {
+    linkProposalForm.error = '当前环境暂不支持发起关联申请。'
+    return
+  }
+  linkProposalForm.submitting = true
+  try {
+    const req: ProposeLinkReq = {
+      link_id: generateFreshLinkId(linkProposalForm.revokedLinkId.trim()),
+      source_space_path: sourceSpace,
+      source_entity_id: sourceEntity,
+      target_space_path: targetSpace,
+      target_entity_id: targetEntity,
+      predicate,
+      evidence_origin_space: evidenceOriginSpace,
+      evidence_claim_id: evidenceClaimId,
+    }
+    await proposer.call(apiClient.value, req)
+    linkProposalForm.success = '关联申请已提交，等待相关目录管理员审核。'
+  } catch (error) {
+    if (isApiError(error, 403)) {
+      linkProposalForm.error = '仅相关目录成员可发起关联申请。'
+    } else if (isApiError(error, 409)) {
+      linkProposalForm.error = '已存在相同的关联申请或关联关系。'
+    } else {
+      linkProposalForm.error = '提交关联申请失败，请核对填写内容后重试。'
+    }
+  } finally {
+    linkProposalForm.submitting = false
+  }
+}
+
+watch(
+  () => [route.query.tab, wiki.value, loading.value, editorPermission.value, historical.value] as const,
+  ([tab, currentWiki, isLoading, permission]) => {
+    if (tab !== 'edit') return
+    if (!currentWiki || isLoading || permission === 'unknown' || historical.value) return
+    activeTab.value = 'edit'
+    clearRouteIntent(['tab'])
+  },
+  { immediate: true },
+)
+
+watch(
+  () => [route.query.action, wiki.value] as const,
+  ([action, currentWiki]) => {
+    if (action !== 'link' || !currentWiki) return
+    consumeLinkRelaunchIntent()
+  },
+  { immediate: true },
+)
 
 async function handleEditorPublished(
   response: WikiPutResp,
@@ -735,6 +930,9 @@ function resetForEntity(): void {
   pendingItems.value = []
   pendingCapped.value = false
   pendingStatus.value = 'idle'
+  pendingGlobalScope.value = false
+  globalInboxToken += 1
+  linkProposalOpen.value = false
   selectedProposalId.value = ''
   proposalDetailsMap.value = {}
   proposalBaseMarkdownMap.value = {}
@@ -878,6 +1076,7 @@ async function loadInbox(
     pendingItems.value = []
     return
   }
+  pendingGlobalScope.value = false
   pendingStatus.value = 'loading'
   try {
     const response = await fetcher.call(
@@ -1520,48 +1719,51 @@ async function handleRevoke(payload: { linkId: string; reason: string }): Promis
   }
 }
 
-function asRetractLinks(item: InboxItem): RetractLinkSpec[] {
-  return Array.isArray(item.retract_links) ? (item.retract_links as RetractLinkSpec[]) : []
+async function loadGlobalInbox(): Promise<void> {
+  const fetcher = apiClient.value.getInbox
+  if (!fetcher) {
+    pendingStatus.value = 'unavailable'
+    pendingCapped.value = false
+    pendingItems.value = []
+    return
+  }
+  const token = ++globalInboxToken
+  const sess = sessionEpoch
+  pendingGlobalScope.value = true
+  pendingStatus.value = 'loading'
+  try {
+    const response = await fetcher.call(
+      apiClient.value,
+      { limit: INBOX_PAGE_LIMIT },
+      {},
+    )
+    if (token !== globalInboxToken || sess !== sessionEpoch) return
+    pendingItems.value = Array.isArray(response?.items) ? [...response.items] : []
+    pendingCapped.value = pendingItems.value.length >= INBOX_PAGE_LIMIT
+    pendingStatus.value = 'known'
+  } catch (error) {
+    if (token !== globalInboxToken || sess !== sessionEpoch || isAbortError(error)) return
+    pendingItems.value = []
+    pendingCapped.value = false
+    pendingStatus.value = 'error'
+  }
 }
 
-function asPendingLedgerAdds(item: InboxItem): PendingLedgerAddSpec[] {
-  return Array.isArray(item.pending_ledger_adds)
-    ? (item.pending_ledger_adds as PendingLedgerAddSpec[])
-    : []
+function handleClearScope(): void {
+  pendingGlobalScope.value = true
+  void loadGlobalInbox()
+  void router.push({ path: '/inbox' })
 }
 
-function retractTargetLabel(spec: RetractLinkSpec): string {
-  return spec.kind === 'claim' ? (spec.claim_id ?? '') : (spec.link_id ?? '')
-}
-
-function ledgerAddLabel(spec: PendingLedgerAddSpec): string {
-  if (spec.kind === 'rel') {
-    const args = Array.isArray(spec.args)
-      ? spec.args.map((arg) => arg.value).join(', ')
-      : ''
-    return `${spec.negative ? '否定关系' : '关系'} ${spec.predicate ?? ''}${spec.direction ? ` ${spec.direction}` : ''} (${args})`
+function refreshInbox(): void {
+  if (pendingGlobalScope.value) {
+    void loadGlobalInbox()
+    return
   }
-  if (spec.kind === 'claim') {
-    return `断言 ${spec.predicate ?? ''}`
-  }
-  if (spec.kind === 'obs') {
-    return `观察 ${spec.observation_id ?? ''}`
-  }
-  return `实体 ${spec.entity_id ?? ''}`
-}
-
-function inboxKindLabel(kind: string): string {
-  switch (kind) {
-    case 'WIKI_PROPOSAL':
-      return '词条修改建议'
-    case 'PEER_LINK_SOURCE':
-    case 'PEER_LINK_TARGET':
-      return '外部关联申请'
-    case 'SPACE_PENDING':
-      return '目录待审项'
-    default:
-      return '待审项'
-  }
+  const id = entityId.value
+  if (id === '') return
+  const signal = wikiController?.signal ?? new AbortController().signal
+  void loadInbox(id, activeLoad, sessionEpoch, signal)
 }
 
 watch(
@@ -1746,6 +1948,63 @@ onUnmounted(() => {
       </header>
 
       <div class="wiki-workspace__body">
+        <section v-if="linkProposalOpen" class="link-proposal" data-testid="link-proposal-form">
+          <header class="link-proposal__header">
+            <div>
+              <h2>发起新的关联申请</h2>
+              <p class="link-proposal__note">
+                已填入原关联的双方词条。请核对关系名称与依据后提交；这不会修改已断开的关联记录。
+              </p>
+            </div>
+            <button type="button" class="link-proposal__cancel" data-testid="link-proposal-cancel" @click="closeLinkProposal">
+              取消
+            </button>
+          </header>
+          <form class="link-proposal__form" @submit.prevent="submitLinkProposal">
+            <label class="link-proposal__field">
+              <span>源目录</span>
+              <input v-model="linkProposalForm.sourceSpacePath" data-testid="link-proposal-source-space" required />
+            </label>
+            <label class="link-proposal__field">
+              <span>源词条</span>
+              <input v-model="linkProposalForm.sourceEntityId" data-testid="link-proposal-source-entity" required />
+            </label>
+            <label class="link-proposal__field">
+              <span>目标目录</span>
+              <input v-model="linkProposalForm.targetSpacePath" data-testid="link-proposal-target-space" required />
+            </label>
+            <label class="link-proposal__field">
+              <span>目标词条</span>
+              <input v-model="linkProposalForm.targetEntityId" data-testid="link-proposal-target-entity" required />
+            </label>
+            <label class="link-proposal__field">
+              <span>关系名称</span>
+              <input v-model="linkProposalForm.predicate" data-testid="link-proposal-predicate" required />
+            </label>
+            <label class="link-proposal__field">
+              <span>依据所在目录</span>
+              <input v-model="linkProposalForm.evidenceOriginSpace" data-testid="link-proposal-evidence-space" required />
+            </label>
+            <label class="link-proposal__field">
+              <span>依据声明编号</span>
+              <input v-model="linkProposalForm.evidenceClaimId" data-testid="link-proposal-evidence-claim" required />
+            </label>
+            <p v-if="linkProposalForm.error" class="link-proposal__error" data-testid="link-proposal-error" role="alert">
+              {{ linkProposalForm.error }}
+            </p>
+            <p v-if="linkProposalForm.success" class="link-proposal__success" data-testid="link-proposal-success" role="status">
+              {{ linkProposalForm.success }}
+            </p>
+            <button
+              type="submit"
+              class="link-proposal__submit"
+              data-testid="link-proposal-submit"
+              :disabled="linkProposalForm.submitting"
+            >
+              {{ linkProposalForm.submitting ? '正在提交…' : '提交关联申请' }}
+            </button>
+          </form>
+        </section>
         <div
           v-if="hydrationRefreshPending"
           class="wiki-toast wiki-toast--warn"
@@ -1850,62 +2109,26 @@ onUnmounted(() => {
 
         <section
           v-else-if="activeTab === 'pending'"
-          class="wiki-placeholder"
+          class="wiki-pending-tab"
           data-testid="tab-pending-panel"
         >
-          <h2>待审核</h2>
-          <p v-if="pendingStatus === 'loading' || pendingStatus === 'idle'">
-            正在加载待审项…
+          <p v-if="pendingCapped" class="wiki-pending-summary" data-testid="pending-summary">
+            当前词条有至少 {{ pendingCount }} 项待审内容。
           </p>
-          <p v-else-if="pendingStatus === 'error'">
-            待审项加载失败，无法确认是否存在待审修改或外部连入申请，请稍后重试。
+          <p v-else-if="pendingCount > 0" class="wiki-pending-summary">
+            当前词条有 {{ pendingCount }} 项待审内容。
           </p>
-          <p v-else-if="pendingStatus === 'unavailable'">
-            当前无法获取待审项列表，请稍后重试。
-          </p>
-          <p v-else-if="pendingCount === 0">
-            当前词条暂无待审修改或外部连入申请。
-          </p>
-          <template v-else>
-            <p>当前词条有 {{ pendingCapped ? `至少 ${pendingCount}` : pendingCount }} 项待审内容：</p>
-            <ul class="wiki-pending-list">
-              <li
-                v-for="(item, index) in pendingItems"
-                :key="`${item.kind}-${item.link_id ?? item.proposal_id ?? item.pending_id ?? index}`"
-              >
-                <span class="wiki-pending-list__kind">{{ inboxKindLabel(item.kind) }}</span>
-                <span>{{ item.summary || item.predicate || '待审项' }}</span>
-                <ul
-                  v-if="asRetractLinks(item).length > 0"
-                  class="wiki-pending-retracts"
-                  data-testid="pending-retract-links"
-                >
-                  <li
-                    v-for="(spec, rIdx) in asRetractLinks(item)"
-                    :key="`retract-${rIdx}`"
-                    :data-testid="`pending-retract-${rIdx}`"
-                  >
-                    <span>撤回 {{ retractTargetLabel(spec) }}</span>
-                    <span v-if="spec.reason"> · 原因：{{ spec.reason }}</span>
-                  </li>
-                </ul>
-                <ul
-                  v-if="asPendingLedgerAdds(item).length > 0"
-                  class="wiki-pending-ledger-adds"
-                  data-testid="pending-ledger-adds"
-                >
-                  <li
-                    v-for="(spec, aIdx) in asPendingLedgerAdds(item)"
-                    :key="`add-${aIdx}`"
-                    :data-testid="`pending-ledger-add-${aIdx}`"
-                  >
-                    {{ ledgerAddLabel(spec) }}
-                  </li>
-                </ul>
-              </li>
-            </ul>
-            <p class="wiki-pending-hint">完整的审核操作将在待审核工作台接入后开放。</p>
-          </template>
+          <ApprovalQueuePane
+            :api="apiClient"
+            :entity-id="pendingGlobalScope ? '' : entityId"
+            :items="pendingItems"
+            :status="pendingStatus"
+            :capped="pendingCapped"
+            :can-govern="pendingQueueCanGovern"
+            :authorize-item="authorizePendingItem"
+            @refresh="refreshInbox"
+            @clear-scope="handleClearScope"
+          />
         </section>
 
         <WikiHistoryDiffPane
@@ -2202,4 +2425,16 @@ onUnmounted(() => {
     overflow-x: auto;
   }
 }
+.link-proposal { border: 1px solid var(--erya-border-strong); background: var(--erya-bg-surface); padding: 12px 14px; margin-bottom: 12px; }
+.link-proposal__header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 10px; }
+.link-proposal__header h2 { margin: 0 0 4px; font-family: var(--erya-font-display); font-size: 15px; }
+.link-proposal__note { margin: 0; font-size: 12px; color: var(--erya-text-secondary); }
+.link-proposal__cancel { border: 1px solid var(--erya-border-strong); background: var(--erya-bg-elevated); color: var(--erya-text-secondary); font-size: 11px; padding: 3px 10px; cursor: pointer; }
+.link-proposal__form { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px 12px; align-items: end; }
+.link-proposal__field { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--erya-text-secondary); }
+.link-proposal__field input { border: 1px solid var(--erya-border-strong); background: var(--erya-bg-inset); color: var(--erya-text-primary); font-size: 12px; padding: 5px 7px; }
+.link-proposal__error { grid-column: 1 / -1; margin: 0; font-size: 12px; color: #e4b6b8; }
+.link-proposal__success { grid-column: 1 / -1; margin: 0; font-size: 12px; color: #a9d3c3; }
+.link-proposal__submit { justify-self: start; border: 1px solid var(--erya-signal-ice); background: rgba(62, 143, 176, 0.16); color: #bfe3f2; font-size: 12px; padding: 6px 12px; cursor: pointer; }
+.link-proposal__submit:disabled { opacity: 0.5; cursor: not-allowed; }
 </style>

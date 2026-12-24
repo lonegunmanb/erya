@@ -81,7 +81,8 @@ describe('App HUD shell', () => {
     await wrapper.find('.hud-nav__tab[href="/inbox"]').trigger('click')
     await flushPromises()
     expect(router.currentRoute.value.path).toBe('/inbox')
-    expect(wrapper.find('.workspace-placeholder__title').text()).toBe('审查与待办')
+    expect(wrapper.find('[data-testid="review-inbox-view"]').exists()).toBe(true)
+    expect(wrapper.find('.review-inbox__title h1').text()).toBe('审查与待办')
 
     await wrapper.find('.hud-nav__tab[href="/graph"]').trigger('click')
     await flushPromises()

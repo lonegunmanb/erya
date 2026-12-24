@@ -2,6 +2,7 @@ import { createRouter, createWebHistory, type RouteRecordRaw, type RouterHistory
 import KnowledgeGraphView from '../views/KnowledgeGraphView.vue'
 import WorkspacePlaceholder from '../views/WorkspacePlaceholder.vue'
 import WikiWorkspaceView from '../views/WikiWorkspaceView.vue'
+import ReviewInboxView from '../views/ReviewInboxView.vue'
 
 export const routes: RouteRecordRaw[] = [
   {
@@ -21,7 +22,12 @@ export const routes: RouteRecordRaw[] = [
   {
     path: '/inbox',
     name: 'inbox',
-    component: WorkspacePlaceholder,
+    component: ReviewInboxView,
+    props: (route) => ({
+      spacePath: typeof route.query.space === 'string' ? route.query.space : undefined,
+      entityId: typeof route.query.entity_id === 'string' ? route.query.entity_id : undefined,
+      initialTab: typeof route.query.tab === 'string' ? route.query.tab : undefined,
+    }),
     meta: {
       title: '审查与待办',
       description: '处理待审修订、冲突与治理待办。',
