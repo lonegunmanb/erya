@@ -12,8 +12,9 @@ This repository implements **`erya` (`尔雅`)** (`github.com/lonegunmanb/erya`)
    - **Stage 3 (Completed — L2 TLA+ Model-First Dapr Actors, `--compose` Verification & Cluster Host)**: `docs/stage3/README.md` and `docs/stage3/017-*.md` through `docs/stage3/021-*.md`.
    - **Stage 4 (Completed — L3-1 REST + WebSocket Control Plane, Native Cursor Event Streams & `SearchProjection` SPI)**: `docs/stage4/README.md` and `docs/stage4/022-*.md` through `docs/stage4/026-*.md`.
    - **Stage 5 (Completed — L3-2 `erya` CLI Binary, `erya server`, Governance/Space/Search Commands & NDJSON `erya events watch`)**: `docs/stage5/README.md` and `docs/stage5/027-*.md` through `docs/stage5/031-*.md`.
-   - **Stage 6 (Active — v2 Five-Dimension Orthogonal Architecture Refactoring, Collaboration/Blob/Archive Enablers & Embedded WebUI)**: `docs/stage6/README.md` and `docs/stage6/032-*.md` through `docs/stage6/051-*.md` (MUST be read and followed verbatim before running `/speckit-specify` or `/speckit-plan` on any Stage 6 slice; UI design source of truth is frozen in `docs/design/webui/DESIGN.md` and `docs/design/webui/screens/new-01..04.md`).
-   - **Future Directional Roadmap**: `docs/roadmap.md` (intentionally unnumbered after Stage 6 so urgent tasks or stages can be inserted flexibly; do NOT pre-create `docs/stage7/`+ directories until explicitly initiated).
+   - **Stage 6 (Completed — v2 Five-Dimension Orthogonal Architecture Refactoring, Collaboration/Blob/Archive Enablers & Embedded WebUI)**: `docs/stage6/README.md` and `docs/stage6/032-*.md` through `docs/stage6/051-*.md`.
+   - **Stage 7 (Active — Ontology & Process Modeling, Delegated Private Draft Collaboration, MCP Control Plane, Canonical URI, Event Auto-Spawn & WebUI v3.0)**: `docs/stage7/README.md` and `docs/stage7/052-*.md` through `docs/stage7/085-*.md` (MUST be read and followed verbatim before running `/speckit-specify` or `/speckit-plan` on any Stage 7 slice; UI source of truth is frozen in `docs/design/webui/DESIGN.md` v3.0 and `docs/design/webui/screens/s7-01..05.html`, preserving all `new-01..04` interactions with zero embedded Agent chat/buttons).
+   - **Future Directional Roadmap**: `docs/roadmap.md` (intentionally unnumbered after Stage 7 so urgent tasks or stages can be inserted flexibly; do NOT pre-create `docs/stage8/`+ directories until explicitly initiated).
 4. **Active Feature Contracts**: `specs/<###-feature>/` (`spec.md`, `plan.md`, `research.md`, `data-model.md`, `contracts/`, `tasks.md`).
 
 ## 2. Pre-Task Investigation & Anti-Monolith Sizing (NON-NEGOTIABLE)
@@ -29,8 +30,8 @@ This repository implements **`erya` (`尔雅`)** (`github.com/lonegunmanb/erya`)
 - **Strict L3 Delivery Order & 4-Surface Parity (API / CLI / WebUI / MCP)**:
   1. **REST + WebSocket API (`internal/server`)** — Completed in Stage 4; evolved to v2 + Wave B in Stage 6.
   2. **`erya` CLI (`cmd/erya` + `internal/cli`)** — Completed in Stage 5; kept 1:1 in sync with every Stage 6 API addition (`038`, `041`–`043`, `045`).
-  3. **Embedded WebUI (`web/` -> `internal/webui` `go:embed`) — Stitch Design Gate PASSED**: Google Stitch UI design (`docs/design/webui/DESIGN.md` + `new-01`..`new-04`) is finalized and approved; scheduled in Stage 6 Wave C (`046`–`051`).
-  4. **MCP Server + SEP-3415 Events (`internal/mcpserver` + `erya mcp stdio`)** — Scheduled immediately after Stage 6, exposing the exact unified v2 + Wave B REST contract 1:1.
+  3. **Embedded WebUI (`web/` -> `internal/webui` `go:embed`) — Completed in Stage 6 Wave C (`046`–`051`)**: Upgraded in Stage 7 (`069`–`071`, `076`, `083`–`084`) with CodeMirror 6 `@codemirror/collab`, Live Preview Markdown rendering with 12 interactive Erya primitive capsules (code-fence exempt + raw toggle), read-only live state machine SVG, 4-axis diagnostics, transient Awareness (zero Agent chat/buttons), global `+ 新建词条` 5-`ObjectKind` modal, `🔑 委托凭据` drawer, bi-temporal replay bar, and `new-03` 5-`ObjectKind` UML/Lightning shapes (preserving 100% of `new-03` zero-crossing straight-edge drag & infinite expansion).
+  4. **MCP Server + SEP-3415 Events (`internal/mcpserver` + `erya mcp stdio`)** — Active in Stage 7 Wave D (`067`–`068`), exposing the unified Stage 6 v2 + Stage 7 Wave B REST contract 1:1 alongside the 5 collaborative draft/publish Tools, `focus_ref` Awareness, and MCP `2026-07-28` `subscriptions/listen`.
 
 ## 4. Spec-Driven Development (GitHub Spec Kit)
 

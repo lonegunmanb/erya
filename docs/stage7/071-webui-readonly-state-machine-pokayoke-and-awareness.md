@@ -2,7 +2,7 @@
 
 > **所属阶段**：Stage 7 · Wave D（过程可视化与瞬态焦点联动）  
 > **前置依赖**：切片 `068`、`070`  
-> **工作量预算**：`C=3, B=2, L=1 (WikiEditorPane.vue 预估增量，待 Stage 6 Wave C 落盘复核), S=2, G=0 => SWU=8`（S，上限 `<=12`；单文件行子能力 `<=2`；禁止 `*.go` 通配）
+> **工作量预算**：`C=3, B=2, L=3 (实测 WikiEditorPane.vue 4782 LOC — 仅薄挂载 3 个独立子组件), S=2, G=0 => SWU=10`（M，上限 `<=12`；单文件行子能力 `<=2`；禁止 `*.go` 通配）
 
 ---
 
@@ -28,7 +28,7 @@
 | `web/src/components/wiki/ProcessStateMachineSvg.vue` | 新增文件：只读自动布局状态机 SVG（初始态/终态/幽灵节点/高亮选中与 Agent 变更脉冲）。 |
 | `web/src/components/wiki/PokaYokeDiagnosticsBar.vue` | 新增文件：四轴静态防呆诊断条与源码行列跳转。 |
 | `web/src/components/wiki/ProcessInspectorPanel.vue` | 新增文件：右侧只读状态/迁移属性与编译后 Mangle 规则检查器。 |
-| `web/src/components/wiki/WikiEditorPane.vue` | 装配上方状态机/诊断条、右侧检查器与双向 Awareness WS 上报/被动高亮。 |
+| `web/src/components/wiki/WikiEditorPane.vue` | 实测 4782 LOC：仅薄挂载上方状态机/诊断条、右侧检查器与双向 Awareness 回调，所有新逻辑收敛于上述 3 个独立组件。 |
 | `web/src/components/wiki/ProcessStateMachine.spec.ts` | 新增文件：Vitest 渲染、幽灵节点、Awareness 上报与对抗测试矩阵。 |
 
 ---

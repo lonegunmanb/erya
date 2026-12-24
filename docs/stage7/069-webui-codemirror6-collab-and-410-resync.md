@@ -2,7 +2,7 @@
 
 > **所属阶段**：Stage 7 · Wave D（WebUI 实时草稿协同底座）  
 > **前置依赖**：Stage 6 切片 `048`、切片 `065`  
-> **工作量预算**：`C=3, B=2, L=1 (WikiEditorPane.vue 预估 ≈700 LOC，待 Stage 6 Wave C 落盘复核), S=3, G=0 => SWU=9`（M，上限 `<=12`；单文件行子能力 `<=2`；禁止 `*.go` 通配）
+> **工作量预算**：`C=3, B=2, L=3 (实测 WikiEditorPane.vue 4782 LOC — 严格仅做薄插槽替换，所有 CM6/410 逻辑放独立组件), S=3, G=0 => SWU=11`（M/L，上限 `<=12`；单文件行子能力 `<=2`；禁止 `*.go` 通配）
 
 ---
 
@@ -31,7 +31,7 @@
 | `web/package.json` | 新增 `@codemirror/state`、`@codemirror/view`、`@codemirror/commands`、`@codemirror/collab` 轻量核心依赖。 |
 | `web/src/api/draftCollab.ts` | 新增文件：草稿 `/deltas`、`/receipts`、双版本 CAS 发布 API 封装与 `410` 恢复状态机。 |
 | `web/src/components/wiki/CodeMirrorDraftEditor.vue` | 新增文件：CodeMirror 6 `@codemirror/collab` 封装、IME/独立 Undo 与 `draft_id` 复制状态栏。 |
-| `web/src/components/wiki/WikiEditorPane.vue` | 替换原生编辑区为 `CodeMirrorDraftEditor` 并接入 `410` 三方合并恢复提示（待 Stage 6 Wave C 落盘后复核 LOC）。 |
+| `web/src/components/wiki/WikiEditorPane.vue` | 实测 4782 LOC：仅做薄插槽替换（替换原生编辑区为 `CodeMirrorDraftEditor` 并挂载 `410` 三方合并恢复横幅），严禁在此文件内新增大段业务逻辑。 |
 | `web/src/components/wiki/CodeMirrorDraftEditor.spec.ts` | 新增文件：Vitest 协同增量、独立 Undo、`410` 核实回执与对抗测试矩阵。 |
 
 ---
