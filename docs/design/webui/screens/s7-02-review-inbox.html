@@ -1,0 +1,692 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=1440, initial-scale=1.0" />
+  <title>02 审查与待办工作区 — erya (尔雅)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=IBM+Plex+Sans:wght@500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Noto+Sans+SC:wght@500;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-void: #0F1722;
+      --bg-surface: #151E2C;
+      --bg-elevated: #1B2638;
+      --bg-inset: #121A26;
+      --border-subtle: #222F42;
+      --border-strong: #2F3F57;
+      --reticle: #5A6F8C;
+      --text-primary: #C2CCD9;
+      --text-secondary: #8C9BAE;
+      --text-muted: #8394A9;
+
+      --sig-crimson: #9E3E42;
+      --sig-crimson-hi: #DF7B7E;
+      --sig-crimson-tint: rgba(158, 62, 66, 0.14);
+      --sig-amber: #9A7838;
+      --sig-amber-hi: #DFB564;
+      --sig-amber-tint: rgba(154, 120, 56, 0.14);
+      --sig-sage: #427562;
+      --sig-sage-hi: #7EC4A7;
+      --sig-sage-tint: rgba(66, 117, 98, 0.15);
+      --sig-ice: #4D7396;
+      --sig-ice-hi: #8DB4D6;
+      --sig-ice-tint: rgba(77, 115, 150, 0.15);
+      --sig-agent: #3B8EA5;
+      --sig-agent-hi: #6EC4DC;
+      --sig-slate: #64748B;
+
+      --font-display: 'Chakra Petch', 'Noto Sans SC', sans-serif;
+      --font-body: 'IBM Plex Sans', 'Noto Sans SC', sans-serif;
+      --font-mono: 'JetBrains Mono', 'Noto Sans SC', monospace;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; border-radius: 0; }
+    [hidden] { display: none !important; }
+    * { scrollbar-width: thin; scrollbar-color: #2F3F57 #0F1722; }
+    *::-webkit-scrollbar { width: 6px; height: 6px; }
+    *::-webkit-scrollbar-track { background: #0F1722; }
+    *::-webkit-scrollbar-thumb { background: #2F3F57; }
+
+    html, body {
+      margin: 0; padding: 0; width: 1440px; height: 960px; overflow: hidden;
+      background: var(--bg-void); color: var(--text-primary);
+      font-family: var(--font-body); font-weight: 500; font-size: 13px; line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+    button, input, textarea, select { font-family: inherit; }
+    .tabular { font-variant-numeric: tabular-nums; }
+    @keyframes samaritan-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.88; } }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; transition: none !important; }
+    }
+
+    .shell-root {
+      position: relative; width: 1440px; height: 960px;
+      display: grid; grid-template-rows: 44px 1fr 34px;
+      background: var(--bg-void); border: 1px solid var(--border-subtle);
+    }
+    .shell-root.ws-open { grid-template-rows: 44px 1fr 176px; }
+
+    /* TOP HUD */
+    .top-hud {
+      height: 44px; background: var(--bg-surface); border-bottom: 1px solid var(--border-strong);
+      display: flex; align-items: center; justify-content: space-between; padding: 0 12px; gap: 10px;
+    }
+    .hud-left { display: flex; align-items: center; gap: 10px; }
+    .brand-mark {
+      display: flex; align-items: center; gap: 6px; font-family: var(--font-display);
+      font-weight: 700; font-size: 14px; letter-spacing: 0.05em; color: var(--text-primary);
+      padding-right: 10px; border-right: 1px solid var(--border-subtle); white-space: nowrap;
+    }
+    .tri { color: var(--sig-crimson-hi); display: inline-block; }
+    .tri-pulse { animation: samaritan-pulse 2.4s ease-in-out infinite; }
+    .cmdk-trigger {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      width: 224px; height: 28px; padding: 0 8px; background: var(--bg-inset);
+      border: 1px solid var(--border-strong); color: var(--text-muted); font-size: 11.5px; cursor: pointer;
+    }
+    .keycap {
+      font-family: var(--font-mono); font-size: 10px; font-weight: 700; color: var(--text-secondary);
+      background: var(--bg-elevated); border: 1px solid var(--border-strong); padding: 1px 5px;
+    }
+    .hud-nav { display: flex; align-items: center; height: 44px; gap: 2px; }
+    .hud-tab {
+      height: 44px; padding: 0 14px; display: inline-flex; align-items: center; gap: 6px;
+      font-size: 12.5px; font-weight: 600; color: var(--text-secondary);
+      border: none; border-bottom: 2px solid transparent; background: transparent; cursor: pointer; white-space: nowrap;
+    }
+    .hud-tab.active { color: var(--text-primary); border-bottom-color: var(--sig-ice-hi); background: rgba(77, 115, 150, 0.1); }
+    .hud-badge {
+      font-family: var(--font-mono); font-size: 10px; font-weight: 700; padding: 1px 5px;
+      background: var(--sig-amber-tint); color: var(--sig-amber-hi); border: 1px solid var(--sig-amber);
+    }
+    .hud-right { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+    .hud-btn {
+      height: 28px; padding: 0 9px; background: var(--bg-elevated); border: 1px solid var(--border-strong);
+      color: var(--text-primary); font-size: 11.5px; font-weight: 600; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 5px;
+    }
+    .user-chip {
+      height: 28px; padding: 0 9px; background: var(--bg-inset); border: 1px solid var(--border-strong);
+      color: var(--text-primary); font-size: 11.5px; font-weight: 600;
+      display: inline-flex; align-items: center; gap: 6px;
+    }
+    .sq-human { display: inline-block; width: 7px; height: 7px; background: var(--sig-ice-hi); }
+
+    /* MAIN SPLIT: 420px INBOX + FLEX INSPECTOR */
+    .inbox-layout {
+      display: grid; grid-template-columns: 420px 1fr; min-height: 0; overflow: hidden;
+    }
+    .inbox-list-pane {
+      background: var(--bg-surface); border-right: 1px solid var(--border-strong);
+      display: flex; flex-direction: column; min-height: 0;
+    }
+    .filter-bar {
+      padding: 10px 12px; border-bottom: 1px solid var(--border-strong); background: var(--bg-inset);
+      display: flex; flex-wrap: wrap; gap: 6px;
+    }
+    .flt-btn {
+      padding: 3px 8px; border: 1px solid var(--border-strong); background: var(--bg-surface);
+      color: var(--text-secondary); font-size: 11px; font-weight: 600; cursor: pointer;
+    }
+    .flt-btn.active { background: var(--sig-ice-tint); border-color: var(--sig-ice-hi); color: var(--sig-ice-hi); }
+    .inbox-cards { flex: 1; overflow-y: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 10px; }
+
+    .inbox-card {
+      background: var(--bg-elevated); border: 1px solid var(--border-strong); padding: 11px 12px;
+      cursor: pointer; position: relative;
+    }
+    .inbox-card:hover { border-color: var(--sig-ice); }
+    .inbox-card.active {
+      border-color: var(--sig-ice-hi); background: rgba(27, 38, 56, 0.95);
+    }
+    .inbox-card.active::before, .inbox-card.active::after {
+      content: ''; position: absolute; width: 8px; height: 8px; pointer-events: none;
+    }
+    .inbox-card.active::before { top: -2px; left: -2px; border-top: 2px solid var(--reticle); border-left: 2px solid var(--reticle); }
+    .inbox-card.active::after { bottom: -2px; right: -2px; border-bottom: 2px solid var(--reticle); border-right: 2px solid var(--reticle); }
+
+    .card-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; font-size: 11px; }
+    .para-amber { color: var(--sig-amber-hi); font-weight: 700; margin-right: 4px; }
+    .drift-pill {
+      display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; margin-top: 6px;
+      background: var(--sig-amber-tint); border: 1px solid var(--sig-amber); color: var(--sig-amber-hi);
+      font-size: 11px; font-weight: 700;
+    }
+    .card-meta { margin-top: 6px; font-size: 11px; color: var(--text-muted); display: flex; justify-content: space-between; }
+
+    /* RIGHT INSPECTOR */
+    .inspector-pane {
+      background: var(--bg-void); padding: 16px 20px; overflow-y: auto;
+      display: flex; flex-direction: column; gap: 14px;
+    }
+    .summary-strip {
+      background: var(--bg-surface); border: 1px solid var(--border-strong); padding: 12px 14px;
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px;
+    }
+    .sum-k { font-size: 11px; color: var(--text-muted); margin-bottom: 2px; }
+    .sum-v { font-size: 12.5px; font-weight: 600; color: var(--text-primary); font-family: var(--font-mono); }
+
+    .drift-alert-box {
+      background: var(--sig-amber-tint); border: 1px solid var(--sig-amber); border-left: 4px solid var(--sig-amber-hi);
+      padding: 12px 14px;
+    }
+    .drift-cols {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 10px;
+    }
+    .drift-col {
+      background: var(--bg-inset); border: 1px solid var(--border-strong); padding: 10px 12px;
+    }
+    .drift-col.new-eff { border-color: var(--sig-amber-hi); }
+
+    .fold-card {
+      background: var(--bg-surface); border: 1px solid var(--border-strong);
+    }
+    .fold-hd {
+      padding: 8px 12px; background: var(--bg-elevated); border-bottom: 1px solid var(--border-subtle);
+      display: flex; justify-content: space-between; align-items: center; cursor: pointer; font-weight: 600; font-size: 12px;
+    }
+    .fold-body { padding: 10px 12px; font-size: 12px; color: var(--text-secondary); }
+
+    .approval-bar {
+      background: var(--bg-surface); border: 1px solid var(--border-strong); padding: 12px 14px;
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .btn-disabled {
+      height: 30px; padding: 0 12px; background: var(--bg-inset); border: 1px solid var(--border-subtle);
+      color: var(--text-muted); font-size: 12px; font-weight: 600; cursor: not-allowed; opacity: 0.6;
+    }
+    .btn-repreview {
+      height: 30px; padding: 0 14px; background: var(--sig-amber-tint); border: 1px solid var(--sig-amber-hi);
+      color: var(--sig-amber-hi); font-size: 12px; font-weight: 700; cursor: pointer;
+    }
+    .btn-repreview:hover { background: rgba(154, 120, 56, 0.28); }
+    .btn-reject {
+      height: 30px; padding: 0 12px; background: var(--sig-crimson-tint); border: 1px solid var(--sig-crimson);
+      color: var(--sig-crimson-hi); font-size: 12px; font-weight: 700; cursor: pointer;
+    }
+    .btn-sm {
+      height: 26px; padding: 0 9px; background: var(--bg-elevated); border: 1px solid var(--border-strong);
+      color: var(--text-primary); font-size: 11.5px; font-weight: 600; cursor: pointer;
+    }
+    .comment-input {
+      flex: 1; height: 30px; padding: 0 10px; background: var(--bg-inset);
+      border: 1px solid var(--border-strong); color: var(--text-primary); font-size: 12px;
+    }
+
+    /* Stage 7 Directory Policy Preview Card */
+    .kind-pill {
+      padding: 2px 8px; border: 1px solid var(--border-strong); background: var(--bg-inset);
+      font-size: 11px; color: var(--text-secondary); cursor: pointer;
+    }
+    .kind-pill.active { border-color: var(--sig-ice-hi); color: var(--sig-ice-hi); background: var(--sig-ice-tint); }
+
+    /* WS CONSOLE */
+    .ws-console { background: var(--bg-surface); border-top: 1px solid var(--border-strong); display: flex; flex-direction: column; overflow: hidden; }
+    .ws-bar {
+      height: 34px; padding: 0 12px; display: flex; align-items: center; justify-content: space-between;
+      font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary); cursor: pointer; flex-shrink: 0;
+    }
+    .ws-dot { display: inline-block; width: 7px; height: 7px; background: var(--sig-sage-hi); margin-right: 6px; }
+    .ws-log {
+      flex: 1; overflow-y: auto; background: var(--bg-inset); border-top: 1px solid var(--border-subtle);
+      padding: 6px 12px; font-family: var(--font-mono); font-size: 11px; line-height: 1.55; color: var(--text-secondary);
+    }
+    .toast {
+      position: absolute; bottom: 44px; right: 16px; z-index: 60;
+      background: var(--bg-elevated); border: 1px solid var(--sig-ice-hi); padding: 7px 12px;
+      font-size: 12px; color: var(--text-primary); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+    }
+  </style>
+</head>
+<body>
+<div class="shell-root" id="shellRoot">
+  <!-- TOP HUD -->
+  <header class="top-hud">
+    <div class="hud-left">
+      <div class="brand-mark"><span class="tri tri-pulse">▲</span><span>ERYA // 尔雅</span></div>
+      <button class="cmdk-trigger" type="button" onclick="showToast('⌘K 全局检索就绪')">
+        <span>⌘K 全局检索</span><span class="keycap">⌘K</span>
+      </button>
+      <nav class="hud-nav">
+        <button class="hud-tab" type="button" onclick="showToast('已切换至：01 词条百科工作区')">词条百科</button>
+        <button class="hud-tab active" type="button">审查与待办 <span class="hud-badge tabular">4</span></button>
+        <button class="hud-tab" type="button" onclick="showToast('已切换至：03 关联图谱工作区')">关联图谱</button>
+        <button class="hud-tab" type="button" onclick="showToast('已切换至：04 目录管理工作区')">目录管理</button>
+      </nav>
+    </div>
+    <div class="hud-right">
+      <button class="hud-btn" type="button" style="border-color:var(--sig-sage); color:var(--sig-sage-hi); background:var(--sig-sage-tint);" onclick="showToast('已触发全局 + 新建词条流程（支持 5 类 ObjectKind）')">+ 新建</button>
+      <button class="hud-btn" type="button" onclick="openDirSettings()">⚙ 目录设置</button>
+      <button class="hud-btn" type="button" onclick="showToast('当前生效委托凭据：▲ claude-desktop (剩余 18h)')">🔑 委托凭据</button>
+      <div class="user-chip"><span class="sq-human"></span><span>alice (Owner)</span></div>
+    </div>
+  </header>
+
+  <!-- INBOX LAYOUT -->
+  <main class="inbox-layout">
+    <!-- LEFT 420px INBOX -->
+    <aside class="inbox-list-pane">
+      <div class="filter-bar">
+        <button class="flt-btn active" type="button" onclick="filterInbox('all', this)">全部 (4)</button>
+        <button class="flt-btn" type="button" onclick="filterInbox('peering', this)">跨目录握手 (1)</button>
+        <button class="flt-btn" type="button" onclick="filterInbox('spawn', this)">内容/建单提案 (2)</button>
+        <button class="flt-btn" type="button" onclick="filterInbox('bot', this)">故障 Bot 回退 (1)</button>
+      </div>
+      <div class="inbox-cards">
+        <div class="inbox-card active" data-cat="spawn" onclick="selectInbox(0, this)">
+          <div class="card-top">
+            <span><span class="para-amber">▱</span><strong>[自动建单提案]</strong></span>
+            <span class="tabular" style="font-family:var(--font-mono); color:var(--text-muted);">14:36</span>
+          </div>
+          <div style="font-weight:600; color:var(--text-primary);">小刘提交「12-24 商铺带看」→ 拟新建 租赁跟进 P1</div>
+          <div class="drift-pill">⚠ 审批目标已漂移 · 需重新预览</div>
+          <div class="card-meta"><span>■ 小刘</span><span>/china/shanghai/sales</span></div>
+        </div>
+
+        <div class="inbox-card" data-cat="spawn" onclick="selectInbox(1, this)">
+          <div class="card-top">
+            <span><span style="color:var(--sig-ice-hi); font-weight:700;">▣</span> <strong>[过程定义升级]</strong></span>
+            <span class="tabular" style="font-family:var(--font-mono); color:var(--text-muted);">13:18</span>
+          </div>
+          <div style="font-weight:600; color:var(--text-primary);">商铺租赁签约流程 v1 → v2（含 SemanticManifest 变更）</div>
+          <div class="card-meta"><span>■ alice</span><span>/china/shanghai/sales</span></div>
+        </div>
+
+        <div class="inbox-card" data-cat="peering" onclick="selectInbox(2, this)">
+          <div class="card-top">
+            <span><span style="color:var(--sig-amber-hi); font-weight:700;">⬡⇄</span> <strong>[跨目录握手]</strong></span>
+            <span class="tabular" style="font-family:var(--font-mono); color:var(--text-muted);">11:42</span>
+          </div>
+          <div style="font-weight:600; color:var(--text-primary);">启明创投二期基金 领投 浦东星河实业 · 待目标目录确认 v2</div>
+          <div class="card-meta"><span>/finance/pe-funds → /shanghai/corp</span><span style="color:var(--sig-amber-hi);">待确认</span></div>
+        </div>
+
+        <div class="inbox-card" data-cat="bot" onclick="selectInbox(3, this)">
+          <div class="card-top">
+            <span><span style="color:var(--sig-crimson-hi); font-weight:700;">▲</span> <strong>[故障 Bot 回退]</strong></span>
+            <span class="tabular" style="font-family:var(--font-mono); color:var(--text-muted);">09:20</span>
+          </div>
+          <div style="font-weight:600; color:var(--text-primary);">extractor-01 误标 3 条带看时间，建议批量回退至 rev 41</div>
+          <div class="card-meta"><span>▲ extractor-01</span><span style="color:var(--sig-crimson-hi);">需回退</span></div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- RIGHT INSPECTOR -->
+    <section class="inspector-pane" id="inspMain">
+      <!-- Detail 0: 409 SPAWN_PROPOSAL_DRIFTED -->
+      <div id="detail0" style="display:flex; flex-direction:column; gap:14px;">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <h1 style="margin:0; font-family:var(--font-display); font-size:17px;">[自动建单提案] 12-24 商铺带看 → 租赁跟进 P1</h1>
+          <span style="font-family:var(--font-mono); font-size:11px; color:var(--sig-amber-hi); border:1px solid var(--sig-amber); padding:2px 8px; background:var(--sig-amber-tint);">目标已漂移 · 需重验</span>
+        </div>
+
+        <!-- Top Summary -->
+        <div class="summary-strip">
+          <div><div class="sum-k">触发事件</div><div class="sum-v">⚡ 12-24 商铺带看</div></div>
+          <div><div class="sum-k">触发规则</div><div class="sum-v">leasing_from_viewing@v1</div></div>
+          <div><div class="sum-k">去重键</div><div class="sum-v">客户:王先生 + 房源:301商铺</div></div>
+          <div>
+            <div class="sum-k">证据来源</div>
+            <div class="sum-v">◉ 报告人自述（人类业务员）</div>
+          </div>
+        </div>
+        <div style="font-size:11.5px; color:var(--text-muted); margin-top:-8px;">
+          注：受托 Agent 必须绑定原始依据，不可使用人类自述。
+        </div>
+
+        <!-- 409 Drift Re-Verification Box -->
+        <div class="drift-alert-box">
+          <div style="font-weight:700; font-size:13.5px; color:var(--sig-amber-hi);">⚠ 审批期间目标状态已变化，禁止直接批准</div>
+          <div style="font-size:12px; color:var(--text-secondary); margin-top:2px;">提交提案后，同去重键下检测到并发创建的过程实例，必须确认最新执行效果后方可批准。</div>
+          <div class="drift-cols">
+            <div class="drift-col">
+              <div style="font-size:11.5px; color:var(--text-muted); margin-bottom:4px;">提交时预览效果 (14:36)</div>
+              <div style="font-weight:700; color:var(--text-primary);">新建过程实例 P1（初始态：待带看）</div>
+            </div>
+            <div class="drift-col new-eff">
+              <div style="font-size:11.5px; color:var(--sig-amber-hi); margin-bottom:4px;">当前实时重验效果 (14:52)</div>
+              <div style="font-weight:700; color:var(--sig-amber-hi);">检测到并发已存在活跃实例 P2 → 批准将改为【推进现有实例 P2】</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Collapsible Process Upgrade Impact Preview -->
+        <div class="fold-card">
+          <div class="fold-hd" onclick="toggleFold('upgradeFoldBody', this)">
+            <span>▣ 过程升级影响预览（商铺租赁签约流程 v1 → v2）</span>
+            <span>▾ 展开/收起</span>
+          </div>
+          <div class="fold-body" id="upgradeFoldBody">
+            仅升级 <code style="font-family:var(--font-mono); color:var(--sig-ice-hi);">eligible_viewing</code> 守卫规则时，旧实例 P1 / P2 维持 <strong style="color:var(--text-primary);">@v1 零漂移</strong>，不会重算或破坏已签发的过程语义清单。
+          </div>
+        </div>
+
+        <!-- Approval Action Bar -->
+        <div class="approval-bar">
+          <div style="display:flex; align-items:center; gap:10px;">
+            <input class="comment-input" id="approveComment" type="text" placeholder="必填审批批注（例如：确认合并推进至现有实例 P2）" />
+            <button class="btn-disabled" type="button" disabled title="目标已漂移，禁止直接批准">直接批准</button>
+            <button class="btn-repreview" type="button" onclick="confirmDriftApprove()">确认新效果并重新预览批准</button>
+            <button class="btn-reject" type="button" onclick="showToast('已驳回该自动建单提案')">驳回</button>
+          </div>
+        </div>
+
+        <!-- Stage 7 Directory Policy Preview Card -->
+        <div class="fold-card">
+          <div class="fold-hd" onclick="toggleFold('dirPolicyBody', this)">
+            <span>⚙ 目录策略预览 (/china/shanghai/sales)</span>
+            <span>▾ 展开/收起</span>
+          </div>
+          <div class="fold-body" id="dirPolicyBody" style="display:flex; flex-direction:column; gap:10px;">
+            <div style="display:flex; align-items:center; justify-content:space-between; background:var(--bg-inset); padding:8px 10px; border:1px solid var(--border-subtle);">
+              <div>
+                <div style="font-weight:700; color:var(--text-primary);">允许本目录事件按规则自动建单</div>
+                <div style="font-size:11px; color:var(--text-muted);">三方合取：目录允许 ∧ 过程定义允许 ∧ 录入未开严格模式</div>
+              </div>
+              <button class="btn-sm" id="autoSpawnToggle" type="button" style="border-color:var(--sig-sage); color:var(--sig-sage-hi); background:var(--sig-sage-tint);" onclick="toggleAutoSpawn(this)">✓ 已开启</button>
+            </div>
+            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+              <span style="font-size:11px; color:var(--text-muted);">目录对象类型筛选快捷标：</span>
+              <span class="kind-pill active" onclick="pickKindPill(this)">全部</span>
+              <span class="kind-pill" onclick="pickKindPill(this)">⬡ 实体</span>
+              <span class="kind-pill" onclick="pickKindPill(this)">⚡ 事件</span>
+              <span class="kind-pill" onclick="pickKindPill(this)">⊞ 类型</span>
+              <span class="kind-pill" onclick="pickKindPill(this)">▣ 过程定义</span>
+              <span class="kind-pill" onclick="pickKindPill(this)">▤ 过程实例</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Detail 1: Process Definition SemanticManifest Upgrade (v1 -> v2) -->
+      <div id="detail1" hidden style="display:flex; flex-direction:column; gap:14px;">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <h1 style="margin:0; font-family:var(--font-display); font-size:17px;">[过程定义升级] 商铺租赁签约流程 v1 → v2</h1>
+          <span style="font-family:var(--font-mono); font-size:11px; color:var(--sig-ice-hi); border:1px solid var(--sig-ice); padding:2px 8px; background:var(--sig-ice-tint);">SemanticManifest 变更 · 待审核</span>
+        </div>
+        <div class="summary-strip">
+          <div><div class="sum-k">目标过程</div><div class="sum-v">▣ 商铺租赁签约流程</div></div>
+          <div><div class="sum-k">版本跃迁</div><div class="sum-v">v1 → v2 (rev 281)</div></div>
+          <div><div class="sum-k">旧实例锁定</div><div class="sum-v" style="color:var(--sig-sage-hi);">P1 / P2 维持 @v1 零漂移</div></div>
+          <div><div class="sum-k">提交者</div><div class="sum-v">■ alice (Owner)</div></div>
+        </div>
+        <div class="fold-card">
+          <div class="fold-hd"><span>SemanticManifest 结构化 Diff（#m_7f2a → #m_9c4b）</span><span style="font-family:var(--font-mono); font-size:11px; color:var(--sig-sage-hi);">零破坏性变更</span></div>
+          <div class="fold-body" style="font-family:var(--font-mono); font-size:11.5px; line-height:1.7; background:var(--bg-inset);">
+            <div style="color:var(--text-muted);">// transition: pending_viewing -> viewed</div>
+            <div style="color:var(--sig-crimson-hi); background:var(--sig-crimson-tint); padding:1px 6px;">- guard: none</div>
+            <div style="color:var(--sig-sage-hi); background:var(--sig-sage-tint); padding:1px 6px;">+ guard: eligible_viewing(Ev) ∧ amount >= 500000</div>
+            <div style="color:var(--sig-ice-hi); margin-top:6px;">✓ 存量实例 P1、P2 仍绑定 @v1 清单 #m_7f2a，仅新建实例默认采用 v2。</div>
+          </div>
+        </div>
+        <div class="approval-bar">
+          <div style="display:flex; align-items:center; gap:10px;">
+            <input class="comment-input" id="manifestComment" type="text" placeholder="必填审批批注（例如：确认守卫规则升级，保持旧实例 @v1 不变）" />
+            <button class="btn-repreview" style="border-color:var(--sig-sage-hi); color:var(--sig-sage-hi); background:var(--sig-sage-tint);" type="button" onclick="approveDetail(1, 'manifestComment', '已批准过程定义升级 v1 → v2')">批准发布 v2</button>
+            <button class="btn-reject" type="button" onclick="rejectDetail(1, '已退回过程定义升级')">退回修改</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Detail 2: Cross-Directory PeerLink Handshake -->
+      <div id="detail2" hidden style="display:flex; flex-direction:column; gap:14px;">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <h1 style="margin:0; font-family:var(--font-display); font-size:17px;">[跨目录握手] PeerLink #lnk-209 · 待目标目录确认</h1>
+          <span id="peerStatusPill" style="font-family:var(--font-mono); font-size:11px; color:var(--sig-amber-hi); border:1px solid var(--sig-amber); padding:2px 8px; background:var(--sig-amber-tint);">PENDING_TARGET · v2</span>
+        </div>
+        <!-- 3-Column Subject-Predicate-Object Confirmation Box -->
+        <div style="display:grid; grid-template-columns:1fr 160px 1fr; gap:10px; background:var(--bg-surface); border:1px solid var(--border-strong); padding:12px;">
+          <div style="background:var(--bg-inset); border:1px solid var(--sig-sage); padding:10px;">
+            <div style="font-family:var(--font-mono); font-size:10.5px; color:var(--sig-sage-hi);">主语 SUBJECT (发起方)</div>
+            <div style="font-weight:700; font-size:13.5px; margin-top:4px;">⬡ 启明创投二期基金</div>
+            <div style="font-family:var(--font-mono); font-size:11px; color:var(--text-muted);">/finance/pe-funds · PUBLIC</div>
+          </div>
+          <div style="display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center;">
+            <span style="font-family:var(--font-mono); font-size:11px; color:var(--sig-amber-hi); font-weight:700;">── 领投 (lead_invest) ──▶</span>
+            <span style="font-size:10.5px; color:var(--text-muted); margin-top:4px;">双向确认后生效</span>
+          </div>
+          <div style="background:var(--bg-inset); border:1px solid var(--sig-ice-hi); padding:10px;">
+            <div style="font-family:var(--font-mono); font-size:10.5px; color:var(--sig-ice-hi);">宾语 OBJECT (本目录受邀方)</div>
+            <div style="font-weight:700; font-size:13.5px; margin-top:4px;">⬡ 浦东星河实业</div>
+            <div style="font-family:var(--font-mono); font-size:11px; color:var(--text-muted);">/china/shanghai/corp · PUBLIC</div>
+          </div>
+        </div>
+        <!-- Counterparty OBS Evidence In-Situ Verification -->
+        <div class="fold-card">
+          <div class="fold-hd" onclick="toggleFold('peerObsBody')">
+            <span>◉ 对方附带原始依据 (OBS) 原位核验 · obs_pe_term_sheet.pdf</span>
+            <span id="peerObsVerifyTag" style="color:var(--sig-ice-hi); font-family:var(--font-mono); font-size:11px;">点击核验</span>
+          </div>
+          <div class="fold-body" id="peerObsBody" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
+            <div>
+              <div style="color:var(--text-primary); font-weight:600;">《启明创投二期基金投资条款清单 (Term Sheet)》第 3 条</div>
+              <div style="font-size:11.5px; color:var(--text-muted);">SHA256: 8a9f...c41e · 上传者: ■ bob (/finance/pe-funds Owner)</div>
+            </div>
+            <button class="btn-sm" type="button" onclick="verifyPeerObs()">✓ 标记依据已核验</button>
+          </div>
+        </div>
+        <!-- Side / Version Binding & Mandatory Comment -->
+        <div class="approval-bar">
+          <div style="display:flex; gap:12px; align-items:center; font-size:12px;">
+            <label>绑定 Side: <select style="background:var(--bg-inset); border:1px solid var(--border-strong); color:var(--text-primary); height:26px; padding:0 6px;"><option>target (受邀目标方)</option><option>bidirectional (双向)</option></select></label>
+            <label>锁定协议版本: <select style="background:var(--bg-inset); border:1px solid var(--border-strong); color:var(--text-primary); height:26px; padding:0 6px;"><option>v2 (Current)</option><option>v1</option></select></label>
+          </div>
+          <div style="display:flex; align-items:center; gap:10px;">
+            <input class="comment-input" id="peerComment" type="text" placeholder="必填审批批注（例如：已核验 Term Sheet，同意建立跨目录 ACTIVE 握手）" />
+            <button class="btn-repreview" style="border-color:var(--sig-sage-hi); color:var(--sig-sage-hi); background:var(--sig-sage-tint);" type="button" onclick="approveDetail(2, 'peerComment', '跨目录握手已批准，进入双向 ACTIVE 状态')">批准握手 (ACTIVE)</button>
+            <button class="btn-reject" type="button" onclick="rejectDetail(2, '已拒绝该跨目录握手申请')">拒绝</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Detail 3: Faulty Bot Batch Rollback (DryRun first + Human Override Protection) -->
+      <div id="detail3" hidden style="display:flex; flex-direction:column; gap:14px;">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <h1 style="margin:0; font-family:var(--font-display); font-size:17px;">[故障 Bot 回退] ▲ extractor-01 误标提取批量回退</h1>
+          <span style="font-family:var(--font-mono); font-size:11px; color:var(--sig-crimson-hi); border:1px solid var(--sig-crimson); padding:2px 8px; background:var(--sig-crimson-tint);">Agent 异常 · 需 DryRun 预演</span>
+        </div>
+        <div class="summary-strip">
+          <div><div class="sum-k">故障 Agent</div><div class="sum-v" style="color:var(--sig-crimson-hi);">▲ extractor-01 (已暂停)</div></div>
+          <div><div class="sum-k">异常批次</div><div class="sum-v">batch_0915_err (rev 42..44)</div></div>
+          <div><div class="sum-k">目标基线</div><div class="sum-v">rev 41 (故障前权威)</div></div>
+          <div><div class="sum-k">保护策略</div><div class="sum-v" style="color:var(--sig-sage-hi);">跳过人类 Owner 覆写</div></div>
+        </div>
+        <div class="fold-card">
+          <div class="fold-hd">
+            <span>第 1 步：DryRun 波及范围预演</span>
+            <button class="btn-sm" type="button" style="border-color:var(--sig-ice-hi); color:var(--sig-ice-hi);" onclick="runBotDryRun()">▶ 执行 DryRun 预演</button>
+          </div>
+          <div class="fold-body" id="dryRunResultBox" style="color:var(--text-muted);">
+            尚未执行 DryRun 预演。请先点击右上角「▶ 执行 DryRun 预演」以核查受影响条目与人类 Owner 保护清单。
+          </div>
+        </div>
+        <div class="approval-bar">
+          <div style="display:flex; align-items:center; gap:10px;">
+            <input class="comment-input" id="botComment" type="text" placeholder="必填回退批注（例如：确认保留经理人工报价，仅回退 Bot 误标时间）" />
+            <button id="btnExecRollback" class="btn-disabled" type="button" disabled onclick="executeBotRollback()">确认执行批量回退至 rev 41</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Detail 4: Shared Directory Settings Panel -->
+      <div id="detailDirSettings" hidden style="display:flex; flex-direction:column; gap:14px;">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <h1 style="margin:0; font-family:var(--font-display); font-size:17px;">⚙ 共享目录包设置 (/china/shanghai/sales)</h1>
+          <button class="btn-sm" type="button" onclick="selectInbox(0, document.querySelector('.inbox-card'))">← 返回待办检视</button>
+        </div>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+          <div class="fold-card">
+            <div class="fold-hd"><span>package_visibility（目录可见性）</span></div>
+            <div class="fold-body">
+              <select class="comment-input" style="width:100%;">
+                <option>INTERNAL（向下内部可见）</option>
+                <option>PUBLIC（全局公开）</option>
+                <option>PRIVATE（私有隔离）</option>
+              </select>
+            </div>
+          </div>
+          <div class="fold-card">
+            <div class="fold-hd"><span>default_object_visibility（默认对象可见性）</span></div>
+            <div class="fold-body">
+              <select class="comment-input" style="width:100%;">
+                <option>INTERNAL（继承目录默认）</option>
+                <option>PUBLIC</option>
+                <option>PRIVATE</option>
+              </select>
+            </div>
+          </div>
+          <div class="fold-card">
+            <div class="fold-hd"><span>imports 模式与 vault_fence</span></div>
+            <div class="fold-body" style="display:flex; flex-direction:column; gap:8px;">
+              <select class="comment-input" style="width:100%;">
+                <option>ONTOLOGY_AND_RULES（仅本体与规则）</option>
+                <option>ONTOLOGY_RULES_AND_FACTS</option>
+              </select>
+              <label style="font-size:12px;"><input type="checkbox" checked /> 启用 vault_fence（禁止私有目录对外泄露引用）</label>
+            </div>
+          </div>
+          <div class="fold-card">
+            <div class="fold-hd"><span>Stage 7 自动建单开关</span></div>
+            <div class="fold-body" style="display:flex; justify-content:space-between; align-items:center;">
+              <span style="font-size:12px;">允许本目录事件按规则自动建单</span>
+              <button class="btn-sm" type="button" style="border-color:var(--sig-sage); color:var(--sig-sage-hi);" onclick="toggleAutoSpawn(this)">✓ 已开启</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- WS CONSOLE -->
+  <footer class="ws-console">
+    <div class="ws-bar" onclick="toggleWsConsole()">
+      <div><span class="ws-dot"></span><span id="wsBarText">/api/v1/ws · LIVE · CURSOR #005120 · 检测到 P2 并发建单，提案 #SP-09 已标记 409 SPAWN_PROPOSAL_DRIFTED</span></div>
+      <span id="wsToggleLabel">▴ 展开事件流</span>
+    </div>
+    <div class="ws-log" id="wsLog">
+      <div>[06:08:15] #005120 erya.spawn.drifted proposal=SP-09 prev=create(P1) curr=advance(P2)</div>
+      <div>[06:07:02] #005119 erya.peering.pending link=lnk-209 target=/shanghai/corp</div>
+    </div>
+  </footer>
+  <div class="toast" id="toastEl" hidden></div>
+</div>
+
+<script>
+  function showToast(msg) {
+    const el = document.getElementById('toastEl');
+    el.textContent = msg; el.hidden = false;
+    clearTimeout(window._t); window._t = setTimeout(() => { el.hidden = true; }, 2800);
+  }
+  function filterInbox(cat, btn) {
+    document.querySelectorAll('.flt-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    document.querySelectorAll('.inbox-card').forEach(c => {
+      c.hidden = (cat !== 'all' && c.dataset.cat !== cat);
+    });
+  }
+  function hideAllDetails() {
+    ['detail0', 'detail1', 'detail2', 'detail3', 'detailDirSettings'].forEach(id => {
+      document.getElementById(id).hidden = true;
+    });
+  }
+  function selectInbox(idx, card) {
+    document.querySelectorAll('.inbox-card').forEach(c => c.classList.remove('active'));
+    if (card) card.classList.add('active');
+    hideAllDetails();
+    document.getElementById('detail' + idx).hidden = false;
+  }
+  function openDirSettings() {
+    hideAllDetails();
+    document.getElementById('detailDirSettings').hidden = false;
+  }
+  function toggleFold(id) {
+    const el = document.getElementById(id);
+    el.hidden = !el.hidden;
+  }
+  function confirmDriftApprove() {
+    const val = document.getElementById('approveComment').value.trim();
+    if (!val) {
+      showToast('请先填写必填审批批注后再确认新效果');
+      return;
+    }
+    const card = document.querySelectorAll('.inbox-card')[0];
+    if (card) card.style.opacity = '0.62';
+    showToast('已确认新效果并重新预览批准：推进现有实例 P2');
+  }
+  function approveDetail(idx, inputId, msg) {
+    const val = document.getElementById(inputId).value.trim();
+    if (!val) {
+      showToast('请先填写必填审批批注');
+      return;
+    }
+    const card = document.querySelectorAll('.inbox-card')[idx];
+    if (card) card.style.opacity = '0.62';
+    if (idx === 2) {
+      const pill = document.getElementById('peerStatusPill');
+      if (pill) {
+        pill.textContent = 'ACTIVE · v2';
+        pill.style.color = 'var(--sig-sage-hi)';
+        pill.style.borderColor = 'var(--sig-sage)';
+        pill.style.background = 'var(--sig-sage-tint)';
+      }
+    }
+    showToast(msg);
+  }
+  function rejectDetail(idx, msg) {
+    const card = document.querySelectorAll('.inbox-card')[idx];
+    if (card) card.style.opacity = '0.55';
+    showToast(msg);
+  }
+  function verifyPeerObs() {
+    const tag = document.getElementById('peerObsVerifyTag');
+    tag.textContent = '✓ 已核验有效支持';
+    tag.style.color = 'var(--sig-sage-hi)';
+    showToast('已原位核验对方 OBS 依据：obs_pe_term_sheet.pdf');
+  }
+  let dryRunReady = false;
+  function runBotDryRun() {
+    dryRunReady = true;
+    const box = document.getElementById('dryRunResultBox');
+    box.style.color = 'var(--text-primary)';
+    box.innerHTML = '<div style="display:flex; flex-direction:column; gap:6px;">' +
+      '<div><strong>DryRun 预演结果（共 3 条变更）：</strong></div>' +
+      '<div style="color:var(--sig-amber-hi);">• 2 条 Bot 误标带看时间（rev 42, rev 43）→ <strong>将安全回退至 rev 41</strong></div>' +
+      '<div style="color:var(--sig-sage-hi);">• 1 条人类 Owner 核验覆写（12-24 经理人工报价）→ <strong>自动受保护跳过，绝不覆盖</strong></div>' +
+      '</div>';
+    const btn = document.getElementById('btnExecRollback');
+    btn.disabled = false;
+    btn.className = 'btn-reject';
+    showToast('DryRun 预演完成：已保护 1 条人类 Owner 覆写条目');
+  }
+  function executeBotRollback() {
+    if (!dryRunReady) return;
+    const val = document.getElementById('botComment').value.trim();
+    if (!val) {
+      showToast('请先填写必填回退批注');
+      return;
+    }
+    const card = document.querySelectorAll('.inbox-card')[3];
+    if (card) card.style.opacity = '0.62';
+    showToast('已执行批量回退至 rev 41（已跳过 1 条人类 Owner 覆写记录）');
+  }
+  function toggleAutoSpawn(btn) {
+    const on = btn.textContent.includes('已开启');
+    btn.textContent = on ? '✕ 已关闭' : '✓ 已开启';
+    btn.style.color = on ? 'var(--sig-crimson-hi)' : 'var(--sig-sage-hi)';
+    btn.style.borderColor = on ? 'var(--sig-crimson)' : 'var(--sig-sage)';
+    btn.style.background = on ? 'var(--sig-crimson-tint)' : 'var(--sig-sage-tint)';
+  }
+  function pickKindPill(el) {
+    el.parentElement.querySelectorAll('.kind-pill').forEach(p => p.classList.remove('active'));
+    el.classList.add('active');
+  }
+  function toggleWsConsole() {
+    const open = document.getElementById('shellRoot').classList.toggle('ws-open');
+    document.getElementById('wsToggleLabel').textContent = open ? '▾ 收起事件流' : '▴ 展开事件流';
+  }
+</script>
+</body>
+</html>

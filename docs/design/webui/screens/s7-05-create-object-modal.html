@@ -1,0 +1,718 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=1440, initial-scale=1.0" />
+  <title>05 全局 + 新建词条弹窗 (5 类 ObjectKind 动态创建) — erya (尔雅)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=IBM+Plex+Sans:wght@500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Noto+Sans+SC:wght@500;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-void: #0F1722;
+      --bg-surface: #151E2C;
+      --bg-elevated: #1B2638;
+      --bg-inset: #121A26;
+      --border-subtle: #222F42;
+      --border-strong: #2F3F57;
+      --reticle: #5A6F8C;
+      --text-primary: #C2CCD9;
+      --text-secondary: #8C9BAE;
+      --text-muted: #8394A9;
+
+      --sig-crimson: #9E3E42;
+      --sig-crimson-hi: #DF7B7E;
+      --sig-crimson-tint: rgba(158, 62, 66, 0.14);
+      --sig-amber: #9A7838;
+      --sig-amber-hi: #DFB564;
+      --sig-amber-tint: rgba(154, 120, 56, 0.14);
+      --sig-sage: #427562;
+      --sig-sage-hi: #7EC4A7;
+      --sig-sage-tint: rgba(66, 117, 98, 0.15);
+      --sig-ice: #4D7396;
+      --sig-ice-hi: #8DB4D6;
+      --sig-ice-tint: rgba(77, 115, 150, 0.16);
+      --sig-agent: #3B8EA5;
+      --sig-agent-hi: #6EC4DC;
+      --sig-slate: #64748B;
+
+      --font-display: 'Chakra Petch', 'Noto Sans SC', sans-serif;
+      --font-body: 'IBM Plex Sans', 'Noto Sans SC', sans-serif;
+      --font-mono: 'JetBrains Mono', 'Noto Sans SC', monospace;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; border-radius: 0; }
+    [hidden] { display: none !important; }
+    * { scrollbar-width: thin; scrollbar-color: #2F3F57 #0F1722; }
+
+    html, body {
+      margin: 0; padding: 0; width: 1440px; height: 960px; overflow: hidden;
+      background: var(--bg-void); color: var(--text-primary);
+      font-family: var(--font-body); font-weight: 500; font-size: 13px; line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+    button, input, select { font-family: inherit; }
+    .tabular { font-variant-numeric: tabular-nums; }
+    @keyframes samaritan-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.88; } }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; transition: none !important; }
+    }
+
+    .shell-root {
+      position: relative; width: 1440px; height: 960px;
+      display: grid; grid-template-rows: 44px 1fr 34px;
+      background: var(--bg-void); border: 1px solid var(--border-subtle);
+    }
+
+    /* TOP HUD */
+    .top-hud {
+      height: 44px; background: var(--bg-surface); border-bottom: 1px solid var(--border-strong);
+      display: flex; align-items: center; justify-content: space-between; padding: 0 12px; gap: 10px;
+      position: relative; z-index: 30;
+    }
+    .hud-left { display: flex; align-items: center; gap: 10px; }
+    .brand-mark {
+      display: flex; align-items: center; gap: 6px; font-family: var(--font-display);
+      font-weight: 700; font-size: 14px; letter-spacing: 0.05em; color: var(--text-primary);
+      padding-right: 10px; border-right: 1px solid var(--border-subtle); white-space: nowrap;
+    }
+    .tri { color: var(--sig-crimson-hi); display: inline-block; }
+    .tri-pulse { animation: samaritan-pulse 2.4s ease-in-out infinite; }
+    .cmdk-trigger {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      width: 224px; height: 28px; padding: 0 8px; background: var(--bg-inset);
+      border: 1px solid var(--border-strong); color: var(--text-muted); font-size: 11.5px; cursor: pointer;
+    }
+    .keycap {
+      font-family: var(--font-mono); font-size: 10px; font-weight: 700; color: var(--text-secondary);
+      background: var(--bg-elevated); border: 1px solid var(--border-strong); padding: 1px 5px;
+    }
+    .hud-nav { display: flex; align-items: center; height: 44px; gap: 2px; }
+    .hud-tab {
+      height: 44px; padding: 0 14px; display: inline-flex; align-items: center; gap: 6px;
+      font-size: 12.5px; font-weight: 600; color: var(--text-secondary);
+      border: none; border-bottom: 2px solid transparent; background: transparent; cursor: pointer; white-space: nowrap;
+    }
+    .hud-tab.active { color: var(--text-primary); border-bottom-color: var(--sig-ice-hi); background: rgba(77, 115, 150, 0.1); }
+    .hud-badge {
+      font-family: var(--font-mono); font-size: 10px; font-weight: 700; padding: 1px 5px;
+      background: var(--sig-amber-tint); color: var(--sig-amber-hi); border: 1px solid var(--sig-amber);
+    }
+    .hud-right { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+    .hud-btn {
+      height: 28px; padding: 0 10px; background: var(--bg-elevated); border: 1px solid var(--border-strong);
+      color: var(--text-primary); font-size: 11.5px; font-weight: 600; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 5px;
+    }
+    .hud-btn.active-new {
+      border-color: var(--sig-ice-hi); background: var(--sig-ice-tint); color: var(--sig-ice-hi);
+    }
+    .user-chip {
+      height: 28px; padding: 0 9px; background: var(--bg-inset); border: 1px solid var(--border-strong);
+      color: var(--text-primary); font-size: 11.5px; font-weight: 600;
+      display: inline-flex; align-items: center; gap: 6px;
+    }
+    .sq-human { display: inline-block; width: 7px; height: 7px; background: var(--sig-ice-hi); }
+
+    /* DIMMED BACKGROUND EXPLORER */
+    .bg-explorer {
+      display: grid; grid-template-columns: 270px 1fr; min-height: 0; overflow: hidden;
+      opacity: 0.42; filter: saturate(0.7); pointer-events: auto;
+    }
+    .tree-sidebar {
+      background: var(--bg-surface); border-right: 1px solid var(--border-strong); padding: 12px;
+      display: flex; flex-direction: column; gap: 6px;
+    }
+    .tree-item {
+      padding: 7px 8px; font-size: 12px; color: var(--text-secondary);
+      border-left: 2px solid transparent; display: flex; justify-content: space-between;
+    }
+    .tree-item.active { background: var(--bg-elevated); color: var(--text-primary); border-left-color: var(--sig-ice-hi); }
+    .bg-console { padding: 14px 18px; display: flex; flex-direction: column; gap: 12px; }
+    .bg-row {
+      background: var(--bg-surface); border: 1px solid var(--border-subtle); padding: 10px 12px;
+      display: flex; justify-content: space-between; font-size: 12px; color: var(--text-secondary);
+    }
+
+    /* MODAL OVERLAY */
+    .modal-backdrop {
+      position: absolute; inset: 44px 0 34px 0; z-index: 40;
+      background: rgba(10, 15, 24, 0.72);
+      display: flex; align-items: center; justify-content: center;
+      padding: 16px;
+    }
+    .create-modal {
+      position: relative; width: 760px; max-height: 850px;
+      background: var(--bg-surface); border: 1px solid var(--sig-ice-hi);
+      box-shadow: 0 22px 56px rgba(0, 0, 0, 0.75);
+      display: flex; flex-direction: column;
+    }
+    /* Four-corner reticle marks on modal */
+    .create-modal::before {
+      content: ""; position: absolute; top: -1px; left: -1px; width: 10px; height: 10px;
+      border-top: 2px solid var(--sig-ice-hi); border-left: 2px solid var(--sig-ice-hi); pointer-events: none;
+    }
+    .create-modal::after {
+      content: ""; position: absolute; bottom: -1px; right: -1px; width: 10px; height: 10px;
+      border-bottom: 2px solid var(--sig-ice-hi); border-right: 2px solid var(--sig-ice-hi); pointer-events: none;
+    }
+
+    .modal-hd {
+      padding: 11px 16px; background: var(--bg-elevated); border-bottom: 1px solid var(--border-strong);
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .modal-title {
+      font-family: var(--font-display); font-size: 15px; font-weight: 700; color: var(--text-primary);
+      display: flex; align-items: center; gap: 8px;
+    }
+    .btn-close {
+      width: 26px; height: 26px; background: var(--bg-inset); border: 1px solid var(--border-strong);
+      color: var(--text-secondary); font-size: 15px; font-weight: 700; cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center;
+    }
+    .btn-close:hover { border-color: var(--sig-crimson-hi); color: var(--sig-crimson-hi); }
+
+    .modal-body {
+      padding: 14px 16px; display: flex; flex-direction: column; gap: 14px;
+      overflow-y: auto;
+    }
+
+    .sec-hd {
+      display: flex; align-items: center; justify-content: space-between; margin-bottom: 7px;
+    }
+    .sec-label {
+      font-family: var(--font-mono); font-size: 11px; font-weight: 700; color: var(--text-secondary);
+      letter-spacing: 0.04em;
+    }
+    .sec-warn {
+      font-size: 11px; color: var(--sig-amber-hi); font-weight: 600;
+    }
+
+    /* 5-WAY KIND GRID */
+    .kind-grid {
+      display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px;
+    }
+    .kind-card {
+      position: relative; background: var(--bg-inset); border: 1px solid var(--border-strong);
+      padding: 9px 10px; text-align: left; cursor: pointer; color: var(--text-secondary);
+      display: flex; flex-direction: column; gap: 4px;
+    }
+    .kind-card:hover { background: var(--bg-elevated); color: var(--text-primary); }
+    .kind-card.active {
+      background: var(--sig-ice-tint); border-color: var(--sig-ice-hi); color: var(--text-primary);
+    }
+    .kind-card.active::before, .kind-card.active::after {
+      content: ""; position: absolute; width: 7px; height: 7px; pointer-events: none;
+    }
+    .kind-card.active::before { top: -1px; left: -1px; border-top: 2px solid var(--sig-ice-hi); border-left: 2px solid var(--sig-ice-hi); }
+    .kind-card.active::after { bottom: -1px; right: -1px; border-bottom: 2px solid var(--sig-ice-hi); border-right: 2px solid var(--sig-ice-hi); }
+    .kind-title { font-weight: 700; font-size: 12.5px; color: var(--text-primary); display: flex; align-items: center; gap: 5px; }
+    .kind-desc { font-size: 10.5px; color: var(--text-muted); line-height: 1.35; }
+
+    .rel-guide {
+      margin-top: 7px; padding: 6px 10px; background: var(--bg-inset); border-left: 2px solid var(--sig-ice);
+      font-size: 11.5px; color: var(--text-secondary); display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    }
+    .link-btn {
+      background: transparent; border: 1px solid var(--sig-ice); color: var(--sig-ice-hi);
+      font-size: 11px; font-weight: 600; padding: 2px 8px; cursor: pointer; white-space: nowrap;
+    }
+
+    /* COMMON FIELDS */
+    .common-box {
+      background: var(--bg-inset); border: 1px solid var(--border-strong); padding: 11px 12px;
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .field-grp { display: flex; flex-direction: column; gap: 4px; }
+    .field-lbl { font-size: 11.5px; font-weight: 600; color: var(--text-secondary); }
+    .t-input, .t-select {
+      height: 30px; padding: 0 9px; background: var(--bg-surface); border: 1px solid var(--border-strong);
+      color: var(--text-primary); font-size: 12.5px; width: 100%;
+    }
+    .t-input:focus, .t-select:focus { outline: none; border-color: var(--sig-ice-hi); }
+
+    .uri-preview {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      background: var(--bg-void); border: 1px solid var(--border-subtle); padding: 5px 9px;
+      font-family: var(--font-mono); font-size: 11px; color: var(--sig-ice-hi);
+    }
+
+    .seg-group { display: flex; gap: 0; }
+    .seg-opt {
+      flex: 1; height: 28px; background: var(--bg-surface); border: 1px solid var(--border-strong);
+      border-right-width: 0; color: var(--text-secondary); font-size: 11.5px; font-weight: 600; cursor: pointer;
+    }
+    .seg-opt:last-child { border-right-width: 1px; }
+    .seg-opt.active { background: var(--sig-ice-tint); color: var(--sig-ice-hi); border-color: var(--sig-ice-hi); border-right-width: 1px; }
+
+    /* DYNAMIC CONFIG SECTION */
+    .dyn-box {
+      background: var(--bg-elevated); border: 1px solid var(--border-strong); padding: 12px;
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .pill-row { display: flex; gap: 6px; flex-wrap: wrap; }
+    .tag-pill {
+      padding: 4px 9px; background: var(--bg-inset); border: 1px solid var(--border-strong);
+      color: var(--text-secondary); font-size: 11.5px; font-weight: 600; cursor: pointer;
+    }
+    .tag-pill.active { border-color: var(--sig-ice-hi); color: var(--sig-ice-hi); background: var(--sig-ice-tint); }
+    .strict-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 8px 10px; background: var(--bg-inset); border: 1px solid var(--sig-amber);
+    }
+    .radio-row { display: flex; gap: 14px; align-items: center; font-size: 12px; color: var(--text-primary); }
+    .radio-lbl { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+
+    /* SUCCESS RESULT CARD */
+    .success-banner {
+      background: var(--sig-sage-tint); border: 1px solid var(--sig-sage-hi); padding: 10px 12px;
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    }
+
+    /* MODAL FOOTER */
+    .modal-ft {
+      padding: 10px 16px; background: var(--bg-elevated); border-top: 1px solid var(--border-strong);
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    }
+    .btn-sm {
+      height: 28px; padding: 0 11px; background: var(--bg-surface); border: 1px solid var(--border-strong);
+      color: var(--text-primary); font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    .btn-primary {
+      height: 30px; padding: 0 14px; background: var(--sig-sage); border: 1px solid var(--sig-sage-hi);
+      color: #ECFDF5; font-size: 12px; font-weight: 700; cursor: pointer;
+    }
+    .btn-primary:hover { background: #4F8B74; }
+
+    /* WS CONSOLE */
+    .ws-console { background: var(--bg-surface); border-top: 1px solid var(--border-strong); display: flex; align-items: center; justify-content: space-between; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary); z-index: 30; }
+    .ws-dot { display: inline-block; width: 7px; height: 7px; background: var(--sig-sage-hi); margin-right: 6px; }
+    .toast {
+      position: absolute; bottom: 44px; right: 16px; z-index: 60;
+      background: var(--bg-elevated); border: 1px solid var(--sig-ice-hi); padding: 7px 12px;
+      font-size: 12px; color: var(--text-primary); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+    }
+  </style>
+</head>
+<body>
+<div class="shell-root">
+  <!-- TOP HUD -->
+  <header class="top-hud">
+    <div class="hud-left">
+      <div class="brand-mark"><span class="tri tri-pulse">▲</span><span>ERYA // 尔雅</span></div>
+      <button class="cmdk-trigger" type="button" onclick="showToast('⌘K 全局检索就绪')">
+        <span>⌘K 全局检索</span><span class="keycap">⌘K</span>
+      </button>
+      <nav class="hud-nav">
+        <button class="hud-tab" type="button" onclick="showToast('已切换至：01 词条百科工作区')">词条百科</button>
+        <button class="hud-tab" type="button" onclick="showToast('已切换至：02 审查与待办工作区')">审查与待办 <span class="hud-badge tabular">4</span></button>
+        <button class="hud-tab" type="button" onclick="showToast('已切换至：03 关联图谱工作区')">关联图谱</button>
+        <button class="hud-tab active" type="button">目录管理</button>
+      </nav>
+    </div>
+    <div class="hud-right">
+      <button class="hud-btn active-new" id="btnTopCreate" type="button" onclick="openModal()">+ 新建</button>
+      <button class="hud-btn" type="button" onclick="showToast('当前生效委托凭据：▲ claude-desktop')">🔑 委托凭据</button>
+      <div class="user-chip"><span class="sq-human"></span><span>alice (Owner)</span></div>
+    </div>
+  </header>
+
+  <!-- DIMMED BACKGROUND: new-04 SPACE EXPLORER -->
+  <main class="bg-explorer" aria-hidden="true">
+    <aside class="tree-sidebar">
+      <div style="font-family:var(--font-mono); font-size:10.5px; color:var(--text-muted);">目录包树</div>
+      <div class="tree-item active"><span>📁 /china/shanghai/sales</span><span>向下内部</span></div>
+      <div class="tree-item"><span>📁 /china/shanghai/corp</span><span>公开</span></div>
+      <div class="tree-item"><span>📁 /finance/pe-funds</span><span>公开</span></div>
+      <div class="tree-item"><span>🔒 /legal/contracts</span><span>私有隔离</span></div>
+    </aside>
+    <section class="bg-console">
+      <div style="font-family:var(--font-display); font-size:16px; font-weight:700;">/china/shanghai/sales · 对象列表 (7)</div>
+      <div class="bg-row"><span>⬡ 王先生</span><span>实体 · 向下内部</span></div>
+      <div class="bg-row"><span>⬡ 301商铺</span><span>实体 · 公开</span></div>
+      <div class="bg-row"><span>⚡ 12-24 商铺带看</span><span>事件 · 向下内部</span></div>
+      <div class="bg-row"><span>▣ «process» 商铺租赁签约流程 (v2)</span><span>过程定义</span></div>
+      <div class="bg-row"><span>▤ 王先生 · 301商铺租赁跟进 (P1)</span><span>过程实例 · @v1</span></div>
+    </section>
+  </main>
+
+  <!-- CENTERED 760px CREATE OBJECT MODAL -->
+  <div class="modal-backdrop" id="modalBackdrop">
+    <div class="create-modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <div class="modal-hd">
+        <div class="modal-title" id="modalTitle"><span>+ 新建词条</span><span style="font-family:var(--font-mono); font-size:11px; color:var(--text-muted); font-weight:500;">OBJECT_KIND_DISPATCH</span></div>
+        <button class="btn-close" type="button" onclick="closeModal()" title="关闭">×</button>
+      </div>
+
+      <div class="modal-body">
+        <!-- SECTION 1: 5-WAY OBJECT KIND SELECTOR -->
+        <div>
+          <div class="sec-hd">
+            <span class="sec-label">第 1 步 · 选择词条种类（5 选 1）</span>
+            <span class="sec-warn">⚠ 创建后技术种类不可变更</span>
+          </div>
+          <div class="kind-grid">
+            <button class="kind-card" data-kind="entity" type="button" onclick="selectKind('entity', this)">
+              <div class="kind-title">⬡ 实体</div>
+              <div class="kind-desc">持久对象：人、公司、商铺、物品</div>
+            </button>
+            <button class="kind-card active" data-kind="event" type="button" onclick="selectKind('event', this)">
+              <div class="kind-title" style="color:var(--sig-amber-hi);">⚡ 事件</div>
+              <div class="kind-desc">某时刻发生的活动，如带看、签约、交割</div>
+            </button>
+            <button class="kind-card" data-kind="type" type="button" onclick="selectKind('type', this)">
+              <div class="kind-title">⊞ 类型定义</div>
+              <div class="kind-desc">UML «type» 本体分类蓝图与属性模板</div>
+            </button>
+            <button class="kind-card" data-kind="process_definition" type="button" onclick="selectKind('process_definition', this)">
+              <div class="kind-title">▣ 过程定义</div>
+              <div class="kind-desc">«process» 状态机流程与自动建单模板</div>
+            </button>
+            <button class="kind-card" data-kind="process_instance" type="button" onclick="selectKind('process_instance', this)">
+              <div class="kind-title">▤ 过程实例</div>
+              <div class="kind-desc">绑定特定流程版本的运行实例</div>
+            </button>
+          </div>
+          <div class="rel-guide">
+            <span>想给已有对象之间建立<strong>关联关系 / 声明</strong>？它们依附于对象之间，无需单独建词条——可在词条正文按 <code style="font-family:var(--font-mono); color:var(--sig-ice-hi);">@ + Tab</code> 原地插入。</span>
+            <button class="link-btn" type="button" onclick="showToast('已跳转跨目录关联发起面板（需绑定原据 Claim）')">↗ 发起跨目录关联</button>
+          </div>
+        </div>
+
+        <!-- SECTION 2: COMMON METADATA & LIVE CANONICAL URI -->
+        <div>
+          <div class="sec-hd">
+            <span class="sec-label">第 2 步 · 通用归属与规范链接预览</span>
+          </div>
+          <div class="common-box">
+            <div class="form-row">
+              <div class="field-grp">
+                <label class="field-lbl" for="objNameInput">词条名称</label>
+                <input class="t-input" id="objNameInput" type="text" value="12-24 商铺带看" oninput="updateLiveUri()" />
+              </div>
+              <div class="field-grp">
+                <label class="field-lbl" for="spaceSelect">归属目录包 <span id="spacePolicyNote" style="color:var(--sig-ice-hi); font-weight:500;">（默认：向下内部 · 需人工审阅）</span></label>
+                <select class="t-select" id="spaceSelect" onchange="onSpaceChange()">
+                  <option value="/china/shanghai/sales" data-vis="向下内部" data-mode="需人工审阅">/china/shanghai/sales</option>
+                  <option value="/china/shanghai/corp" data-vis="公开" data-mode="Owner 直发">/china/shanghai/corp</option>
+                  <option value="/finance/pe-funds" data-vis="公开" data-mode="需人工审阅">/finance/pe-funds</option>
+                  <option value="/legal/contracts" data-vis="封闭私有" data-mode="私有隔离">/legal/contracts</option>
+                </select>
+              </div>
+            </div>
+            <div class="uri-preview">
+              <span id="liveUriText">erya://ws_01/objects/12-24_商铺带看~obj:01j9x7k2m8p4</span>
+              <button class="btn-sm" style="height:20px; font-size:10.5px;" type="button" onclick="copyLiveUri()">🔗 复制规范链接</button>
+            </div>
+            <div class="field-grp">
+              <span class="field-lbl">对象可见性</span>
+              <div class="seg-group" id="visSeg">
+                <button class="seg-opt active" type="button" onclick="pickVis(this)">继承目录默认 (向下内部)</button>
+                <button class="seg-opt" type="button" onclick="pickVis(this)">公开</button>
+                <button class="seg-opt" type="button" onclick="pickVis(this)">向下内部</button>
+                <button class="seg-opt" type="button" onclick="pickVis(this)">封闭私有</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- SECTION 3: DYNAMIC KIND-SPECIFIC CONFIG -->
+        <div>
+          <div class="sec-hd">
+            <span class="sec-label" id="dynConfigLabel">第 3 步 · ⚡ 事件专属配置</span>
+          </div>
+
+          <!-- 3A: ENTITY -->
+          <div class="dyn-box" id="panel-entity" hidden>
+            <div class="field-grp">
+              <span class="field-lbl">所属业务类型（可多选）</span>
+              <div class="pill-row">
+                <button class="tag-pill active" type="button" onclick="this.classList.toggle('active')">⊞ «type» 客户</button>
+                <button class="tag-pill" type="button" onclick="this.classList.toggle('active')">⊞ «type» 不动产</button>
+                <button class="tag-pill" type="button" onclick="this.classList.toggle('active')">⊞ «type» 企业</button>
+                <button class="tag-pill" type="button" onclick="this.classList.toggle('active')">⊞ «type» 合同</button>
+              </div>
+            </div>
+            <div class="strict-row" style="border-color:var(--border-strong);">
+              <div>
+                <div style="font-weight:700; font-size:12px;">⇄ 自动同意外部关联 (auto_accept_links)</div>
+                <div style="font-size:11px; color:var(--text-muted);">开启后仅免除目标目录审批，仍保留源目录权限校验</div>
+              </div>
+              <button class="btn-sm" type="button" onclick="toggleBoolBtn(this, '✓ 已开启', '✕ 未开启')">✕ 未开启</button>
+            </div>
+          </div>
+
+          <!-- 3B: EVENT (DEFAULT) -->
+          <div class="dyn-box" id="panel-event">
+            <div class="form-row">
+              <div class="field-grp">
+                <label class="field-lbl">事件类型</label>
+                <select class="t-select">
+                  <option>⊞ «type» 商铺带看 (viewing)</option>
+                  <option>⊞ «type» 签约仪式 (contract_signing)</option>
+                  <option>⊞ «type» 物业交割 (handover)</option>
+                </select>
+              </div>
+              <div class="field-grp">
+                <span class="field-lbl">发生时间 (effective_at) 模式</span>
+                <div class="seg-group">
+                  <button class="seg-opt active" id="btnTimeExact" type="button" onclick="setTimeMode('exact')">精确时刻</button>
+                  <button class="seg-opt" id="btnTimeRange" type="button" onclick="setTimeMode('range')">不确定时间区间 [最早, 最晚]</button>
+                </div>
+              </div>
+            </div>
+
+            <div id="timeExactBox" class="field-grp">
+              <label class="field-lbl">精确发生时刻</label>
+              <input class="t-input tabular" type="datetime-local" value="2026-12-24T14:35" style="font-family:var(--font-mono);" />
+            </div>
+            <div id="timeRangeBox" class="form-row" hidden>
+              <div class="field-grp">
+                <label class="field-lbl">最早可能时刻</label>
+                <input class="t-input tabular" type="datetime-local" value="2026-12-24T14:00" style="font-family:var(--font-mono);" />
+              </div>
+              <div class="field-grp">
+                <label class="field-lbl">最晚可能时刻</label>
+                <input class="t-input tabular" type="datetime-local" value="2026-12-24T15:00" style="font-family:var(--font-mono);" />
+              </div>
+            </div>
+
+            <div class="field-grp">
+              <span class="field-lbl">原始依据来源</span>
+              <div class="radio-row">
+                <label class="radio-lbl"><input type="radio" name="evSource" checked onchange="toggleEvSource(false)" /> 报告人自述（人类默认有效支持）</label>
+                <label class="radio-lbl"><input type="radio" name="evSource" onchange="toggleEvSource(true)" /> 上传附件或粘贴外部链接</label>
+              </div>
+              <input class="t-input" id="evAttachInput" type="text" hidden placeholder="粘贴外部链接或选择本地录音/PDF（如：带看录音.m4a）" style="margin-top:4px;" />
+            </div>
+
+            <div class="strict-row">
+              <div>
+                <div style="font-weight:700; font-size:12px; color:var(--sig-amber-hi);">严格模式：仅录入事件，不触发任何自动建单</div>
+                <div style="font-size:11px; color:var(--text-muted);">随事件永久保存，后续规则重算或升级也不自动建单</div>
+              </div>
+              <button class="btn-sm" id="btnStrictMode" type="button" onclick="toggleStrictMode(this)">✕ 未开启</button>
+            </div>
+          </div>
+
+          <!-- 3C: TYPE -->
+          <div class="dyn-box" id="panel-type" hidden>
+            <div class="field-grp">
+              <label class="field-lbl">父类型 (subtype_of)</label>
+              <select class="t-select">
+                <option>⊞ «type» 人物 (person)</option>
+                <option>⊞ «type» 组织 (organization)</option>
+                <option>无父类型（根本体类型）</option>
+              </select>
+            </div>
+            <div class="field-grp">
+              <span class="field-lbl">初始属性名</span>
+              <div class="pill-row" id="typePropsList">
+                <span class="tag-pill active">name (文本)</span>
+                <span class="tag-pill active">phone (电话)</span>
+                <span class="tag-pill active">id_card (证件)</span>
+              </div>
+              <div style="display:flex; gap:6px; margin-top:4px;">
+                <input class="t-input" id="newPropInput" type="text" placeholder="输入新属性名（如：wechat_id）" />
+                <button class="btn-sm" type="button" onclick="addTypeProp()">+ 添加属性</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 3D: PROCESS DEFINITION -->
+          <div class="dyn-box" id="panel-process_definition" hidden>
+            <label style="display:flex; align-items:flex-start; gap:8px; cursor:pointer; font-size:12.5px;">
+              <input type="checkbox" checked style="margin-top:3px;" />
+              <span><strong>自动生成基础状态机与自动建单 Markdown 骨架</strong>（含初始态 <code style="font-family:var(--font-mono); color:var(--sig-ice-hi);">▸ 待处理</code>、终态 <code style="font-family:var(--font-mono); color:var(--sig-sage-hi);">◎ 已完成</code> 与示例迁移规则）</span>
+            </label>
+            <div style="font-size:11.5px; color:var(--text-muted); padding:6px 8px; background:var(--bg-inset); border:1px solid var(--border-subtle);">
+              提示：发布后将生成不可变语义清单，旧运行实例继续锁定原版本零漂移。
+            </div>
+          </div>
+
+          <!-- 3E: PROCESS INSTANCE -->
+          <div class="dyn-box" id="panel-process_instance" hidden>
+            <div class="field-grp">
+              <label class="field-lbl">必选绑定过程定义与锁定版本</label>
+              <select class="t-select">
+                <option>▣ 商铺租赁签约流程 @v1（稳定版）</option>
+                <option>▣ 商铺租赁签约流程 @v2（含金额守卫）</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <div class="field-grp">
+                <label class="field-lbl">必填角色槽位 1：客户 (⬡)</label>
+                <input class="t-input" type="text" value="⬡ 王先生" />
+              </div>
+              <div class="field-grp">
+                <label class="field-lbl">必填角色槽位 2：房源 (⬡)</label>
+                <input class="t-input" type="text" value="⬡ 302商铺" />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- CREATED RESULT BANNER (HIDDEN UNTIL SUBMIT) -->
+        <div class="success-banner" id="createdBanner" hidden>
+          <div>
+            <strong style="color:var(--sig-sage-hi);">✓ 已创建词条并分配私有草稿</strong>
+            <div id="createdMetaText" style="font-family:var(--font-mono); font-size:11px; color:var(--text-primary); margin-top:2px;"></div>
+          </div>
+          <div style="display:flex; gap:6px;">
+            <button class="btn-sm" type="button" onclick="copyCreatedDraft()">复制 draft_id</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- MODAL FOOTER -->
+      <div class="modal-ft">
+        <div style="font-size:11.5px; color:var(--text-muted); display:flex; align-items:center; gap:8px;">
+          <span>创建后将立即分配私有草稿 <code style="font-family:var(--font-mono); color:var(--text-secondary);">drf_...</code>，可继续撰写或交由外部 MCP Agent 协同完善。</span>
+          <span id="strictFooterPill" hidden style="padding:1px 6px; border:1px solid var(--sig-amber); background:var(--sig-amber-tint); color:var(--sig-amber-hi); font-weight:700; white-space:nowrap;">严格模式已开启 · 零自动建单</span>
+        </div>
+        <div style="display:flex; gap:8px; flex-shrink:0;">
+          <button class="btn-sm" type="button" onclick="closeModal()">取消</button>
+          <button class="btn-primary" type="button" onclick="submitCreate()">创建并进入编辑 →</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- BOTTOM WS BAR -->
+  <footer class="ws-console">
+    <div><span class="ws-dot"></span><span>/api/v1/ws · LIVE · CURSOR #005121 · 就绪：等待创建新词条</span></div>
+    <span>ESC 关闭弹窗</span>
+  </footer>
+
+  <div class="toast" id="toastEl" hidden></div>
+</div>
+
+<script>
+  let currentKind = 'event';
+  let lastDraftId = 'drf_c8e21a904f11';
+
+  const KIND_META = {
+    entity: { label: '第 3 步 · ⬡ 实体专属配置', defName: '浦东星河实业' },
+    event: { label: '第 3 步 · ⚡ 事件专属配置', defName: '12-24 商铺带看' },
+    type: { label: '第 3 步 · ⊞ 类型定义专属配置', defName: '«type» 商铺租客' },
+    process_definition: { label: '第 3 步 · ▣ 过程定义专属配置', defName: '商铺租赁签约流程' },
+    process_instance: { label: '第 3 步 · ▤ 过程实例专属配置', defName: '王先生 · 302商铺租赁跟进' }
+  };
+
+  function showToast(msg) {
+    const el = document.getElementById('toastEl');
+    el.textContent = msg; el.hidden = false;
+    clearTimeout(window._t); window._t = setTimeout(() => { el.hidden = true; }, 2600);
+  }
+
+  function selectKind(kind, btn) {
+    currentKind = kind;
+    document.querySelectorAll('.kind-card').forEach(c => c.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById('dynConfigLabel').textContent = KIND_META[kind].label;
+
+    ['entity', 'event', 'type', 'process_definition', 'process_instance'].forEach(k => {
+      document.getElementById('panel-' + k).hidden = (k !== kind);
+    });
+    document.getElementById('objNameInput').value = KIND_META[kind].defName;
+    document.getElementById('createdBanner').hidden = true;
+    updateStrictFooter();
+    updateLiveUri();
+  }
+
+  function updateLiveUri() {
+    const raw = (document.getElementById('objNameInput').value || '未命名词条').trim().replace(/\s+/g, '_');
+    document.getElementById('liveUriText').textContent = `erya://ws_01/objects/${raw}~obj:01j9x7k2m8p4`;
+  }
+
+  function copyLiveUri() {
+    const uri = document.getElementById('liveUriText').textContent;
+    if (navigator.clipboard) navigator.clipboard.writeText(uri).catch(() => {});
+    showToast('已复制规范链接：' + uri);
+  }
+
+  function onSpaceChange() {
+    const sel = document.getElementById('spaceSelect');
+    const opt = sel.options[sel.selectedIndex];
+    const vis = opt.dataset.vis;
+    const mode = opt.dataset.mode;
+    document.getElementById('spacePolicyNote').textContent = `（默认：${vis} · ${mode}）`;
+    document.getElementById('visSeg').querySelector('.seg-opt').textContent = `继承目录默认 (${vis})`;
+  }
+
+  function pickVis(btn) {
+    document.querySelectorAll('#visSeg .seg-opt').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+  }
+
+  function setTimeMode(mode) {
+    document.getElementById('btnTimeExact').classList.toggle('active', mode === 'exact');
+    document.getElementById('btnTimeRange').classList.toggle('active', mode === 'range');
+    document.getElementById('timeExactBox').hidden = (mode !== 'exact');
+    document.getElementById('timeRangeBox').hidden = (mode !== 'range');
+  }
+
+  function toggleEvSource(showInput) {
+    document.getElementById('evAttachInput').hidden = !showInput;
+  }
+
+  function toggleBoolBtn(btn, onTxt, offTxt) {
+    const isOn = btn.textContent.includes('已开启');
+    btn.textContent = isOn ? offTxt : onTxt;
+    btn.style.borderColor = isOn ? '' : 'var(--sig-sage-hi)';
+    btn.style.color = isOn ? '' : 'var(--sig-sage-hi)';
+  }
+
+  function toggleStrictMode(btn) {
+    const isOn = btn.textContent.includes('已开启');
+    btn.textContent = isOn ? '✕ 未开启' : '✓ 已开启';
+    btn.style.borderColor = isOn ? '' : 'var(--sig-amber-hi)';
+    btn.style.color = isOn ? '' : 'var(--sig-amber-hi)';
+    btn.style.background = isOn ? '' : 'var(--sig-amber-tint)';
+    updateStrictFooter();
+  }
+
+  function updateStrictFooter() {
+    const btn = document.getElementById('btnStrictMode');
+    const isStrict = currentKind === 'event' && btn && btn.textContent.includes('已开启');
+    document.getElementById('strictFooterPill').hidden = !isStrict;
+  }
+
+  function addTypeProp() {
+    const inp = document.getElementById('newPropInput');
+    const val = inp.value.trim();
+    if (!val) return;
+    const span = document.createElement('span');
+    span.className = 'tag-pill active';
+    span.textContent = val + ' (文本)';
+    document.getElementById('typePropsList').appendChild(span);
+    inp.value = '';
+  }
+
+  function submitCreate() {
+    const name = document.getElementById('objNameInput').value.trim() || '未命名词条';
+    lastDraftId = 'drf_' + Math.random().toString(16).slice(2, 14);
+    const objId = 'obj:01j9x7k2' + Math.random().toString(36).slice(2, 6);
+    document.getElementById('createdMetaText').textContent = `名称: ${name} · ${objId} · draft_id: ${lastDraftId}`;
+    document.getElementById('createdBanner').hidden = false;
+    showToast(`已创建 ${name} 并分配私有草稿 ${lastDraftId}`);
+  }
+
+  function copyCreatedDraft() {
+    if (navigator.clipboard) navigator.clipboard.writeText(lastDraftId).catch(() => {});
+    showToast('已复制草稿 ID：' + lastDraftId);
+  }
+
+  function closeModal() {
+    document.getElementById('modalBackdrop').hidden = true;
+    document.getElementById('btnTopCreate').classList.remove('active-new');
+    showToast('已关闭新建弹窗（点击顶栏「+ 新建」可重新打开）');
+  }
+  function openModal() {
+    document.getElementById('modalBackdrop').hidden = false;
+    document.getElementById('btnTopCreate').classList.add('active-new');
+  }
+</script>
+</body>
+</html>

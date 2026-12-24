@@ -1,7 +1,7 @@
-# `erya`（尔雅）WebUI Design System — `DESIGN.md` (v2.0 · 4-Workspace Wikipedia × Tactical HUD Finalized)
+# `erya`（尔雅）WebUI Design System — `DESIGN.md` (v3.0 · Stage 6 + Stage 7 Ontology, Process & Collab HUD)
 
-> **定位**：`erya`（The Machine 的动态本体词典、可溯源证据百科与低功耗 Mangle 推理控制台）的唯一视觉与交互设计规范。
-> **架构对齐**：100% 精确对齐 [architecture-contract.md](../../architecture-contract.md) §5 与 [docs/stage6/README.md](../../stage6/README.md) 全部 **8 个分片蓝图（`032`–`039`）**：目录双可见性（`package_visibility` + `default_object_visibility`）与带模式的显式引入（`PackageImport{Mode: ONTOLOGY_AND_RULES | ONTOLOGY_RULES_AND_FACTS}` + `predicate_aliases`）、`PeerLink` **五态**双边握手状态机（`PENDING_SOURCE` → `PENDING_TARGET` → `ACTIVE` / `REJECTED` / `REVOKED`，绑定 `(LinkID, ExpectedVersion)` 与证据来源）、自由搬家（`MoveEntity` + `EntityFactIndex`）与零信息哑对象（`opaque:<link_id>` / `[无权查看]`）、服务端主导 v2 写门禁（Owner 直写 + 非 Owner 强制 PR + 有界写差分 `NeedsReeval`）、以及有界跨目录求值 `POST /api/v1/eval`（`mode: ROOTS | DIRECTORY`，`budget.max_hops: 0..6`，默认 `3` 跳 + `2000 事实 / 256 实体 / 1024 边 / 5s` 预算护栏与三态结果 `COMPLETE` / `INCOMPLETE_BUDGET_EXCEEDED` / `DELEGATED_TO_NIB` + `/api/v1/eval/revalidate`）。已彻底清除退役的 v1 `Symlink`、`Hoist`、`DEMOTION_FORBIDDEN`、`LeafSplit` 概念。
+> **定位**：`erya`（The Machine 的动态本体词典、可溯源证据百科、确定性过程建模与低功耗 Mangle 推理控制台）的唯一视觉与交互设计规范。
+> **架构对齐**：100% 精确对齐 [architecture-contract.md](../../architecture-contract.md) §5、[docs/stage6/README.md](../../stage6/README.md)（`032`–`051`）与 [docs/stage7/README.md](../../stage7/README.md)（`052`–`083`）：延续 Stage 6 四大工作区骨架与低可视深海夜航蓝涂装，增量纳入 **5 类 `ObjectKind` 几何图元（严格 ≤6 边）**、**12 类行内原语 Live Preview 胶囊**、**只读 SVG 状态机与四轴静态防呆**、**双时态（`effective_at × known_at`）回放与 `CoverageProof`**、**统一 `erya://<ws_id>/...` URI 复制**、**事件自动建单治理与三态分离**、以及 **CodeMirror 6 实时草稿协同 / 个人委托凭据（全站零 Agent 聊天框/按钮）**。
 > **硬边界**：本文档仅用于设计系统与 Stitch 视觉对齐，不涉及任何 `web/` 前端实现代码。
 
 ---
@@ -44,7 +44,8 @@
 | `--erya-sig-amber` | `#9A7838` | `rgba(154, 120, 56, 0.10)` | `CONTESTED`、`REVIEW_REQUIRED`、**`PeerLink` `PENDING_TARGET`（新建或修改重审待对方握手）**、未解决行内批注左杠 |
 | `--erya-sig-steel-sage` | `#427562` | `rgba(66, 117, 98, 0.10)` | `SUPPORTED`、`AUTOPILOT`、**`PeerLink` `ACTIVE`（含 `auto_accepted`）**、`Approve` 批准、`PUBLIC` 公开、`erya.heartbeat` 心跳点 |
 | `--erya-sig-tactical-ice` | `#4D7396` | `rgba(77, 115, 150, 0.10)` | 主动选中焦点、`INTERNAL`（单向向下内部包）、`imports` 显式引入包、`@case` 专案描图纸、自由搬家预演、人类 `User` / Owner 标记 |
-| `--erya-sig-slate-neutral` | `#64748B` | `rgba(100, 116, 139, 0.10)` | `UNKNOWN`、`READ_ONLY`、**零信息哑对象（`OpaqueStub` / `[REDACTED]`）** |
+| `--erya-sig-agent-cyan` | `#3B8EA5` | `rgba(59, 142, 165, 0.12)` | **Stage 7 受托 Agent 被动协同脉冲色**（克制低亮零霓虹）：仅用于外部 Agent 经 MCP 打补丁时的编辑器行号边栏标签（`▲ claude · rev 15`）与被改胶囊/SVG 状态机节点短暂高亮 |
+| `--erya-sig-slate-neutral` | `#64748B` | `rgba(100, 116, 139, 0.10)` | `UNKNOWN`、`READ_ONLY`、**零信息哑对象（`OpaqueStub` / `[REDACTED]`）**、Schema 依赖边 |
 | `--erya-sig-ash-withdrawn` | `#5C697A` | `rgba(92, 105, 122, 0.08)` | `WITHDRAWN`（历史已撤回/墓碑，叠加中划线） |
 
 ---
@@ -69,7 +70,11 @@
 
 | `erya` 领域对象 | 专属几何形状 | 线框与填充规则 | Stage 6 契约绑定说明 |
 | :--- | :--- | :--- | :--- |
-| **Entity（实体）** | **正六边形（Hexagon）** `⬡` | `2px` 实线边框；超级节点双层同心六边形 + 总度数标牌；开启 `auto_accept_links` 附 `⚡` 角标 | `EntityMeta{entity_id, owner_space_path, visibility, auto_accept_links}`（`032`） |
+| **Entity（持久实体 · `object_kind: entity`）** | **正六边形（Hexagon）** `⬡` | `2px` 实线边框；超级节点双层同心六边形 + 总度数标牌；开启 `auto_accept_links` 附 `⇄` 角标（把 `⚡` 专属让给事件） | `EntityMeta{entity_id, object_kind: "entity", owner_space_path, visibility, auto_accept_links}`（`032`/`052`） |
+| **Event（领域发生体事件 · `object_kind: event`）** | **闪电 `⚡` + 硬边事件卡 / 燕尾旗形（≤5 边）** | 醒目闪电主符号 `⚡` + 发生时间标；参照 UML Event / BPMN 触发事件符号，一眼区分持久实体 `⬡` 与瞬间发生体 | 带多候选 `effective_at` Claim、角色 `role/3`、消歧关系（`SAME_AS`/`DISTINCT_FROM`）与 `part_of` 归属（`052`/`054`/`056`） |
+| **Type（类型定义 · `object_kind: type`）** | **UML 隔舱类框（Compartmented Class Box，4 边）** · 微标 `⊞` | 参照 UML 类图：顶部深色 Header 栏标 `«type» 类型名` + 水平分隔线 + 属性/角色摘要栏（小尺寸内联/筛选器用 `⊞`） | `instance_of` / `subtype_of` / `is_a` 类型层级定义，写读双侧隔离防 2-hop 扇出爆炸（`052`/`053`） |
+| **Process Definition（过程定义 · `object_kind: process_definition`）** | **双竖壁蓝图框（4 边）** `▣` | 参照 UML Subprocess：双竖边硬框 + 顶栏 `«process»` 与迷你流程符号 `○→◎`，明确区分“模板定义”与“运行实例” | 绑定不可变 `SemanticManifest`、含 `[[state]]`/`[[transition]]`/`[[spawn]]` 与只读 SVG 状态机（`054`/`059`/`071`/`076`） |
+| **Process Instance（过程实例 · `object_kind: process_instance`）** | **状态进度实例卡（4 边）** `▤` | 左侧 `3px` 状态色条 + 参照 UML 对象图的**下划线实例名** + 右上角锁定版本标（`@v1`）+ 底部当前状态徽章；`NEEDS_VERIFICATION` 叠加琥珀顶边 | 绑定 `process_def@vN`、多维度状态、双时态回放（`effective_at × known_at`）与 `SpawnRecord` 溯源（`055`/`056`/`081`） |
 | **Opaque Stub（零信息哑对象）** | **虚线空心六边形** `⬡⊘` | `1.5px` 冷灰虚线六边形 + 中央 `⊘`，仅展示 `[REDACTED]` / `哑对象（无权查看）` 与不透明句柄 `opaque:<link_id>` | `opaque: true, label: "[REDACTED]"`，`entity_kind`/`visible_spaces`/`total_degree` 全清零；BFS 在此截断、Mangle 零加载其外部事实（`033`/`034`） |
 | **Claim（声明 / 推导事实）** | **菱形（Diamond）** `◇` | `1.5px` 菱形框，内部随五态变化 | 承载关系断言与 Mangle 推导结论 |
 | **Observation（原始依据）** | **实心/双环圆（Circle）** `◉` | 独立根为实心圆；同根转述附堆叠圆弧（`×3 折叠`）；支持 PDF/视频/录音/Office/链接凭证 | 不可变事实底账 |
@@ -91,7 +96,7 @@
 | **Mangle 规则推导** | `Claim ──▶ Derived Claim` | `2px` 正交战术连线（`#4D7396`） | 空心双阶箭头 `▷` | 仅由本目录 + 显式 `imports` 规则触发（防隐式规则污染） |
 | **`PeerLink` · `PENDING_SOURCE`（待源目录确认）** | `Source ┄┄▶ Target`（跨包） | `2px` 琥珀等距虚线（`5px 4px`） | 空心三角箭头 + `⏳ 待源目录确认 · v{N}` | 非管理员成员提议跨目录关联时进入此态，**即使目标开启 `auto_accept_links` 也绝不可跳过源目录管理员审批（`CE-07`）**，不参与推理 |
 | **`PeerLink` · `PENDING_TARGET`（待目标目录确认）** | `Source ┄┄▶ Target`（跨包） | `2px` 琥珀等距虚线（`5px 4px`） | 空心三角箭头 + `⏳ 待目标目录确认 · v{N}`（修改重审标 `修改待重审`） | 源端通过（或由源管理员直提）且目标未开自动接收时进入此态；**不参与推理**，审批必须绑定 `side + expected_version` |
-| **`PeerLink` · `ACTIVE`（已生效）** | `Source ──▶ Target`（跨包） | `2px` 军用青绿/冰蓝实线 | 实心双人字箭头 `>>` + `关系名 · v{N}`（`auto_accepted` 附 `⚡`） | 参与 `POST /api/v1/eval` 默认 3 跳（`0..6`）有界事实拉取 |
+| **`PeerLink` · `ACTIVE`（已生效）** | `Source ──▶ Target`（跨包） | `2px` 军用青绿/冰蓝实线 | 实心双人字箭头 `>>` + `关系名 · v{N}`（`auto_accepted` 附 `⇄`） | 参与 `POST /api/v1/eval` 默认 3 跳（`0..6`）有界事实拉取 |
 | **`PeerLink` · `REJECTED`（已驳回）** | `Source ┄✕┄▶ Target` | `1.5px` 暗红点虚线 | 中段 `✕` + `已驳回` | 任一端人类管理员填写必填 `comment` 驳回，保留审计记录 |
 | **`PeerLink` · `REVOKED`（单方断开 · 不可逆）** | `Source ──✕──▶ Target` | `1.5px` 战术红虚线（`#9E3E42`） | 中段 `✕` 切断标 + `已单方断开` | 任一端人类管理员填写必填 `reason` 即刻断开，**不可直接恢复（须重新发起申请）**，预览态标红下游影响 |
 | **本地边 → 受限对象（`OpaqueStub`）** | `Local ──▶ ⬡⊘ [无权查看]` | `1.5px` 实线渐淡至冷灰 | 实心箭头指向虚线空心六边形 | 保留本地边，**探索与推理在此硬截断（绝不继续外跳）** |
@@ -121,7 +126,7 @@
 | `default_object_visibility` | **`默认对象可见性：公开 / 向下内部 / 封闭私有`** | 目录内新建对象缺省继承值（默认 `INTERNAL`） |
 | `imports []PackageImport` | **`[⏢ 引入外部词表 · N 个]`** | 显式声明外部词表与规则，须区分模式 `ONTOLOGY_AND_RULES`（仅引词表规则）与 `ONTOLOGY_RULES_AND_FACTS`（同时引入可见事实）；支持清空 `[]` 与 `predicate_aliases` 化解 `409 PREDICATE_CONFLICT` |
 | `vault_fence` | **`[🔒 私有隔离]`**（红双竖线树干） | 切断上级目录权限继承；`最终可读 = 目录读权限（含隔离） ∩ 有效包可见性` |
-| `auto_accept_links` | **`[⚡ 自动同意外部关联]`** | 开启后**仅免目标目录审批（跳过 `PENDING_TARGET`）**，绝不跳过非管理员发起时的源目录审批（`PENDING_SOURCE`，`CE-07`） |
+| `auto_accept_links` | **`[⇄ 自动同意外部关联]`** | 开启后**仅免目标目录审批（跳过 `PENDING_TARGET`）**，绝不跳过非管理员发起时的源目录审批（`PENDING_SOURCE`，`CE-07`） |
 | `PeerLink` 五态 | **`待源目录确认` / `待目标目录确认` / `已生效` / `已驳回` / `已单方断开`** | 新建/修改必须绑定 `evidence_origin_space + evidence_claim_id`；审批必须绑定 `side + expected_version`；断开不可逆 |
 | `MoveEntity` | **`移动实体`** | 废除 `DEMOTION_FORBIDDEN`；需同时持有原目录与目标目录管理权限；自动更新关联外部关系与 `EntityFactIndex` |
 | `OpaqueStub` | **`[⬡⊘ 无权查看]`**（开发者句柄 `opaque:<link_id>`） | 零实体 ID、零名称、零属性、零度数、零路径；直接访问无权词条 URL 返回通用 `404`（词条不存在或无权查看）而非受限占位符 |
@@ -175,3 +180,46 @@
 | **Vector Flow（有向线流）** | 悬停证据链、`PENDING_TARGET` 待握手边、自由搬家预演 | `1.6s linear infinite` | 有向虚线沿箭头方向匀速漂移 |
 | **Telemetry Tick（遥测入帧）** | `/api/v1/ws` 收到新 `erya.event` | `180ms ease-out` | 新事件从顶部滑入并闪过 `300ms` 左侧竖条高亮后回稳 |
 | **Blast Radius Ripple（撤回波及）** | 单方撤回 `PeerLink`、模拟 `Retract` 或勾选 `Bot Rollback` | `220ms ease-out` | 受波及下游节点与边沿依赖方向切换为红虚线警示态 |
+| **Agent Collab Pulse（受托协同入帧）** | 外部 MCP Agent 通过 `/deltas` 或 `/patch` 修改草稿 | `260ms ease-out`（停留 `1.8s` 后柔和消退） | 编辑区对应行号左侧闪现战术青边栏标签（`▲ claude · rev 15`），同步轻高亮被改胶囊与上方只读 SVG 状态机对应节点/边 |
+
+---
+
+## 9. Stage 7 增量视觉与交互契约（`052`–`083`）
+
+> **铁律延续**：不新增顶栏第 5 个工作区，严格保留 `词条百科 / 审查与待办 / 关联图谱 / 目录管理` 四大工作区；**全站严禁内嵌任何 Agent 聊天框、提示词输入框或 AI 触发按钮**；只读状态机**严禁提供图形化拖拽建节点/连线编辑**。
+
+### 9.1 12 类行内原语交互胶囊规范（`new-01` Live Preview 与阅读态同构）
+
+编辑态采用 **CodeMirror 6 `@codemirror/collab` + Live Preview（Obsidian 风格实时渲染）**，底层文档唯一保持为纯扩展 Markdown（UTF-16 坐标），顶部提供一键「渲染视图 / 源码视图」切换。
+
+| 原语类别 | 覆盖语法 | 胶囊视觉特征（深海夜航蓝低可视体系） | 交互与安全边界 |
+| :--- | :--- | :--- | :--- |
+| **基础 4 原语** | `entity` / `rel` / `claim` / `obs` | 沿用 v2.0 胶囊配色与几何前缀（`⬡` / `◇` / `◉`） | 受限目标统一渲染为锁定态 `[REDACTED]` 胶囊，双击不可展开 |
+| **结构元数据（4 类）** | `type_meta` / `prop` / `process_meta` / `process_bind` | 低饱和钢蓝细框紧凑徽标；`process_bind` 右侧附锁定版本号（如 `@v1`） | 保持低调不抢正文层级 |
+| **角色声明（`role`）** | `[[role:<name>-><type_id>\|<label>]]` | 冰蓝左标 + `角色名 → 类型` 双段胶囊 | 单击触发 `capsule-focus` 上报 Awareness |
+| **状态节点（`state`）** | `[[state:<id>(*initial\|*terminal)?\|<label>]]` | 普通态钢蓝框；**`*initial` 前置实心入箭头 `▸`**；**`*terminal` 附双环终态标 `◎`** | 与上方只读 SVG 状态机双向高亮联动 |
+| **状态迁移（`transition`）** | `[[transition:<id>(<from>-><to>)@on:...(#match:...)?(#guard:...)?\|<label>]]` | 紧凑展示 `from → to · @on · #guard` 摘要 | 双击原地展开原始 `[[...]]` 文本，光标移出自动重折 |
+| **自动建单（`spawn`）** | `[[spawn:<rule_id>@on:<event_type>#key:...(#guard:...)?(#init:...)?\|<label>]]` | 琥珀/青绿双色微标 `⚡ 触发建单`，展示 `@on · #key → #init` | 独立于迁移，静态防循环依赖报错时保持展开态 |
+| **豁免与报错规则** | 代码围栏（```` ``` ````）与行内代码（`` `...` ``）内；或语法报错未闭合原语 | 代码区内**严禁渲染为胶囊**（保持等宽代码原样展示）；报错原语保持源码展开态 + 红/琥珀波浪下划线 | 确保人类所见与后端 AST 四条件门禁 100% 一致 |
+
+### 9.2 新增连线文法（`new-03` 关联图谱 v3.0）
+
+| 关系类型 | 起点 → 终点 | 线型与线宽 | 视觉与交互规则 |
+| :--- | :--- | :--- | :--- |
+| **Schema 依赖（`instance_of` / `subtype_of` / `process_bind`）** | `Instance/Sub ┄┄▶ Type/Def` | `1px` 冷灰细虚线（`3px 3px`） | 默认可一键折叠隐藏，按第二阶段按需加载，严禁在图谱中沿类型反向扩散无关实例 |
+| **事件归属（`part_of`）** | `⚡ Event ┄·┄▶ ▤ Process` | `1.5px` 冰蓝点划线 | 标注所属过程视角名称（支持同一事件归属多视角） |
+| **事件消歧（`SAME_AS` / `POSSIBLY_SAME` / `DISTINCT_FROM`）** | `⚡ E1 ◀┄┄▶ ⚡ E2` | `1.5px` 双向虚线（绿/琥珀/红） | 附带依据计数与「合并/拆分影响实例」预览 |
+
+### 9.3 新增业务语义徽章与文案契约（全大白话中文）
+
+| Stage 7 后端契约 | WebUI 标准文案与视觉 | 出现位置 |
+| :--- | :--- | :--- |
+| 守卫四值结果 | **`成立`（青绿）/ `不成立`（冷灰）/ `待定 · 信息不足`（琥珀虚框）/ `有争议 · 已挂起`（琥珀实框）** | `new-01` 过程实例回放、右侧检查器 |
+| `CoverageProof` 未满足 | **`⚠ 无法断言未发生：窗口未结束 / 数据源滞后 / 权限不完整 / 查询已截断`** | `new-01` 双时态回放结果条 |
+| `SpawnBasisStatus: NEEDS_VERIFICATION` | **`⚠ 建单依据待核实（已暂停自动推进）`**（琥珀顶条，保留人工报价/议价上下文） | `new-01` 过程实例顶部态势带 |
+| `409 SPAWN_PROPOSAL_DRIFTED` | **`⚠ 审批目标已变化（原预览：新建 P1 → 当前将：推进 P2），请重新确认`** | `new-02` 审阅检视窗批准按钮上方 |
+| `410 HISTORY_PRUNED` | **「协同历史已滚动：基准 / 本地未确认 / 服务端最新」三方合并恢复面板** | `new-01` `[✎ 编辑]` 顶部内嵌恢复面板 |
+| `409 STALE_DRAFT_REVISION` | **「草稿已有更新版本（v12 → v13），请核对最新差异后再发布」** | `new-01` `[✎ 编辑]` 发布确认条 |
+| 统一 URI 寻址（`display_uri`） | 标题区面包屑右侧 **`🔗 复制规范链接`**（悬停显示 `erya://<ws_id>/objects/<slug>~<id>`）+ `导出 JSON-LD` | `new-01` 词条标题区 |
+| 个人委托凭据管理（`063`） | 顶栏右上角用户菜单 **`🔑 我的委托凭据`** 抽屉（签发限定单草稿/目录、分离 `只读/可写/可发布` 权限、有效期、一键吊销） | 全局顶栏用户菜单抽屉（不单开顶栏大页签） |
+| 新建词条（5 类 `ObjectKind`） | 顶栏常驻 **`+ 新建`** 弹窗（5 选 1 卡片：`⬡ 实体` / `⚡ 事件` / `⊞ 类型定义` / `▣ 过程定义` / `▤ 过程实例`，创建后种类不可变；按种类动态展开专属配置，创建即进入私有草稿；底部引导用 `@ + Tab` 或图谱建立关联关系） | 全局顶栏 `+ 新建` 与 `new-04`「在此目录新建」 |

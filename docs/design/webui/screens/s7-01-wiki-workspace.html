@@ -1,0 +1,1758 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=1440, initial-scale=1.0" />
+  <title>01 词条百科工作区 — erya (尔雅)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=IBM+Plex+Sans:wght@500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Noto+Sans+SC:wght@500;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-void: #0F1722;
+      --bg-surface: #151E2C;
+      --bg-elevated: #1B2638;
+      --bg-inset: #121A26;
+      --border-subtle: #222F42;
+      --border-strong: #2F3F57;
+      --reticle: #5A6F8C;
+      --text-primary: #C2CCD9;
+      --text-secondary: #8C9BAE;
+      --text-muted: #8394A9;
+
+      --sig-crimson: #9E3E42;
+      --sig-crimson-hi: #DF7B7E;
+      --sig-crimson-tint: rgba(158, 62, 66, 0.14);
+      --sig-amber: #9A7838;
+      --sig-amber-hi: #DFB564;
+      --sig-amber-tint: rgba(154, 120, 56, 0.14);
+      --sig-sage: #427562;
+      --sig-sage-hi: #7EC4A7;
+      --sig-sage-tint: rgba(66, 117, 98, 0.15);
+      --sig-ice: #4D7396;
+      --sig-ice-hi: #8DB4D6;
+      --sig-ice-tint: rgba(77, 115, 150, 0.15);
+      --sig-agent: #3B8EA5;
+      --sig-agent-hi: #6EC4DC;
+      --sig-agent-tint: rgba(59, 142, 165, 0.15);
+      --sig-slate: #64748B;
+      --sig-slate-tint: rgba(100, 116, 139, 0.12);
+
+      --font-display: 'Chakra Petch', 'Noto Sans SC', sans-serif;
+      --font-body: 'IBM Plex Sans', 'Noto Sans SC', sans-serif;
+      --font-mono: 'JetBrains Mono', 'Noto Sans SC', monospace;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; border-radius: 0; }
+    [hidden] { display: none !important; }
+    * { scrollbar-width: thin; scrollbar-color: #2F3F57 #0F1722; }
+    *::-webkit-scrollbar { width: 6px; height: 6px; }
+    *::-webkit-scrollbar-track { background: #0F1722; }
+    *::-webkit-scrollbar-thumb { background: #2F3F57; }
+
+    html, body {
+      margin: 0; padding: 0; width: 1440px; height: 960px; overflow: hidden;
+      background: var(--bg-void); color: var(--text-primary);
+      font-family: var(--font-body); font-weight: 500; font-size: 13px; line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+    button, input, textarea, select { font-family: inherit; }
+    .tabular { font-variant-numeric: tabular-nums; }
+
+    @keyframes samaritan-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.88; } }
+    @keyframes agent-pulse { 0%, 100% { stroke-opacity: 1; opacity: 1; } 50% { stroke-opacity: 0.45; opacity: 0.65; } }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; transition: none !important; }
+    }
+
+    /* ==================== SHELL ROOT ==================== */
+    .shell-root {
+      position: relative; width: 1440px; height: 960px;
+      display: grid; grid-template-rows: 44px 1fr 34px;
+      background: var(--bg-void); border: 1px solid var(--border-subtle);
+    }
+    .shell-root.ws-open { grid-template-rows: 44px 1fr 176px; }
+
+    /* ==================== TOP HUD BAR (44px) ==================== */
+    .top-hud {
+      height: 44px; background: var(--bg-surface); border-bottom: 1px solid var(--border-strong);
+      display: flex; align-items: center; justify-content: space-between; padding: 0 12px; gap: 10px;
+    }
+    .hud-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .brand-mark {
+      display: flex; align-items: center; gap: 6px; font-family: var(--font-display);
+      font-weight: 700; font-size: 14px; letter-spacing: 0.05em; color: var(--text-primary);
+      padding-right: 10px; border-right: 1px solid var(--border-subtle); white-space: nowrap;
+    }
+    .tri { color: var(--sig-crimson-hi); display: inline-block; }
+    .tri-pulse { animation: samaritan-pulse 2.4s ease-in-out infinite; }
+    .cmdk-trigger {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      width: 224px; height: 28px; padding: 0 8px; background: var(--bg-inset);
+      border: 1px solid var(--border-strong); color: var(--text-muted); font-size: 11.5px; cursor: pointer;
+    }
+    .cmdk-trigger:hover { border-color: var(--sig-ice); color: var(--text-primary); }
+    .keycap {
+      font-family: var(--font-mono); font-size: 10px; font-weight: 700; color: var(--text-secondary);
+      background: var(--bg-elevated); border: 1px solid var(--border-strong); padding: 1px 5px;
+    }
+    .hud-nav { display: flex; align-items: center; height: 44px; gap: 2px; }
+    .hud-tab {
+      height: 44px; padding: 0 14px; display: inline-flex; align-items: center; gap: 6px;
+      font-size: 12.5px; font-weight: 600; color: var(--text-secondary);
+      border: none; border-bottom: 2px solid transparent; background: transparent; cursor: pointer; white-space: nowrap;
+    }
+    .hud-tab:hover { color: var(--text-primary); background: rgba(27, 38, 56, 0.5); }
+    .hud-tab.active { color: var(--text-primary); border-bottom-color: var(--sig-ice-hi); background: rgba(77, 115, 150, 0.1); }
+    .hud-badge {
+      font-family: var(--font-mono); font-size: 10px; font-weight: 700; padding: 1px 5px;
+      background: var(--sig-amber-tint); color: var(--sig-amber-hi); border: 1px solid var(--sig-amber);
+    }
+    .hud-right { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+    .hud-btn {
+      height: 28px; padding: 0 9px; background: var(--bg-elevated); border: 1px solid var(--border-strong);
+      color: var(--text-primary); font-size: 11.5px; font-weight: 600; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 5px;
+    }
+    .hud-btn:hover { border-color: var(--sig-ice-hi); }
+    .hud-btn.cred-active { border-color: var(--sig-agent); color: var(--sig-agent-hi); background: var(--sig-agent-tint); }
+    .user-chip {
+      height: 28px; padding: 0 9px; background: var(--bg-inset); border: 1px solid var(--border-strong);
+      color: var(--text-primary); font-size: 11.5px; font-weight: 600;
+      display: inline-flex; align-items: center; gap: 6px;
+    }
+    .sq-human { display: inline-block; width: 7px; height: 7px; background: var(--sig-ice-hi); }
+
+    /* ==================== WORKSPACE AREA ==================== */
+    .workspace-main {
+      display: flex; flex-direction: column; min-height: 0; overflow: hidden; background: var(--bg-void);
+    }
+
+    /* Title & Wiki Tabs Header */
+    .wiki-header {
+      background: var(--bg-surface); border-bottom: 1px solid var(--border-strong);
+      padding: 8px 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      flex-shrink: 0;
+    }
+    .wiki-title-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .kind-badge-process {
+      display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px;
+      background: var(--bg-inset); border: 1px solid var(--sig-ice);
+      border-left: 3px solid var(--sig-ice-hi); border-right: 3px solid var(--sig-ice-hi);
+      font-family: var(--font-mono); font-size: 11px; font-weight: 700; color: var(--sig-ice-hi);
+      white-space: nowrap;
+    }
+    .kind-badge-instance {
+      display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px;
+      background: var(--bg-inset); border: 1px solid var(--sig-amber);
+      border-left: 3px solid var(--sig-amber-hi);
+      font-family: var(--font-mono); font-size: 11px; font-weight: 700; color: var(--sig-amber-hi);
+      white-space: nowrap;
+    }
+    .wiki-title-text {
+      font-family: var(--font-display); font-size: 16px; font-weight: 700; color: var(--text-primary);
+      margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .wiki-title-text.uml-instance { text-decoration: underline; text-underline-offset: 4px; text-decoration-color: var(--sig-amber-hi); }
+    .crumb-pill {
+      font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary);
+      background: var(--bg-inset); border: 1px solid var(--border-subtle); padding: 2px 7px; white-space: nowrap;
+    }
+    .ver-lock {
+      font-family: var(--font-mono); font-size: 11px; color: var(--sig-ice-hi);
+      background: var(--sig-ice-tint); border: 1px solid var(--sig-ice); padding: 2px 7px; white-space: nowrap;
+    }
+    .wiki-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+    .btn-sm {
+      height: 26px; padding: 0 9px; background: var(--bg-elevated); border: 1px solid var(--border-strong);
+      color: var(--text-primary); font-size: 11.5px; font-weight: 600; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
+    }
+    .btn-sm:hover { border-color: var(--sig-ice-hi); }
+    .btn-primary {
+      height: 26px; padding: 0 11px; background: var(--sig-sage-tint); border: 1px solid var(--sig-sage);
+      color: var(--sig-sage-hi); font-size: 11.5px; font-weight: 700; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
+    }
+    .btn-primary:hover { background: rgba(66, 117, 98, 0.25); border-color: var(--sig-sage-hi); }
+    .btn-amber {
+      height: 26px; padding: 0 10px; background: var(--sig-amber-tint); border: 1px solid var(--sig-amber);
+      color: var(--sig-amber-hi); font-size: 11.5px; font-weight: 700; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
+    }
+    .btn-crimson {
+      height: 26px; padding: 0 10px; background: var(--sig-crimson-tint); border: 1px solid var(--sig-crimson);
+      color: var(--sig-crimson-hi); font-size: 11.5px; font-weight: 700; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
+    }
+    .wiki-subtabs {
+      display: flex; align-items: center; background: var(--bg-inset); border: 1px solid var(--border-strong);
+      margin-left: 6px;
+    }
+    .subtab {
+      height: 26px; padding: 0 10px; border: none; border-right: 1px solid var(--border-subtle);
+      background: transparent; color: var(--text-secondary); font-size: 11.5px; font-weight: 600;
+      cursor: pointer; white-space: nowrap;
+    }
+    .subtab:last-child { border-right: none; }
+    .subtab.active { background: var(--bg-elevated); color: var(--text-primary); box-shadow: inset 0 -2px 0 var(--sig-ice-hi); }
+
+    /* ==================== EDIT MODE: DRAFT BAR ==================== */
+    .draft-bar {
+      height: 36px; background: var(--bg-inset); border-bottom: 1px solid var(--border-subtle);
+      padding: 0 16px; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      flex-shrink: 0;
+    }
+    .draft-left { display: flex; align-items: center; gap: 10px; font-size: 11.5px; }
+    .draft-id {
+      font-family: var(--font-mono); font-size: 11px; color: var(--sig-ice-hi);
+      background: var(--bg-surface); border: 1px solid var(--border-strong); padding: 2px 7px;
+      cursor: pointer; display: inline-flex; align-items: center; gap: 5px;
+    }
+    .draft-id:hover { border-color: var(--sig-ice-hi); }
+    .seg-switch { display: inline-flex; border: 1px solid var(--border-strong); background: var(--bg-surface); }
+    .seg-btn {
+      height: 24px; padding: 0 9px; border: none; background: transparent; color: var(--text-secondary);
+      font-size: 11px; font-weight: 600; cursor: pointer;
+    }
+    .seg-btn.active { background: var(--sig-ice-tint); color: var(--sig-ice-hi); }
+
+    /* ==================== 3-COLUMN WORKSPACE BODY ==================== */
+    .three-col {
+      flex: 1; min-height: 0; display: grid; grid-template-columns: 220px 1fr 340px;
+      overflow: hidden;
+    }
+    .three-col.read-mode { grid-template-columns: 220px 1fr 360px; }
+
+    /* Left Outline */
+    .left-outline {
+      background: var(--bg-surface); border-right: 1px solid var(--border-strong);
+      display: flex; flex-direction: column; justify-content: space-between; overflow-y: auto; padding: 12px;
+    }
+    .panel-kicker {
+      font-family: var(--font-mono); font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em;
+      color: var(--text-muted); text-transform: uppercase; margin-bottom: 8px;
+    }
+    .outline-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      padding: 6px 8px; font-size: 12px; color: var(--text-secondary); cursor: pointer;
+      border-left: 2px solid transparent; margin-bottom: 2px;
+    }
+    .outline-item:hover { background: var(--bg-elevated); color: var(--text-primary); }
+    .outline-item.active { background: var(--bg-elevated); color: var(--text-primary); border-left-color: var(--sig-ice-hi); }
+    .chg-tag { font-family: var(--font-mono); font-size: 10px; font-weight: 700; padding: 0 4px; }
+    .chg-mod { color: var(--sig-amber-hi); background: var(--sig-amber-tint); }
+    .chg-add { color: var(--sig-sage-hi); background: var(--sig-sage-tint); }
+    .protected-box {
+      border-top: 1px solid var(--border-subtle); padding-top: 10px; margin-top: 12px;
+    }
+    .prot-row {
+      font-size: 11px; color: var(--text-secondary); display: flex; align-items: center; gap: 6px;
+      padding: 3px 0; font-family: var(--font-mono);
+    }
+
+    /* Center Column */
+    .center-pane {
+      display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow-y: auto;
+      background: var(--bg-void);
+    }
+
+    /* Read-Only SVG State Machine */
+    .sm-section {
+      background: var(--bg-inset); border-bottom: 1px solid var(--border-strong); flex-shrink: 0;
+    }
+    .sm-topbar {
+      height: 28px; padding: 0 12px; background: var(--bg-surface); border-bottom: 1px solid var(--border-subtle);
+      display: flex; align-items: center; justify-content: space-between; font-size: 11px;
+    }
+    .sm-readonly-pill {
+      font-family: var(--font-mono); font-size: 10.5px; color: var(--sig-ice-hi);
+      background: var(--sig-ice-tint); border: 1px solid var(--sig-ice); padding: 1px 6px;
+    }
+    .sm-canvas-wrap { height: 182px; width: 100%; position: relative; overflow: hidden; }
+    .agent-pulse-stroke { animation: agent-pulse 2.2s ease-in-out infinite; }
+
+    /* 4-Axis Static Lint Bar */
+    .lint-bar {
+      background: var(--bg-surface); border-bottom: 1px solid var(--border-strong);
+      padding: 5px 12px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; flex-shrink: 0;
+    }
+    .lint-item {
+      display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px;
+      font-size: 11.5px; cursor: pointer; border: 1px solid var(--border-strong); background: var(--bg-inset);
+    }
+    .lint-item.err { border-color: var(--sig-crimson); background: var(--sig-crimson-tint); color: var(--sig-crimson-hi); }
+    .lint-item.warn { border-color: var(--sig-amber); background: var(--sig-amber-tint); color: var(--sig-amber-hi); }
+    .lint-item:hover { filter: brightness(1.12); }
+
+    /* Live Preview Editor */
+    .editor-area {
+      flex: 1; padding: 14px 18px; overflow-y: auto; background: var(--bg-void);
+    }
+    .ed-line {
+      display: grid; grid-template-columns: 40px 1fr; gap: 10px; padding: 3px 6px;
+      border-left: 2px solid transparent; align-items: baseline;
+    }
+    .ed-line.hl-line { background: rgba(77, 115, 150, 0.1); border-left-color: var(--sig-ice-hi); }
+    .ed-line.agent-line { background: rgba(59, 142, 165, 0.08); border-left: 3px solid var(--sig-agent); }
+    .ed-ln {
+      font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); text-align: right;
+      user-select: none; position: relative;
+    }
+    .agent-gutter-tag {
+      display: inline-flex; align-items: center; gap: 4px; font-family: var(--font-mono);
+      font-size: 10px; font-weight: 700; color: var(--sig-agent-hi); background: var(--sig-agent-tint);
+      border: 1px solid var(--sig-agent); padding: 1px 6px; margin-left: 8px; vertical-align: middle;
+    }
+    .ed-h2 {
+      font-family: var(--font-display); font-size: 14px; font-weight: 700; color: var(--text-primary);
+      margin-top: 8px; padding-bottom: 3px; border-bottom: 1px solid var(--border-subtle);
+    }
+    .capsule {
+      display: inline-flex; align-items: center; gap: 5px; padding: 1px 7px; margin: 1px 3px;
+      font-size: 12px; font-weight: 600; background: var(--bg-elevated); border: 1px solid var(--border-strong);
+      color: var(--text-primary); cursor: pointer; vertical-align: middle; position: relative;
+    }
+    .capsule:hover { border-color: var(--sig-ice-hi); }
+    .capsule.type-cap { border-left: 3px solid var(--sig-slate); color: var(--text-primary); }
+    .capsule.spawn-cap { border-left: 3px solid var(--sig-amber-hi); background: var(--sig-amber-tint); color: var(--sig-amber-hi); }
+    .capsule.state-cap { border-left: 3px solid var(--sig-ice-hi); font-family: var(--font-mono); font-size: 11.5px; }
+    .capsule.state-final { border-left: 3px solid var(--sig-sage-hi); color: var(--sig-sage-hi); }
+    .capsule.trans-selected {
+      background: var(--sig-ice-tint); border: 1px solid var(--sig-ice-hi); color: var(--text-primary);
+      padding: 3px 9px;
+    }
+    .reticle-box { position: relative; }
+    .reticle-box::before, .reticle-box::after {
+      content: ''; position: absolute; width: 7px; height: 7px; pointer-events: none;
+    }
+    .reticle-box::before { top: -2px; left: -2px; border-top: 2px solid var(--reticle); border-left: 2px solid var(--reticle); }
+    .reticle-box::after { bottom: -2px; right: -2px; border-bottom: 2px solid var(--reticle); border-right: 2px solid var(--reticle); }
+
+    .capsule.redacted-cap {
+      background: var(--bg-inset); border: 1px dashed var(--sig-slate); color: var(--text-muted);
+      font-family: var(--font-mono); font-size: 11.5px; cursor: not-allowed;
+    }
+    .mangle-fence {
+      margin: 10px 0 6px 50px; background: var(--bg-inset); border: 1px solid var(--border-strong);
+      padding: 10px 12px; font-family: var(--font-mono); font-size: 11.5px; color: var(--text-secondary);
+      white-space: pre; overflow-x: auto;
+    }
+    .fence-label {
+      font-size: 10px; color: var(--text-muted); text-transform: uppercase; margin-bottom: 4px;
+      display: flex; justify-content: space-between;
+    }
+    .ed-editable {
+      outline: none; padding: 1px 4px; border: 1px solid transparent; transition: border-color 0.15s, background 0.15s;
+    }
+    .ed-editable:hover { border-color: var(--border-subtle); background: rgba(27, 38, 56, 0.35); }
+    .ed-editable:focus { border-color: var(--sig-ice-hi); background: rgba(27, 38, 56, 0.65); }
+    .source-sync-bar {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 6px 10px; margin-bottom: 8px; background: var(--bg-surface);
+      border: 1px solid var(--border-strong); border-left: 3px solid var(--sig-agent);
+      font-size: 11.5px;
+    }
+    .raw-textarea {
+      width: 100%; min-height: 290px; background: var(--bg-inset); color: var(--text-primary);
+      border: 1px solid var(--border-strong); padding: 12px 14px;
+      font-family: var(--font-mono); font-size: 12px; line-height: 1.68;
+      outline: none; resize: vertical;
+    }
+    .raw-textarea:focus { border-color: var(--sig-ice-hi); }
+
+    /* Right Inspector */
+    .right-inspector {
+      background: var(--bg-surface); border-left: 1px solid var(--border-strong);
+      padding: 12px 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px;
+    }
+    .insp-card {
+      background: var(--bg-elevated); border: 1px solid var(--border-strong); padding: 10px 12px;
+    }
+    .kv-row {
+      display: flex; justify-content: space-between; gap: 8px; padding: 4px 0;
+      border-bottom: 1px solid var(--border-subtle); font-size: 12px;
+    }
+    .kv-row:last-child { border-bottom: none; }
+    .kv-k { color: var(--text-muted); }
+    .kv-v { color: var(--text-primary); font-family: var(--font-mono); font-size: 11.5px; text-align: right; }
+    .mangle-proj {
+      background: var(--bg-inset); border: 1px solid var(--border-strong); padding: 10px;
+      font-family: var(--font-mono); font-size: 11px; line-height: 1.55; color: var(--sig-ice-hi);
+      white-space: pre-wrap;
+    }
+
+    /* 3-Kind Entry Switcher */
+    .entry-switcher {
+      display: inline-flex; align-items: center; background: var(--bg-inset); border: 1px solid var(--border-strong);
+    }
+    .entry-kind-btn {
+      height: 24px; padding: 0 9px; border: none; border-right: 1px solid var(--border-subtle);
+      background: transparent; color: var(--text-secondary); font-size: 11px; font-weight: 600; cursor: pointer; white-space: nowrap;
+    }
+    .entry-kind-btn:last-child { border-right: none; }
+    .entry-kind-btn.active { background: var(--sig-ice-tint); color: var(--sig-ice-hi); }
+
+    /* GitHub PR Inline Comment Thread */
+    .pr-thread {
+      margin: 10px 0 10px 50px; background: var(--bg-elevated); border: 1px solid var(--border-strong);
+      border-left: 4px solid var(--sig-amber); box-shadow: 0 8px 20px rgba(6, 11, 18, 0.5);
+    }
+    .pr-thread.resolved { border-left-color: var(--sig-sage); background: var(--bg-inset); box-shadow: none; }
+    .pr-thread-hd {
+      padding: 6px 10px; background: rgba(18, 26, 38, 0.92); border-bottom: 1px solid var(--border-strong);
+      display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; font-weight: 700; color: var(--sig-amber-hi);
+    }
+    .pr-msg-list { padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+    .pr-msg { padding: 6px 8px; background: var(--bg-surface); border: 1px solid var(--border-subtle); font-size: 12px; line-height: 1.5; }
+    .pr-reply-row { padding: 7px 10px; background: var(--bg-inset); border-top: 1px solid var(--border-strong); display: flex; gap: 6px; align-items: center; }
+    .pr-reply-input {
+      flex: 1; height: 26px; padding: 0 8px; background: var(--bg-void); border: 1px solid var(--border-strong);
+      color: var(--text-primary); font-size: 12px; outline: none;
+    }
+    .pr-reply-input:focus { border-color: var(--sig-amber); }
+
+    /* 3-Step @+Tab Insert Object Popover */
+    .insert-obj-popover {
+      position: absolute; top: 122px; left: 236px; width: 540px; z-index: 45;
+      background: var(--bg-elevated); border: 1px solid var(--sig-ice-hi); padding: 12px 14px;
+      display: flex; flex-direction: column; gap: 10px; box-shadow: 0 14px 34px rgba(0, 0, 0, 0.65);
+    }
+    .step-box { padding: 8px 10px; background: var(--bg-inset); border: 1px solid var(--border-subtle); display: flex; flex-direction: column; gap: 6px; }
+    .step-hd { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; color: var(--text-primary); }
+    .step-num {
+      display: inline-flex; align-items: center; justify-content: center; width: 17px; height: 17px;
+      background: var(--sig-ice-hi); color: #0F1722; font-family: var(--font-mono); font-size: 10.5px; font-weight: 700;
+    }
+    .picker-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .picker-opt {
+      padding: 6px 8px; background: var(--bg-surface); border: 1px solid var(--border-strong);
+      color: var(--text-primary); font-size: 11.5px; text-align: left; cursor: pointer;
+    }
+    .picker-opt.selected { border-color: var(--sig-sage-hi); background: var(--sig-sage-tint); }
+    .mode-card {
+      padding: 7px 9px; background: var(--bg-surface); border: 1px solid var(--border-strong); cursor: pointer; font-size: 11.5px;
+    }
+    .mode-card.active { border-color: var(--sig-ice-hi); background: var(--sig-ice-tint); }
+
+    /* Entity/Event Natural Reading Pills */
+    .ent-link {
+      display: inline-flex; align-items: center; gap: 3px; padding: 0 6px; margin: 0 1px;
+      background: rgba(77, 115, 150, 0.16); border-bottom: 1.5px solid var(--sig-ice-hi);
+      color: #B9D6F0; font-weight: 600; cursor: pointer;
+    }
+    .ent-mention {
+      display: inline-flex; align-items: center; gap: 3px; padding: 0 5px; margin: 0 1px;
+      background: rgba(100, 116, 139, 0.14); border-bottom: 1.5px dotted var(--text-secondary);
+      color: var(--text-primary); font-weight: 600; cursor: pointer;
+    }
+    .rel-pill {
+      display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; margin: 0 2px;
+      font-size: 12px; font-weight: 700; cursor: pointer;
+      background: var(--sig-sage-tint); border: 1px solid var(--sig-sage); color: var(--sig-sage-hi);
+    }
+    .rel-pill.contested { background: var(--sig-amber-tint); border: 1px dashed var(--sig-amber); color: var(--sig-amber-hi); }
+    .cite-sup {
+      display: inline-flex; align-items: center; padding: 0 4px; margin: 0 1px;
+      background: var(--sig-ice-tint); border: 1px solid var(--sig-ice); color: var(--sig-ice-hi);
+      font-family: var(--font-mono); font-size: 10px; font-weight: 700; cursor: pointer;
+    }
+
+    /* Dual-Column Revision Diff */
+    .hist-split { display: grid; grid-template-columns: 280px 1fr; gap: 14px; flex: 1; min-height: 0; }
+    .hist-rev-item {
+      padding: 9px 11px; background: var(--bg-surface); border: 1px solid var(--border-strong);
+      cursor: pointer; margin-bottom: 6px;
+    }
+    .hist-rev-item.active { border-color: var(--sig-ice-hi); background: var(--bg-elevated); }
+    .diff-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .diff-pane { background: var(--bg-inset); border: 1px solid var(--border-strong); padding: 10px 12px; font-family: var(--font-mono); font-size: 11.5px; line-height: 1.7; white-space: pre-wrap; }
+    .diff-del { background: rgba(158, 62, 66, 0.22); color: #DF8285; text-decoration: line-through; display: block; padding: 1px 4px; }
+    .diff-add { background: rgba(66, 117, 98, 0.22); color: #9ED8BF; display: block; padding: 1px 4px; }
+
+    /* ==================== READ MODE (PROMPT 2) ==================== */
+    .amber-basis-banner {
+      background: var(--sig-amber-tint); border-bottom: 1px solid var(--sig-amber);
+      border-left: 4px solid var(--sig-amber-hi); padding: 8px 16px;
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-shrink: 0;
+    }
+    .temporal-bar {
+      background: var(--bg-inset); border-bottom: 1px solid var(--border-strong);
+      padding: 7px 16px; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      flex-wrap: wrap; flex-shrink: 0; font-size: 11.5px;
+    }
+    .dim-pill {
+      padding: 2px 8px; border: 1px solid var(--border-strong); background: var(--bg-surface);
+      font-family: var(--font-mono); font-size: 11px;
+    }
+    .dim-pill.revoked { border-color: var(--sig-amber); color: var(--sig-amber-hi); }
+    .t-step {
+      padding: 2px 8px; border: 1px solid var(--border-strong); background: var(--bg-surface);
+      color: var(--text-secondary); font-family: var(--font-mono); font-size: 11px; cursor: pointer;
+    }
+    .t-step.active { background: var(--sig-ice-tint); border-color: var(--sig-ice-hi); color: var(--sig-ice-hi); font-weight: 700; }
+    .coverage-warn {
+      padding: 2px 8px; background: var(--sig-amber-tint); border: 1px solid var(--sig-amber);
+      color: var(--sig-amber-hi); font-size: 11px;
+    }
+    .prose-body { padding: 18px 24px; max-width: 780px; }
+    .prose-h2 {
+      font-family: var(--font-display); font-size: 15px; font-weight: 700; color: var(--text-primary);
+      margin: 18px 0 8px; padding-bottom: 4px; border-bottom: 1px solid var(--border-subtle);
+    }
+    .prose-h2:first-child { margin-top: 0; }
+    .quote-preserved {
+      background: var(--bg-elevated); border: 1px solid var(--sig-sage); border-left: 3px solid var(--sig-sage-hi);
+      padding: 10px 12px; margin: 10px 0; font-size: 12.5px;
+    }
+    .tl-node {
+      display: grid; grid-template-columns: 110px 1fr; gap: 10px; padding: 8px 10px;
+      background: var(--bg-surface); border: 1px solid var(--border-subtle); margin-bottom: 6px;
+    }
+    .tl-node.corrected { border-left: 3px solid var(--sig-amber-hi); }
+    .ev-card {
+      background: var(--bg-inset); border: 1px solid var(--border-strong); padding: 8px 10px;
+    }
+    .ev-card.withdrawn { opacity: 0.72; border-color: var(--sig-slate); }
+    .ev-card.valid { border-color: var(--sig-sage); border-left: 3px solid var(--sig-sage-hi); }
+
+    /* ==================== 409 / 410 RECOVERY VIEW (PROMPT 3) ==================== */
+    .banner-409 {
+      background: var(--sig-amber-tint); border-bottom: 1px solid var(--sig-amber);
+      border-left: 4px solid var(--sig-amber-hi); padding: 8px 16px;
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    }
+    .merge-panel {
+      flex: 1; padding: 14px 18px; display: flex; flex-direction: column; gap: 12px; overflow-y: auto;
+    }
+    .merge-cols {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; flex: 1; min-height: 360px;
+    }
+    .merge-col {
+      background: var(--bg-inset); border: 1px solid var(--border-strong); display: flex; flex-direction: column;
+    }
+    .merge-col-hd {
+      padding: 6px 10px; background: var(--bg-surface); border-bottom: 1px solid var(--border-strong);
+      font-size: 11.5px; font-weight: 700; display: flex; justify-content: space-between;
+    }
+    .merge-code {
+      padding: 10px; font-family: var(--font-mono); font-size: 11.5px; line-height: 1.65;
+      white-space: pre-wrap; color: var(--text-secondary);
+    }
+    .hl-local { background: rgba(77, 115, 150, 0.22); color: var(--sig-ice-hi); display: block; padding: 1px 4px; }
+    .hl-remote { background: rgba(66, 117, 98, 0.22); color: var(--sig-sage-hi); display: block; padding: 1px 4px; }
+
+    /* ==================== DELEGATION DRAWER (PROMPT 3) ==================== */
+    .cred-drawer {
+      position: absolute; top: 44px; right: 0; bottom: 34px; width: 440px; z-index: 40;
+      background: var(--bg-surface); border-left: 2px solid var(--sig-ice-hi);
+      box-shadow: -12px 0 32px rgba(0, 0, 0, 0.55);
+      display: flex; flex-direction: column; overflow: hidden;
+    }
+    .drawer-hd {
+      padding: 12px 14px; background: var(--bg-elevated); border-bottom: 1px solid var(--border-strong);
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .drawer-body { padding: 12px 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+    .redline-note {
+      background: var(--sig-crimson-tint); border: 1px solid var(--sig-crimson); border-left: 3px solid var(--sig-crimson-hi);
+      padding: 8px 10px; font-size: 11.5px; color: var(--text-primary);
+    }
+    .form-box {
+      background: var(--bg-inset); border: 1px solid var(--border-strong); padding: 10px 12px;
+      display: flex; flex-direction: column; gap: 8px; font-size: 12px;
+    }
+    .cred-card {
+      background: var(--bg-elevated); border: 1px solid var(--border-strong); padding: 10px 12px;
+      display: flex; flex-direction: column; gap: 6px; font-size: 12px;
+    }
+    .cred-card.revoked { opacity: 0.6; text-decoration: line-through; }
+
+    /* ==================== BOTTOM WS CONSOLE ==================== */
+    .ws-console {
+      background: var(--bg-surface); border-top: 1px solid var(--border-strong);
+      display: flex; flex-direction: column; overflow: hidden;
+    }
+    .ws-bar {
+      height: 34px; padding: 0 12px; display: flex; align-items: center; justify-content: space-between;
+      font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary); cursor: pointer; flex-shrink: 0;
+    }
+    .ws-dot { display: inline-block; width: 7px; height: 7px; background: var(--sig-sage-hi); margin-right: 6px; }
+    .ws-log {
+      flex: 1; overflow-y: auto; background: var(--bg-inset); border-top: 1px solid var(--border-subtle);
+      padding: 6px 12px; font-family: var(--font-mono); font-size: 11px; line-height: 1.55; color: var(--text-secondary);
+    }
+    .toast {
+      position: absolute; bottom: 44px; right: 16px; z-index: 60;
+      background: var(--bg-elevated); border: 1px solid var(--sig-ice-hi); padding: 7px 12px;
+      font-size: 12px; color: var(--text-primary); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+    }
+    .modal-backdrop {
+      position: absolute; inset: 0; background: rgba(15, 23, 34, 0.72); z-index: 50;
+      display: flex; align-items: flex-start; justify-content: center; padding-top: 76px;
+    }
+    .cmdk-modal {
+      width: 540px; background: var(--bg-surface); border: 1px solid var(--sig-ice-hi);
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.65);
+    }
+  </style>
+</head>
+<body>
+<div class="shell-root" id="shellRoot">
+  <!-- 1. TOP HUD BAR -->
+  <header class="top-hud">
+    <div class="hud-left">
+      <div class="brand-mark">
+        <span class="tri tri-pulse">▲</span>
+        <span>ERYA // 尔雅</span>
+      </div>
+      <button class="cmdk-trigger" id="cmdkBtn" type="button">
+        <span>⌘K 全局检索（实体 / 事件 / 过程）</span>
+        <span class="keycap">⌘K</span>
+      </button>
+      <nav class="hud-nav" aria-label="主工作区">
+        <button class="hud-tab active" type="button">词条百科</button>
+        <button class="hud-tab" type="button" onclick="showToast('已切换至：02 审查与待办工作区')">审查与待办 <span class="hud-badge tabular">4</span></button>
+        <button class="hud-tab" type="button" onclick="showToast('已切换至：03 关联图谱工作区')">关联图谱</button>
+        <button class="hud-tab" type="button" onclick="showToast('已切换至：04 目录管理工作区')">目录管理</button>
+      </nav>
+    </div>
+    <div class="hud-right">
+      <button class="hud-btn" type="button" style="border-color:var(--sig-sage); color:var(--sig-sage-hi); background:var(--sig-sage-tint);" onclick="openCreateObjectModal()">+ 新建</button>
+      <button class="hud-btn" id="credBtn" type="button" onclick="toggleCredDrawer()">🔑 委托凭据 <span class="tabular" style="color:var(--sig-agent-hi)">(1)</span></button>
+      <div class="user-chip"><span class="sq-human"></span><span>alice (Owner)</span></div>
+    </div>
+  </header>
+
+  <!-- 2. MAIN WORKSPACE -->
+  <main class="workspace-main">
+    <!-- Title Bar (switches dynamically between Process Def Edit, Instance Read, and Entity/Event Read) -->
+    <div class="wiki-header">
+      <div class="wiki-title-left" id="titleLeftEdit">
+        <span class="kind-badge-process">▣ «process» 过程定义</span>
+        <h1 class="wiki-title-text">商铺租赁签约流程 (v2)</h1>
+        <span class="crumb-pill">/china/shanghai/sales</span>
+        <button class="btn-sm" type="button" title="erya://ws_01/objects/商铺租赁签约流程~obj:01j9x7m2k8p4" onclick="copyCanonical('erya://ws_01/objects/商铺租赁签约流程~obj:01j9x7m2k8p4')">🔗 复制规范链接</button>
+      </div>
+      <div class="wiki-title-left" id="titleLeftRead" hidden>
+        <span class="kind-badge-instance">▤ 过程实例</span>
+        <h1 class="wiki-title-text uml-instance">王先生 · 301商铺租赁跟进 (P1)</h1>
+        <span class="ver-lock">@商铺租赁签约流程 v1</span>
+        <button class="btn-sm" type="button" onclick="showToast('已对比 v1 → v2：仅守卫规则升级，旧实例 P1 维持 @v1 零漂移')">对比升级到 v2</button>
+        <button class="btn-sm" type="button" onclick="copyCanonical('erya://ws_01/objects/租赁跟进P1~obj:01j9z3p8m1')">🔗 复制规范链接</button>
+        <button class="btn-sm" type="button" onclick="showToast('已导出 JSON-LD (含双时态 Provenance 与 @v1 锁定清单)')">导出 JSON-LD</button>
+      </div>
+      <div class="wiki-title-left" id="titleLeftEntity" hidden>
+        <span class="kind-badge-process" style="border-color:var(--sig-sage); color:var(--sig-sage-hi);">⬡ 实体与事件</span>
+        <h1 class="wiki-title-text">王先生（意向承租客户）</h1>
+        <span class="crumb-pill">/china/shanghai/sales · INTERNAL</span>
+        <button class="btn-sm" type="button" onclick="copyCanonical('erya://ws_01/objects/王先生~obj:01j9w1a4c8')">🔗 复制规范链接</button>
+      </div>
+
+      <div class="wiki-actions">
+        <div class="entry-switcher" title="一键切换体验 3 类词条形态">
+          <button class="entry-kind-btn active" id="entryBtnProcess" type="button" onclick="switchEntryKind('process')">▣ 过程定义</button>
+          <button class="entry-kind-btn" id="entryBtnInstance" type="button" onclick="switchEntryKind('instance')">▤ 过程实例</button>
+          <button class="entry-kind-btn" id="entryBtnEntity" type="button" onclick="switchEntryKind('entity')">⬡ 实体与事件</button>
+        </div>
+        <div class="wiki-subtabs" role="tablist">
+          <button class="subtab" id="tabRead" type="button" onclick="switchWikiTab('read')">阅读</button>
+          <button class="subtab active" id="tabEdit" type="button" onclick="switchWikiTab('edit')">✎ 编辑</button>
+          <button class="subtab" id="tabReview" type="button" onclick="switchWikiTab('review')">待审核 (1)</button>
+          <button class="subtab" id="tabHistory" type="button" onclick="switchWikiTab('history')">历史 (5)</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== VIEW A: EDIT MODE (PROMPT 1 + PROMPT 3) ==================== -->
+    <section id="viewEdit" style="display:flex; flex-direction:column; flex:1; min-height:0; position:relative;">
+      <!-- Draft Status Bar -->
+      <div class="draft-bar">
+        <div class="draft-left">
+          <button class="draft-id" type="button" onclick="copyCanonical('drf_9a4c1e8b20f1')">
+            <span>drf_9a4c1e8b20f1</span>
+            <span style="color:var(--text-muted)">⧉</span>
+          </button>
+          <span id="draftRevLabel" class="tabular" style="color:var(--text-primary); font-weight:600;">草稿 rev 15</span>
+          <span id="draftSaveLabel" style="color:var(--sig-sage-hi);">✓ 已自动保存</span>
+          <div class="seg-switch" style="margin-left:6px;">
+            <button class="seg-btn active" id="btnModeRender" type="button" onclick="setEditorMode('render')">渲染视图</button>
+            <button class="seg-btn" id="btnModeSource" type="button" onclick="setEditorMode('source')">源码视图</button>
+          </div>
+          <button class="btn-sm" id="btnInsertObj" type="button" style="border-color:var(--sig-ice); color:var(--sig-ice-hi);" onclick="toggleInsertPopover()">@+Tab 插入对象</button>
+          <button class="btn-amber" id="btnToggleConflict" type="button" onclick="toggleConflictMode()">⚠ 模拟断线/冲突恢复 (409/410)</button>
+        </div>
+        <div style="display:flex; align-items:center; gap:8px;">
+          <button class="btn-primary" type="button" onclick="publishRevision()">发布修订 (v2 → v3)</button>
+        </div>
+      </div>
+
+      <!-- 3-Step @+Tab Insert Object Popover -->
+      <div class="insert-obj-popover" id="insertObjPopover" hidden>
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <strong style="font-size:12.5px; color:var(--sig-ice-hi);">@+Tab 插入对象与关系（三步闭环）</strong>
+          <button class="btn-sm" type="button" onclick="toggleInsertPopover(false)">✕ 关闭</button>
+        </div>
+        <div class="step-box">
+          <div class="step-hd"><span class="step-num">1</span><span>选择目标对象（本目录可见 ∪ 跨目录 PUBLIC）</span></div>
+          <div class="picker-grid">
+            <button class="picker-opt selected" type="button" onclick="pickInsertTarget(this, '⬡ 302商铺', 'PUBLIC · /china/shanghai/sales')"><strong>⬡ 302商铺</strong><div style="font-size:10.5px; color:var(--text-muted);">PUBLIC · 可替代原 301 标的</div></button>
+            <button class="picker-opt" type="button" onclick="pickInsertTarget(this, '⬡ 浦东星河实业', 'PUBLIC · /china/shanghai/corp')"><strong>⬡ 浦东星河实业</strong><div style="font-size:10.5px; color:var(--text-muted);">PUBLIC · 跨目录产权方</div></button>
+            <button class="picker-opt" type="button" onclick="pickInsertTarget(this, '⚡ 12-24 商铺带看', 'INTERNAL · 事件')"><strong>⚡ 12-24 商铺带看</strong><div style="font-size:10.5px; color:var(--text-muted);">INTERNAL · 14:35 业务员报告</div></button>
+            <button class="picker-opt" type="button" onclick="pickInsertTarget(this, '▣ 法务合规复核流程', 'PUBLIC · 过程定义')"><strong>▣ 法务合规复核流程</strong><div style="font-size:10.5px; color:var(--text-muted);">PUBLIC · @v2 守卫子流程</div></button>
+          </div>
+        </div>
+        <div class="step-box">
+          <div class="step-hd"><span class="step-num">2</span><span>选择语义模式（仅提及 vs 建立关联关系）</span></div>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+            <div class="mode-card" id="modeMentionCard" onclick="setInsertMode('mention')">
+              <strong>仅提及 (Mention-only)</strong>
+              <div style="font-size:10.5px; color:var(--text-muted);">仅生成可跳转引用，不写入图谱边</div>
+            </div>
+            <div class="mode-card active" id="modeRelCard" onclick="setInsertMode('relation')">
+              <strong style="color:var(--sig-sage-hi);">建立关联关系 (Store Claim)</strong>
+              <div style="font-size:10.5px; color:var(--text-muted);">写入结构化关系边，需附带原始依据</div>
+            </div>
+          </div>
+        </div>
+        <div class="step-box" id="insertEvidenceStep">
+          <div class="step-hd"><span class="step-num">3</span><span>三路径附依据（仅建立关系时必填）</span></div>
+          <div style="display:flex; gap:6px;">
+            <button class="btn-sm" type="button" style="border-color:var(--sig-ice-hi); color:var(--sig-ice-hi);" onclick="pickObsSource('obs_audio_1224', this)">◉ 引用已有 OBS (带看录音.m4a)</button>
+            <button class="btn-sm" type="button" onclick="pickObsSource('upload_new', this)">📤 本地上传附件</button>
+            <button class="btn-sm" type="button" onclick="pickObsSource('paste_quote', this)">📋 粘贴文本摘要</button>
+          </div>
+          <div id="obsSourcePreview" style="font-family:var(--font-mono); font-size:11px; color:var(--sig-sage-hi); padding:4px 6px; background:var(--bg-surface); border:1px solid var(--border-subtle);">
+            已绑定依据：◉ obs_audio_1224 (带看录音.m4a · 04:32)
+          </div>
+        </div>
+        <div style="display:flex; justify-content:flex-end; gap:8px;">
+          <button class="btn-sm" type="button" onclick="toggleInsertPopover(false)">取消</button>
+          <button class="btn-primary" type="button" onclick="confirmInsertObject()">确认插入至编辑器</button>
+        </div>
+      </div>
+
+      <!-- 409 / 410 Recovery Sub-View (Hidden by default, toggleable) -->
+      <div id="conflictRecoveryPane" style="display:flex; flex-direction:column; flex:1; min-height:0;" hidden>
+        <div class="banner-409">
+          <div>
+            <strong style="color:var(--sig-amber-hi);">409 发布版本冲突：无法直接发布</strong>
+            <span style="margin-left:8px;">您确认的是草稿 rev 12，但受托 Agent (<span style="color:var(--sig-agent-hi);">▲ claude</span>) 刚刚保存了 rev 13。请核对最新差异后再点击发布。</span>
+          </div>
+          <button class="btn-amber" type="button" onclick="showToast('已高亮 rev 12 → rev 13 差异：第 14 行守卫规则已由 claude 补充')">查看 rev 12 → rev 13 差异</button>
+        </div>
+        <div class="merge-panel">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+            <div>
+              <div style="font-weight:700; font-size:14px; color:var(--text-primary);">断线期间协同历史已滚动，已核实幂等回执 — 请确认三方合并，绝不丢弃本地未同步内容</div>
+              <div style="display:flex; gap:8px; margin-top:6px; font-size:11.5px;">
+                <span style="padding:2px 8px; background:var(--sig-sage-tint); border:1px solid var(--sig-sage); color:var(--sig-sage-hi);">✓ 已核实 2 条本地操作已在服务端落库（零重复插入）</span>
+                <span style="padding:2px 8px; background:var(--sig-amber-tint); border:1px solid var(--sig-amber); color:var(--sig-amber-hi);">⚠ 1 段本地修改待合并</span>
+              </div>
+            </div>
+            <div style="display:flex; gap:8px;">
+              <button class="btn-primary" type="button" onclick="resolveThreeWayMerge()">采用服务端全文并保留我方未冲突段落（推荐）</button>
+              <button class="btn-sm" type="button" onclick="showToast('已复制本地未同步副本至剪贴板')">复制我的本地副本另存</button>
+            </div>
+          </div>
+
+          <div class="merge-cols">
+            <div class="merge-col">
+              <div class="merge-col-hd"><span>断线前基准 (rev 10)</span><span class="tabular" style="color:var(--text-muted)">BASE</span></div>
+              <div class="merge-code">## 迁移规则
+- 待带看 -> 已带看
+  触发: @带看事件
+  匹配: 客户, 房源
+  守卫: 有效带看
+
+- 已带看 -> 已签约
+  触发: @签约事件</div>
+            </div>
+            <div class="merge-col">
+              <div class="merge-col-hd"><span style="color:var(--sig-ice-hi);">我的本地未同步修改</span><span class="tabular" style="color:var(--sig-ice-hi);">LOCAL</span></div>
+              <div class="merge-code">## 迁移规则
+- 待带看 -> 已带看
+  触发: @带看事件
+  匹配: 客户, 房源
+  守卫: 有效带看
+<span class="hl-local">+ 备注: 若为代班销售带看，记录代班人但不阻断流程流转。</span>
+- 已带看 -> 已签约
+  触发: @签约事件</div>
+            </div>
+            <div class="merge-col">
+              <div class="merge-col-hd"><span style="color:var(--sig-sage-hi);">服务端最新权威全文 (rev 280)</span><span class="tabular" style="color:var(--sig-sage-hi);">REMOTE</span></div>
+              <div class="merge-code">## 迁移规则
+- 待带看 -> 已带看
+  触发: @带看事件
+  匹配: 客户, 房源
+<span class="hl-remote">~ 守卫: 有效带看 AND 金额>=50万</span>
+
+- 已带看 -> 已签约
+  触发: @签约事件
+<span class="hl-remote">+ 终态约束: 已签约禁止出边</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Normal 3-Column Edit Body -->
+      <div class="three-col" id="editThreeCol">
+        <!-- Left Outline (220px) -->
+        <aside class="left-outline" aria-label="词条大纲与受保护原语">
+          <div>
+            <div class="panel-kicker">自动解析 H2 大纲</div>
+            <div class="outline-item active" onclick="jumpLine(1)"><span>角色定义</span><span class="chg-tag chg-mod">~</span></div>
+            <div class="outline-item" onclick="jumpLine(5)"><span>建单触发</span><span class="chg-tag chg-add">+</span></div>
+            <div class="outline-item" onclick="jumpLine(9)"><span>状态节点</span><span class="chg-tag chg-mod">~</span></div>
+            <div class="outline-item" onclick="jumpLine(12)"><span>迁移规则</span><span class="chg-tag chg-mod">~</span></div>
+            <div class="outline-item" onclick="jumpLine(18)"><span>终态与合规守卫</span></div>
+          </div>
+          <div class="protected-box">
+            <div class="panel-kicker">受保护原语清单</div>
+            <div class="prot-row"><span>⊞</span><span>人物 (person)</span></div>
+            <div class="prot-row"><span>⊞</span><span>不动产 (property)</span></div>
+            <div class="prot-row"><span>⚡</span><span>带看事件 (viewing)</span></div>
+            <div class="prot-row"><span>🔒</span><span>[REDACTED] 1 项</span></div>
+          </div>
+        </aside>
+
+        <!-- Center Main Edit Pane -->
+        <section class="center-pane">
+          <!-- Collapsible Read-Only SVG State Machine (210px) -->
+          <div class="sm-section">
+            <div class="sm-topbar">
+              <div style="display:flex; align-items:center; gap:8px;">
+                <strong style="color:var(--text-primary);">过程状态机拓扑预览</strong>
+                <span class="sm-readonly-pill">只读实时渲染 · 零拖拽编辑</span>
+                <span style="color:var(--sig-agent-hi); font-size:11px;">● ▲ claude 刚更新「完成带看」</span>
+              </div>
+              <button class="btn-sm" style="height:20px; font-size:10.5px;" type="button" onclick="toggleSmFold()" id="smFoldBtn">▾ 折叠画布</button>
+            </div>
+            <div class="sm-canvas-wrap" id="smCanvasWrap">
+              <svg viewBox="0 0 840 182" width="100%" height="182" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                  <marker id="arr-ice" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+                    <polygon points="0 0, 7 3.5, 0 7" fill="#8DB4D6"/>
+                  </marker>
+                  <marker id="arr-agent" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+                    <polygon points="0 0, 7 3.5, 0 7" fill="#6EC4DC"/>
+                  </marker>
+                  <marker id="arr-amber" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+                    <polygon points="0 0, 7 3.5, 0 7" fill="#DFB564"/>
+                  </marker>
+                </defs>
+
+                <!-- Trigger Entry Badge -->
+                <g transform="translate(18, 56)">
+                  <polygon points="0,0 132,0 144,18 132,36 0,36" fill="#1B2638" stroke="#DFB564" stroke-width="1.5"/>
+                  <text x="10" y="22" fill="#DFB564" font-family="IBM Plex Sans, Noto Sans SC" font-size="11.5" font-weight="700">⚡ 带看触发建单</text>
+                </g>
+                <line x1="162" y1="74" x2="208" y2="74" stroke="#8DB4D6" stroke-width="1.5" marker-end="url(#arr-ice)"/>
+
+                <!-- State 1: 待带看 -->
+                <g transform="translate(212, 48)">
+                  <rect x="0" y="0" width="150" height="52" fill="#1B2638" stroke="#8DB4D6" stroke-width="2"/>
+                  <rect x="0" y="0" width="4" height="52" fill="#8DB4D6"/>
+                  <text x="12" y="22" fill="#C2CCD9" font-family="IBM Plex Sans, Noto Sans SC" font-size="12.5" font-weight="700">▸ 待带看</text>
+                  <text x="12" y="40" fill="#8394A9" font-family="JetBrains Mono" font-size="10.5">pending_viewing</text>
+                </g>
+
+                <!-- Agent-pulsed Transition: 完成带看 -->
+                <line x1="362" y1="74" x2="508" y2="74" stroke="#6EC4DC" stroke-width="2.5" class="agent-pulse-stroke" marker-end="url(#arr-agent)"/>
+                <rect x="372" y="42" width="128" height="24" fill="#151E2C" stroke="#3B8EA5" stroke-width="1"/>
+                <text x="378" y="58" fill="#6EC4DC" font-family="IBM Plex Sans, Noto Sans SC" font-size="10.5" font-weight="700">完成带看 · @带看事件</text>
+                <text x="382" y="88" fill="#8C9BAE" font-family="JetBrains Mono" font-size="10">#匹配: 客户, 房源</text>
+
+                <!-- State 2: 已带看 -->
+                <g transform="translate(512, 48)">
+                  <rect x="0" y="0" width="118" height="52" fill="#1B2638" stroke="#4D7396" stroke-width="1.5"/>
+                  <text x="14" y="22" fill="#C2CCD9" font-family="IBM Plex Sans, Noto Sans SC" font-size="12.5" font-weight="700">已带看</text>
+                  <text x="14" y="40" fill="#8394A9" font-family="JetBrains Mono" font-size="10.5">viewed</text>
+                </g>
+
+                <!-- Transition: 签署合同 -->
+                <line x1="630" y1="74" x2="686" y2="74" stroke="#8DB4D6" stroke-width="1.5" marker-end="url(#arr-ice)"/>
+                <text x="634" y="64" fill="#8C9BAE" font-family="IBM Plex Sans, Noto Sans SC" font-size="10.5">签署合同</text>
+
+                <!-- State 3: ◎ 已签约 (Double-ring terminal) -->
+                <g transform="translate(690, 48)">
+                  <rect x="0" y="0" width="126" height="52" fill="#1B2638" stroke="#7EC4A7" stroke-width="2"/>
+                  <rect x="4" y="4" width="118" height="44" fill="none" stroke="#427562" stroke-width="1"/>
+                  <text x="14" y="23" fill="#7EC4A7" font-family="IBM Plex Sans, Noto Sans SC" font-size="12.5" font-weight="700">◎ 已签约</text>
+                  <text x="14" y="40" fill="#8394A9" font-family="JetBrains Mono" font-size="10.5">signed (终态)</text>
+                </g>
+
+                <!-- Ghost Node: ◌ 待法务复核（未定义） -->
+                <g id="svgGhostNode" transform="translate(512, 124)">
+                  <rect id="svgGhostRect" x="0" y="0" width="170" height="38" fill="#151E2C" stroke="#64748B" stroke-width="1.5" stroke-dasharray="4 3"/>
+                  <text id="svgGhostText" x="10" y="23" fill="#8C9BAE" font-family="IBM Plex Sans, Noto Sans SC" font-size="11.5">◌ 待法务复核（未定义）</text>
+                </g>
+
+                <!-- Conflict Edge: 金额>=50万 vs >=100万 -->
+                <g id="svgConflictGroup">
+                  <path d="M 320 100 L 320 142 L 508 142" fill="none" stroke="#DFB564" stroke-width="1.5" stroke-dasharray="5 3" marker-end="url(#arr-amber)"/>
+                  <rect x="330" y="130" width="170" height="22" fill="#151E2C" stroke="#9A7838" stroke-width="1"/>
+                  <text x="336" y="145" fill="#DFB564" font-family="IBM Plex Sans, Noto Sans SC" font-size="10.5" font-weight="600">⚠ 金额>=50万 vs >=100万 重叠</text>
+                </g>
+
+                <!-- Patched Legal Review Edge (revealed on MCP patch) -->
+                <g id="svgPatchedLegalEdge" hidden>
+                  <line x1="571" y1="100" x2="571" y2="122" stroke="#6EC4DC" stroke-width="2" marker-end="url(#arr-agent)"/>
+                  <text x="580" y="115" fill="#6EC4DC" font-family="IBM Plex Sans, Noto Sans SC" font-size="10.5" font-weight="700">金额>=50万 送审</text>
+                </g>
+              </svg>
+            </div>
+          </div>
+
+          <!-- 4-Axis Static Lint Bar -->
+          <div class="lint-bar" id="lintBar">
+            <span style="font-family:var(--font-mono); font-size:10.5px; color:var(--text-muted); font-weight:700;">四轴静态诊断</span>
+            <button class="lint-item err" id="lintErrBtn" type="button" onclick="jumpLine(18)">
+              <strong>[拓扑错误 · 第18行]</strong>
+              <span>终态「已签约」存在出边，禁止发布</span>
+            </button>
+            <button class="lint-item warn" id="lintWarnBtn" type="button" onclick="jumpLine(14)">
+              <strong>[守卫冲突 · 第14行]</strong>
+              <span>同一触发下 &gt;=50万 与 &gt;=100万 存在区间重叠（反例值：100万）</span>
+            </button>
+            <span id="lintPassPill" hidden style="padding:2px 8px; border:1px solid var(--sig-sage); background:var(--sig-sage-tint); color:var(--sig-sage-hi); font-size:11.5px; font-weight:600;">✓ 四轴静态诊断通过：零拓扑错误 · 零守卫冲突 · 可发布 v3</span>
+          </div>
+
+          <!-- Live Preview Editor (User-Editable + Agent Synced) -->
+          <div class="editor-area" id="livePreviewPane">
+            <div class="ed-line" data-line="1"><span class="ed-ln">1</span><div class="ed-h2 ed-editable" contenteditable="true" oninput="onRenderEdit()">## 角色定义</div></div>
+            <div class="ed-line" data-line="2"><span class="ed-ln">2</span><div class="ed-editable" contenteditable="true" oninput="onRenderEdit()">本流程约束核心参与方：<span class="capsule type-cap" contenteditable="false" data-raw="[[role:客户->type:人物|客户]]" onclick="inspectCapsule('客户角色', this)" ondblclick="toggleCapsuleRaw(this)">角色: 客户 → ⊞ «type» 人物</span> 与 <span class="capsule type-cap" contenteditable="false" data-raw="[[role:房源->type:不动产|房源]]" onclick="inspectCapsule('房源角色', this)" ondblclick="toggleCapsuleRaw(this)">角色: 房源 → ⊞ «type» 不动产</span>。</div></div>
+            <div class="ed-line" data-line="3"><span class="ed-ln">3</span><div class="ed-editable" id="renderLine3" contenteditable="true" oninput="onRenderEdit()">代班销售可参与带看记录，但不作为流程实例去重主键。</div></div>
+
+            <div class="ed-line" data-line="5"><span class="ed-ln">5</span><div class="ed-h2 ed-editable" contenteditable="true" oninput="onRenderEdit()">## 建单触发</div></div>
+            <div class="ed-line" data-line="6"><span class="ed-ln">6</span><div class="ed-editable" contenteditable="true" oninput="onRenderEdit()">当录入有效带看时：<span class="capsule spawn-cap" contenteditable="false" data-raw="[[spawn:带看事件|key=客户,房源|init=待带看]]" onclick="inspectCapsule('建单触发', this)" ondblclick="toggleCapsuleRaw(this)">⚡ 触发建单 · @带看事件 · 键:客户,房源 → 待带看</span></div></div>
+
+            <div class="ed-line" data-line="9"><span class="ed-ln">9</span><div class="ed-h2 ed-editable" contenteditable="true" oninput="onRenderEdit()">## 状态节点</div></div>
+            <div class="ed-line" data-line="10"><span class="ed-ln">10</span><div class="ed-editable" contenteditable="true" oninput="onRenderEdit()">定义主干状态：<span class="capsule state-cap" contenteditable="false" data-raw="[[state:待带看*initial]]" onclick="inspectCapsule('待带看', this)" ondblclick="toggleCapsuleRaw(this)">▸ 待带看</span> <span class="capsule state-cap" contenteditable="false" data-raw="[[state:已带看]]" onclick="inspectCapsule('已带看', this)" ondblclick="toggleCapsuleRaw(this)">已带看</span> <span class="capsule state-cap state-final" contenteditable="false" data-raw="[[state:已签约*terminal]]" onclick="inspectCapsule('已签约', this)" ondblclick="toggleCapsuleRaw(this)">◎ 已签约</span>；内部法务复核关联 <span class="capsule redacted-cap" contenteditable="false" title="无权查看该目录私有规则" ondblclick="showToast('无权展开受限内容')">🔒 [REDACTED]</span>。</div></div>
+
+            <div class="ed-line" data-line="12"><span class="ed-ln">12</span><div class="ed-h2 ed-editable" contenteditable="true" oninput="onRenderEdit()">## 迁移规则</div></div>
+            <div class="ed-line agent-line hl-line" data-line="14" id="renderAgentLine14">
+              <span class="ed-ln">14</span>
+              <div class="ed-editable" contenteditable="true" oninput="onRenderEdit()">
+                <span class="capsule trans-selected reticle-box" id="capsuleTransMain" contenteditable="false" data-raw="[[transition:完成带看|from=待带看|to=已带看|on=@带看事件|match=客户,房源|guard=有效带看]]" onclick="inspectCapsule('完成带看', this)" ondblclick="toggleCapsuleRaw(this)">待带看 → 已带看 · @带看事件 · #匹配:客户,房源 · #守卫:有效带看</span>
+                <span class="agent-gutter-tag" id="renderAgentTag">▲ claude · rev 15</span>
+              </div>
+            </div>
+            <div class="ed-line" data-line="16"><span class="ed-ln">16</span><div class="ed-editable" id="renderLine16" contenteditable="true" oninput="onRenderEdit()">若合同金额 <span style="font-family:var(--font-mono); color:var(--sig-amber-hi);">&gt;=50万</span> 或 <span style="font-family:var(--font-mono); color:var(--sig-amber-hi);">&gt;=100万</span>，需附加合规复核。</div></div>
+            <div class="ed-line" data-line="18" id="renderLine18Wrap"><span class="ed-ln">18</span><div class="ed-editable" id="renderLine18" contenteditable="true" oninput="onRenderEdit()"><span class="capsule state-cap state-final" contenteditable="false" data-raw="[[state:已签约*terminal]]" ondblclick="toggleCapsuleRaw(this)">◎ 已签约</span> → <span style="border:1px dashed var(--sig-crimson); padding:1px 6px; color:var(--sig-crimson-hi);">◌ 待法务复核（未定义）</span> <span style="font-size:11.5px; color:var(--sig-crimson-hi);">← 终态存在非法出边</span></div></div>
+            <div class="ed-line" data-line="19" id="renderAgentExtraLine" hidden><span class="ed-ln">19</span><div class="ed-editable" contenteditable="true" oninput="onRenderEdit()"><span style="color:var(--sig-agent-hi);" id="renderAgentExtraText"></span> <span class="agent-gutter-tag">▲ claude · rev 16</span></div></div>
+
+            <div class="ed-line" data-line="20" id="insertedObjectsLine" hidden><span class="ed-ln">20</span><div class="ed-editable" id="insertedObjectsContainer" contenteditable="true" oninput="onRenderEdit()"></div></div>
+
+            <!-- Interactive GitHub PR Inline Comment Thread -->
+            <div class="pr-thread" id="prThread1">
+              <div class="pr-thread-hd">
+                <span>💬 行内批注线程 · 第 14 行守卫规则（<span id="prStatusBadge">待解决 · 1</span>）</span>
+                <div style="display:flex; gap:6px;">
+                  <button class="btn-sm" type="button" id="prResolveBtn" onclick="togglePrResolve()">✓ 标记已解决</button>
+                </div>
+              </div>
+              <div class="pr-msg-list" id="prMsgList">
+                <div class="pr-msg">
+                  <strong style="color:var(--sig-ice-hi);">■ alice (Owner)</strong> <span style="color:var(--text-muted); font-size:11px;">14:38</span>
+                  <div>请确认 <code style="font-family:var(--font-mono);">>=50万</code> 与 <code style="font-family:var(--font-mono);">>=100万</code> 的边界区间，避免法务送审与常规签约同时命中。</div>
+                </div>
+                <div class="pr-msg">
+                  <strong style="color:var(--sig-agent-hi);">▲ claude-desktop</strong> <span style="color:var(--text-muted); font-size:11px;">14:40</span>
+                  <div>已准备 MCP 补丁 rev 16：将统一收敛为 <code style="font-family:var(--font-mono);">>=50万</code> 送审「法务复核」节点，点击底部栏「模拟收到外部 MCP 补丁」即可同步。</div>
+                </div>
+              </div>
+              <div class="pr-reply-row">
+                <input class="pr-reply-input" id="prReplyInput" type="text" placeholder="输入行内批注回复（按 Enter 或点击发送）..." onkeydown="if(event.key==='Enter')submitPrReply()" />
+                <button class="btn-sm" type="button" onclick="submitPrReply()">回复</button>
+              </div>
+            </div>
+
+            <div class="mangle-fence"><div class="fence-label"><span>```mangle （代码围栏内保持纯等宽源码文本，不渲染为胶囊）</span><span>RAW_SOURCE</span></div>[[transition:demo]]
+state_transition(Inst, "pending_viewing", "viewed") :-
+  process_event(Inst, Ev), event_type(Ev, "viewing").</div>
+          </div>
+
+          <!-- Raw Source Mode (Editable Textarea + Agent Sync Status) -->
+          <div class="editor-area" id="rawSourcePane" hidden>
+            <div class="source-sync-bar">
+              <div>
+                <strong style="color:var(--sig-agent-hi);" id="sourceAgentSyncLabel">▲ claude-desktop 已同步 rev 15（第 14 行迁移守卫）</strong>
+                <span style="color:var(--text-muted); margin-left:8px;">支持直接编辑源码 · 与渲染视图双向实时同步</span>
+              </div>
+              <span class="tabular" id="sourceSyncTime" style="font-family:var(--font-mono); color:var(--text-secondary);">同步正常</span>
+            </div>
+            <textarea id="rawSourceTextarea" class="raw-textarea" spellcheck="false" oninput="onSourceEdit()">## 角色定义
+- [[role:客户|type=人物]]
+- [[role:房源|type=不动产]]
+代班销售可参与带看记录，但不作为流程实例去重主键。
+
+## 建单触发
+[[spawn:带看事件|key=客户,房源|init=待带看]]
+
+## 状态节点
+[[state:待带看|initial]] [[state:已带看]] [[state:已签约|terminal]] [[redacted:obj_99a1]]
+
+## 迁移规则
+[[transition:完成带看|from=待带看|to=已带看|on=@带看事件|match=客户,房源|guard=有效带看]]
+若合同金额 >=50万 或 >=100万，需附加合规复核。
+[[transition:非法出边|from=已签约|to=待法务复核]]</textarea>
+          </div>
+        </section>
+
+        <!-- Right Fixed Read-Only Inspector (340px) -->
+        <aside class="right-inspector" aria-label="选中迁移检视">
+          <div style="display:flex; align-items:center; justify-content:space-between;">
+            <div class="panel-kicker" style="margin:0;">选中迁移检视 · 完成带看</div>
+            <span style="font-family:var(--font-mono); font-size:10.5px; color:var(--sig-agent-hi);">▲ rev 15</span>
+          </div>
+
+          <div class="insp-card">
+            <div class="kv-row"><span class="kv-k">起点状态</span><span class="kv-v">▸ 待带看 (pending_viewing)</span></div>
+            <div class="kv-row"><span class="kv-k">终点状态</span><span class="kv-v">已带看 (viewed)</span></div>
+            <div class="kv-row"><span class="kv-k">触发事件类型</span><span class="kv-v">⚡ @带看事件 (viewing)</span></div>
+            <div class="kv-row"><span class="kv-k">显式匹配角色</span><span class="kv-v">客户, 房源 <span style="color:var(--sig-sage-hi)">(代班销售不阻断)</span></span></div>
+            <div class="kv-row"><span class="kv-k">外置守卫规则</span><span class="kv-v">#守卫: 有效带看 (eligible_viewing)</span></div>
+          </div>
+
+          <div>
+            <div class="panel-kicker">编译后只读 Mangle 规则投影</div>
+            <div class="mangle-proj">transition_eligible(Inst, "pending_viewing", "viewed", Ev) :-
+  instance_process(Inst, "leasing_flow", "v1"),
+  current_state(Inst, "pending_viewing"),
+  event_type(Ev, "viewing"),
+  event_role(Ev, "客户", Cust),
+  event_role(Ev, "房源", Prop),
+  instance_key(Inst, Cust, Prop),
+  eligible_viewing(Ev).</div>
+          </div>
+
+          <div class="insp-card" style="border-left:3px solid var(--sig-amber-hi); font-size:11.5px; color:var(--text-secondary);">
+            <strong style="color:var(--sig-amber-hi); display:block; margin-bottom:4px;">发布拦截提示</strong>
+            当前存在 1 项拓扑错误（第 18 行终态出边），需修复后方可发布 v3。
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW B: READ MODE (PROMPT 2) ==================== -->
+    <section id="viewRead" style="display:flex; flex-direction:column; flex:1; min-height:0;" hidden>
+      <!-- SpawnBasisStatus Amber Banner -->
+      <div class="amber-basis-banner">
+        <div style="font-size:12.5px;">
+          <strong style="color:var(--sig-amber-hi);">⚠ 建单依据待核实（已暂停自动推进）</strong>
+          <span style="margin-left:8px;">原始触发事件（12-24 301商铺带看）已于 12-25 更正为 302 商铺；本单状态已重算取消『301已带看』，但完整保留了经理人工录入的报价与议价记录。</span>
+        </div>
+        <button class="btn-amber" type="button" onclick="showToast('已定位右侧因果证据链：12-24 14:40 原报告已撤回 → 12-25 09:05 更正为 302 商铺')">查看触发溯源</button>
+      </div>
+
+      <!-- Dual-Temporal & Coverage Bar -->
+      <div class="temporal-bar">
+        <div style="display:flex; align-items:center; gap:8px;">
+          <span class="dim-pill revoked" id="dimContractPill">签约维度：待带看（原已带看已撤销）</span>
+          <span class="dim-pill">付款维度：未开始</span>
+        </div>
+        <div style="display:flex; align-items:center; gap:6px;">
+          <span style="color:var(--text-muted);">业务有效时间:</span>
+          <span class="tabular" style="font-family:var(--font-mono); color:var(--text-primary);">2026-12-24 14:35</span>
+          <span style="color:var(--text-muted); margin-left:6px;">知识截止:</span>
+          <button class="t-step" type="button" onclick="setKnownAt(0, this)">12-24 14:35 (未录入)</button>
+          <button class="t-step" type="button" onclick="setKnownAt(1, this)">12-24 14:40 (当时显示已带看)</button>
+          <button class="t-step active" type="button" onclick="setKnownAt(2, this)">12-25 09:10 (更正后 · 当前)</button>
+          <select style="background:var(--bg-surface); border:1px solid var(--border-strong); color:var(--text-primary); font-family:var(--font-mono); font-size:11px; height:24px; padding:0 6px;">
+            <option>已验证快照 #VS-089</option>
+            <option>历史快照 #VS-084</option>
+          </select>
+        </div>
+        <span class="coverage-warn">⚠ 72小时未跟进结论待定：CRM 数据源水位线滞后，不可断言未发生</span>
+      </div>
+
+      <div class="three-col read-mode">
+        <!-- Left Outline -->
+        <aside class="left-outline">
+          <div>
+            <div class="panel-kicker">词条目录</div>
+            <div class="outline-item active"><span>客户与房源概要</span></div>
+            <div class="outline-item"><span>带看与报价记录</span></div>
+            <div class="outline-item"><span>过程事件时间线</span></div>
+          </div>
+          <div class="protected-box">
+            <div class="panel-kicker">实例锁定清单</div>
+            <div class="prot-row"><span>▣</span><span>商铺租赁签约 @v1</span></div>
+            <div class="prot-row"><span>#</span><span>Manifest m_7f2a</span></div>
+          </div>
+        </aside>
+
+        <!-- Center Continuous Prose -->
+        <section class="center-pane">
+          <div class="prose-body">
+            <h2 class="prose-h2">客户与房源概要</h2>
+            <p>意向客户 <span class="capsule">⬡ 王先生</span> 拟在陆家嘴板块承租临街铺位，初步对接标的为 <span class="capsule">⬡ 301商铺</span>。前期跟进中曾关联事件 <span class="capsule" style="border-left:3px solid var(--sig-amber-hi);">⚡ 12-24 带看记录 [已更正为302]</span>，系统已自动回滚 301 商铺的「已带看」状态。</p>
+
+            <h2 class="prose-h2">带看与报价记录</h2>
+            <div class="quote-preserved">
+              <strong style="color:var(--sig-sage-hi);">经理人工报价：月租 4.8 万，免租期 15 天（12-24 16:20 · ■ 经理张）</strong>
+              <div style="color:var(--text-secondary); margin-top:4px;">议价备注：王先生认可首年免租 15 天方案，要求物业补充消防验收证明复印件。系统纠错仅重算自动状态，完整保留人工报价与议价成果。</div>
+            </div>
+
+            <h2 class="prose-h2">过程事件时间线（按业务有效时间排序）</h2>
+            <div class="tl-node">
+              <div class="tabular" style="font-family:var(--font-mono); font-size:11px; color:var(--text-muted);">12-24 10:15</div>
+              <div><strong>⚡ 客户到店预约</strong> — 登记意向：临街餐饮/零售铺位</div>
+            </div>
+            <div class="tl-node corrected">
+              <div class="tabular" style="font-family:var(--font-mono); font-size:11px; color:var(--sig-amber-hi);">12-24 14:35</div>
+              <div><strong>⚡ 301商铺带看 [已更正为 302]</strong> — 12-25 09:05 由小刘提交更正，已撤销 301 迁移效力</div>
+            </div>
+            <div class="tl-node">
+              <div class="tabular" style="font-family:var(--font-mono); font-size:11px; color:var(--sig-sage-hi);">12-24 16:20</div>
+              <div><strong>⚡ 经理人工报价录入</strong> — 月租 4.8 万 / 免租期 15 天（■ 经理张）</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Right Causal Inspector (360px) -->
+        <aside class="right-inspector">
+          <div style="font-weight:700; font-size:13px; color:var(--text-primary);">双时态因果解释：为何昨日显示已带看、今日撤销？</div>
+          <div class="insp-card">
+            <div class="kv-row"><span class="kv-k">锁定规则清单</span><span class="kv-v">SemanticManifest #m_7f2a (v1)</span></div>
+            <div class="kv-row"><span class="kv-k">回放约束</span><span class="kv-v" style="color:var(--sig-ice-hi)">仅只读回放 · 零建单副作用</span></div>
+          </div>
+
+          <div class="ev-card withdrawn">
+            <div style="display:flex; justify-content:space-between; font-size:11.5px; margin-bottom:4px;">
+              <span style="font-family:var(--font-mono); text-decoration:line-through;">◉ 12-24 14:40 原支持依据</span>
+              <span style="color:var(--sig-crimson-hi); font-weight:700;">⊘ 已撤回/更正</span>
+            </div>
+            <div style="font-size:12px; color:var(--text-secondary); text-decoration:line-through;">小刘带看报告：客户王先生于 14:35 实地查看 301 商铺。</div>
+          </div>
+
+          <div class="ev-card valid">
+            <div style="display:flex; justify-content:space-between; font-size:11.5px; margin-bottom:4px;">
+              <span style="font-family:var(--font-mono); color:var(--sig-sage-hi);">◉ 12-25 09:05 更正依据</span>
+              <span style="color:var(--sig-sage-hi); font-weight:700;">◆ 有效支持</span>
+            </div>
+            <div style="font-size:12px; color:var(--text-primary);">小刘更正声明：实际带看门牌为 302 商铺，原 301 系口误录入。</div>
+          </div>
+
+          <div style="background:var(--bg-inset); border:1px solid var(--border-subtle); padding:10px; font-size:12px; color:var(--text-muted);">
+            仅撤销 301 迁移效力，绝不伪造『客户从未看过房』反证。
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW B2: ENTITY & EVENT NATURAL READING + TIMELINE ==================== -->
+    <section id="viewEntityRead" style="display:flex; flex-direction:column; flex:1; min-height:0;" hidden>
+      <div class="three-col read-mode">
+        <aside class="left-outline">
+          <div>
+            <div class="panel-kicker">词条目录</div>
+            <div class="outline-item active"><span>基本概况与意向</span></div>
+            <div class="outline-item"><span>关联事件时间线</span></div>
+            <div class="outline-item"><span>引用与原始依据 [2]</span></div>
+          </div>
+          <div class="protected-box">
+            <div class="panel-kicker">实体元数据</div>
+            <div class="prot-row"><span>⬡</span><span>Kind: 客户 (person)</span></div>
+            <div class="prot-row"><span>🔒</span><span>可见性: INTERNAL</span></div>
+          </div>
+        </aside>
+        <section class="center-pane">
+          <div class="prose-body">
+            <h2 class="prose-h2">基本概况与意向</h2>
+            <p style="font-size:14px; line-height:1.85;">
+              <span class="ent-link" onclick="inspectEntityRel('⬡ 王先生', '本体类型: ⊞ «type» 人物 · 本目录 INTERNAL')">⬡ 王先生</span> 拟在陆家嘴板块承租临街铺位，最初由 <span class="ent-mention" onclick="inspectEntityRel('⬡ 小王 (代班销售)', '仅提及 (Mention-only) · 不阻断流程')">⬡ 小王 (代班销售)</span> 接待并带看 <span class="ent-link" onclick="inspectEntityRel('⬡ 302商铺', 'PUBLIC · 更正后实际带看房源')">⬡ 302商铺</span>。<br/>
+              经核实，<span class="ent-link" onclick="inspectEntityRel('⬡ 王先生', '客户主体')">⬡ 王先生</span> <span class="rel-pill" onclick="inspectEntityRel('◇ 意向租用 ⬡ 302商铺', '有效支持 · 依据：obs_audio_1224 (带看录音.m4a)')">◇ 意向租用</span> <span class="ent-link" onclick="inspectEntityRel('⬡ 302商铺', 'PUBLIC')">⬡ 302商铺</span><span class="cite-sup" onclick="inspectEntityRel('[1] obs_audio_1224', '带看录音.m4a (04:32) · 业务员小刘')">[1]</span>，并与 <span class="ent-link" onclick="inspectEntityRel('⬡ 沪上商业集团', '跨目录 PUBLIC · DEG 148')">⬡ 沪上商业集团</span> 存在 <span class="rel-pill contested" onclick="inspectEntityRel('⏳ 跨目录握手待确认', 'PeerLink v2 · 待目标目录 Owner 确认')">⏳ 跨目录握手</span><span class="cite-sup" onclick="inspectEntityRel('[2] 商业合作函', '跨目录关联申请 #PL-209')">[2]</span>；其私有征信附件已按策略脱敏为 <span class="capsule redacted-cap">🔒 [REDACTED]</span>。
+            </p>
+            <h2 class="prose-h2">关联事件时间线</h2>
+            <div class="tl-node"><div class="tabular" style="font-family:var(--font-mono); color:var(--text-muted);">12-24 10:15</div><div><strong>⚡ 客户到店预约</strong> — 登记餐饮/零售承租需求</div></div>
+            <div class="tl-node corrected"><div class="tabular" style="font-family:var(--font-mono); color:var(--sig-amber-hi);">12-24 14:35</div><div><strong>⚡ 12-24 商铺带看</strong> — 原误报 301商铺，已于 12-25 更正为 302商铺</div></div>
+            <div class="tl-node"><div class="tabular" style="font-family:var(--font-mono); color:var(--sig-sage-hi);">12-24 16:20</div><div><strong>⚡ 经理人工报价</strong> — 月租 4.8 万 / 免租期 15 天（■ 经理张）</div></div>
+          </div>
+        </section>
+        <aside class="right-inspector" id="entityProvInspector">
+          <div class="panel-kicker" style="margin:0;">实时溯源检视窗（点击正文关系/角标联动）</div>
+          <div class="insp-card">
+            <div style="font-weight:700; color:var(--sig-ice-hi); margin-bottom:6px;" id="entInspTitle">◇ 意向租用 ⬡ 302商铺</div>
+            <div style="font-size:12px; color:var(--text-secondary);" id="entInspBody">有效支持 · 依据：obs_audio_1224 (带看录音.m4a · 04:32)。点击正文任意蓝色实体、绿色关系胶囊或角标 [1][2] 即可切换溯源详情。</div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW C & D: REVIEW / HISTORY ==================== -->
+    <section id="viewReview" style="padding:18px 24px; overflow-y:auto; flex:1; display:flex; flex-direction:column; gap:12px;" hidden>
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <h2 class="prose-h2" style="margin:0;">待审核修订 (1) — drf_9a4c1e8b20f1</h2>
+        <div style="display:flex; gap:8px;">
+          <button class="btn-primary" type="button" onclick="approvePrReview()">✓ 批准并合并修订</button>
+          <button class="btn-crimson" type="button" onclick="requestPrChanges()">✕ 退回修改</button>
+        </div>
+      </div>
+      <div class="insp-card" style="max-width:900px;">
+        <div style="display:flex; justify-content:space-between; margin-bottom:8px;">
+          <strong>▲ claude-desktop 提交的草稿 rev 15 增量</strong>
+          <span id="reviewStatusTag" style="color:var(--sig-amber-hi); font-family:var(--font-mono); font-size:11.5px;">待人类 Owner 复核</span>
+        </div>
+        <div class="diff-pane" style="margin-bottom:10px;"><span class="diff-del">- 守卫: 有效带看 (与 >=100万 存在区间重叠)</span><span class="diff-add">+ 守卫: 有效带看 AND 金额>=50万 (已显式匹配: 客户, 房源；代班销售不阻断)</span></div>
+        <div style="font-size:12px; color:var(--text-secondary);">关联行内批注：第 14 行守卫规则线程（可在编辑态或此处直接批准/退回）。</div>
+      </div>
+    </section>
+
+    <section id="viewHistory" style="padding:18px 24px; overflow-y:auto; flex:1; display:flex; flex-direction:column; gap:12px;" hidden>
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <h2 class="prose-h2" style="margin:0;">修订历史与双栏 Diff (5)</h2>
+        <span class="tabular" id="histDiffLabel" style="font-family:var(--font-mono); font-size:11.5px; color:var(--sig-ice-hi);">对比：v1 → v2（当前权威）</span>
+      </div>
+      <div class="hist-split">
+        <div>
+          <div class="hist-rev-item active" onclick="selectHistoryDiff('v2', this)">
+            <div style="font-family:var(--font-mono); font-weight:700; color:var(--sig-sage-hi);">v2 (当前权威)</div>
+            <div style="font-size:11.5px; color:var(--text-secondary);">2026-12-23 · ■ alice · 补充《有效带看》守卫引用</div>
+          </div>
+          <div class="hist-rev-item" onclick="selectHistoryDiff('v1', this)">
+            <div style="font-family:var(--font-mono); font-weight:700; color:var(--sig-ice-hi);">v1 (已锁定实例 P1/P2)</div>
+            <div style="font-size:11.5px; color:var(--text-secondary);">2026-12-10 · ■ alice · 初始发布商铺租赁签约流程</div>
+          </div>
+          <div class="hist-rev-item" onclick="selectHistoryDiff('v0', this)">
+            <div style="font-family:var(--font-mono); font-weight:700; color:var(--text-muted);">v0 (初始草案)</div>
+            <div style="font-size:11.5px; color:var(--text-secondary);">2026-12-08 · ■ alice · 创建过程定义骨架</div>
+          </div>
+        </div>
+        <div class="diff-cols">
+          <div class="diff-pane" id="histLeftPane"><strong style="color:var(--text-muted); display:block; margin-bottom:6px;">基准版本 (v1)</strong>## 迁移规则
+- 待带看 -> 已带看
+  触发: @带看事件
+  匹配: 客户, 房源
+<span class="diff-del">- 守卫: 无外置守卫</span></div>
+          <div class="diff-pane" id="histRightPane"><strong style="color:var(--sig-sage-hi); display:block; margin-bottom:6px;">目标版本 (v2)</strong>## 迁移规则
+- 待带看 -> 已带看
+  触发: @带看事件
+  匹配: 客户, 房源
+<span class="diff-add">+ 守卫: 有效带看 (eligible_viewing)</span></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 3. RIGHT SLIDE-OUT DELEGATION CREDENTIAL DRAWER (440px, PROMPT 3) -->
+  <aside class="cred-drawer" id="credDrawer" hidden aria-label="个人委托凭据管理抽屉">
+    <div class="drawer-hd">
+      <div>
+        <div style="font-weight:700; font-size:13.5px;">个人委托凭据（Agent 访问我私有草稿的唯一凭证）</div>
+        <div style="font-size:11px; color:var(--text-muted);">锚定账号：■ alice (Owner)</div>
+      </div>
+      <button class="btn-sm" type="button" onclick="toggleCredDrawer()">✕ 关闭</button>
+    </div>
+    <div class="drawer-body">
+      <div class="redline-note">
+        <strong>安全红线：</strong>仅您本人可签发与吊销；有效权限 = 您的私有草稿 ∩ 凭据范围 ∩ Agent 上限；单草稿凭据绝不暴露其他草稿。
+      </div>
+
+      <div class="form-box">
+        <div style="font-weight:700; color:var(--text-primary);">+ 签发新委托凭据</div>
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <span style="color:var(--text-secondary);">绑定目标 Agent</span>
+          <select style="background:var(--bg-surface); border:1px solid var(--border-strong); color:var(--text-primary); height:26px; padding:0 8px;">
+            <option>▲ claude-desktop</option>
+            <option>▲ codex-cli</option>
+          </select>
+        </div>
+        <div>
+          <div style="color:var(--text-secondary); margin-bottom:4px;">授权范围二选一：</div>
+          <label style="display:block; margin-bottom:3px;"><input type="radio" name="scope" checked /> 仅限单份草稿 (drf_9a4c1e8b20f1)</label>
+          <label style="display:block;"><input type="radio" name="scope" /> 指定目录 (/china/shanghai/sales)</label>
+        </div>
+        <div>
+          <div style="color:var(--text-secondary); margin-bottom:4px;">权限多选（严格分离）：</div>
+          <label style="margin-right:10px;"><input type="checkbox" checked /> 草稿只读</label>
+          <label style="margin-right:10px;"><input type="checkbox" checked /> 草稿可写</label>
+          <label style="color:var(--text-muted);"><input type="checkbox" /> 允许提交发布（默认不勾选）</label>
+        </div>
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <span style="color:var(--text-secondary);">有效期：<strong style="color:var(--text-primary);">24 小时</strong></span>
+          <button class="btn-primary" type="button" onclick="showToast('已生成一次性委托凭据（仅展示一次，请立即复制给 ▲ claude-desktop）')">生成一次性凭据</button>
+        </div>
+      </div>
+
+      <div>
+        <div class="panel-kicker">当前生效凭据列表 (2)</div>
+        <div class="cred-card" id="credCard1" style="margin-bottom:8px;">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <strong style="color:var(--sig-agent-hi);">▲ claude-desktop</strong>
+            <button class="btn-crimson" type="button" onclick="revokeCred1()">立即吊销</button>
+          </div>
+          <div style="color:var(--text-secondary); font-family:var(--font-mono); font-size:11px;">范围: 仅 drf_9a4c1e8b20f1 · 权限: 只读+可写 · 剩余 18h</div>
+        </div>
+        <div class="cred-card revoked">
+          <div style="display:flex; justify-content:space-between;">
+            <span>▲ codex-cli</span>
+            <span style="color:var(--sig-crimson-hi);">已吊销</span>
+          </div>
+          <div style="font-family:var(--font-mono); font-size:11px;">范围: /sales · 权限: 仅只读</div>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- 4. BOTTOM COLLAPSIBLE WS CONSOLE -->
+  <footer class="ws-console">
+    <div class="ws-bar" onclick="toggleWsConsole()">
+      <div><span class="ws-dot"></span><span id="wsBarSummary">/api/v1/ws · LIVE · CURSOR #005120 · 收到增量事件：▲ claude 保存 drf_9a4c1e8b20f1 rev 15</span></div>
+      <div style="display:flex; align-items:center; gap:10px;">
+        <button class="btn-sm" id="btnSimMcpPatch" type="button" style="height:22px; font-size:11px; border-color:var(--sig-agent); color:var(--sig-agent-hi); background:var(--bg-elevated);" onclick="event.stopPropagation(); simulateMcpPatch()">▶ 模拟收到外部 MCP 补丁 (▲ claude)</button>
+        <span id="wsToggleLabel">▴ 展开事件流</span>
+      </div>
+    </div>
+    <div class="ws-log" id="wsLog">
+      <div>[06:08:12] #005120 erya.draft.patch agent=claude-desktop draft=drf_9a4c1e8b20f1 rev=15 line=14</div>
+      <div>[06:07:45] #005119 erya.lint.check draft=drf_9a4c1e8b20f1 errors=1 warnings=1</div>
+      <div>[06:05:19] #005118 erya.instance.recompute id=P1 basis=corrected(301->302) preserved_quotes=1</div>
+    </div>
+  </footer>
+
+  <!-- Command Palette Modal -->
+  <div class="modal-backdrop" id="cmdkModal" hidden onclick="if(event.target===this)this.hidden=true">
+    <div class="cmdk-modal">
+      <div style="padding:10px 12px; border-bottom:1px solid var(--border-strong); display:flex; justify-content:space-between;">
+        <span style="font-weight:700;">⌘K 全局检索（实体 / 事件 / 类型 / 过程）</span>
+        <button class="btn-sm" type="button" onclick="document.getElementById('cmdkModal').hidden=true">ESC</button>
+      </div>
+      <div style="padding:10px 12px; font-size:12px; color:var(--text-secondary);">
+        <div style="padding:6px 8px; background:var(--bg-elevated); margin-bottom:4px;">▣ «process» 商铺租赁签约流程 (v2) · /china/shanghai/sales</div>
+        <div style="padding:6px 8px; background:var(--bg-elevated); margin-bottom:4px;">▤ 王先生 · 301商铺租赁跟进 (P1) · @v1</div>
+        <div style="padding:6px 8px; background:var(--bg-elevated);">⚡ 12-24 商铺带看 · 14:35 (已更正为 302)</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toastEl" hidden></div>
+</div>
+
+<script>
+  function showToast(msg) {
+    const el = document.getElementById('toastEl');
+    el.textContent = msg;
+    el.hidden = false;
+    clearTimeout(window._toastTimer);
+    window._toastTimer = setTimeout(() => { el.hidden = true; }, 2800);
+  }
+  function copyCanonical(txt) {
+    if (navigator.clipboard) navigator.clipboard.writeText(txt).catch(() => {});
+    showToast('已复制：' + txt);
+  }
+  let currentEntryKind = 'process';
+  function switchEntryKind(kind) {
+    currentEntryKind = kind;
+    ['entryBtnProcess', 'entryBtnInstance', 'entryBtnEntity'].forEach(id => {
+      document.getElementById(id).classList.remove('active');
+    });
+    if (kind === 'process') {
+      document.getElementById('entryBtnProcess').classList.add('active');
+      switchWikiTab('edit');
+    } else if (kind === 'instance') {
+      document.getElementById('entryBtnInstance').classList.add('active');
+      switchWikiTab('read');
+    } else {
+      document.getElementById('entryBtnEntity').classList.add('active');
+      switchWikiTab('read');
+    }
+  }
+  function switchWikiTab(tab) {
+    ['tabRead', 'tabEdit', 'tabReview', 'tabHistory'].forEach(id => document.getElementById(id).classList.remove('active'));
+    document.getElementById('viewRead').hidden = true;
+    document.getElementById('viewEntityRead').hidden = true;
+    document.getElementById('viewEdit').hidden = true;
+    document.getElementById('viewReview').hidden = true;
+    document.getElementById('viewHistory').hidden = true;
+    document.getElementById('titleLeftEdit').hidden = true;
+    document.getElementById('titleLeftRead').hidden = true;
+    document.getElementById('titleLeftEntity').hidden = true;
+
+    if (tab === 'read') {
+      document.getElementById('tabRead').classList.add('active');
+      if (currentEntryKind === 'entity') {
+        document.getElementById('viewEntityRead').hidden = false;
+        document.getElementById('titleLeftEntity').hidden = false;
+      } else {
+        document.getElementById('viewRead').hidden = false;
+        document.getElementById('titleLeftRead').hidden = false;
+      }
+    } else if (tab === 'edit') {
+      document.getElementById('tabEdit').classList.add('active');
+      document.getElementById('viewEdit').hidden = false;
+      document.getElementById('titleLeftEdit').hidden = false;
+    } else if (tab === 'review') {
+      document.getElementById('tabReview').classList.add('active');
+      document.getElementById('viewReview').hidden = false;
+      document.getElementById('titleLeftEdit').hidden = false;
+    } else {
+      document.getElementById('tabHistory').classList.add('active');
+      document.getElementById('viewHistory').hidden = false;
+      document.getElementById('titleLeftEdit').hidden = false;
+    }
+  }
+  function openCreateObjectModal() {
+    showToast('已触发全局 + 新建词条流程（支持 ⬡ 实体 / ⚡ 事件 / ⊞ 类型 / ▣ 过程定义 / ▤ 过程实例）');
+  }
+  function togglePrResolve() {
+    const thread = document.getElementById('prThread1');
+    const badge = document.getElementById('prStatusBadge');
+    const btn = document.getElementById('prResolveBtn');
+    const resolved = thread.classList.toggle('resolved');
+    badge.textContent = resolved ? '已解决 · 0' : '待解决 · 1';
+    btn.textContent = resolved ? '↺ 重新打开' : '✓ 标记已解决';
+    showToast(resolved ? '行内批注线程已标记为已解决' : '行内批注线程已重新打开');
+  }
+  function submitPrReply() {
+    const input = document.getElementById('prReplyInput');
+    const txt = input.value.trim();
+    if (!txt) return;
+    const list = document.getElementById('prMsgList');
+    const div = document.createElement('div');
+    div.className = 'pr-msg';
+    div.innerHTML = '<strong style="color:var(--sig-ice-hi);">■ alice (Owner)</strong> <span style="color:var(--text-muted); font-size:11px;">刚刚</span><div>' + txt.replace(/</g, '&lt;') + '</div>';
+    list.appendChild(div);
+    input.value = '';
+    showToast('已回复行内批注');
+  }
+  let insertTarget = { name: '⬡ 302商铺', meta: 'PUBLIC · /china/shanghai/sales' };
+  let insertMode = 'relation';
+  let insertObs = 'obs_audio_1224';
+  function toggleInsertPopover(force) {
+    const pop = document.getElementById('insertObjPopover');
+    pop.hidden = (typeof force === 'boolean') ? !force : !pop.hidden;
+  }
+  function pickInsertTarget(btn, name, meta) {
+    document.querySelectorAll('#insertObjPopover .picker-opt').forEach(b => b.classList.remove('selected'));
+    btn.classList.add('selected');
+    insertTarget = { name, meta };
+  }
+  function setInsertMode(mode) {
+    insertMode = mode;
+    document.getElementById('modeMentionCard').classList.toggle('active', mode === 'mention');
+    document.getElementById('modeRelCard').classList.toggle('active', mode === 'relation');
+    document.getElementById('insertEvidenceStep').hidden = (mode === 'mention');
+  }
+  function pickObsSource(src, btn) {
+    insertObs = src;
+    const map = {
+      obs_audio_1224: '已绑定依据：◉ obs_audio_1224 (带看录音.m4a · 04:32)',
+      upload_new: '已绑定依据：📤 本地上传《陆家嘴铺位现场勘测单.pdf》',
+      paste_quote: '已绑定依据：📋 文本摘要「王先生确认改看 302 商铺并认可 4.8 万报价」'
+    };
+    document.getElementById('obsSourcePreview').textContent = map[src] || src;
+  }
+  function confirmInsertObject() {
+    const line = document.getElementById('insertedObjectsLine');
+    const container = document.getElementById('insertedObjectsContainer');
+    line.hidden = false;
+    const cap = document.createElement('span');
+    cap.className = 'capsule ' + (insertMode === 'relation' ? 'state-final' : 'type-cap');
+    cap.contentEditable = 'false';
+    const raw = insertMode === 'relation'
+      ? `[[claim:关联->${insertTarget.name}|obs=${insertObs}]]`
+      : `[[mention:${insertTarget.name}]]`;
+    cap.dataset.raw = raw;
+    cap.textContent = insertMode === 'relation'
+      ? `${insertTarget.name} · 已建边 (${insertObs})`
+      : `${insertTarget.name} · 仅提及`;
+    cap.onclick = () => inspectCapsule(insertTarget.name, cap);
+    cap.ondblclick = () => toggleCapsuleRaw(cap);
+    container.appendChild(cap);
+
+    const ta = document.getElementById('rawSourceTextarea');
+    if (ta) {
+      ta.value += '\n' + raw;
+    }
+    toggleInsertPopover(false);
+    showToast('已插入至编辑器并同步源码：' + insertTarget.name);
+  }
+  function inspectEntityRel(title, body) {
+    document.getElementById('entInspTitle').textContent = title;
+    document.getElementById('entInspBody').textContent = body;
+  }
+  function approvePrReview() {
+    document.getElementById('reviewStatusTag').textContent = '✓ 已批准并合并至草稿';
+    document.getElementById('reviewStatusTag').style.color = 'var(--sig-sage-hi)';
+    showToast('已批准 ▲ claude-desktop 提交的 rev 15 增量');
+  }
+  function requestPrChanges() {
+    document.getElementById('reviewStatusTag').textContent = '✕ 已退回修改';
+    document.getElementById('reviewStatusTag').style.color = 'var(--sig-crimson-hi)';
+    showToast('已退回修改并通知提交方');
+  }
+  function selectHistoryDiff(ver, el) {
+    document.querySelectorAll('.hist-rev-item').forEach(i => i.classList.remove('active'));
+    el.classList.add('active');
+    const lbl = document.getElementById('histDiffLabel');
+    const left = document.getElementById('histLeftPane');
+    const right = document.getElementById('histRightPane');
+    if (ver === 'v2') {
+      lbl.textContent = '对比：v1 → v2（当前权威）';
+      left.innerHTML = '<strong style="color:var(--text-muted); display:block; margin-bottom:6px;">基准版本 (v1)</strong>## 迁移规则\n- 待带看 -> 已带看\n  触发: @带看事件\n  匹配: 客户, 房源\n<span class="diff-del">- 守卫: 无外置守卫</span>';
+      right.innerHTML = '<strong style="color:var(--sig-sage-hi); display:block; margin-bottom:6px;">目标版本 (v2)</strong>## 迁移规则\n- 待带看 -> 已带看\n  触发: @带看事件\n  匹配: 客户, 房源\n<span class="diff-add">+ 守卫: 有效带看 (eligible_viewing)</span>';
+    } else if (ver === 'v1') {
+      lbl.textContent = '对比：v0 → v1（已锁定实例 P1/P2）';
+      left.innerHTML = '<strong style="color:var(--text-muted); display:block; margin-bottom:6px;">基准版本 (v0)</strong>## 状态节点\n- 待带看\n<span class="diff-del">- 终态未定义</span>';
+      right.innerHTML = '<strong style="color:var(--sig-ice-hi); display:block; margin-bottom:6px;">目标版本 (v1)</strong>## 状态节点\n- 待带看 -> 已带看 -> ◎ 已签约\n<span class="diff-add">+ 锁定 SemanticManifest #m_7f2a</span>';
+    } else {
+      lbl.textContent = '对比：初始创建 → v0（骨架）';
+      left.innerHTML = '<strong style="color:var(--text-muted); display:block; margin-bottom:6px;">空文档</strong>(初始创建)';
+      right.innerHTML = '<strong style="color:var(--text-primary); display:block; margin-bottom:6px;">v0 骨架</strong><span class="diff-add">+ ## 角色定义 / ## 状态节点 / ## 迁移规则</span>';
+    }
+  }
+  function setEditorMode(mode) {
+    document.getElementById('btnModeRender').classList.toggle('active', mode === 'render');
+    document.getElementById('btnModeSource').classList.toggle('active', mode === 'source');
+    document.getElementById('livePreviewPane').hidden = (mode !== 'render');
+    document.getElementById('rawSourcePane').hidden = (mode !== 'source');
+  }
+  function toggleSmFold() {
+    const wrap = document.getElementById('smCanvasWrap');
+    const btn = document.getElementById('smFoldBtn');
+    wrap.hidden = !wrap.hidden;
+    btn.textContent = wrap.hidden ? '▸ 展开画布' : '▾ 折叠画布';
+  }
+  function jumpLine(ln) {
+    document.querySelectorAll('.ed-line').forEach(el => {
+      el.classList.toggle('hl-line', Number(el.dataset.line) === ln);
+    });
+    showToast('已定位至第 ' + ln + ' 行诊断位置');
+  }
+  function inspectCapsule(name, el) {
+    document.querySelectorAll('#livePreviewPane .capsule').forEach(c => c.classList.remove('reticle-box'));
+    if (el) el.classList.add('reticle-box');
+    showToast('右侧检视窗已聚焦：' + name + '（已同步高亮上方状态机）');
+  }
+
+  function toggleCapsuleRaw(el) {
+    const raw = el.dataset.raw;
+    if (!raw) return;
+    if (el.dataset.expanded === '1') {
+      el.textContent = el.dataset.label;
+      el.dataset.expanded = '0';
+      el.contentEditable = 'false';
+      return;
+    }
+    el.dataset.label = el.textContent;
+    el.textContent = raw;
+    el.dataset.expanded = '1';
+    el.contentEditable = 'true';
+    el.focus();
+    const finish = () => {
+      el.dataset.expanded = '0';
+      el.contentEditable = 'false';
+      if (el.dataset.label) el.textContent = el.dataset.label;
+      el.removeEventListener('blur', finish);
+    };
+    el.addEventListener('blur', finish);
+    el.onkeydown = (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); el.blur(); }
+    };
+  }
+
+  let draftRev = 15;
+  let mcpPatched = false;
+
+  function updateLintStateFromSource(src) {
+    const hasIllegalOut = src.includes('[[transition:非法出边') || src.includes('from=已签约');
+    const hasGuardOverlap = src.includes('>=50万') && src.includes('>=100万');
+    const errBtn = document.getElementById('lintErrBtn');
+    const warnBtn = document.getElementById('lintWarnBtn');
+    const passPill = document.getElementById('lintPassPill');
+    if (errBtn) errBtn.hidden = !hasIllegalOut;
+    if (warnBtn) warnBtn.hidden = !hasGuardOverlap;
+    if (passPill) passPill.hidden = (hasIllegalOut || hasGuardOverlap);
+    window._hasBlockingLint = hasIllegalOut;
+  }
+
+  function onRenderEdit() {
+    document.getElementById('draftSaveLabel').textContent = '✓ 已自动保存 (渲染编辑)';
+    const l3 = document.getElementById('renderLine3');
+    const l16 = document.getElementById('renderLine16');
+    const ta = document.getElementById('rawSourceTextarea');
+    if (!ta) return;
+
+    const lines = ta.value.split('\n');
+    const newL3 = l3 ? l3.innerText.trim() : '';
+    const newL16 = l16 ? l16.innerText.trim() : '';
+
+    const updated = lines.map(line => {
+      if (line.startsWith('代班销售') || (lines.indexOf(line) === 3 && !line.startsWith('[['))) {
+        return newL3 || line;
+      }
+      if (line.startsWith('若合同金额') || line.includes('合规复核')) {
+        return newL16 || line;
+      }
+      return line;
+    });
+    ta.value = updated.join('\n');
+    const syncTime = document.getElementById('sourceSyncTime');
+    if (syncTime) syncTime.textContent = '已从渲染视图同步';
+    updateLintStateFromSource(ta.value);
+  }
+
+  function onSourceEdit() {
+    document.getElementById('draftSaveLabel').textContent = '✓ 已自动保存 (源码编辑)';
+    const ta = document.getElementById('rawSourceTextarea');
+    if (!ta) return;
+    const src = ta.value;
+    const lines = src.split('\n');
+
+    const l3 = document.getElementById('renderLine3');
+    const l16 = document.getElementById('renderLine16');
+    const l18Wrap = document.getElementById('renderLine18Wrap');
+
+    const prose3 = lines.find(l => l.trim() && !l.startsWith('#') && !l.startsWith('-') && !l.startsWith('[[') && !l.includes('合同金额') && !l.includes('合规复核'));
+    if (l3 && prose3) l3.textContent = prose3.trim();
+
+    const prose16 = lines.find(l => l.includes('合同金额') || l.includes('合规复核'));
+    if (l16 && prose16) l16.textContent = prose16.trim();
+
+    if (l18Wrap) {
+      const hasIllegal = src.includes('[[transition:非法出边') || src.includes('from=已签约');
+      l18Wrap.hidden = !hasIllegal;
+    }
+
+    const syncTime = document.getElementById('sourceSyncTime');
+    if (syncTime) syncTime.textContent = '已从源码视图同步';
+    updateLintStateFromSource(src);
+  }
+
+  function simulateMcpPatch() {
+    draftRev += 1;
+    document.getElementById('draftRevLabel').textContent = '草稿 rev ' + draftRev;
+    document.getElementById('draftSaveLabel').textContent = '✓ 已自动保存 · ▲ claude 补丁已合入';
+
+    const tag = document.getElementById('renderAgentTag');
+    if (tag) {
+      tag.textContent = '▲ claude · rev ' + draftRev;
+      tag.style.background = 'rgba(59, 142, 165, 0.34)';
+      setTimeout(() => { tag.style.background = ''; }, 1800);
+    }
+
+    // 1. In-place capsule & prose update (never kicks user out of Render view)
+    const cap = document.getElementById('capsuleTransMain');
+    if (cap) {
+      cap.textContent = '待带看 → 已带看 · @带看事件 · #匹配:客户,房源 · #守卫:有效带看 AND 金额>=50万';
+      cap.dataset.raw = '[[transition:完成带看|from=待带看|to=已带看|on=@带看事件|match=客户,房源|guard=有效带看 AND 金额>=50万]]';
+      cap.style.borderColor = '#6EC4DC';
+      setTimeout(() => { cap.style.borderColor = ''; }, 1800);
+    }
+    const l16 = document.getElementById('renderLine16');
+    if (l16) l16.innerHTML = '若合同金额 <span style="font-family:var(--font-mono); color:var(--sig-sage-hi);">&gt;=50万</span>，需触发法务复核（区间重叠已消除）。';
+    const l18 = document.getElementById('renderLine18');
+    if (l18) l18.innerHTML = '<span class="capsule state-cap" contenteditable="false" data-raw="[[state:已带看]]">已带看</span> → <span class="capsule state-cap" style="border-color:#6EC4DC; color:#6EC4DC;" contenteditable="false" data-raw="[[state:法务复核]]">法务复核 (legal_review)</span> <span style="font-size:11.5px; color:var(--sig-agent-hi);">✓ 由 ▲ claude 补全定义并消除终态出边</span>';
+
+    // 2. Sync underlying raw source
+    const ta = document.getElementById('rawSourceTextarea');
+    if (ta) {
+      ta.value = ta.value
+        .replace('guard=有效带看]]', 'guard=有效带看 AND 金额>=50万]]')
+        .replace('若合同金额 >=50万 或 >=100万，需附加合规复核。', '若合同金额 >=50万，需触发法务复核（区间重叠已消除）。')
+        .replace('[[transition:非法出边|from=已签约|to=待法务复核]]', '[[state:法务复核]]\n[[transition:送审法务|from=已带看|to=法务复核|guard=金额>=50万]]');
+      updateLintStateFromSource(ta.value);
+    }
+
+    const srcLabel = document.getElementById('sourceAgentSyncLabel');
+    if (srcLabel) srcLabel.textContent = '▲ claude-desktop 已同步 rev ' + draftRev + '（已修复守卫重叠并补全「法务复核」节点）';
+    const syncTime = document.getElementById('sourceSyncTime');
+    if (syncTime) syncTime.textContent = '刚刚同步 rev ' + draftRev;
+
+    // 3. Redraw Read-Only SVG State Machine with 1.8s tactical cyan pulse
+    const ghostRect = document.getElementById('svgGhostRect');
+    const ghostText = document.getElementById('svgGhostText');
+    const conflictGrp = document.getElementById('svgConflictGroup');
+    const patchedEdge = document.getElementById('svgPatchedLegalEdge');
+    if (ghostRect && ghostText) {
+      ghostRect.setAttribute('fill', '#1B2638');
+      ghostRect.setAttribute('stroke', '#6EC4DC');
+      ghostRect.setAttribute('stroke-width', '2');
+      ghostRect.removeAttribute('stroke-dasharray');
+      ghostText.setAttribute('fill', '#6EC4DC');
+      ghostText.textContent = '法务复核 (legal_review)';
+      setTimeout(() => {
+        ghostRect.setAttribute('stroke', '#4D7396');
+        ghostText.setAttribute('fill', '#C2CCD9');
+      }, 1800);
+    }
+    if (conflictGrp) conflictGrp.setAttribute('display', 'none');
+    if (patchedEdge) {
+      patchedEdge.hidden = false;
+      patchedEdge.removeAttribute('hidden');
+    }
+
+    // 4. Update bottom WS bar & log
+    const barSum = document.getElementById('wsBarSummary');
+    const cursorNum = String(5120 + (draftRev - 15)).padStart(6, '0');
+    if (barSum) barSum.textContent = `/api/v1/ws · LIVE · CURSOR #${cursorNum} · 收到增量事件：▲ claude 保存 drf_9a4c1e8b20f1 rev ${draftRev}`;
+    const wsLog = document.getElementById('wsLog');
+    if (wsLog) {
+      const row = document.createElement('div');
+      row.textContent = `[06:36:18] #${cursorNum} erya.draft.patch agent=claude-desktop draft=drf_9a4c1e8b20f1 rev=${draftRev} fixed=lint(0)`;
+      wsLog.prepend(row);
+    }
+    mcpPatched = true;
+    showToast('收到外部 MCP 补丁 (▲ claude · rev ' + draftRev + ')：已消除诊断报错并重绘状态机');
+  }
+
+  function publishRevision() {
+    const ta = document.getElementById('rawSourceTextarea');
+    const src = ta ? ta.value : '';
+    const hasIllegalOut = src.includes('[[transition:非法出边') || src.includes('from=已签约');
+    if (hasIllegalOut) {
+      showToast('发布被静态防呆拦截：第 18 行终态「已签约」存在出边，请先在渲染或源码视图中删除');
+    } else {
+      showToast('静态检查通过：已发布修订 v2 → v3（旧实例 P1 仍锁定 @v1）');
+    }
+  }
+  function toggleConflictMode() {
+    const rec = document.getElementById('conflictRecoveryPane');
+    const tri = document.getElementById('editThreeCol');
+    const isRec = !rec.hidden;
+    rec.hidden = isRec;
+    tri.hidden = !isRec;
+  }
+  function resolveThreeWayMerge() {
+    document.getElementById('conflictRecoveryPane').hidden = true;
+    document.getElementById('editThreeCol').hidden = false;
+    showToast('已完成三方合并：已保留服务端 rev 280 权威全文与本地代班销售备注');
+  }
+  function setKnownAt(idx, btn) {
+    document.querySelectorAll('.t-step').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    const pill = document.getElementById('dimContractPill');
+    if (idx === 0) pill.textContent = '签约维度：未建单（事件尚未录入）';
+    else if (idx === 1) pill.textContent = '签约维度：已带看（当时依据 12-24 报告）';
+    else pill.textContent = '签约维度：待带看（原已带看已撤销）';
+  }
+  function toggleCredDrawer() {
+    const dr = document.getElementById('credDrawer');
+    const btn = document.getElementById('credBtn');
+    dr.hidden = !dr.hidden;
+    btn.classList.toggle('cred-active', !dr.hidden);
+  }
+  function revokeCred1() {
+    const c = document.getElementById('credCard1');
+    c.classList.add('revoked');
+    showToast('已立即吊销 ▲ claude-desktop 对 drf_9a4c1e8b20f1 的访问凭据');
+  }
+  function toggleWsConsole() {
+    const root = document.getElementById('shellRoot');
+    const open = root.classList.toggle('ws-open');
+    document.getElementById('wsToggleLabel').textContent = open ? '▾ 收起事件流' : '▴ 展开事件流';
+  }
+  document.getElementById('cmdkBtn').onclick = () => { document.getElementById('cmdkModal').hidden = false; };
+  document.addEventListener('keydown', e => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      document.getElementById('cmdkModal').hidden = false;
+    } else if (e.key === 'Escape') {
+      document.getElementById('cmdkModal').hidden = true;
+    }
+  });
+</script>
+</body>
+</html>

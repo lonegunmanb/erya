@@ -1,0 +1,2066 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=1440, initial-scale=1.0" />
+  <title>04 目录与实体管理器 — erya (尔雅)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=IBM+Plex+Sans:wght@500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Noto+Sans+SC:wght@500;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-void: #0F1722;
+      --bg-surface: #151E2C;
+      --bg-elevated: #1B2638;
+      --bg-inset: #121A26;
+      --border-subtle: #222F42;
+      --border-strong: #2F3F57;
+      --reticle: #5A6F8C;
+      --text-primary: #C2CCD9;
+      --text-secondary: #8C9BAE;
+      --text-muted: #8394A9;
+
+      --sig-crimson: #9E3E42;
+      --sig-crimson-hi: #DF7B7E;
+      --sig-crimson-tint: rgba(158, 62, 66, 0.14);
+      --sig-amber: #9A7838;
+      --sig-amber-hi: #DFB564;
+      --sig-amber-tint: rgba(154, 120, 56, 0.14);
+      --sig-sage: #427562;
+      --sig-sage-hi: #7EC4A7;
+      --sig-sage-tint: rgba(66, 117, 98, 0.15);
+      --sig-ice: #4D7396;
+      --sig-ice-hi: #8DB4D6;
+      --sig-ice-tint: rgba(77, 115, 150, 0.15);
+      --sig-agent: #3B8EA5;
+      --sig-agent-hi: #6EC4DC;
+      --sig-slate: #64748B;
+      --sig-slate-tint: rgba(100, 116, 139, 0.12);
+
+      --font-display: 'Chakra Petch', 'Noto Sans SC', sans-serif;
+      --font-body: 'IBM Plex Sans', 'Noto Sans SC', sans-serif;
+      --font-mono: 'JetBrains Mono', 'Noto Sans SC', monospace;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; border-radius: 0; }
+    [hidden] { display: none !important; }
+    * { scrollbar-width: thin; scrollbar-color: #2F3F57 #0F1722; }
+    *::-webkit-scrollbar { width: 6px; height: 6px; }
+    *::-webkit-scrollbar-track { background: #0F1722; }
+    *::-webkit-scrollbar-thumb { background: #2F3F57; }
+
+    html, body {
+      margin: 0; padding: 0; width: 1440px; height: 960px; overflow: hidden;
+      background: var(--bg-void); color: var(--text-primary);
+      font-family: var(--font-body); font-weight: 500; font-size: 13px; line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+    button, input, select { font-family: inherit; }
+    .tabular { font-variant-numeric: tabular-nums; }
+
+    @keyframes samaritan-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.88; } }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; transition: none !important; }
+    }
+
+    .shell-root {
+      position: relative; width: 1440px; height: 960px;
+      display: grid; grid-template-rows: 44px 1fr;
+      background: var(--bg-void); border: 1px solid var(--border-subtle);
+    }
+
+    /* ==================== 1. TOP HUD BAR ==================== */
+    .top-hud {
+      height: 44px; background: var(--bg-surface); border-bottom: 1px solid var(--border-strong);
+      display: flex; align-items: center; justify-content: space-between; padding: 0 12px; gap: 10px;
+    }
+    .hud-left { display: flex; align-items: center; gap: 10px; }
+    .brand-mark {
+      display: flex; align-items: center; gap: 6px; font-family: var(--font-display);
+      font-weight: 700; font-size: 14px; letter-spacing: 0.05em; color: var(--text-primary);
+      padding-right: 10px; border-right: 1px solid var(--border-subtle); white-space: nowrap;
+    }
+    .tri { color: var(--sig-crimson-hi); display: inline-block; }
+    .tri-pulse { animation: samaritan-pulse 2.4s ease-in-out infinite; }
+    .cmdk-trigger {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      width: 224px; height: 28px; padding: 0 8px; background: var(--bg-inset);
+      border: 1px solid var(--border-strong); color: var(--text-muted); font-size: 11.5px; cursor: pointer;
+    }
+    .cmdk-trigger:hover { border-color: var(--sig-ice); color: var(--text-primary); }
+    .keycap {
+      font-family: var(--font-mono); font-size: 10px; font-weight: 700; color: var(--text-secondary);
+      background: var(--bg-elevated); border: 1px solid var(--border-strong); padding: 1px 5px;
+    }
+    .hud-nav { display: flex; align-items: center; height: 44px; gap: 2px; }
+    .hud-tab {
+      height: 44px; padding: 0 14px; display: inline-flex; align-items: center; gap: 6px;
+      font-size: 12.5px; font-weight: 600; color: var(--text-secondary);
+      border: none; border-bottom: 2px solid transparent; background: transparent; cursor: pointer; white-space: nowrap;
+    }
+    .hud-tab:hover { color: var(--text-primary); background: rgba(27, 38, 56, 0.5); }
+    .hud-tab.active { color: var(--text-primary); border-bottom-color: var(--sig-ice-hi); background: rgba(77, 115, 150, 0.1); }
+    .hud-badge {
+      font-family: var(--font-mono); font-size: 10px; font-weight: 700; padding: 1px 5px;
+      background: var(--sig-amber-tint); color: var(--sig-amber-hi); border: 1px solid var(--sig-amber);
+    }
+    .hud-right { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+    .hud-btn {
+      height: 28px; padding: 0 9px; background: var(--bg-elevated); border: 1px solid var(--border-strong);
+      color: var(--text-primary); font-size: 11.5px; font-weight: 600; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 5px;
+    }
+    .hud-btn:hover { border-color: var(--sig-ice-hi); }
+    .hud-btn-create {
+      border-color: var(--sig-sage); background: var(--sig-sage-tint); color: var(--sig-sage-hi); font-weight: 700;
+    }
+    .user-chip {
+      height: 28px; padding: 0 9px; background: var(--bg-inset); border: 1px solid var(--border-strong);
+      color: var(--text-primary); font-size: 11.5px; font-weight: 600;
+      display: inline-flex; align-items: center; gap: 6px;
+    }
+    .sq-human { display: inline-block; width: 7px; height: 7px; background: var(--sig-ice-hi); }
+
+    /* ==================== BADGES, BUTTONS & RETICLES ==================== */
+    .badge {
+      display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px;
+      font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.03em;
+      line-height: 1.25; border: 1px solid transparent; white-space: nowrap;
+    }
+    .b-sage { color: var(--sig-sage-hi); background: var(--sig-sage-tint); border-color: var(--sig-sage); }
+    .b-amber { color: var(--sig-amber-hi); background: var(--sig-amber-tint); border-color: var(--sig-amber); }
+    .b-crimson { color: var(--sig-crimson-hi); background: var(--sig-crimson-tint); border-color: var(--sig-crimson); }
+    .b-ice { color: var(--sig-ice-hi); background: var(--sig-ice-tint); border-color: var(--sig-ice); }
+    .b-slate { color: var(--text-secondary); background: var(--sig-slate-tint); border-color: var(--sig-slate); }
+    .mono-chip {
+      font-family: var(--font-mono); font-size: 10.5px; font-weight: 600; padding: 2px 6px;
+      background: var(--bg-inset); border: 1px solid var(--border-strong); color: var(--text-secondary);
+    }
+    .reticle { position: relative; }
+    .rc { position: absolute; width: 6px; height: 6px; border-color: var(--reticle); border-style: solid; pointer-events: none; }
+    .rc.tl { top: -1px; left: -1px; border-width: 1.5px 0 0 1.5px; }
+    .rc.tr { top: -1px; right: -1px; border-width: 1.5px 1.5px 0 0; }
+    .rc.bl { bottom: -1px; left: -1px; border-width: 0 0 1.5px 1.5px; }
+    .rc.br { bottom: -1px; right: -1px; border-width: 0 1.5px 1.5px 0; }
+
+    .btn {
+      height: 28px; padding: 0 10px; display: inline-flex; align-items: center; gap: 5px;
+      background: var(--bg-elevated); border: 1px solid var(--border-strong); color: var(--text-primary);
+      font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap;
+    }
+    .btn:hover:not(:disabled) { border-color: var(--sig-ice); background: #213047; }
+    .btn:disabled { opacity: 0.40; cursor: not-allowed; }
+    .btn-sm { height: 25px; padding: 0 8px; font-size: 11.5px; }
+    .btn-sage-solid { background: #366453; border-color: var(--sig-sage-hi); color: #ECF6F2; }
+    .btn-sage-solid:hover:not(:disabled) { background: #427562; }
+    .btn-amber { background: var(--sig-amber-tint); border-color: var(--sig-amber); color: var(--sig-amber-hi); }
+    .btn-crimson { background: var(--sig-crimson-tint); border-color: var(--sig-crimson); color: var(--sig-crimson-hi); }
+    .btn-ice { background: var(--sig-ice-tint); border-color: var(--sig-ice); color: var(--sig-ice-hi); }
+
+    /* ==================== 2. BODY GRID (FILE MANAGER LAYOUT) ==================== */
+    .body-grid { display: grid; grid-template-columns: 272px 1fr; height: 914px; min-height: 0; }
+
+    /* LEFT DROP-ENABLED SPACE TREE (272px) */
+    .sidebar {
+      width: 272px; background: var(--bg-surface); border-right: 1px solid var(--border-strong);
+      display: flex; flex-direction: column; min-height: 0;
+    }
+    .sidebar-head {
+      height: 38px; padding: 0 10px; background: var(--bg-inset); border-bottom: 1px solid var(--border-subtle);
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .sidebar-title { font-family: var(--font-mono); font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; color: var(--text-secondary); }
+    .tree-scroll { flex: 1; overflow-y: auto; padding: 8px 6px; display: flex; flex-direction: column; gap: 3px; }
+
+    .tree-folder {
+      position: relative; display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      min-height: 32px; padding: 5px 8px; font-family: var(--font-mono); font-size: 11px; font-weight: 600;
+      color: var(--text-secondary); border: 1px solid transparent; cursor: pointer;
+      transition: background 120ms ease, border-color 120ms ease;
+    }
+    .tree-folder:hover { background: rgba(27, 38, 56, 0.55); color: var(--text-primary); }
+    .tree-folder.i1 { padding-left: 16px; }
+    .tree-folder.i2 { padding-left: 26px; }
+    .tree-folder.i3 { padding-left: 36px; }
+    .tree-folder.i1::before, .tree-folder.i2::before, .tree-folder.i3::before {
+      content: ''; position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--border-subtle);
+    }
+    .tree-folder.i1::before { left: 9px; }
+    .tree-folder.i2::before { left: 19px; }
+    .tree-folder.i3::before { left: 29px; }
+
+    .tree-folder.active { background: var(--bg-elevated); border-color: var(--border-strong); color: #DCE5F0; }
+    .tree-folder.private-vault {
+      margin-top: 6px; border: 1px solid var(--sig-crimson); border-left: 3px solid var(--sig-crimson);
+      background: repeating-linear-gradient(-45deg, rgba(158, 62, 66, 0.11), rgba(158, 62, 66, 0.11) 4px, rgba(15, 23, 34, 0.5) 4px, rgba(15, 23, 34, 0.5) 8px);
+      color: var(--sig-crimson-hi);
+    }
+    .tree-folder.drag-over {
+      background: rgba(66, 117, 98, 0.28) !important;
+      border: 1.5px dashed var(--sig-sage-hi) !important;
+      color: #ECF6F2 !important;
+    }
+    .tree-folder.drag-over-private {
+      background: rgba(158, 62, 66, 0.28) !important;
+      border: 1.5px dashed var(--sig-crimson-hi) !important;
+      color: #FCE6E7 !important;
+    }
+    .tree-name { display: flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    .sidebar-foot {
+      border-top: 1px solid var(--border-strong); padding: 9px 10px; background: var(--bg-inset);
+      display: flex; flex-direction: column; gap: 6px; font-size: 11px; color: var(--text-muted);
+    }
+    .trash-entry {
+      position: relative; display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      padding: 8px 10px; background: var(--bg-surface); border: 1px solid var(--border-strong);
+      color: var(--text-primary); font-family: var(--font-mono); font-size: 11.5px; font-weight: 700;
+      cursor: pointer; transition: background 120ms ease, border-color 120ms ease;
+    }
+    .trash-entry:hover { background: var(--bg-elevated); border-color: var(--sig-crimson); color: #FCE6E7; }
+    .trash-entry.active {
+      background: var(--sig-crimson-tint); border-color: var(--sig-crimson-hi);
+      border-left: 3px solid var(--sig-crimson-hi); color: #FCE6E7;
+    }
+    .trash-entry.drag-over-trash {
+      background: rgba(158, 62, 66, 0.30) !important;
+      border: 1.5px dashed var(--sig-crimson-hi) !important;
+      color: #FCE6E7 !important;
+    }
+    .trash-head {
+      display: grid; grid-template-columns: 30px 1fr 164px 116px 108px; gap: 8px;
+      padding: 6px 10px; background: var(--bg-surface); border-bottom: 1px solid var(--border-strong);
+      font-family: var(--font-mono); font-size: 10.5px; font-weight: 700; color: var(--text-muted); flex-shrink: 0;
+    }
+    .trash-row {
+      display: grid; grid-template-columns: 30px 1fr 164px 116px 108px; gap: 8px; align-items: center;
+      padding: 8px 10px; background: var(--bg-surface); border: 1px solid var(--border-subtle);
+      cursor: pointer; transition: background 100ms ease, border-color 100ms ease;
+    }
+    .trash-row:hover { background: var(--bg-elevated); border-color: var(--border-strong); }
+    .trash-row.selected {
+      background: rgba(77, 115, 150, 0.22); border-color: var(--sig-ice-hi);
+      box-shadow: inset 3px 0 0 var(--sig-ice-hi);
+    }
+
+    /* ==================== 3. RIGHT WORKSPACE STACK ==================== */
+    .right-stack { display: grid; grid-template-rows: 1fr 34px; min-height: 0; min-width: 0; }
+    .right-stack.console-open { grid-template-rows: 1fr 176px; }
+    .explorer-main { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--bg-void); }
+
+    /* DIRECTORY HEADER & SUB-TABS */
+    .dir-header {
+      background: var(--bg-surface); border-bottom: 1px solid var(--border-strong);
+      padding: 10px 16px 0 16px; display: flex; flex-direction: column; gap: 8px; flex-shrink: 0;
+    }
+    .dir-path-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    .dir-h1 { margin: 0; font-family: var(--font-mono); font-size: 16.5px; font-weight: 700; color: #DCE5F0; display: flex; align-items: center; gap: 8px; }
+    .dir-tabs { display: flex; align-items: center; gap: 2px; }
+    .dir-tab {
+      height: 34px; padding: 0 13px; display: inline-flex; align-items: center; gap: 6px;
+      background: transparent; border: 1px solid transparent; border-bottom: none;
+      color: var(--text-secondary); font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    .dir-tab:hover { color: var(--text-primary); background: rgba(27, 38, 56, 0.45); }
+    .dir-tab.active {
+      background: var(--bg-void); border-color: var(--border-strong); color: #DCE5F0;
+      border-top: 2px solid var(--sig-ice-hi); margin-bottom: -1px; padding-bottom: 1px;
+    }
+
+    /* OBJECTKIND FILTER BAR & ACTION TOOLBAR */
+    .kind-bar {
+      padding: 7px 14px; background: var(--bg-surface); border-bottom: 1px solid var(--border-subtle);
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-shrink: 0; flex-wrap: wrap;
+    }
+    .kind-pills { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+    .kind-pill {
+      padding: 3px 9px; border: 1px solid var(--border-strong); background: var(--bg-inset);
+      color: var(--text-secondary); font-size: 11.5px; font-weight: 600; cursor: pointer;
+    }
+    .kind-pill:hover { border-color: var(--sig-ice); color: var(--text-primary); }
+    .kind-pill.active { border-color: var(--sig-ice-hi); color: var(--sig-ice-hi); background: var(--sig-ice-tint); }
+
+    .explorer-toolbar {
+      padding: 7px 14px; background: var(--bg-inset); border-bottom: 1px solid var(--border-strong);
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-shrink: 0; flex-wrap: wrap;
+    }
+    .tb-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .clipboard-banner {
+      padding: 6px 14px; background: rgba(154, 120, 56, 0.14); border-bottom: 1px solid var(--sig-amber);
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; color: #E8C988; flex-shrink: 0;
+    }
+
+    /* EXPLORER SPLIT: LIST/TABLE (1fr) + FIXED RIGHT INSPECTOR (356px) */
+    .explorer-split { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 356px; }
+    .list-col { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border-strong); overflow: hidden; }
+    .list-scroll { flex: 1; overflow-y: auto; padding: 10px 14px; display: flex; flex-direction: column; gap: 4px; user-select: none; }
+
+    /* FILE MANAGER TABLE HEADER & ROWS */
+    .fm-head {
+      display: grid; grid-template-columns: 28px 1fr 84px 86px 76px 90px; gap: 8px;
+      padding: 6px 10px; background: var(--bg-surface); border-bottom: 1px solid var(--border-strong);
+      font-family: var(--font-mono); font-size: 10.5px; font-weight: 700; color: var(--text-muted); flex-shrink: 0;
+    }
+    .fm-row {
+      display: grid; grid-template-columns: 28px 1fr 84px 86px 76px 90px; gap: 8px; align-items: center;
+      padding: 8px 10px; background: var(--bg-surface); border: 1px solid var(--border-subtle);
+      cursor: grab; transition: background 100ms ease, border-color 100ms ease;
+    }
+    .fm-row:hover { background: var(--bg-elevated); border-color: var(--border-strong); }
+    .fm-row.selected {
+      background: rgba(77, 115, 150, 0.22);
+      border-color: var(--sig-ice-hi);
+      box-shadow: inset 3px 0 0 var(--sig-ice-hi);
+    }
+    .fm-row.is-cut {
+      opacity: 0.52;
+      border: 1px dashed var(--sig-amber-hi);
+      background: rgba(154, 120, 56, 0.08);
+    }
+    .fm-ent-name { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .fm-ent-title { font-size: 12.5px; font-weight: 700; color: #DCE5F0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .fm-ent-id { font-family: var(--font-mono); font-size: 10px; color: var(--text-muted); }
+
+    /* USER & AGENT PRINCIPAL ROWS */
+    .principal-row {
+      padding: 10px 12px; background: var(--bg-surface); border: 1px solid var(--border-strong);
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    }
+    .principal-row.blocked-fence {
+      opacity: 0.62; border-style: dashed; border-color: var(--sig-crimson);
+      background: rgba(158, 62, 66, 0.07);
+    }
+
+    /* FIXED RIGHT INSPECTOR (356px) */
+    .inspector-col { background: var(--bg-surface); display: flex; flex-direction: column; min-height: 0; }
+    .insp-head {
+      padding: 10px 13px; background: var(--bg-elevated); border-bottom: 1px solid var(--border-strong);
+      display: flex; align-items: center; justify-content: space-between; flex-shrink: 0;
+    }
+    .insp-scroll { flex: 1; overflow-y: auto; padding: 12px 13px; display: flex; flex-direction: column; gap: 11px; }
+    .box { background: var(--bg-inset); border: 1px solid var(--border-strong); display: flex; flex-direction: column; }
+    .box-head {
+      padding: 6px 10px; background: var(--bg-elevated); border-bottom: 1px solid var(--border-subtle);
+      display: flex; align-items: center; justify-content: space-between; font-family: var(--font-mono); font-size: 10.5px; font-weight: 700;
+    }
+    .kv-row { display: grid; grid-template-columns: 88px 1fr; border-bottom: 1px solid var(--border-subtle); font-size: 11.5px; }
+    .kv-row:last-child { border-bottom: none; }
+    .kv-k { padding: 6px 8px; background: var(--bg-surface); color: var(--text-muted); font-family: var(--font-mono); font-size: 10.5px; border-right: 1px solid var(--border-subtle); }
+    .kv-v { padding: 6px 8px; font-family: var(--font-mono); font-size: 11px; word-break: break-word; }
+
+    /* SETTINGS TAB */
+    .select-box {
+      width: 100%; height: 30px; padding: 0 8px; background: var(--bg-inset);
+      border: 1px solid var(--border-strong); color: var(--text-primary); font-size: 12px; font-weight: 600;
+    }
+    .toggle-switch {
+      display: inline-flex; align-items: center; gap: 8px; cursor: pointer;
+      padding: 4px 10px; border: 1px solid var(--border-strong); background: var(--bg-inset);
+      font-family: var(--font-mono); font-size: 11px; font-weight: 700;
+    }
+    .toggle-switch.on { border-color: var(--sig-sage); background: var(--sig-sage-tint); color: var(--sig-sage-hi); }
+    .toggle-switch.off { border-color: var(--sig-slate); color: var(--text-muted); }
+
+    /* BOTTOM COLLAPSIBLE TELEMETRY DRAWER */
+    .bottom-console { background: var(--bg-surface); border-top: 1px solid var(--border-strong); display: flex; flex-direction: column; min-height: 0; }
+    .console-bar {
+      height: 34px; padding: 0 12px; background: var(--bg-inset); display: flex; align-items: center;
+      justify-content: space-between; font-family: var(--font-mono); font-size: 11px; flex-shrink: 0;
+    }
+    .console-stream {
+      flex: 1; overflow-y: auto; padding: 6px 12px; display: none; flex-direction: column; gap: 4px;
+      font-family: var(--font-mono); font-size: 11px; border-top: 1px solid var(--border-subtle);
+    }
+    .right-stack.console-open .console-stream { display: flex; }
+    .log-row { display: grid; grid-template-columns: 82px 136px 1fr 80px; gap: 10px; padding: 3px 8px; background: var(--bg-inset); border-left: 2px solid var(--sig-ice); }
+    .log-row.sage { border-left-color: var(--sig-sage); }
+
+    .modal-backdrop {
+      position: absolute; inset: 0; background: rgba(9, 14, 21, 0.72);
+      display: flex; align-items: flex-start; justify-content: center; padding-top: 72px; z-index: 60;
+    }
+    .modal-card { width: 640px; background: var(--bg-elevated); border: 1px solid var(--sig-ice); display: flex; flex-direction: column; box-shadow: 0 16px 40px rgba(0,0,0,0.55); }
+    .modal-head { padding: 10px 14px; background: var(--bg-surface); border-bottom: 1px solid var(--border-strong); display: flex; align-items: center; justify-content: space-between; }
+    .toast {
+      position: absolute; right: 18px; bottom: 46px; z-index: 80; padding: 8px 14px;
+      background: var(--bg-elevated); border: 1px solid var(--sig-sage-hi); border-left: 4px solid var(--sig-sage-hi);
+      color: #DCE5F0; font-size: 12px; font-weight: 600; box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+    }
+  </style>
+</head>
+<body>
+  <div class="shell-root">
+    <!-- ==================== 1. GLOBAL TOP HUD BAR ==================== -->
+    <header class="top-hud">
+      <div class="hud-left">
+        <div class="brand-mark">
+          <span class="tri tri-pulse">▲</span>
+          <span>ERYA // 尔雅</span>
+        </div>
+        <button class="cmdk-trigger" type="button" onclick="openCmdK()">
+          <span>⌘K 全局检索</span>
+          <span class="keycap">⌘K</span>
+        </button>
+        <nav class="hud-nav" aria-label="核心工作区">
+          <button class="hud-tab" type="button" onclick="toast('切换至：01 词条百科工作区')">词条百科</button>
+          <button class="hud-tab" type="button" onclick="toast('切换至：02 审查与待办收件箱')">审查与待办 <span class="hud-badge tabular">4</span></button>
+          <button class="hud-tab" type="button" onclick="toast('切换至：03 关联图谱工作区')">关联图谱</button>
+          <button class="hud-tab active" type="button">目录管理</button>
+        </nav>
+      </div>
+
+      <div class="hud-right">
+        <button class="hud-btn hud-btn-create" type="button" onclick="openNewObjModal()">+ 新建</button>
+        <button class="hud-btn" type="button" onclick="toast('当前生效委托凭据：▲ claude-desktop（个人委托）')">🔑 委托凭据</button>
+        <div class="user-chip">
+          <span class="sq-human"></span>
+          <span>alice (Owner)</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- ==================== 2. BODY (FILE-MANAGER EXPLORER) ==================== -->
+    <div class="body-grid">
+      <!-- LEFT DIRECTORY TREE (LIVE DROP TARGETS) -->
+      <aside class="sidebar" aria-label="目录包树形管理器">
+        <div class="sidebar-head">
+          <span class="sidebar-title">目录树 // DROP TO MOVE</span>
+          <button class="btn btn-sm" type="button" onclick="openNewDirModal()">+ 新建目录</button>
+        </div>
+
+        <div class="tree-scroll" id="folder-tree"></div>
+
+        <div class="sidebar-foot">
+          <div class="trash-entry" id="trash-entry"
+               onclick="openTrashBin()"
+               ondragover="handleTrashDragOver(event)"
+               ondragleave="handleTrashDragLeave(event)"
+               ondrop="handleTrashDrop(event)">
+            <span style="display:flex; align-items:center; gap:6px;">
+              <span>🗑</span>
+              <span>归档回收站</span>
+            </span>
+            <span class="badge b-crimson tabular" id="trash-total-cnt">5</span>
+          </div>
+          <div style="display:flex; flex-direction:column; gap:2px; font-size:10.5px;">
+            <div><strong style="color:var(--text-primary);">文件管理快捷键：</strong></div>
+            <div>• <code>Ctrl+点击</code> 多选 · <code>Shift+点击</code> 连选</div>
+            <div>• <code>Ctrl+X/V</code> 剪切粘贴 · 或拖至目录/回收站</div>
+          </div>
+        </div>
+      </aside>
+
+      <!-- RIGHT MAIN FILE-MANAGER WORKSPACE + BOTTOM TELEMETRY -->
+      <div class="right-stack" id="right-stack">
+        <main class="explorer-main">
+          <!-- Selected Directory Header & Sub-Tabs -->
+          <section class="dir-header">
+            <div class="dir-path-row">
+              <h1 class="dir-h1" id="dir-title">□ /china/shanghai/sales</h1>
+              <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;" id="dir-badges"></div>
+                <button class="btn btn-sm btn-crimson" id="btn-archive-dir" type="button" onclick="openArchiveDirPreview()">🗑 归档目录</button>
+              </div>
+            </div>
+
+            <div class="dir-tabs" id="space-tabs" role="tablist">
+              <button class="dir-tab active" id="dtab-entities" type="button" onclick="switchDirTab('entities')">
+                ⬡ 实体与对象列表 <span class="badge b-ice tabular" id="cnt-entities">7</span>
+              </button>
+              <button class="dir-tab" id="dtab-claims" type="button" onclick="switchDirTab('claims')">
+                ◇ 声明与关系 <span class="badge b-amber tabular" id="cnt-claims">4</span>
+              </button>
+              <button class="dir-tab" id="dtab-users" type="button" onclick="switchDirTab('users')">
+                ■ 人类用户权限 <span class="badge b-slate tabular" id="cnt-users">3</span>
+              </button>
+              <button class="dir-tab" id="dtab-agents" type="button" onclick="switchDirTab('agents')">
+                ▲ Agent 身份与上限 <span class="badge b-amber tabular" id="cnt-agents">2</span>
+              </button>
+              <button class="dir-tab" id="dtab-settings" type="button" onclick="switchDirTab('settings')">
+                ⚙ 目录包与 imports
+              </button>
+            </div>
+
+            <div class="dir-tabs" id="trash-tabs" role="tablist" hidden>
+              <button class="dir-tab active" id="ttab-all" type="button" onclick="switchTrashFilter('all')">
+                全部归档 <span class="badge b-crimson tabular" id="tcnt-all">5</span>
+              </button>
+              <button class="dir-tab" id="ttab-space" type="button" onclick="switchTrashFilter('space')">
+                ⊘ □ 已归档目录 <span class="badge b-slate tabular" id="tcnt-space">1</span>
+              </button>
+              <button class="dir-tab" id="ttab-entity" type="button" onclick="switchTrashFilter('entity')">
+                ⊘ ⬡ 已归档对象 <span class="badge b-ice tabular" id="tcnt-entity">2</span>
+              </button>
+              <button class="dir-tab" id="ttab-claim" type="button" onclick="switchTrashFilter('claim')">
+                ⊘ ◇ 已撤回声明 <span class="badge b-amber tabular" id="tcnt-claim">2</span>
+              </button>
+            </div>
+          </section>
+
+          <!-- Clipboard Banner -->
+          <div class="clipboard-banner" id="clipboard-banner" hidden>
+            <div style="display:flex; align-items:center; gap:8px;">
+              <span class="badge b-amber">✂ 剪贴板待移动</span>
+              <span id="clipboard-text"></span>
+            </div>
+            <div style="display:flex; gap:6px;">
+              <button class="btn btn-sm btn-sage-solid" id="banner-paste-btn" type="button" onclick="triggerPasteHere()">📋 粘贴到此目录 (Ctrl+V)</button>
+              <button class="btn btn-sm" type="button" onclick="clearClipboard()">取消剪切 (Esc)</button>
+            </div>
+          </div>
+
+          <!-- Split: Center Explorer List + Fixed Right Inspector (356px) -->
+          <div class="explorer-split">
+            <!-- CENTER EXPLORER LIST -->
+            <div class="list-col">
+              <!-- TAB 1: OBJECTS FILE MANAGER -->
+              <div id="pane-entities" style="display:flex; flex-direction:column; flex:1; min-height:0;">
+                <div class="kind-bar">
+                  <div class="kind-pills" id="kind-pills">
+                    <button class="kind-pill active" data-kind="all" type="button" onclick="setKindFilter('all')">全部 (<span id="kcnt-all">7</span>)</button>
+                    <button class="kind-pill" data-kind="entity" type="button" onclick="setKindFilter('entity')">⬡ 实体 (<span id="kcnt-entity">3</span>)</button>
+                    <button class="kind-pill" data-kind="event" type="button" onclick="setKindFilter('event')">⚡ 事件 (<span id="kcnt-event">1</span>)</button>
+                    <button class="kind-pill" data-kind="type" type="button" onclick="setKindFilter('type')">⊞ 类型 (<span id="kcnt-type">1</span>)</button>
+                    <button class="kind-pill" data-kind="pdef" type="button" onclick="setKindFilter('pdef')">▣ 过程定义 (<span id="kcnt-pdef">1</span>)</button>
+                    <button class="kind-pill" data-kind="pinst" type="button" onclick="setKindFilter('pinst')">▤ 过程实例 (<span id="kcnt-pinst">1</span>)</button>
+                  </div>
+                  <button class="btn btn-sm btn-sage-solid" type="button" onclick="openNewObjModal()">+ 在此目录新建</button>
+                </div>
+
+                <div class="explorer-toolbar">
+                  <div class="tb-group">
+                    <button class="btn btn-sm btn-amber" id="btn-cut" type="button" onclick="cutSelected()" disabled>✂ 剪切 <span class="keycap">Ctrl+X</span></button>
+                    <button class="btn btn-sm btn-sage-solid" id="btn-paste" type="button" onclick="triggerPasteHere()" disabled>📋 粘贴至此 <span class="keycap">Ctrl+V</span></button>
+                    <button class="btn btn-sm btn-crimson" id="btn-archive-ents" type="button" onclick="openArchiveEntitiesPreview()" disabled>🗑 归档停用</button>
+                    <button class="btn btn-sm" type="button" onclick="selectAllEntities()">☑ 全选</button>
+                    <button class="btn btn-sm" type="button" onclick="clearSelection()">取消</button>
+                  </div>
+                  <div class="tb-group">
+                    <span class="mono-chip tabular" id="sel-status-chip">已选中 1 项</span>
+                  </div>
+                </div>
+
+                <div class="fm-head">
+                  <div><input type="checkbox" id="chk-all" onchange="this.checked ? selectAllEntities() : clearSelection()" /></div>
+                  <div>对象名称 / ID</div>
+                  <div>ObjectKind</div>
+                  <div>可见性</div>
+                  <div>外部关联</div>
+                  <div>最近更新</div>
+                </div>
+                <div class="list-scroll" id="entity-rows"></div>
+              </div>
+
+              <!-- ARCHIVE BIN (TRASH) PANE -->
+              <div id="pane-trash" hidden style="display:flex; flex-direction:column; flex:1; min-height:0;">
+                <div class="explorer-toolbar">
+                  <div class="tb-group">
+                    <input id="trash-search" type="text" placeholder="按名称、原路径或归档人筛选..." oninput="trashQuery=this.value; renderTrashPane(); renderRightInspector();" style="width:228px; height:26px; padding:0 8px; background:var(--bg-surface); border:1px solid var(--border-strong); color:#DCE5F0; font-size:12px;" />
+                    <button class="btn btn-sm btn-sage-solid" id="btn-trash-restore" type="button" onclick="executeTrashRestore()" disabled>↺ 恢复选中项</button>
+                    <button class="btn btn-sm" type="button" onclick="selectAllTrash()">☑ 全选</button>
+                    <button class="btn btn-sm" type="button" onclick="clearTrashSelection()">取消</button>
+                  </div>
+                  <div class="tb-group">
+                    <span class="badge b-slate" title="为保证审计与历史回看完整，停用内容会永久保留历史记录，不提供彻底清空">🔒 历史永久保留 · 无物理彻底删除</span>
+                  </div>
+                </div>
+
+                <div class="trash-head">
+                  <div><input type="checkbox" id="chk-trash-all" onchange="this.checked ? selectAllTrash() : clearTrashSelection()" /></div>
+                  <div>已停用对象（目录 / 对象 / 声明）</div>
+                  <div>原归属目录</div>
+                  <div>停用方式</div>
+                  <div>时间 / 操作人</div>
+                </div>
+                <div class="list-scroll" id="trash-rows"></div>
+              </div>
+
+              <!-- TAB 2: CLAIMS & RELATIONS -->
+              <div id="pane-claims" hidden style="display:flex; flex-direction:column; flex:1; min-height:0;">
+                <div class="explorer-toolbar">
+                  <span style="font-size:12px; color:var(--text-secondary);">记录在当前目录下的全部 ◇ 事实陈述与关联关系（目录归档时会一并移入回收站）</span>
+                  <span class="badge b-amber">支持历史 AS-OF 回溯</span>
+                </div>
+                <div class="list-scroll" id="claim-rows" style="gap:8px;"></div>
+              </div>
+
+              <!-- TAB 3: HUMAN USERS -->
+              <div id="pane-users" hidden style="display:flex; flex-direction:column; flex:1; min-height:0;">
+                <div class="explorer-toolbar">
+                  <span style="font-size:12px; color:var(--text-secondary);">挂载在当前路径下的人类用户（区分「本目录直授」与「自上级继承」）</span>
+                  <button class="btn btn-sm btn-ice" type="button" onclick="grantHumanUser()">+ 授权人类用户</button>
+                </div>
+                <div class="list-scroll" id="user-rows" style="gap:8px;"></div>
+              </div>
+
+              <!-- TAB 4: AGENT IDENTITIES & CEILINGS -->
+              <div id="pane-agents" hidden style="display:flex; flex-direction:column; flex:1; min-height:0;">
+                <div class="explorer-toolbar">
+                  <span style="font-size:12px; color:var(--text-secondary);">当前目录允许运行的外部 MCP Agent 身份与写入上限（min(目录档位, Agent 上限)）</span>
+                  <button class="btn btn-sm btn-ice" type="button" onclick="mountAgent()">+ 挂载 Agent 身份</button>
+                </div>
+                <div class="list-scroll" id="agent-rows" style="gap:8px;"></div>
+              </div>
+
+              <!-- TAB 5: DIRECTORY PACKAGE SETTINGS & IMPORTS -->
+              <div id="pane-settings" hidden style="display:flex; flex-direction:column; flex:1; min-height:0;">
+                <div class="list-scroll" id="settings-body" style="gap:12px; padding:14px 16px;"></div>
+              </div>
+            </div>
+
+            <!-- FIXED RIGHT INSPECTOR (356px) -->
+            <aside class="inspector-col" id="right-inspector"></aside>
+          </div>
+        </main>
+
+        <!-- BOTTOM COLLAPSIBLE TELEMETRY DRAWER -->
+        <footer class="bottom-console">
+          <div class="console-bar">
+            <div style="display:flex; align-items:center; gap:10px; min-width:0;">
+              <span style="color:var(--sig-sage-hi); font-weight:700;">● /api/v1/ws LIVE</span>
+              <span style="color:var(--text-muted);">CURSOR #005120</span>
+              <span style="color:var(--text-secondary); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" id="console-latest">
+                最新：[CatalogSync] 目录包树与 5 类 ObjectKind 快照已同步 (/china/shanghai/sales)
+              </span>
+            </div>
+            <button class="btn btn-sm" id="console-toggle-btn" type="button" onclick="toggleConsole()">▴ 展开事件流</button>
+          </div>
+          <div class="console-stream" id="console-stream">
+            <div class="log-row sage"><span style="color:var(--text-muted);">14:12:08</span><span style="color:var(--sig-sage-hi); font-weight:700;">CatalogSync</span><span>GET /api/v1/catalog · 8 目录包 / 18 对象 / 5 类 ObjectKind</span><span style="text-align:right; color:var(--text-muted);">#005120</span></div>
+            <div class="log-row"><span style="color:var(--text-muted);">14:05:31</span><span style="color:var(--sig-ice-hi); font-weight:700;">SpacePolicy</span><span>PUT /api/v1/spaces/sales · auto_spawn_from_events=true</span><span style="text-align:right; color:var(--text-muted);">#005119</span></div>
+          </div>
+        </footer>
+      </div>
+    </div>
+
+    <!-- CMD+K MODAL -->
+    <div class="modal-backdrop" id="cmdk-modal" hidden onclick="if(event.target===this) closeCmdK()">
+      <div class="modal-card reticle">
+        <span class="rc tl"></span><span class="rc tr"></span><span class="rc bl"></span><span class="rc br"></span>
+        <div class="modal-head">
+          <div style="display:flex; align-items:center; gap:8px; flex:1;">
+            <span class="tri">▲</span>
+            <input id="cmdk-input" type="text" placeholder="快速跳转目录、定位 5 类对象或查找用户/Agent..." style="flex:1; background:transparent; border:none; color:#DCE5F0; font-size:13.5px; font-weight:600;" />
+          </div>
+          <span class="badge b-ice">仅展示有权查看的内容</span>
+          <button class="btn btn-sm" style="margin-left:8px;" type="button" onclick="closeCmdK()">ESC</button>
+        </div>
+        <div style="padding:12px 14px; display:flex; flex-direction:column; gap:7px; font-size:12px;">
+          <div style="padding:7px 9px; background:var(--bg-surface); border:1px solid var(--border-subtle); cursor:pointer;" onclick="closeCmdK(); openSpace('/china/shanghai/sales')"><strong>□ /china/shanghai/sales</strong> — 7 个对象（含 ⬡实体/⚡事件/⊞类型/▣过程定义/▤过程实例）</div>
+          <div style="padding:7px 9px; background:var(--bg-surface); border:1px solid var(--border-subtle); cursor:pointer;" onclick="closeCmdK(); openSpace('/china/shanghai/pudong')"><strong>□ /china/shanghai/pudong</strong> — 4 个对象 · 浦东星河实业</div>
+          <div style="padding:7px 9px; background:var(--bg-surface); border:1px solid var(--border-subtle); cursor:pointer;" onclick="closeCmdK(); openSpace('/finance/pe-funds')"><strong>□ /finance/pe-funds</strong> — 公开包 · 3 个对象</div>
+          <div style="padding:7px 9px; background:var(--bg-surface); border:1px solid var(--border-subtle); cursor:pointer;" onclick="closeCmdK(); openSpace('/internal/hr')"><strong>▓ /internal/hr</strong> — 🔒 封闭私有 + VaultFence 权限隔离</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- NEW DIRECTORY / NEW OBJECT MODAL -->
+    <div class="modal-backdrop" id="create-modal" hidden onclick="if(event.target===this) closeCreateModal()">
+      <div class="modal-card reticle" style="width:480px;">
+        <span class="rc tl"></span><span class="rc tr"></span><span class="rc bl"></span><span class="rc br"></span>
+        <div class="modal-head">
+          <strong id="create-modal-title" style="font-family:var(--font-display); font-size:14px;">+ 新建对象</strong>
+          <button class="btn btn-sm" type="button" onclick="closeCreateModal()">✕</button>
+        </div>
+        <div id="create-modal-body" style="padding:14px; display:flex; flex-direction:column; gap:10px; font-size:12px;"></div>
+      </div>
+    </div>
+
+    <div class="toast" id="toast" hidden></div>
+  </div>
+
+  <script>
+    // ==================== DIRECTORY, OBJECT (5 KINDS), CLAIM & ARCHIVE BIN STATE ====================
+    const KIND_META = {
+      entity: { label: '实体',     glyph: '⬡', badgeCls: 'b-ice',     stroke: '#8DB4D6' },
+      event:  { label: '事件',     glyph: '⚡', badgeCls: 'b-amber',   stroke: '#DFB564' },
+      type:   { label: '类型',     glyph: '⊞', badgeCls: 'b-slate',   stroke: '#8C9BAE' },
+      pdef:   { label: '过程定义', glyph: '▣', badgeCls: 'b-sage',    stroke: '#7EC4A7' },
+      pinst:  { label: '过程实例', glyph: '▤', badgeCls: 'b-ice',     stroke: '#8DB4D6' }
+    };
+
+    const spaces = [
+      { path: '/',                           indent: 0, vis: 'PUBLIC',   defVis: 'PUBLIC',   mode: 'READ_ONLY',       vault: false, autoSpawn: false, canGovern: true,  archived: false, imports: [] },
+      { path: '/china',                      indent: 1, vis: 'INTERNAL', defVis: 'INTERNAL', mode: 'REVIEW_REQUIRED', vault: false, autoSpawn: true,  canGovern: true,  archived: false, imports: [] },
+      { path: '/china/shanghai',             indent: 2, vis: 'INTERNAL', defVis: 'INTERNAL', mode: 'REVIEW_REQUIRED', vault: false, autoSpawn: true,  canGovern: true,  archived: false, imports: [] },
+      { path: '/china/shanghai/sales',       indent: 3, vis: 'INTERNAL', defVis: 'INTERNAL', mode: 'REVIEW_REQUIRED', vault: false, autoSpawn: true,  canGovern: true,  archived: false, imports: ['/finance/pe-funds', '/overseas/singapore'] },
+      { path: '/china/shanghai/pudong',      indent: 3, vis: 'INTERNAL', defVis: 'INTERNAL', mode: 'REVIEW_REQUIRED', vault: false, autoSpawn: true,  canGovern: true,  archived: false, imports: ['/finance/pe-funds'] },
+      { path: '/china/shanghai/corp',        indent: 3, vis: 'PUBLIC',   defVis: 'PUBLIC',   mode: 'REVIEW_REQUIRED', vault: false, autoSpawn: false, canGovern: true,  archived: false, imports: [] },
+      { path: '/china/shanghai/legacy-2025', indent: 3, vis: 'INTERNAL', defVis: 'INTERNAL', mode: 'READ_ONLY',       vault: false, autoSpawn: false, canGovern: true,  archived: true,  archivedAt: '2026-11-02', archivedBy: 'alice', archiveSource: '手动归档目录', imports: [] },
+      { path: '/finance/pe-funds',           indent: 1, vis: 'PUBLIC',   defVis: 'PUBLIC',   mode: 'REVIEW_REQUIRED', vault: false, autoSpawn: false, canGovern: true,  archived: false, imports: ['/overseas/singapore'] },
+      { path: '/overseas/singapore',         indent: 1, vis: 'PUBLIC',   defVis: 'PUBLIC',   mode: 'AUTOPILOT',       vault: false, autoSpawn: false, canGovern: false, archived: false, imports: [] },
+      { path: '/internal/hr',                indent: 1, vis: 'PRIVATE',  defVis: 'PRIVATE',  mode: 'READ_ONLY',       vault: true,  autoSpawn: false, canGovern: true,  archived: false, imports: [] }
+    ];
+
+    const entities = [
+      // /china/shanghai/sales (7 objects covering all 5 ObjectKinds)
+      { id: 'ent:mr-wang',         kind: 'entity', name: '王先生',                           space: '/china/shanghai/sales', vis: 'INTERNAL', autoAccept: false, peerLinks: 2, archived: false, updated: '12-25 09:10' },
+      { id: 'ent:shop-301',        kind: 'entity', name: '301商铺',                          space: '/china/shanghai/sales', vis: 'PUBLIC',   autoAccept: true,  peerLinks: 1, archived: false, updated: '12-24 16:20' },
+      { id: 'ent:pudong-xinghe',   kind: 'entity', name: '浦东星河实业有限公司',             space: '/china/shanghai/sales', vis: 'PUBLIC',   autoAccept: false, peerLinks: 3, archived: false, updated: '12-23 11:05' },
+      { id: 'evt:1224-viewing',    kind: 'event',  name: '12-24 商铺带看',                   space: '/china/shanghai/sales', vis: 'INTERNAL', autoAccept: false, peerLinks: 1, archived: false, updated: '12-25 09:05' },
+      { id: 'typ:person',          kind: 'type',   name: '«type» 客户 / 人物',               space: '/china/shanghai/sales', vis: 'PUBLIC',   autoAccept: true,  peerLinks: 0, archived: false, updated: '12-10 10:00' },
+      { id: 'pdef:shop-lease-v2',  kind: 'pdef',   name: '«process» 商铺租赁签约流程 (v2)',  space: '/china/shanghai/sales', vis: 'INTERNAL', autoAccept: false, peerLinks: 1, archived: false, updated: '12-24 18:10' },
+      { id: 'pinst:p1-wang-301',   kind: 'pinst',  name: '王先生 · 301商铺租赁跟进 (P1)',    space: '/china/shanghai/sales', vis: 'INTERNAL', autoAccept: false, peerLinks: 1, archived: false, updated: '12-25 09:10', subNote: '@v1 · 待带看' },
+      { id: 'ent:old-sales-lead',  kind: 'entity', name: '浦东旧城改造专班',                 space: '/china/shanghai/sales', vis: 'INTERNAL', autoAccept: false, peerLinks: 1, archived: true,  archivedAt: '2026-12-10', archivedBy: 'wang_legal', archiveSource: '单独停用对象', updated: '已停用 · 12-10' },
+
+      // /china/shanghai/pudong
+      { id: 'ent:pudong-kefund',   kind: 'entity', name: '浦东科创引导基金',                 space: '/china/shanghai/pudong', vis: 'INTERNAL', autoAccept: false, peerLinks: 1, archived: false, updated: '2 小时前' },
+      { id: 'ent:zj-quantum',      kind: 'entity', name: '张江量子算力中心',                 space: '/china/shanghai/pudong', vis: 'PUBLIC',   autoAccept: true,  peerLinks: 2, archived: false, updated: '昨天 18:40' },
+      { id: 'ent:zj-photonics',    kind: 'entity', name: '张江硅光封装中试线',               space: '/china/shanghai/pudong', vis: 'INTERNAL', autoAccept: false, peerLinks: 1, archived: false, updated: '12-19' },
+      { id: 'ent:legacy-gw',       kind: 'entity', name: '2025 旧版试运行网关',              space: '/china/shanghai/legacy-2025', vis: 'INTERNAL', autoAccept: false, peerLinks: 1, archived: true, archivedAt: '2026-11-02', archivedBy: 'alice', archiveSource: '随目录一并停用', updated: '已停用 · 11-02' },
+
+      // /china/shanghai/corp
+      { id: 'ent:zj-group',        kind: 'entity', name: '张江产业集团',                     space: '/china/shanghai/corp',   vis: 'PUBLIC',   autoAccept: true,  peerLinks: 4, archived: false, updated: '12-17' },
+
+      // /finance/pe-funds
+      { id: 'ent:qiming-f2',       kind: 'entity', name: '启明创投二期基金',                 space: '/finance/pe-funds',      vis: 'PUBLIC',   autoAccept: false, peerLinks: 4, archived: false, updated: '18 分钟前' },
+      { id: 'ent:suzhou-chip',     kind: 'entity', name: '苏州光子芯片科技',                 space: '/finance/pe-funds',      vis: 'PUBLIC',   autoAccept: false, peerLinks: 2, archived: false, updated: '12-15' },
+
+      // /overseas/singapore
+      { id: 'ent:alpha-sg',        kind: 'entity', name: '新加坡阿尔法控股',                 space: '/overseas/singapore',    vis: 'PUBLIC',   autoAccept: true,  peerLinks: 3, archived: false, updated: '1 小时前' },
+      { id: 'ent:temasek-fof',     kind: 'entity', name: '淡马锡科技母基金',                 space: '/overseas/singapore',    vis: 'PUBLIC',   autoAccept: false, peerLinks: 2, archived: false, updated: '12-14' },
+
+      // /internal/hr
+      { id: 'ent:hr-committee',    kind: 'entity', name: '集团人力资源合规委员会',           space: '/internal/hr',           vis: 'PRIVATE',  autoAccept: false, peerLinks: 1, archived: false, updated: '12-10' }
+    ];
+
+    const claims = [
+      { id: 'clm-101', space: '/china/shanghai/sales',  kind: '关系声明', status: 'SUPPORTED', prevStatus: 'SUPPORTED', text: '⬡ 王先生 ◇ 意向租用 ⬡ 301商铺（引用：带看录音.m4a 08:25）', obs: '带看录音.m4a' },
+      { id: 'clm-102', space: '/china/shanghai/sales',  kind: '跨目录关系', status: 'CONTESTED', prevStatus: 'CONTESTED', text: '⬡ 浦东星河实业有限公司 ◇ 关联担保 1.2 亿 ⬡ 新加坡阿尔法控股', obs: '授信台账 vs 法务纪要' },
+      { id: 'clm-103', space: '/china/shanghai/sales',  kind: '事件参与', status: 'SUPPORTED', prevStatus: 'SUPPORTED', text: '⚡ 12-24 商铺带看 ◇ part_of ▤ 王先生 · 301商铺租赁跟进 (P1)', obs: '带看签到日志' },
+      { id: 'clm-095', space: '/china/shanghai/sales',  kind: '属性声明', status: 'WITHDRAWN', prevStatus: 'SUPPORTED', text: '⬡ 浦东旧城改造专班 ◇ 承接南汇旧改一期评估', obs: '专班立项纪要.pdf', archivedAt: '2026-12-10', archivedBy: 'wang_legal', archiveSource: '随实体归档撤回' },
+      { id: 'clm-088', space: '/china/shanghai/legacy-2025', kind: '属性声明', status: 'WITHDRAWN', prevStatus: 'SUPPORTED', text: '⬡ 2025 旧版试运行网关 ◇ 承担浦东跨境测试流量', obs: '旧版运维工单', archivedAt: '2026-11-02', archivedBy: 'alice', archiveSource: '随目录一并撤销' },
+      { id: 'clm-201', space: '/china/shanghai/pudong', kind: '属性声明', status: 'SUPPORTED', prevStatus: 'SUPPORTED', text: '⬡ 张江量子算力中心 ◇ 通过二期机电扩容阶段验收', obs: '园区验收单.pdf' },
+      { id: 'clm-301', space: '/finance/pe-funds',      kind: '跨目录关系', status: 'PENDING_TARGET', prevStatus: 'PENDING_TARGET', text: '⬡ 启明创投二期基金 ◇ 领投 B+ 轮 3.2 亿 ⬡ 浦东星河实业有限公司', obs: '协议扫描件' }
+    ];
+
+    const spaceUsers = {
+      '/china/shanghai/sales': [
+        { name: 'alice',      title: '商铺销售负责人', perm: 'PermGovern (Owner)', source: '本目录直授', inherited: false, blocked: false },
+        { name: '小刘',       title: '一线带看顾问',   perm: 'PermWrite (须走 PR)', source: '本目录直授', inherited: false, blocked: false },
+        { name: 'wang_legal', title: '集团法务复核',   perm: 'PermGovern (Owner)', source: '自 /china 继承', inherited: true,  blocked: false }
+      ],
+      '/internal/hr': [
+        { name: 'alice',       title: '薪酬合规 Owner', perm: 'PermGovern (Owner)', source: '本目录直授', inherited: false, blocked: false },
+        { name: 'hr_director', title: '人力资源总监',   perm: 'PermGovern (Owner)', source: '本目录直授', inherited: false, blocked: false },
+        { name: 'wang_legal',  title: '集团法务（上级）', perm: '已拦截', source: '🔒 被 VaultFence 截断继承', inherited: true, blocked: true }
+      ],
+      default: [
+        { name: 'alice',  title: '目录管理员',   perm: 'PermGovern (Owner)', source: '自上级继承 / 直授', inherited: false, blocked: false },
+        { name: 'bob',    title: '行业研究分析师', perm: 'PermRead',          source: '自 / 继承', inherited: true, blocked: false }
+      ]
+    };
+
+    const spaceAgents = {
+      '/china/shanghai/sales': [
+        { id: 'agt:claude-desktop', name: '▲ claude-desktop', ceiling: 'REVIEW_REQUIRED', effective: 'REVIEW_REQUIRED', scope: '/china/shanghai/sales（个人委托凭据）', note: '受委托同步流程变更与带看纪要草稿' },
+        { id: 'agt:extractor-01',   name: '▲ extractor-01 [BOT]', ceiling: 'REVIEW_REQUIRED', effective: 'PAUSED（等待 rev 41 回退）', scope: '/china/shanghai 继承', note: '批次抽取异常已暂停，禁止自动写入' }
+      ],
+      '/internal/hr': [
+        { id: 'agt:hr-locked', name: '▲ (零 Agent 授权)', ceiling: 'READ_ONLY', effective: 'READ_ONLY · 禁止 Agent 访问', scope: '🔒 VaultFence 隔离', note: '封闭私有目录已禁用全部外部 Agent 写入与提交 PR' }
+      ],
+      default: [
+        { id: 'agt:sync-bot',  name: '▲ sync-bot [BOT]',  ceiling: 'REVIEW_REQUIRED', effective: 'REVIEW_REQUIRED', scope: '当前目录', note: '自动同步公开公告与工商变更' },
+        { id: 'agt:audit-bot', name: '▲ audit-bot [BOT]', ceiling: 'READ_ONLY',       effective: 'READ_ONLY',       scope: '/ 全局只读', note: '只读合规巡检' }
+      ]
+    };
+
+    let viewMode = 'space'; // 'space' | 'trash'
+    let currentSpace = '/china/shanghai/sales';
+    let currentDirTab = 'entities';
+    let kindFilter = 'all';
+    let selectedIds = new Set(['ent:mr-wang']);
+    let lastAnchorIdx = 0;
+    let clipboard = { ids: [], fromSpace: null };
+    let pendingMovePreview = null;
+    let pendingDirLifecycle = null;
+
+    let trashFilter = 'all';
+    let trashQuery = '';
+    let selectedTrashKeys = new Set();
+    let lastTrashAnchorIdx = 0;
+
+    function toast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.hidden = false;
+      clearTimeout(window._t);
+      window._t = setTimeout(() => { el.hidden = true; }, 3400);
+    }
+
+    function appendWsLog(tag, msg) {
+      const stream = document.getElementById('console-stream');
+      const now = new Date();
+      const ts = [now.getHours(), now.getMinutes(), now.getSeconds()].map(n => String(n).padStart(2,'0')).join(':');
+      const row = document.createElement('div');
+      row.className = 'log-row sage';
+      row.innerHTML = `<span style="color:var(--text-muted);">${ts}</span><span style="color:var(--sig-sage-hi); font-weight:700;">${tag}</span><span>${msg}</span><span style="text-align:right; color:var(--text-muted);">#005121</span>`;
+      stream.prepend(row);
+      document.getElementById('console-latest').textContent = `最新：[${tag}] ${msg}`;
+    }
+
+    function getSpaceObj(path) { return spaces.find(s => s.path === path); }
+    function getActiveSpaces() { return spaces.filter(s => !s.archived); }
+    function getEntitiesIn(path) { return entities.filter(e => e.space === path && !e.archived); }
+    function getFilteredEntitiesIn(path) {
+      const all = getEntitiesIn(path);
+      return kindFilter === 'all' ? all : all.filter(e => e.kind === kindFilter);
+    }
+    function getActiveClaimsIn(path) { return claims.filter(c => c.space === path && c.status !== 'WITHDRAWN'); }
+
+    function getTrashItems() {
+      const items = [];
+      spaces.filter(s => s.archived).forEach(s => {
+        items.push({
+          key: 'space:' + s.path, kind: 'space', id: s.path, title: s.path,
+          originPath: s.path.split('/').slice(0, -1).join('/') || '/',
+          source: s.archiveSource || '手动归档目录', archivedAt: s.archivedAt || '刚刚', archivedBy: s.archivedBy || 'alice', ref: s
+        });
+      });
+      entities.filter(e => e.archived).forEach(e => {
+        items.push({
+          key: 'entity:' + e.id, kind: 'entity', id: e.id, title: e.name, objKind: e.kind,
+          originPath: e.space, source: e.archiveSource || '单独停用对象', archivedAt: e.archivedAt || '刚刚', archivedBy: e.archivedBy || 'alice', ref: e
+        });
+      });
+      claims.filter(c => c.status === 'WITHDRAWN').forEach(c => {
+        items.push({
+          key: 'claim:' + c.id, kind: 'claim', id: c.id, title: c.text,
+          originPath: c.space, source: c.archiveSource || '已撤回声明', archivedAt: c.archivedAt || '刚刚', archivedBy: c.archivedBy || 'alice', ref: c
+        });
+      });
+      return items;
+    }
+
+    function getFilteredTrashItems() {
+      const q = trashQuery.trim().toLowerCase();
+      return getTrashItems().filter(it => {
+        if (trashFilter !== 'all' && it.kind !== trashFilter) return false;
+        if (!q) return true;
+        return (it.title + ' ' + it.id + ' ' + it.originPath + ' ' + it.archivedBy + ' ' + it.source).toLowerCase().includes(q);
+      });
+    }
+
+    /* ==================== RENDER LEFT DROP-TARGET FOLDER TREE ==================== */
+    function renderFolderTree() {
+      const wrap = document.getElementById('folder-tree');
+      const activeSpaces = getActiveSpaces();
+      wrap.innerHTML = activeSpaces.map(s => {
+        const cnt = getEntitiesIn(s.path).length;
+        const active = (viewMode === 'space' && s.path === currentSpace);
+        const visBadge = s.vis === 'PRIVATE'
+          ? '<span class="badge b-crimson">🔒 私有</span>'
+          : s.vis === 'PUBLIC'
+          ? '<span class="badge b-sage">公开</span>'
+          : '<span class="badge b-ice">内部</span>';
+        const shortName = s.path === '/' ? '/' : s.indent >= 2 ? s.path.split('/').pop() : s.path;
+        return `
+          <div class="tree-folder i${s.indent}${active ? ' active reticle' : ''}${s.vault ? ' private-vault' : ''}"
+               data-space="${s.path}"
+               onclick="openSpace('${s.path}')"
+               ondragover="handleFolderDragOver(event, '${s.path}')"
+               ondragleave="handleFolderDragLeave(event)"
+               ondrop="handleFolderDrop(event, '${s.path}')">
+            ${active ? '<span class="rc tl"></span><span class="rc tr"></span><span class="rc bl"></span><span class="rc br"></span>' : ''}
+            <span class="tree-name">
+              ${active ? '<span class="tri">▲</span>' : (s.vault ? '▓' : '□')}
+              <span>${shortName}</span>
+            </span>
+            <span style="display:flex; align-items:center; gap:4px;">
+              <span class="tabular" style="font-size:10px; color:var(--text-muted);">${cnt}</span>
+              ${visBadge}
+            </span>
+          </div>`;
+      }).join('');
+
+      document.getElementById('trash-total-cnt').textContent = getTrashItems().length;
+      document.getElementById('trash-entry').classList.toggle('active', viewMode === 'trash');
+    }
+
+    function openSpace(path) {
+      viewMode = 'space';
+      currentSpace = path;
+      kindFilter = 'all';
+      pendingMovePreview = null;
+      pendingDirLifecycle = null;
+      selectedIds.clear();
+      lastAnchorIdx = 0;
+      const list = getEntitiesIn(path);
+      if (list.length) selectedIds.add(list[0].id);
+      renderAll();
+    }
+
+    function setKindFilter(kind) {
+      kindFilter = kind;
+      renderEntityRows();
+      renderRightInspector();
+    }
+
+    function openTrashBin(preselectKey) {
+      viewMode = 'trash';
+      pendingMovePreview = null;
+      pendingDirLifecycle = null;
+      selectedTrashKeys.clear();
+      const items = getFilteredTrashItems();
+      if (preselectKey && items.some(x => x.key === preselectKey)) selectedTrashKeys.add(preselectKey);
+      else if (items.length) selectedTrashKeys.add(items[0].key);
+      lastTrashAnchorIdx = 0;
+      renderAll();
+    }
+
+    function switchDirTab(tab) {
+      viewMode = 'space';
+      currentDirTab = tab;
+      renderAll();
+    }
+
+    function switchTrashFilter(f) {
+      trashFilter = f;
+      selectedTrashKeys.clear();
+      const items = getFilteredTrashItems();
+      if (items.length) selectedTrashKeys.add(items[0].key);
+      renderAll();
+    }
+
+    function getSubtreeImpact(rootPath) {
+      const subSpaces = spaces.filter(s => s.path !== rootPath && (rootPath === '/' || s.path.startsWith(rootPath + '/')));
+      const allPaths = new Set([rootPath, ...subSpaces.map(s => s.path)]);
+      const subEnts = entities.filter(e => allPaths.has(e.space));
+      const subClaims = claims.filter(c => allPaths.has(c.space));
+      const totalPeerLinks = subEnts.reduce((s, e) => s + e.peerLinks, 0);
+      return { subSpaces, subEnts, subClaims, totalPeerLinks };
+    }
+
+    /* ==================== ARCHIVE DIRECTORY / ENTITIES ==================== */
+    function openArchiveDirPreview() {
+      if (currentSpace === '/') { toast('根目录 / 不可删除归档'); return; }
+      pendingMovePreview = null;
+      pendingDirLifecycle = { action: 'archive-dir', path: currentSpace };
+      renderRightInspector();
+    }
+
+    function openArchiveEntitiesPreview(idsOverride) {
+      const ids = idsOverride || Array.from(selectedIds).filter(id => entities.find(e => e.id === id && !e.archived && e.space === currentSpace));
+      if (!ids.length) { toast('请先选中至少 1 个对象'); return; }
+      pendingMovePreview = null;
+      pendingDirLifecycle = { action: 'archive-ents', path: currentSpace, ids };
+      renderRightInspector();
+    }
+
+    function confirmArchiveDir() {
+      const target = pendingDirLifecycle?.path;
+      const typed = (document.getElementById('confirm-archive-input')?.value || '').trim();
+      if (typed !== target) {
+        toast(`请输入完整目录路径「${target}」以确认归档停用`);
+        document.getElementById('confirm-archive-input')?.focus();
+        return;
+      }
+      const imp = getSubtreeImpact(target);
+      const allPaths = new Set([target, ...imp.subSpaces.map(s => s.path)]);
+      spaces.forEach(s => {
+        if (allPaths.has(s.path)) {
+          s.archived = true; s.archivedAt = '刚刚'; s.archivedBy = 'alice';
+          s.archiveSource = s.path === target ? '手动停用目录' : `随 ${target} 一并停用`;
+        }
+      });
+      entities.forEach(e => {
+        if (allPaths.has(e.space) && !e.archived) {
+          e.archived = true; e.archivedAt = '刚刚'; e.archivedBy = 'alice';
+          e.archiveSource = '随目录一并停用'; e.updated = '已移入回收站';
+        }
+      });
+      claims.forEach(c => {
+        if (allPaths.has(c.space) && c.status !== 'WITHDRAWN') {
+          c.prevStatus = c.status; c.status = 'WITHDRAWN'; c.archivedAt = '刚刚'; c.archivedBy = 'alice';
+          c.archiveSource = '随目录一并撤销';
+        }
+      });
+      pendingDirLifecycle = null;
+      clipboard = { ids: [], fromSpace: null };
+      const parentPath = target.split('/').slice(0, -1).join('/') || '/';
+      currentSpace = getSpaceObj(parentPath) && !getSpaceObj(parentPath).archived ? parentPath : '/';
+      selectedIds.clear();
+      appendWsLog('SpaceArchived', `目录 ${target} 已移入归档回收站（级联 ${imp.subEnts.length} 对象 / ${imp.subClaims.length} 声明）`);
+      renderAll();
+      toast(`✓ 目录 ${target} 已移入左下角「🗑 归档回收站」，可随时检索恢复`);
+    }
+
+    function confirmArchiveEntities() {
+      const ids = pendingDirLifecycle?.ids || [];
+      if (!ids.length) return;
+      const movedNames = [];
+      ids.forEach(id => {
+        const e = entities.find(x => x.id === id);
+        if (e && !e.archived) {
+          e.archived = true; e.archivedAt = '刚刚'; e.archivedBy = 'alice';
+          e.archiveSource = '单独归档对象'; e.updated = '已移入回收站';
+          movedNames.push(e.name);
+        }
+      });
+      claims.forEach(c => {
+        if (c.space === currentSpace && c.status !== 'WITHDRAWN' && movedNames.some(n => c.text.includes(n))) {
+          c.prevStatus = c.status; c.status = 'WITHDRAWN'; c.archivedAt = '刚刚'; c.archivedBy = 'alice';
+          c.archiveSource = '随对象归档撤回';
+        }
+      });
+      pendingDirLifecycle = null;
+      ids.forEach(id => selectedIds.delete(id));
+      appendWsLog('ObjectArchived', `已将 ${ids.length} 个对象移入「归档回收站」（历史 AS-OF 保持完整）`);
+      renderAll();
+      toast(`✓ 已归档 ${ids.length} 个对象至左下角「🗑 归档回收站」`);
+    }
+
+    /* ==================== TRASH BIN SELECTION & SMART RESTORE ==================== */
+    function handleTrashRowClick(evt, key, idx) {
+      if (evt.target.type === 'checkbox' || evt.target.tagName === 'BUTTON') return;
+      const list = getFilteredTrashItems();
+      if (evt.shiftKey && lastTrashAnchorIdx !== null) {
+        const lo = Math.min(lastTrashAnchorIdx, idx);
+        const hi = Math.max(lastTrashAnchorIdx, idx);
+        if (!evt.ctrlKey && !evt.metaKey) selectedTrashKeys.clear();
+        for (let i = lo; i <= hi; i++) selectedTrashKeys.add(list[i].key);
+      } else if (evt.ctrlKey || evt.metaKey) {
+        if (selectedTrashKeys.has(key)) selectedTrashKeys.delete(key);
+        else selectedTrashKeys.add(key);
+        lastTrashAnchorIdx = idx;
+      } else {
+        selectedTrashKeys.clear();
+        selectedTrashKeys.add(key);
+        lastTrashAnchorIdx = idx;
+      }
+      renderTrashPane();
+      renderRightInspector();
+    }
+
+    function toggleTrashCheckbox(evt, key, idx) {
+      evt.stopPropagation();
+      if (selectedTrashKeys.has(key)) selectedTrashKeys.delete(key);
+      else selectedTrashKeys.add(key);
+      lastTrashAnchorIdx = idx;
+      renderTrashPane();
+      renderRightInspector();
+    }
+
+    function selectAllTrash() {
+      getFilteredTrashItems().forEach(it => selectedTrashKeys.add(it.key));
+      renderTrashPane();
+      renderRightInspector();
+    }
+
+    function clearTrashSelection() {
+      selectedTrashKeys.clear();
+      renderTrashPane();
+      renderRightInspector();
+    }
+
+    function executeTrashRestore() {
+      const allMap = new Map(getTrashItems().map(it => [it.key, it]));
+      const items = Array.from(selectedTrashKeys).map(k => allMap.get(k)).filter(Boolean);
+      if (!items.length) return;
+
+      const restoreDirMode = document.querySelector('input[name="orphan-restore-mode"]:checked')?.value || 'redirect';
+      const targetActiveSpace = document.getElementById('restore-target-space')?.value || '/china/shanghai/sales';
+      const restoreLocalClaims = document.getElementById('chk-trash-restore-claims')?.checked ?? true;
+
+      let restoredSpaces = 0, restoredEnts = 0, restoredClaims = 0;
+
+      items.forEach(it => {
+        if (it.kind === 'space') {
+          const imp = getSubtreeImpact(it.id);
+          const allPaths = new Set([it.id, ...imp.subSpaces.map(s => s.path)]);
+          spaces.forEach(s => { if (allPaths.has(s.path) && s.archived) { s.archived = false; restoredSpaces++; } });
+          entities.forEach(e => { if (allPaths.has(e.space) && e.archived) { e.archived = false; e.updated = '已从回收站恢复'; restoredEnts++; } });
+          if (restoreLocalClaims) {
+            claims.forEach(c => { if (allPaths.has(c.space) && c.status === 'WITHDRAWN') { c.status = c.prevStatus || 'SUPPORTED'; restoredClaims++; } });
+          }
+        } else if (it.kind === 'entity') {
+          const e = it.ref;
+          const origSp = getSpaceObj(e.space);
+          const parentArchived = !origSp || origSp.archived;
+          if (parentArchived) {
+            if (restoreDirMode === 'with-parent' && origSp) {
+              origSp.archived = false; restoredSpaces++;
+            } else {
+              e.space = targetActiveSpace;
+              const dst = getSpaceObj(targetActiveSpace);
+              if (dst && dst.vis === 'PRIVATE') e.vis = 'PRIVATE';
+            }
+          } else {
+            const optDst = document.getElementById('restore-optional-dest')?.value;
+            if (optDst && optDst !== '__orig__') e.space = optDst;
+          }
+          e.archived = false;
+          e.updated = '已从回收站恢复';
+          restoredEnts++;
+          if (restoreLocalClaims) {
+            claims.forEach(c => {
+              if (c.status === 'WITHDRAWN' && c.text.includes(e.name)) {
+                c.space = e.space; c.status = c.prevStatus || 'SUPPORTED'; restoredClaims++;
+              }
+            });
+          }
+        } else if (it.kind === 'claim') {
+          const c = it.ref;
+          const origSp = getSpaceObj(c.space);
+          if (!origSp || origSp.archived) {
+            if (restoreDirMode === 'with-parent' && origSp) { origSp.archived = false; restoredSpaces++; }
+            else { c.space = targetActiveSpace; }
+          }
+          c.status = c.prevStatus || 'SUPPORTED';
+          restoredClaims++;
+        }
+      });
+
+      selectedTrashKeys.clear();
+      const summary = [
+        restoredSpaces ? `${restoredSpaces} 个目录` : '',
+        restoredEnts ? `${restoredEnts} 个对象` : '',
+        restoredClaims ? `${restoredClaims} 条本地声明` : ''
+      ].filter(Boolean).join('、');
+
+      appendWsLog('ArchiveRestored', `已从归档回收站恢复 ${summary}（跨目录 PeerLink 不自动静默复活）`);
+      renderAll();
+      toast(`✓ 已恢复 ${summary}！原跨目录 PeerLink 不会静默重连，如需请重新发起握手`);
+    }
+
+    /* ==================== MULTI-SELECT & CUT / PASTE / DRAG-DROP ==================== */
+    function handleRowClick(evt, id, idx) {
+      if (evt.target.type === 'checkbox') return;
+      const list = getFilteredEntitiesIn(currentSpace);
+      pendingMovePreview = null;
+      pendingDirLifecycle = null;
+      if (evt.shiftKey && lastAnchorIdx !== null) {
+        const lo = Math.min(lastAnchorIdx, idx);
+        const hi = Math.max(lastAnchorIdx, idx);
+        if (!evt.ctrlKey && !evt.metaKey) selectedIds.clear();
+        for (let i = lo; i <= hi; i++) selectedIds.add(list[i].id);
+      } else if (evt.ctrlKey || evt.metaKey) {
+        if (selectedIds.has(id)) selectedIds.delete(id);
+        else selectedIds.add(id);
+        lastAnchorIdx = idx;
+      } else {
+        selectedIds.clear();
+        selectedIds.add(id);
+        lastAnchorIdx = idx;
+      }
+      renderEntityRows();
+      renderRightInspector();
+    }
+
+    function toggleCheckbox(evt, id, idx) {
+      evt.stopPropagation();
+      pendingMovePreview = null;
+      pendingDirLifecycle = null;
+      if (selectedIds.has(id)) selectedIds.delete(id);
+      else selectedIds.add(id);
+      lastAnchorIdx = idx;
+      renderEntityRows();
+      renderRightInspector();
+    }
+
+    function selectAllEntities() {
+      pendingMovePreview = null;
+      pendingDirLifecycle = null;
+      getFilteredEntitiesIn(currentSpace).forEach(e => selectedIds.add(e.id));
+      renderEntityRows();
+      renderRightInspector();
+    }
+
+    function clearSelection() {
+      pendingMovePreview = null;
+      pendingDirLifecycle = null;
+      selectedIds.clear();
+      renderEntityRows();
+      renderRightInspector();
+    }
+
+    function cutSelected() {
+      const ids = Array.from(selectedIds).filter(id => entities.find(e => e.id === id && !e.archived)?.space === currentSpace);
+      if (!ids.length) { toast('请先选中至少 1 个对象（支持 Ctrl 多选 / Shift 连选）'); return; }
+      clipboard = { ids, fromSpace: currentSpace };
+      pendingMovePreview = null;
+      pendingDirLifecycle = null;
+      renderAll();
+      toast(`✂ 已剪切 ${ids.length} 个对象！请点击左侧目标目录后按 Ctrl+V 或点「粘贴至此」`);
+    }
+
+    function clearClipboard() {
+      clipboard = { ids: [], fromSpace: null };
+      pendingMovePreview = null;
+      renderAll();
+      toast('已取消剪切剪贴板');
+    }
+
+    function triggerPasteHere() {
+      if (viewMode !== 'space') return;
+      if (!clipboard.ids.length) { toast('剪贴板为空，请先选中对象并按 Ctrl+X 剪切'); return; }
+      if (clipboard.fromSpace === currentSpace) { toast('已在原目录中，请先点击左侧其他目标目录再粘贴'); return; }
+      openBatchMovePreview(clipboard.ids, clipboard.fromSpace, currentSpace);
+    }
+
+    function handleRowDragStart(evt, id) {
+      if (!selectedIds.has(id)) {
+        selectedIds.clear();
+        selectedIds.add(id);
+        renderEntityRows();
+      }
+      const dragIds = Array.from(selectedIds);
+      evt.dataTransfer.setData('text/plain', JSON.stringify({ ids: dragIds, fromSpace: currentSpace }));
+      evt.dataTransfer.effectAllowed = 'move';
+      toast(`正在拖动 ${dragIds.length} 个对象 — 拖至左侧目录搬家，或拖至「🗑 归档回收站」`);
+    }
+
+    function handleFolderDragOver(evt, targetSpace) {
+      evt.preventDefault();
+      evt.dataTransfer.dropEffect = 'move';
+      const el = evt.currentTarget;
+      const sp = getSpaceObj(targetSpace);
+      el.classList.add(sp.vault ? 'drag-over-private' : 'drag-over');
+    }
+
+    function handleFolderDragLeave(evt) {
+      evt.currentTarget.classList.remove('drag-over', 'drag-over-private');
+    }
+
+    function handleFolderDrop(evt, targetSpace) {
+      evt.preventDefault();
+      evt.currentTarget.classList.remove('drag-over', 'drag-over-private');
+      let payload;
+      try { payload = JSON.parse(evt.dataTransfer.getData('text/plain')); } catch { return; }
+      if (!payload || !payload.ids?.length) return;
+      if (payload.fromSpace === targetSpace) { toast('目标目录与源目录相同，未发生移动'); return; }
+      viewMode = 'space';
+      openBatchMovePreview(payload.ids, payload.fromSpace, targetSpace);
+    }
+
+    function handleTrashDragOver(evt) {
+      evt.preventDefault();
+      evt.dataTransfer.dropEffect = 'move';
+      evt.currentTarget.classList.add('drag-over-trash');
+    }
+
+    function handleTrashDragLeave(evt) {
+      evt.currentTarget.classList.remove('drag-over-trash');
+    }
+
+    function handleTrashDrop(evt) {
+      evt.preventDefault();
+      evt.currentTarget.classList.remove('drag-over-trash');
+      let payload;
+      try { payload = JSON.parse(evt.dataTransfer.getData('text/plain')); } catch { return; }
+      if (!payload || !payload.ids?.length) return;
+      openArchiveEntitiesPreview(payload.ids);
+    }
+
+    function openBatchMovePreview(ids, fromSpace, toSpace) {
+      pendingDirLifecycle = null;
+      pendingMovePreview = { ids: [...ids], fromSpace, toSpace };
+      renderAll();
+    }
+
+    function confirmBatchMove() {
+      if (!pendingMovePreview) return;
+      const { ids, fromSpace, toSpace } = pendingMovePreview;
+      const toSp = getSpaceObj(toSpace);
+      if (!toSp.canGovern) {
+        toast(`✕ 无法移动：你缺少目标目录 ${toSpace} 的 Owner 管理权限`);
+        return;
+      }
+      ids.forEach(id => {
+        const e = entities.find(x => x.id === id);
+        if (e) {
+          e.space = toSpace;
+          if (toSp.vis === 'PRIVATE') e.vis = 'PRIVATE';
+          e.updated = '刚刚搬入';
+        }
+      });
+      clipboard = { ids: [], fromSpace: null };
+      pendingMovePreview = null;
+      currentSpace = toSpace;
+      kindFilter = 'all';
+      selectedIds = new Set(ids);
+      appendWsLog('ObjectMoved', `已批量移动 ${ids.length} 个对象：${fromSpace} → ${toSpace}（PeerLink 归属已重锚定）`);
+      renderAll();
+      toast(`✓ 已成功移动 ${ids.length} 个对象至 ${toSpace}（POST /api/v1/objects/move）`);
+    }
+
+    /* ==================== RENDER CENTER PANES ==================== */
+    function renderEntityRows() {
+      const allInDir = getEntitiesIn(currentSpace);
+      const list = getFilteredEntitiesIn(currentSpace);
+      const sp = getSpaceObj(currentSpace);
+      const wrap = document.getElementById('entity-rows');
+
+      // Update 5 ObjectKind counts
+      document.getElementById('kcnt-all').textContent = allInDir.length;
+      ['entity', 'event', 'type', 'pdef', 'pinst'].forEach(k => {
+        document.getElementById('kcnt-' + k).textContent = allInDir.filter(e => e.kind === k).length;
+      });
+      document.querySelectorAll('#kind-pills .kind-pill').forEach(p => {
+        p.classList.toggle('active', p.dataset.kind === kindFilter);
+      });
+
+      const selCount = Array.from(selectedIds).filter(id => list.some(e => e.id === id)).length;
+      document.getElementById('btn-cut').disabled = selCount === 0;
+      document.getElementById('btn-archive-ents').disabled = selCount === 0;
+      document.getElementById('btn-paste').disabled = !clipboard.ids.length || clipboard.fromSpace === currentSpace;
+      document.getElementById('chk-all').checked = list.length > 0 && selCount === list.length;
+      document.getElementById('sel-status-chip').textContent = selCount > 0
+        ? `已选中 ${selCount} 项（可 Ctrl+X 剪切、归档或拖拽）`
+        : '未选中 · 支持 Ctrl 多选 / Shift 连选 / 拖拽';
+
+      const cb = document.getElementById('clipboard-banner');
+      if (viewMode === 'space' && clipboard.ids.length) {
+        cb.hidden = false;
+        const names = clipboard.ids.map(id => entities.find(e => e.id === id)?.name).filter(Boolean).slice(0, 2).join('、');
+        const more = clipboard.ids.length > 2 ? ` 等 ${clipboard.ids.length} 个对象` : ` (${clipboard.ids.length} 个)`;
+        document.getElementById('clipboard-text').textContent = `已从 ${clipboard.fromSpace} 剪切：${names}${more} — 切至目标目录按 Ctrl+V 粘贴`;
+        document.getElementById('banner-paste-btn').disabled = (clipboard.fromSpace === currentSpace);
+      } else {
+        cb.hidden = true;
+      }
+
+      if (!list.length) {
+        wrap.innerHTML = `<div style="padding:36px; text-align:center; color:var(--text-muted); border:1px dashed var(--border-strong);">当前筛选条件下暂无活跃对象；可切换筛选或从其他目录剪切粘贴。</div>`;
+        return;
+      }
+
+      wrap.innerHTML = list.map((e, idx) => {
+        const isSel = selectedIds.has(e.id);
+        const isCut = clipboard.ids.includes(e.id);
+        const km = KIND_META[e.kind] || KIND_META.entity;
+        const effVis = sp.vis === 'PRIVATE' ? 'PRIVATE' : e.vis;
+        const visBadge = effVis === 'PRIVATE' ? '<span class="badge b-crimson">🔒 私有</span>'
+          : effVis === 'PUBLIC' ? '<span class="badge b-sage">公开</span>'
+          : '<span class="badge b-ice">向下内部</span>';
+        return `
+          <div class="fm-row${isSel ? ' selected' : ''}${isCut ? ' is-cut' : ''}"
+               draggable="true"
+               onclick="handleRowClick(event, '${e.id}', ${idx})"
+               ondragstart="handleRowDragStart(event, '${e.id}')">
+            <div><input type="checkbox" ${isSel ? 'checked' : ''} onclick="toggleCheckbox(event, '${e.id}', ${idx})" /></div>
+            <div class="fm-ent-name">
+              <span style="font-family:var(--font-mono); font-size:14px; color:${km.stroke}; width:18px; text-align:center; flex-shrink:0;">${km.glyph}</span>
+              <div style="min-width:0;">
+                <div class="fm-ent-title" ${e.kind === 'pinst' ? 'style="text-decoration:underline; text-decoration-color:var(--sig-ice-hi);"' : ''}>
+                  ${e.name} ${e.subNote ? `<span class="badge b-ice" style="margin-left:4px;">${e.subNote}</span>` : ''} ${isCut ? '<span class="badge b-amber" style="margin-left:4px;">已剪切</span>' : ''}
+                </div>
+                <div class="fm-ent-id">${e.id}</div>
+              </div>
+            </div>
+            <div><span class="badge ${km.badgeCls}">${km.glyph} ${km.label}</span></div>
+            <div>${visBadge}</div>
+            <div class="tabular" style="font-family:var(--font-mono); font-size:11px; color:var(--text-secondary);">${e.peerLinks} 条跨目录</div>
+            <div class="tabular" style="font-family:var(--font-mono); font-size:10.5px; color:var(--text-muted);">${e.updated}</div>
+          </div>`;
+      }).join('');
+    }
+
+    function renderTrashPane() {
+      const all = getTrashItems();
+      const filtered = getFilteredTrashItems();
+      document.getElementById('tcnt-all').textContent = all.length;
+      document.getElementById('tcnt-space').textContent = all.filter(x => x.kind === 'space').length;
+      document.getElementById('tcnt-entity').textContent = all.filter(x => x.kind === 'entity').length;
+      document.getElementById('tcnt-claim').textContent = all.filter(x => x.kind === 'claim').length;
+
+      ['all', 'space', 'entity', 'claim'].forEach(f => {
+        document.getElementById('ttab-' + f).classList.toggle('active', trashFilter === f);
+      });
+
+      const selCount = filtered.filter(x => selectedTrashKeys.has(x.key)).length;
+      document.getElementById('btn-trash-restore').disabled = selCount === 0;
+      document.getElementById('btn-trash-restore').textContent = selCount > 1 ? `↺ 批量恢复 (${selCount})` : '↺ 恢复选中项';
+      document.getElementById('chk-trash-all').checked = filtered.length > 0 && selCount === filtered.length;
+
+      const wrap = document.getElementById('trash-rows');
+      if (!filtered.length) {
+        wrap.innerHTML = `<div style="padding:40px; text-align:center; color:var(--text-muted); border:1px dashed var(--border-strong);">回收站当前筛选条件下无已归档记录。</div>`;
+        return;
+      }
+
+      wrap.innerHTML = filtered.map((it, idx) => {
+        const isSel = selectedTrashKeys.has(it.key);
+        const typeBadge = it.kind === 'space'
+          ? '<span class="badge b-slate">⊘ □ 目录</span>'
+          : it.kind === 'entity'
+          ? `<span class="badge b-ice">⊘ ${(KIND_META[it.objKind] || KIND_META.entity).glyph} 对象</span>`
+          : '<span class="badge b-amber">⊘ ◇ 声明</span>';
+        const origSp = getSpaceObj(it.kind === 'space' ? it.id : it.originPath);
+        const parentArchived = it.kind !== 'space' && (!origSp || origSp.archived);
+        return `
+          <div class="trash-row${isSel ? ' selected' : ''}" onclick="handleTrashRowClick(event, '${it.key}', ${idx})">
+            <div><input type="checkbox" ${isSel ? 'checked' : ''} onclick="toggleTrashCheckbox(event, '${it.key}', ${idx})" /></div>
+            <div style="min-width:0;">
+              <div style="display:flex; align-items:center; gap:6px; min-width:0;">
+                ${typeBadge}
+                <strong style="font-size:12.5px; color:#DCE5F0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-decoration:line-through; text-decoration-color:var(--sig-slate);">${it.title}</strong>
+              </div>
+              <div class="fm-ent-id" style="margin-top:2px;">${it.id} ${parentArchived ? '<span style="color:var(--sig-amber-hi);">· ⚠ 原目录也已归档</span>' : ''}</div>
+            </div>
+            <div style="font-family:var(--font-mono); font-size:10.5px; color:var(--text-secondary); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${it.originPath}">${it.originPath}</div>
+            <div><span class="mono-chip" style="font-size:10px;">${it.source}</span></div>
+            <div style="font-family:var(--font-mono); font-size:10.5px; color:var(--text-muted);">${it.archivedAt}<br/>■ ${it.archivedBy}</div>
+          </div>`;
+      }).join('');
+    }
+
+    function renderClaimsTab() {
+      const list = getActiveClaimsIn(currentSpace);
+      document.getElementById('cnt-claims').textContent = list.length;
+      const wrap = document.getElementById('claim-rows');
+      if (!list.length) {
+        wrap.innerHTML = `<div style="padding:28px; text-align:center; color:var(--text-muted); border:1px dashed var(--border-strong);">当前目录暂无活跃 ◇ 声明记录（已撤回声明请在左下角「🗑 归档回收站」查看）。</div>`;
+        return;
+      }
+      wrap.innerHTML = list.map(c => {
+        const cls = c.status === 'SUPPORTED' ? 'b-sage' : c.status === 'REFUTED' ? 'b-crimson' : 'b-amber';
+        return `
+          <div class="principal-row">
+            <div style="display:flex; flex-direction:column; gap:4px;">
+              <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                <span class="badge ${cls}">◇ ${c.status}</span>
+                <span class="mono-chip">${c.id}</span>
+                <span class="badge b-ice">${c.kind}</span>
+              </div>
+              <strong style="font-size:13px; color:#DCE5F0;">${c.text}</strong>
+              <div style="font-size:11.5px; color:var(--text-secondary);">关联原始依据：◉ ${c.obs}</div>
+            </div>
+            <button class="btn btn-sm" type="button" onclick="toast('在「词条百科」中查看 ${c.id} 的完整证据溯源')">溯源 →</button>
+          </div>`;
+      }).join('');
+    }
+
+    function renderUsersAndAgents() {
+      const users = spaceUsers[currentSpace] || spaceUsers.default;
+      const agents = spaceAgents[currentSpace] || spaceAgents.default;
+      document.getElementById('cnt-users').textContent = users.length;
+      document.getElementById('cnt-agents').textContent = agents.length;
+
+      document.getElementById('user-rows').innerHTML = users.map(u => `
+        <div class="principal-row${u.blocked ? ' blocked-fence' : ''}">
+          <div style="display:flex; flex-direction:column; gap:3px;">
+            <div style="display:flex; align-items:center; gap:8px;">
+              <span style="width:9px; height:9px; background:${u.blocked ? 'var(--sig-crimson-hi)' : 'var(--sig-ice-hi)'}; display:inline-block;"></span>
+              <strong style="font-size:13.5px; color:#DCE5F0;">${u.name}</strong>
+              <span style="font-size:12px; color:var(--text-secondary);">(${u.title})</span>
+              <span class="badge ${u.blocked ? 'b-crimson' : u.perm.includes('Owner') ? 'b-sage' : 'b-ice'}">${u.perm}</span>
+            </div>
+            <div style="font-family:var(--font-mono); font-size:11px; color:var(--text-muted);">权限来源：${u.source}</div>
+          </div>
+          <button class="btn btn-sm" type="button" onclick="cycleUserPerm('${u.name}')">调整权限</button>
+        </div>
+      `).join('');
+
+      document.getElementById('agent-rows').innerHTML = agents.map(a => `
+        <div class="principal-row">
+          <div style="display:flex; flex-direction:column; gap:4px;">
+            <div style="display:flex; align-items:center; gap:8px;">
+              <strong style="font-size:13.5px; color:#DCE5F0;">${a.name}</strong>
+              <span class="mono-chip">${a.id}</span>
+              <span class="badge ${a.ceiling==='AUTOPILOT'?'b-sage':a.ceiling==='REVIEW_REQUIRED'?'b-amber':'b-slate'}">自身上限：${a.ceiling}</span>
+              <span class="badge b-ice">实际生效：${a.effective}</span>
+            </div>
+            <div style="font-size:12px; color:var(--text-secondary);">挂载范围：<code>${a.scope}</code> · ${a.note}</div>
+          </div>
+          <button class="btn btn-sm btn-amber" type="button" onclick="cycleAgentCeiling('${a.id}')">修改上限</button>
+        </div>
+      `).join('');
+
+      const sp = getSpaceObj(currentSpace);
+      document.getElementById('settings-body').innerHTML = `
+        <div class="box">
+          <div class="box-head">
+            <span>目录包策略配置（与「审查与待办」共享）· ${sp.path}</span>
+            <button class="btn btn-sm btn-sage-solid" onclick="saveDirSettings()">✓ 保存设置</button>
+          </div>
+          <div style="padding:12px; display:grid; grid-template-columns:1fr 1fr; gap:12px; font-size:12px;">
+            <div>
+              <strong>目录包可见性 (package_visibility)</strong>
+              <select id="set-vis" class="select-box" style="margin-top:5px;">
+                <option value="PUBLIC" ${sp.vis==='PUBLIC'?'selected':''}>公开 (PUBLIC)</option>
+                <option value="INTERNAL" ${sp.vis==='INTERNAL'?'selected':''}>向下内部 (INTERNAL)</option>
+                <option value="PRIVATE" ${sp.vis==='PRIVATE'?'selected':''}>封闭私有 (PRIVATE)</option>
+              </select>
+            </div>
+            <div>
+              <strong>新建对象默认可见性 (default_object_visibility)</strong>
+              <select id="set-defvis" class="select-box" style="margin-top:5px;">
+                <option value="PUBLIC" ${sp.defVis==='PUBLIC'?'selected':''}>公开 (PUBLIC)</option>
+                <option value="INTERNAL" ${sp.defVis==='INTERNAL'?'selected':''}>向下内部 (INTERNAL)</option>
+                <option value="PRIVATE" ${sp.defVis==='PRIVATE'?'selected':''}>私有 (PRIVATE)</option>
+              </select>
+            </div>
+            <div>
+              <strong>Agent 写入权限档位</strong>
+              <select id="set-mode" class="select-box" style="margin-top:5px;">
+                <option value="READ_ONLY" ${sp.mode==='READ_ONLY'?'selected':''}>只读 (READ_ONLY)</option>
+                <option value="REVIEW_REQUIRED" ${sp.mode==='REVIEW_REQUIRED'?'selected':''}>需人工审阅 (REVIEW_REQUIRED)</option>
+                <option value="AUTOPILOT" ${sp.mode==='AUTOPILOT'?'selected':''}>自动写入 (AUTOPILOT)</option>
+              </select>
+            </div>
+            <div>
+              <strong>VaultFence 权限隔离墙</strong>
+              <div style="margin-top:8px;">
+                <label style="cursor:pointer; display:flex; align-items:center; gap:6px;">
+                  <input type="checkbox" id="set-vault" ${sp.vault?'checked':''}/> 启用 🔒 切断上级权限继承
+                </label>
+              </div>
+            </div>
+          </div>
+          <div style="border-top:1px solid var(--border-subtle); padding:11px 12px; display:flex; justify-content:space-between; align-items:center; gap:12px; background:var(--bg-surface);">
+            <div>
+              <strong style="color:#DCE5F0;">允许本目录事件按规则自动建单 (Stage 7)</strong>
+              <div style="font-size:11px; color:var(--text-muted); margin-top:2px;">三方合取：目录允许 ∧ 过程定义允许 ∧ 录入未开严格模式</div>
+            </div>
+            <button type="button" id="btn-autospawn" class="toggle-switch ${sp.autoSpawn?'on':'off'}" onclick="toggleAutoSpawn()">
+              ${sp.autoSpawn ? '✓ 已开启' : '✕ 已关闭'}
+            </button>
+          </div>
+        </div>
+        <div class="box">
+          <div class="box-head">
+            <span>引入外部词表与规则 (imports: ${sp.imports.length})</span>
+            <button class="btn btn-sm btn-ice" onclick="toast('添加外部目录词表（若存在同名关系冲突将提示配置别名）')">+ 管理 imports</button>
+          </div>
+          <div style="padding:10px; display:flex; flex-direction:column; gap:6px; font-size:12px;">
+            ${sp.imports.length ? sp.imports.map((im, idx) => `
+              <div style="display:flex; align-items:center; justify-content:space-between; padding:6px 8px; background:var(--bg-surface); border:1px solid var(--border-subtle);">
+                <span><code>⏢ ${im}</code> <span class="badge ${idx===0?'b-ice':'b-slate'}" style="margin-left:6px;">${idx===0?'ONTOLOGY_RULES_AND_FACTS':'ONTOLOGY_AND_RULES'}</span></span>
+                <span style="font-size:11px; color:var(--sig-sage-hi);">✓ 无同名冲突</span>
+              </div>`).join('') : '<span style="color:var(--text-muted);">当前未引入外部目录（仅使用本目录词表与规则）</span>'}
+          </div>
+        </div>`;
+    }
+
+    function toggleAutoSpawn() {
+      const sp = getSpaceObj(currentSpace);
+      sp.autoSpawn = !sp.autoSpawn;
+      appendWsLog('SpacePolicy', `${sp.path} auto_spawn_from_events=${sp.autoSpawn}`);
+      renderUsersAndAgents();
+      toast(sp.autoSpawn ? `✓ 已开启 ${sp.path} 事件自动建单` : `已关闭 ${sp.path} 事件自动建单`);
+    }
+
+    function saveDirSettings() {
+      const sp = getSpaceObj(currentSpace);
+      sp.vis = document.getElementById('set-vis').value;
+      sp.defVis = document.getElementById('set-defvis').value;
+      sp.mode = document.getElementById('set-mode').value;
+      sp.vault = document.getElementById('set-vault').checked;
+      appendWsLog('SpaceUpdated', `PUT /api/v1/spaces${sp.path} · vis=${sp.vis} mode=${sp.mode} vault=${sp.vault}`);
+      renderAll();
+      toast(`✓ 已保存 ${sp.path} 目录包设置`);
+    }
+
+    function cycleUserPerm(name) {
+      const users = spaceUsers[currentSpace] || spaceUsers.default;
+      const u = users.find(x => x.name === name);
+      if (!u || u.blocked) { toast('🔒 受 VaultFence 隔离限制，无法直接修改上级继承用户'); return; }
+      const order = ['PermRead (只读/可提 PR)', 'PermWrite (须走 PR)', 'PermGovern (Owner)'];
+      const idx = order.indexOf(u.perm);
+      u.perm = order[(idx + 1) % order.length];
+      renderUsersAndAgents();
+      toast(`✓ 已将 ${u.name} 权限更新为 ${u.perm}`);
+    }
+
+    function cycleAgentCeiling(id) {
+      const agents = spaceAgents[currentSpace] || spaceAgents.default;
+      const a = agents.find(x => x.id === id);
+      if (!a) return;
+      const order = ['READ_ONLY', 'REVIEW_REQUIRED', 'AUTOPILOT'];
+      const idx = order.indexOf(a.ceiling);
+      a.ceiling = order[(idx + 1) % order.length];
+      const sp = getSpaceObj(currentSpace);
+      const rank = { READ_ONLY: 0, REVIEW_REQUIRED: 1, AUTOPILOT: 2 };
+      const effKey = order[Math.min(rank[a.ceiling], rank[sp.mode])];
+      a.effective = effKey + (effKey !== a.ceiling ? ' (受目录档位压低)' : '');
+      renderUsersAndAgents();
+      toast(`✓ 已调整 ${a.name} 上限为 ${a.ceiling}（实际生效：${a.effective}）`);
+    }
+
+    function grantHumanUser() {
+      const users = spaceUsers[currentSpace] = spaceUsers[currentSpace] || [...spaceUsers.default];
+      const newName = 'chen_analyst_' + (users.length + 1);
+      users.push({ name: newName, title: '新增业务协作者', perm: 'PermWrite (须走 PR)', source: '本目录直授', inherited: false, blocked: false });
+      renderUsersAndAgents();
+      toast(`✓ 已为 ${newName} 授予 ${currentSpace} 写入权限`);
+    }
+
+    function mountAgent() {
+      const agents = spaceAgents[currentSpace] = spaceAgents[currentSpace] || [...spaceAgents.default];
+      const id = 'agt:helper-' + (agents.length + 1);
+      agents.push({ id, name: `▲ helper-${agents.length + 1} [BOT]`, ceiling: 'REVIEW_REQUIRED', effective: 'REVIEW_REQUIRED', scope: currentSpace, note: '新挂载外部 MCP Agent（默认需人工审阅）' });
+      renderUsersAndAgents();
+      toast(`✓ 已挂载 ${id} 至 ${currentSpace}`);
+    }
+
+    /* ==================== CREATE DIRECTORY / OBJECT MODALS ==================== */
+    function openNewDirModal() {
+      document.getElementById('create-modal-title').textContent = '+ 新建子目录包';
+      document.getElementById('create-modal-body').innerHTML = `
+        <div><strong>父目录</strong><div class="mono-chip" style="margin-top:4px;">${currentSpace}</div></div>
+        <div><strong>新子目录名称</strong><input id="new-dir-name" type="text" placeholder="例如：retail-east" value="retail-east" style="width:100%; height:30px; margin-top:4px; padding:0 8px; background:var(--bg-inset); border:1px solid var(--border-strong); color:#DCE5F0; font-family:var(--font-mono);" /></div>
+        <div><strong>可见性 (package_visibility)</strong>
+          <select id="new-dir-vis" class="select-box" style="margin-top:4px;">
+            <option value="INTERNAL">向下内部 (INTERNAL)</option>
+            <option value="PUBLIC">公开 (PUBLIC)</option>
+            <option value="PRIVATE">封闭私有 (PRIVATE + VaultFence)</option>
+          </select>
+        </div>
+        <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:4px;">
+          <button class="btn" type="button" onclick="closeCreateModal()">取消</button>
+          <button class="btn btn-sage-solid" type="button" onclick="confirmCreateDir()">✓ 创建目录</button>
+        </div>`;
+      document.getElementById('create-modal').hidden = false;
+    }
+
+    function confirmCreateDir() {
+      const slug = (document.getElementById('new-dir-name').value || '').trim().replace(/^\/+/, '');
+      if (!slug) return;
+      const vis = document.getElementById('new-dir-vis').value;
+      const base = currentSpace === '/' ? '' : currentSpace;
+      const newPath = base + '/' + slug;
+      if (spaces.some(s => s.path === newPath)) { toast('目录已存在：' + newPath); return; }
+      const indent = Math.min(3, newPath.split('/').filter(Boolean).length);
+      spaces.push({ path: newPath, indent, vis, defVis: vis, mode: 'REVIEW_REQUIRED', vault: vis === 'PRIVATE', autoSpawn: false, canGovern: true, archived: false, imports: [] });
+      closeCreateModal();
+      openSpace(newPath);
+      appendWsLog('SpaceCreated', `POST /api/v1/spaces · ${newPath} (${vis})`);
+      toast(`✓ 已创建目录包 ${newPath}`);
+    }
+
+    function openNewObjModal() {
+      document.getElementById('create-modal-title').textContent = '+ 新建对象（5 类 ObjectKind）';
+      document.getElementById('create-modal-body').innerHTML = `
+        <div><strong>目标目录</strong><div class="mono-chip" style="margin-top:4px;">${currentSpace}</div></div>
+        <div><strong>对象类型 (ObjectKind)</strong>
+          <select id="new-obj-kind" class="select-box" style="margin-top:4px;">
+            <option value="entity">⬡ 实体 (Entity)</option>
+            <option value="event">⚡ 事件 (Event)</option>
+            <option value="type">⊞ 类型 (Type)</option>
+            <option value="pdef">▣ 过程定义 (ProcessDefinition)</option>
+            <option value="pinst">▤ 过程实例 (ProcessInstance)</option>
+          </select>
+        </div>
+        <div><strong>对象名称</strong><input id="new-obj-name" type="text" placeholder="例如：303商铺" value="303商铺" style="width:100%; height:30px; margin-top:4px; padding:0 8px; background:var(--bg-inset); border:1px solid var(--border-strong); color:#DCE5F0;" /></div>
+        <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:4px;">
+          <button class="btn" type="button" onclick="closeCreateModal()">取消</button>
+          <button class="btn btn-sage-solid" type="button" onclick="confirmCreateObj()">✓ 创建对象</button>
+        </div>`;
+      document.getElementById('create-modal').hidden = false;
+    }
+
+    function confirmCreateObj() {
+      const kind = document.getElementById('new-obj-kind').value;
+      const name = (document.getElementById('new-obj-name').value || '').trim();
+      if (!name) return;
+      const sp = getSpaceObj(currentSpace);
+      const id = `${kind}:${Date.now().toString().slice(-4)}`;
+      entities.unshift({ id, kind, name, space: currentSpace, vis: sp.defVis, autoAccept: false, peerLinks: 0, archived: false, updated: '刚刚创建' });
+      closeCreateModal();
+      selectedIds = new Set([id]);
+      renderAll();
+      appendWsLog('ObjectCreated', `POST /api/v1/objects · ${id} (${name}) in ${currentSpace}`);
+      toast(`✓ 已在 ${currentSpace} 创建 ${KIND_META[kind].glyph} ${name}`);
+    }
+
+    function closeCreateModal() { document.getElementById('create-modal').hidden = true; }
+
+    /* ==================== RENDER RIGHT INSPECTOR ==================== */
+    function buildActiveDestOptions(selectedDefault) {
+      return getActiveSpaces().filter(s => s.canGovern).map(s =>
+        `<option value="${s.path}" ${s.path === selectedDefault ? 'selected' : ''}>${s.path} (${s.vis}${s.vault ? ' · 🔒私有' : ''})</option>`
+      ).join('');
+    }
+
+    function renderTrashInspector(panel) {
+      const allMap = new Map(getTrashItems().map(it => [it.key, it]));
+      const selItems = Array.from(selectedTrashKeys).map(k => allMap.get(k)).filter(Boolean);
+
+      if (!selItems.length) {
+        const all = getTrashItems();
+        panel.innerHTML = `
+          <div class="insp-head">
+            <strong style="font-family:var(--font-display); font-size:13.5px; color:var(--sig-crimson-hi);">🗑 归档回收站说明</strong>
+          </div>
+          <div class="insp-scroll">
+            <div class="box reticle">
+              <span class="rc tl"></span><span class="rc tr"></span><span class="rc bl"></span><span class="rc br"></span>
+              <div class="box-head"><span>回收站统计</span><span class="badge b-slate tabular">${all.length} 项</span></div>
+              <div class="kv-row"><div class="kv-k">已归档目录</div><div class="kv-v tabular">${all.filter(x => x.kind === 'space').length} 个</div></div>
+              <div class="kv-row"><div class="kv-k">已归档对象</div><div class="kv-v tabular">${all.filter(x => x.kind === 'entity').length} 个</div></div>
+              <div class="kv-row"><div class="kv-k">已撤回声明</div><div class="kv-v tabular">${all.filter(x => x.kind === 'claim').length} 条</div></div>
+            </div>
+            <div style="padding:10px 11px; background:var(--bg-inset); border:1px solid var(--border-strong); border-left:3px solid var(--sig-ice); font-size:12px; color:var(--text-secondary); line-height:1.6;">
+              <strong style="color:#DCE5F0;">为什么不提供「物理彻底删除」？</strong><br/>
+              为保证历史 AS-OF 时点回看与审计完整，所有停用内容永久保留历史版本。勾选左侧条目即可一键恢复或防孤儿重定位。
+            </div>
+          </div>`;
+        return;
+      }
+
+      const hasSpace = selItems.some(x => x.kind === 'space');
+      const orphanItems = selItems.filter(it => {
+        if (it.kind === 'space') return false;
+        const sp = getSpaceObj(it.originPath);
+        return !sp || sp.archived;
+      });
+      const single = selItems.length === 1 ? selItems[0] : null;
+      const totalPeerLinks = selItems.reduce((acc, it) => {
+        if (it.kind === 'space') return acc + getSubtreeImpact(it.id).totalPeerLinks;
+        if (it.kind === 'entity') return acc + (it.ref.peerLinks || 0);
+        return acc;
+      }, 0);
+
+      let headline = single
+        ? (single.kind === 'space' ? `恢复目录 · ${single.title}` : single.kind === 'entity' ? `恢复对象 · ${single.title}` : `恢复声明 · ${single.id}`)
+        : `批量恢复预演 (${selItems.length} 项)`;
+
+      panel.innerHTML = `
+        <div class="insp-head">
+          <strong style="font-family:var(--font-display); font-size:13px; color:var(--sig-sage-hi);">↺ ${headline}</strong>
+          <span class="badge b-sage">防孤儿恢复</span>
+        </div>
+        <div class="insp-scroll">
+          <div class="box reticle">
+            <span class="rc tl"></span><span class="rc tr"></span><span class="rc bl"></span><span class="rc br"></span>
+            <div class="box-head"><span>恢复目标清单 (${selItems.length})</span><span class="badge b-slate">${single ? single.source : '混合批次'}</span></div>
+            ${single ? `
+              <div class="kv-row"><div class="kv-k">对象标识</div><div class="kv-v">${single.id}</div></div>
+              <div class="kv-row"><div class="kv-k">原归属路径</div><div class="kv-v"><strong>${single.originPath}</strong></div></div>
+              <div class="kv-row"><div class="kv-k">归档记录</div><div class="kv-v">${single.archivedAt} · ■ ${single.archivedBy}</div></div>
+            ` : `
+              <div style="padding:8px; display:flex; flex-direction:column; gap:5px; font-size:11.5px;">
+                ${selItems.map(it => `<div style="padding:4px 7px; background:var(--bg-surface); border:1px solid var(--border-subtle);">${it.kind==='space'?'⊘ □':it.kind==='entity'?'⊘ ⬡':'⊘ ◇'} ${it.title}</div>`).join('')}
+              </div>
+            `}
+          </div>
+
+          ${orphanItems.length ? `
+            <div style="padding:10px 11px; background:var(--sig-amber-tint); border:1px solid var(--sig-amber); border-left:3px solid var(--sig-amber-hi); font-size:12px; color:#F2D59B; line-height:1.55;">
+              <strong>⚠ 检测到原父目录也处于归档状态！</strong><br/>
+              （<code>${orphanItems[0].originPath}</code> 仍在回收站中）。请选择恢复策略：
+            </div>
+            <div class="box">
+              <div class="box-head"><span>选择恢复去向（防孤儿对象）</span></div>
+              <div style="padding:10px; display:flex; flex-direction:column; gap:9px; font-size:12px;">
+                <label style="display:flex; align-items:flex-start; gap:7px; cursor:pointer;">
+                  <input type="radio" name="orphan-restore-mode" value="redirect" checked />
+                  <div style="flex:1;">
+                    <strong style="color:#DCE5F0;">恢复至新活跃目录：</strong>
+                    <select id="restore-target-space" class="select-box" style="margin-top:6px;">
+                      ${buildActiveDestOptions('/china/shanghai/sales')}
+                    </select>
+                  </div>
+                </label>
+                <label style="display:flex; align-items:flex-start; gap:7px; cursor:pointer; padding-top:6px; border-top:1px solid var(--border-subtle);">
+                  <input type="radio" name="orphan-restore-mode" value="with-parent" />
+                  <div>
+                    <strong style="color:#DCE5F0;">连同原目录 <code>${orphanItems[0].originPath}</code> 一并恢复</strong>
+                    <div style="font-size:11px; color:var(--text-muted); margin-top:2px;">原目录将重新回到左侧活跃目录树中</div>
+                  </div>
+                </label>
+              </div>
+            </div>
+          ` : (single && single.kind === 'entity' ? `
+            <div style="padding:9px 11px; background:var(--sig-sage-tint); border:1px solid var(--sig-sage); font-size:12px; color:var(--sig-sage-hi);">
+              ✓ 原归属目录 <code>${single.originPath}</code> 处于活跃状态，可一键恢复至原路径。
+            </div>
+            <div class="box">
+              <div class="box-head"><span>恢复目标目录（可选更改）</span></div>
+              <div style="padding:9px;">
+                <select id="restore-optional-dest" class="select-box">
+                  <option value="__orig__" selected>恢复至原路径：${single.originPath}</option>
+                  ${buildActiveDestOptions('')}
+                </select>
+              </div>
+            </div>
+          ` : '')}
+
+          ${(hasSpace || selItems.some(x => x.kind === 'entity')) ? `
+            <label style="display:flex; align-items:flex-start; gap:7px; padding:8px 10px; background:var(--bg-inset); border:1px solid var(--border-strong); font-size:12px; cursor:pointer;">
+              <input type="checkbox" id="chk-trash-restore-claims" checked />
+              <span>同时恢复本目录内相关的<strong>本地事实与内部关系</strong></span>
+            </label>
+          ` : ''}
+
+          ${totalPeerLinks > 0 ? `
+            <div style="padding:9px 11px; background:var(--bg-inset); border:1px dashed var(--sig-amber); font-size:12px; color:var(--sig-amber-hi); line-height:1.55;">
+              <strong>跨目录 PeerLink 提醒：</strong>此前断开的 <strong>${totalPeerLinks} 条外部关联</strong>绝不静默复活；恢复后如需重建，请重新发起握手申请。
+            </div>
+          ` : ''}
+
+          <div style="display:flex; gap:8px;">
+            <button class="btn btn-sage-solid" style="flex:1; height:32px; justify-content:center;" onclick="executeTrashRestore()">
+              ↺ 确认恢复${selItems.length > 1 ? ` (${selItems.length} 项)` : ''}
+            </button>
+            <button class="btn" style="height:32px;" onclick="clearTrashSelection()">取消</button>
+          </div>
+        </div>`;
+    }
+
+    function renderRightInspector() {
+      const panel = document.getElementById('right-inspector');
+
+      if (viewMode === 'trash') {
+        renderTrashInspector(panel);
+        return;
+      }
+
+      if (pendingDirLifecycle) {
+        if (pendingDirLifecycle.action === 'archive-dir') {
+          const path = pendingDirLifecycle.path;
+          const imp = getSubtreeImpact(path);
+          panel.innerHTML = `
+            <div class="insp-head">
+              <strong style="font-family:var(--font-display); font-size:13.5px; color:var(--sig-crimson-hi);">🗑 归档目录（移入回收站）</strong>
+              <button class="btn btn-sm" onclick="pendingDirLifecycle=null; renderRightInspector();">✕</button>
+            </div>
+            <div class="insp-scroll">
+              <div style="padding:10px 11px; background:var(--sig-crimson-tint); border:1px solid var(--sig-crimson); border-left:3px solid var(--sig-crimson-hi); font-size:12px; color:#F2C6C8; line-height:1.6;">
+                停用目录 <code>${path}</code> 会将该目录及所有下级内容移入<strong>「🗑 归档回收站」</strong>，历史记录保留且随时可恢复：
+              </div>
+              <div class="box reticle">
+                <span class="rc tl"></span><span class="rc tr"></span><span class="rc bl"></span><span class="rc br"></span>
+                <div class="box-head"><span>本次停用影响范围</span><span class="badge b-crimson">可从回收站恢复</span></div>
+                <div class="kv-row"><div class="kv-k">下级目录</div><div class="kv-v tabular"><strong>${imp.subSpaces.length} 个</strong></div></div>
+                <div class="kv-row"><div class="kv-k">包含对象</div><div class="kv-v tabular"><strong>${imp.subEnts.length} 个</strong></div></div>
+                <div class="kv-row"><div class="kv-k">相关声明</div><div class="kv-v tabular"><strong>${imp.subClaims.length} 条</strong></div></div>
+                <div class="kv-row"><div class="kv-k">外部关联</div><div class="kv-v tabular"><strong>${imp.totalPeerLinks} 条跨目录关系</strong>（自动断开）</div></div>
+              </div>
+              <div style="display:flex; flex-direction:column; gap:5px; font-size:12px;">
+                <label style="color:var(--text-secondary);">输入目录路径 <code>${path}</code> 确认：</label>
+                <input id="confirm-archive-input" type="text" placeholder="${path}" value="${path}" style="height:30px; padding:0 9px; background:var(--bg-inset); border:1px solid var(--sig-crimson); color:#DCE5F0; font-family:var(--font-mono); font-size:12px;" />
+              </div>
+              <div style="display:flex; gap:8px;">
+                <button class="btn btn-crimson" style="flex:1; justify-content:center; font-weight:700;" onclick="confirmArchiveDir()">确认移入回收站</button>
+                <button class="btn" onclick="pendingDirLifecycle=null; renderRightInspector();">取消</button>
+              </div>
+            </div>`;
+          return;
+        } else if (pendingDirLifecycle.action === 'archive-ents') {
+          const ents = pendingDirLifecycle.ids.map(id => entities.find(e => e.id === id)).filter(Boolean);
+          const totalLinks = ents.reduce((s, e) => s + e.peerLinks, 0);
+          panel.innerHTML = `
+            <div class="insp-head">
+              <strong style="font-family:var(--font-display); font-size:13.5px; color:var(--sig-crimson-hi);">🗑 归档停用对象 (${ents.length} 项)</strong>
+              <button class="btn btn-sm" onclick="pendingDirLifecycle=null; renderRightInspector();">✕</button>
+            </div>
+            <div class="insp-scroll">
+              <div style="padding:10px 11px; background:var(--sig-crimson-tint); border:1px solid var(--sig-crimson); border-left:3px solid var(--sig-crimson-hi); font-size:12px; color:#F2C6C8; line-height:1.55;">
+                停用后，这些对象会移入左下角<strong>「🗑 归档回收站」</strong>，与其他目录的 <strong>${totalLinks} 条外部关联</strong>将断开；随时可在回收站恢复。
+              </div>
+              <div class="box">
+                <div class="box-head"><span>待停用对象清单 (${ents.length})</span></div>
+                <div style="padding:8px; display:flex; flex-direction:column; gap:5px; font-size:12px;">
+                  ${ents.map(e => `<div style="padding:5px 7px; background:var(--bg-surface); border:1px solid var(--border-subtle);">${(KIND_META[e.kind]||KIND_META.entity).glyph} ${e.name}</div>`).join('')}
+                </div>
+              </div>
+              <div style="display:flex; gap:8px;">
+                <button class="btn btn-crimson" style="flex:1; justify-content:center; font-weight:700;" onclick="confirmArchiveEntities()">确认归档停用</button>
+                <button class="btn" onclick="pendingDirLifecycle=null; renderRightInspector();">取消</button>
+              </div>
+            </div>`;
+          return;
+        }
+      }
+
+      if (pendingMovePreview) {
+        const { ids, fromSpace, toSpace } = pendingMovePreview;
+        const fromSp = getSpaceObj(fromSpace);
+        const toSp = getSpaceObj(toSpace);
+        const movedEnts = ids.map(id => entities.find(e => e.id === id)).filter(Boolean);
+        const totalPeerLinks = movedEnts.reduce((s, e) => s + e.peerLinks, 0);
+        const bilateralOk = fromSp.canGovern && toSp.canGovern;
+        const willRedact = toSp.vis === 'PRIVATE';
+
+        panel.innerHTML = `
+          <div class="insp-head">
+            <strong style="font-family:var(--font-display); font-size:13.5px; color:${willRedact ? 'var(--sig-crimson-hi)' : 'var(--sig-sage-hi)'};">📦 批量搬家影响预演 (${ids.length} 项)</strong>
+            <button class="btn btn-sm" onclick="pendingMovePreview=null; renderRightInspector();">✕</button>
+          </div>
+          <div class="insp-scroll">
+            <div class="box reticle">
+              <span class="rc tl"></span><span class="rc tr"></span><span class="rc bl"></span><span class="rc br"></span>
+              <div class="box-head"><span>双边 Owner 权限校验</span><span class="badge ${bilateralOk?'b-sage':'b-crimson'}">${bilateralOk ? '双方管理权限通过' : '缺少目标目录管理权'}</span></div>
+              <div class="kv-row"><div class="kv-k">原目录</div><div class="kv-v">${fromSpace} (${fromSp.canGovern?'✓ Owner':'✕ 无权限'})</div></div>
+              <div class="kv-row"><div class="kv-k">目标目录</div><div class="kv-v"><strong style="color:#DCE5F0;">${toSpace}</strong> (${toSp.canGovern?'✓ Owner':'✕ 无目标权限'})</div></div>
+              <div class="kv-row"><div class="kv-k">跨目录边</div><div class="kv-v">${totalPeerLinks} 条 PeerLink 自动重锚定</div></div>
+            </div>
+
+            ${willRedact
+              ? `<div style="padding:9px 11px; background:var(--sig-crimson-tint); border:1px solid var(--sig-crimson); border-left:3px solid var(--sig-crimson-hi); font-size:12px; color:#F2C6C8;">
+                   <strong>⚠ 移入私有隔离目录提醒：</strong><br/>
+                   目标目录 <code>${toSpace}</code> 为封闭私有，移入后外部人员看到的 <strong>${totalPeerLinks} 条跨目录关联将自动脱敏为 [REDACTED] 哑对象</strong>！
+                 </div>`
+              : (!bilateralOk
+                ? `<div style="padding:9px 11px; background:var(--sig-crimson-tint); border:1px solid var(--sig-crimson); font-size:12px; color:#F2C6C8;">
+                     <strong>✕ 无法搬家：</strong>你不是 <code>${toSpace}</code> 的 Owner（搬家需同时拥有原目录与目标目录管理权）。
+                   </div>`
+                : `<div style="padding:9px 11px; background:var(--sig-sage-tint); border:1px solid var(--sig-sage); font-size:12px; color:var(--sig-sage-hi);">
+                     ✓ 双边 Owner 校验通过，所有外部关联均完整保留，可直接确认搬家。
+                   </div>`)}
+
+            <div class="box">
+              <div class="box-head"><span>待搬家对象清单 (${movedEnts.length})</span></div>
+              <div style="padding:8px; display:flex; flex-direction:column; gap:5px; font-size:12px;">
+                ${movedEnts.map(e => `<div style="padding:5px 7px; background:var(--bg-surface); border:1px solid var(--border-subtle);">${(KIND_META[e.kind]||KIND_META.entity).glyph} ${e.name} <span style="color:var(--text-muted); font-family:var(--font-mono); font-size:10px;">(${e.peerLinks} 条外部关联)</span></div>`).join('')}
+              </div>
+            </div>
+
+            <div style="display:flex; gap:8px;">
+              <button class="btn btn-sage-solid" style="flex:1; justify-content:center;" ${!bilateralOk ? 'disabled' : ''} onclick="confirmBatchMove()">✓ 确认搬家 ${ids.length} 项</button>
+              <button class="btn" onclick="pendingMovePreview=null; renderRightInspector();">取消</button>
+            </div>
+          </div>`;
+        return;
+      }
+
+      const list = getFilteredEntitiesIn(currentSpace);
+      const selEnts = list.filter(e => selectedIds.has(e.id));
+
+      if (selEnts.length === 0) {
+        const sp = getSpaceObj(currentSpace);
+        panel.innerHTML = `
+          <div class="insp-head"><strong style="font-family:var(--font-display); font-size:13px;">目录概览 · ${sp.path}</strong></div>
+          <div class="insp-scroll">
+            <div class="box">
+              <div class="box-head"><span>当前目录属性</span><span class="badge ${sp.vis==='PRIVATE'?'b-crimson':sp.vis==='PUBLIC'?'b-sage':'b-ice'}">${sp.vis}</span></div>
+              <div class="kv-row"><div class="kv-k">对象数</div><div class="kv-v tabular">${list.length} 个</div></div>
+              <div class="kv-row"><div class="kv-k">你的权限</div><div class="kv-v">${sp.canGovern ? '✓ Owner（可移入/移出）' : '普通成员（无搬家权限）'}</div></div>
+              <div class="kv-row"><div class="kv-k">自动建单</div><div class="kv-v">${sp.autoSpawn ? '✓ 已开启' : '✕ 已关闭'}</div></div>
+              <div class="kv-row"><div class="kv-k">权限隔离</div><div class="kv-v">${sp.vault ? '🔒 已开启 VaultFence' : '关闭（继承上级权限）'}</div></div>
+            </div>
+            <div style="font-size:12px; color:var(--text-secondary);">在中间列表选中 1 个或多个对象（<code>Ctrl+点击</code> 多选 / <code>Shift+点击</code> 连选），即可按 <code>Ctrl+X</code> 剪切粘贴、拖到左侧目录搬家，或拖至左下角<strong>「🗑 归档回收站」</strong>停用。</div>
+          </div>`;
+        return;
+      }
+
+      if (selEnts.length === 1) {
+        const e = selEnts[0];
+        const km = KIND_META[e.kind] || KIND_META.entity;
+        panel.innerHTML = `
+          <div class="insp-head">
+            <strong style="font-family:var(--font-display); font-size:13px;">${km.glyph} 对象详情</strong>
+            <span class="badge ${km.badgeCls}">${km.label}</span>
+          </div>
+          <div class="insp-scroll">
+            <div class="box reticle">
+              <span class="rc tl"></span><span class="rc tr"></span><span class="rc bl"></span><span class="rc br"></span>
+              <div class="box-head"><span>${e.name}</span><span class="badge ${e.vis==='PUBLIC'?'b-sage':e.vis==='PRIVATE'?'b-crimson':'b-ice'}">${e.vis}</span></div>
+              <div class="kv-row"><div class="kv-k">对象 ID</div><div class="kv-v">${e.id}</div></div>
+              <div class="kv-row"><div class="kv-k">ObjectKind</div><div class="kv-v">${km.glyph} ${km.label}</div></div>
+              <div class="kv-row"><div class="kv-k">归属目录</div><div class="kv-v">${e.space}</div></div>
+              <div class="kv-row"><div class="kv-k">外部关联</div><div class="kv-v tabular">${e.peerLinks} 条 PeerLink</div></div>
+            </div>
+            <div style="display:flex; flex-direction:column; gap:7px;">
+              <button class="btn btn-amber" style="justify-content:center;" onclick="cutSelected()">✂ 剪切此对象以搬家 (Ctrl+X)</button>
+              <button class="btn btn-sage-solid" style="justify-content:center;" onclick="toast('在「01 词条百科工作区」中打开 ${e.name}')">打开词条百科 →</button>
+              <button class="btn btn-ice" style="justify-content:center;" onclick="toast('在「03 关联图谱」中以 ${e.name} 为中心展开')">⬡ 在关联图谱中打开</button>
+              <button class="btn btn-crimson" style="justify-content:center;" onclick="openArchiveEntitiesPreview(['${e.id}'])">🗑 归档停用（移入回收站）</button>
+            </div>
+          </div>`;
+        return;
+      }
+
+      const totalLinks = selEnts.reduce((s, e) => s + e.peerLinks, 0);
+      panel.innerHTML = `
+        <div class="insp-head">
+          <strong style="font-family:var(--font-display); font-size:13.5px; color:var(--sig-ice-hi);">已多选 ${selEnts.length} 个对象</strong>
+          <span class="badge b-ice">批量操作</span>
+        </div>
+        <div class="insp-scroll">
+          <div class="box reticle">
+            <span class="rc tl"></span><span class="rc tr"></span><span class="rc bl"></span><span class="rc br"></span>
+            <div class="box-head"><span>已选中列表</span><span class="tabular">共 ${totalLinks} 条跨目录边</span></div>
+            <div style="padding:8px; display:flex; flex-direction:column; gap:5px; font-size:12px;">
+              ${selEnts.map(e => `<div style="padding:5px 7px; background:var(--bg-surface); border:1px solid var(--border-subtle);">${(KIND_META[e.kind]||KIND_META.entity).glyph} ${e.name}</div>`).join('')}
+            </div>
+          </div>
+          <button class="btn btn-amber" style="height:32px; justify-content:center;" onclick="cutSelected()">✂ 批量剪切这 ${selEnts.length} 个对象 (Ctrl+X)</button>
+          <button class="btn btn-crimson" style="height:32px; justify-content:center;" onclick="openArchiveEntitiesPreview()">🗑 批量归档停用 (${selEnts.length} 项)</button>
+          <div style="padding:8px 10px; background:var(--bg-inset); border:1px dashed var(--border-strong); font-size:11.5px; color:var(--text-secondary);">
+            也可以按住任意一行，<strong>一次性拖动这 ${selEnts.length} 个对象</strong>放到左侧目标目录搬家，或拖至「🗑 归档回收站」停用！
+          </div>
+        </div>`;
+    }
+
+    function renderHeaderAndPanes() {
+      const isTrash = (viewMode === 'trash');
+      document.getElementById('space-tabs').hidden = isTrash;
+      document.getElementById('trash-tabs').hidden = !isTrash;
+      document.getElementById('pane-trash').hidden = !isTrash;
+      ['entities', 'claims', 'users', 'agents', 'settings'].forEach(t => {
+        document.getElementById('pane-' + t).hidden = isTrash || (currentDirTab !== t);
+        document.getElementById('dtab-' + t).classList.toggle('active', !isTrash && currentDirTab === t);
+      });
+
+      if (isTrash) {
+        document.getElementById('dir-title').innerHTML = `🗑 归档回收站 <span class="badge b-crimson">已停用项目</span>`;
+        document.getElementById('dir-badges').innerHTML = `
+          <span class="badge b-slate">保留历史 AS-OF 记录</span>
+          <span class="badge b-ice">支持防孤儿恢复至原目录或新目录</span>`;
+        document.getElementById('btn-archive-dir').hidden = true;
+      } else {
+        const sp = getSpaceObj(currentSpace);
+        document.getElementById('dir-title').innerHTML = `${sp.vault ? '▓' : '□'} ${sp.path}`;
+        document.getElementById('dir-badges').innerHTML = `
+          <span class="badge ${sp.vis==='PRIVATE'?'b-crimson':sp.vis==='PUBLIC'?'b-sage':'b-ice'}">${sp.vis==='PRIVATE'?'封闭私有':sp.vis==='PUBLIC'?'公开':'向下内部'}</span>
+          <span class="badge b-slate">默认：${sp.defVis==='PRIVATE'?'私有':sp.defVis==='PUBLIC'?'公开':'内部'}</span>
+          <span class="badge ${sp.autoSpawn?'b-sage':'b-slate'}">${sp.autoSpawn?'⚡ 自动建单':'手动建单'}</span>
+          ${sp.vault ? '<span class="badge b-crimson">🔒 VaultFence</span>' : ''}
+          <span class="mono-chip">⏢ imports: ${sp.imports.length}</span>`;
+        document.getElementById('cnt-entities').textContent = getEntitiesIn(currentSpace).length;
+        document.getElementById('btn-archive-dir').hidden = sp.path === '/';
+      }
+    }
+
+    function renderAll() {
+      renderFolderTree();
+      renderHeaderAndPanes();
+      if (viewMode === 'trash') {
+        document.getElementById('clipboard-banner').hidden = true;
+        renderTrashPane();
+      } else {
+        renderEntityRows();
+        renderClaimsTab();
+        renderUsersAndAgents();
+      }
+      renderRightInspector();
+    }
+
+    document.addEventListener('keydown', e => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openCmdK(); return; }
+      if (e.key === 'Escape') {
+        closeCmdK();
+        closeCreateModal();
+        if (pendingMovePreview) { pendingMovePreview = null; renderRightInspector(); }
+        else if (pendingDirLifecycle) { pendingDirLifecycle = null; renderRightInspector(); }
+        else if (clipboard.ids.length) clearClipboard();
+        else if (viewMode === 'trash') clearTrashSelection();
+        else clearSelection();
+        return;
+      }
+      if (viewMode === 'trash') {
+        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a' && document.activeElement.tagName !== 'INPUT') {
+          e.preventDefault(); selectAllTrash();
+        }
+        return;
+      }
+      if (currentDirTab !== 'entities') return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'x') { e.preventDefault(); cutSelected(); }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'v') { e.preventDefault(); triggerPasteHere(); }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a' && document.activeElement.tagName !== 'INPUT') { e.preventDefault(); selectAllEntities(); }
+    });
+
+    function toggleConsole() {
+      const open = document.getElementById('right-stack').classList.toggle('console-open');
+      document.getElementById('console-toggle-btn').textContent = open ? '▾ 收起事件流' : '▴ 展开事件流';
+    }
+    function openCmdK() { document.getElementById('cmdk-modal').hidden = false; setTimeout(() => document.getElementById('cmdk-input').focus(), 20); }
+    function closeCmdK() { document.getElementById('cmdk-modal').hidden = true; }
+
+    renderAll();
+  </script>
+</body>
+</html>
