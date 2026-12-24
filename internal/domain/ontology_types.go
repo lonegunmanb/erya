@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/lonegunmanb/erya/internal/protocol"
 )
 
 const (
@@ -173,6 +175,9 @@ func unmarshalTypeHierarchy(h *TypeHierarchy, data []byte) error {
 			parsed[typeHierarchySubtypeOfKey][subtypeID] = stage7SortedUniqueStrings(supertypes)
 		}
 	}
+	if err := parsed.Validate(); err != nil {
+		return err
+	}
 	*h = parsed
 	return nil
 }
@@ -249,30 +254,28 @@ func addTypeHierarchySubtypeOf(h *TypeHierarchy, subtypeID, supertypeID string) 
 func (h TypeHierarchy) Validate() error {
 	subtypeOf := h.SubtypeOf()
 	instanceOf := h.InstanceOf()
-	keys := make([]string, 0, len(subtypeOf)+len(instanceOf))
-	for subtypeID, supertypes := range subtypeOf {
+	subtypeKeys := stage7SortedStringKeys(subtypeOf)
+	for _, subtypeID := range subtypeKeys {
 		if strings.TrimSpace(subtypeID) == "" {
 			return fmt.Errorf("%w: subtype_of has a blank subtype", ErrInvalidInput)
 		}
-		keys = append(keys, subtypeID)
-		for _, supertypeID := range supertypes {
+		for _, supertypeID := range subtypeOf[subtypeID] {
 			if strings.TrimSpace(supertypeID) == "" {
 				return fmt.Errorf("%w: subtype_of for %q has a blank supertype", ErrInvalidInput, subtypeID)
 			}
 		}
 	}
-	for entityID, types := range instanceOf {
+	for _, entityID := range stage7SortedStringKeys(instanceOf) {
 		if strings.TrimSpace(entityID) == "" {
 			return fmt.Errorf("%w: instance_of has a blank entity", ErrInvalidInput)
 		}
-		for _, typeID := range types {
+		for _, typeID := range instanceOf[entityID] {
 			if strings.TrimSpace(typeID) == "" {
 				return fmt.Errorf("%w: instance_of for %q has a blank type", ErrInvalidInput, entityID)
 			}
 		}
 	}
-	sort.Strings(keys)
-	for _, subtypeID := range keys {
+	for _, subtypeID := range subtypeKeys {
 		if _, err := h.supertypeClosure(subtypeID); err != nil {
 			return err
 		}
@@ -332,13 +335,17 @@ func (h TypeHierarchy) IsSubtypeOf(subtypeID, supertypeID string) bool {
 	return false
 }
 
-// TypesOf expands an entity's direct instance_of and type subtype closure.
+// TypesOf expands an entity's direct instance_of types and subtype_of parents
+// together with their subtype closure.
 func (h TypeHierarchy) TypesOf(entityID string) []string {
 	if strings.TrimSpace(entityID) == "" {
 		return nil
 	}
+	direct := make([]string, 0, len(h.InstanceOf()[entityID])+len(h.SubtypeOf()[entityID]))
+	direct = append(direct, h.InstanceOf()[entityID]...)
+	direct = append(direct, h.SubtypeOf()[entityID]...)
 	set := make(map[string]bool)
-	queue := append([]string(nil), h.InstanceOf()[entityID]...)
+	queue := direct
 	for len(queue) > 0 {
 		current := queue[0]
 		queue = queue[1:]
@@ -373,6 +380,117 @@ func (h TypeHierarchy) IsA(entityID, typeID string) bool {
 		}
 	}
 	return false
+}
+
+// CommonTypes returns the sorted intersection of the two objects' on-demand
+// type closures without materializing pairwise sibling edges.
+func (h TypeHierarchy) CommonTypes(firstID, secondID string) []string {
+	first := h.TypesOf(firstID)
+	if len(first) == 0 {
+		return nil
+	}
+	second := h.TypesOf(secondID)
+	if len(second) == 0 {
+		return nil
+	}
+	lookup := make(map[string]bool, len(second))
+	for _, typeID := range second {
+		lookup[typeID] = true
+	}
+	shared := make([]string, 0, len(first))
+	for _, typeID := range first {
+		if lookup[typeID] {
+			shared = append(shared, typeID)
+		}
+	}
+	return shared
+}
+
+type typeEndpointReadable func(string) (bool, error)
+
+func scopeHierarchyInstanceOf(h TypeHierarchy, scoped *TypeHierarchy, isReadable typeEndpointReadable) error {
+	for _, entityID := range stage7SortedStringKeys(h.InstanceOf()) {
+		entityOK, err := isReadable(entityID)
+		if err != nil {
+			return err
+		}
+		if !entityOK {
+			continue
+		}
+		for _, typeID := range h.InstanceOf()[entityID] {
+			typeOK, err := isReadable(typeID)
+			if err != nil {
+				return err
+			}
+			if !typeOK {
+				continue
+			}
+			if err := addTypeHierarchyInstanceOf(scoped, entityID, typeID); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func scopeHierarchySubtypeOf(h TypeHierarchy, scoped *TypeHierarchy, isReadable typeEndpointReadable) error {
+	for _, subtypeID := range stage7SortedStringKeys(h.SubtypeOf()) {
+		subtypeOK, err := isReadable(subtypeID)
+		if err != nil {
+			return err
+		}
+		if !subtypeOK {
+			continue
+		}
+		for _, supertypeID := range h.SubtypeOf()[subtypeID] {
+			supertypeOK, err := isReadable(supertypeID)
+			if err != nil {
+				return err
+			}
+			if !supertypeOK {
+				continue
+			}
+			if err := addTypeHierarchySubtypeOf(scoped, subtypeID, supertypeID); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// ScopedTypeHierarchy returns a copy of h restricted to relation endpoints the
+// caller can read from viewerSpace. Unreadable endpoints are removed before any
+// traversal so a visible ancestor reachable only through a clipped type is
+// never inferred.
+func ScopedTypeHierarchy(
+	cat CatalogState,
+	caller protocol.CallerPrincipal,
+	viewerSpace string,
+	h TypeHierarchy,
+) (TypeHierarchy, error) {
+	if _, err := NormalizeSpacePath(viewerSpace); err != nil {
+		return nil, err
+	}
+	readable := make(map[string]bool)
+	isReadable := func(id string) (bool, error) {
+		if ok, cached := readable[id]; cached {
+			return ok, nil
+		}
+		ok, err := entityReadableForCaller(cat, caller, viewerSpace, id)
+		if err != nil {
+			return false, err
+		}
+		readable[id] = ok
+		return ok, nil
+	}
+	scoped := NewTypeHierarchy()
+	if err := scopeHierarchyInstanceOf(h, &scoped, isReadable); err != nil {
+		return nil, err
+	}
+	if err := scopeHierarchySubtypeOf(h, &scoped, isReadable); err != nil {
+		return nil, err
+	}
+	return scoped, nil
 }
 
 // IsA is the package-level helper mirroring TypeHierarchy.IsA.

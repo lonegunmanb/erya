@@ -206,6 +206,10 @@ func TestOntologyTypes_Adversarial(t *testing.T) {
 		{"legacy_empty_object_kind_defaults_to_entity", ontology052LegacyKind},
 		{"multi_hop_subtype_diamond_is_unique_and_order_independent", ontology052Diamond},
 		{"role_cardinality_isolated_by_role_name", ontology052RoleCardinality},
+		{"two_object_type_intersection_is_on_demand", ontology052CommonTypes},
+		{"subtype_only_objects_share_inferred_ancestors", ontology052SubtypeCommonTypes},
+		{"cyclic_decode_preserves_existing_receiver", ontology052CyclicDecodePreservesReceiver},
+		{"scoped_hierarchy_clips_unreadable_types", ontology052ScopedHierarchy},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -247,6 +251,140 @@ func ontology052RoleCardinality(t *testing.T) {
 				t.Errorf("role validation = %v, want ErrInvalidInput identifying missing %q for %q", err, tc.missingRole, subject)
 			}
 		})
+	}
+}
+
+func ontology052CommonTypes(t *testing.T) {
+	t.Helper()
+	hierarchy := ontology052Hierarchy(t)
+	if got := hierarchy.CommonTypes("unit:301", "unit:302"); !slices.Equal(got, []string{"type:real_estate"}) {
+		t.Errorf("common types of condo and townhouse = %v, want [type:real_estate]", got)
+	}
+	if got := hierarchy.CommonTypes("unit:301", "person:wang"); len(got) != 0 {
+		t.Errorf("common types of unit and person = %v, want none", got)
+	}
+	if got := hierarchy.CommonTypes("unit:301", ""); len(got) != 0 {
+		t.Errorf("common types with blank object = %v, want none", got)
+	}
+	var empty domain.TypeHierarchy
+	if got := empty.CommonTypes("unit:301", "unit:302"); len(got) != 0 {
+		t.Errorf("common types on empty hierarchy = %v, want none", got)
+	}
+}
+
+func ontology052SubtypeCommonTypes(t *testing.T) {
+	t.Helper()
+	hierarchy := domain.NewTypeHierarchy()
+	for _, edge := range [][2]string{
+		{"type:condo", "type:residence"},
+		{"type:residence", "type:asset"},
+		{"type:townhouse", "type:asset"},
+	} {
+		if err := hierarchy.AddSubtypeOf(edge[0], edge[1]); err != nil {
+			t.Fatalf("add %s -> %s: %v", edge[0], edge[1], err)
+		}
+	}
+	for _, object := range []string{"type:condo", "type:townhouse"} {
+		if !hierarchy.IsA(object, "type:asset") {
+			t.Errorf("IsA(%s, type:asset) = false, want true", object)
+		}
+	}
+	for _, pair := range [][2]string{
+		{"type:condo", "type:townhouse"},
+		{"type:townhouse", "type:condo"},
+	} {
+		if got := hierarchy.CommonTypes(pair[0], pair[1]); !slices.Equal(got, []string{"type:asset"}) {
+			t.Errorf("CommonTypes(%s, %s) = %v, want [type:asset]", pair[0], pair[1], got)
+		}
+	}
+}
+
+func ontology052CyclicDecodePreservesReceiver(t *testing.T) {
+	t.Helper()
+	hierarchy := domain.NewTypeHierarchy()
+	if err := hierarchy.AddInstanceOf("entity:alice", "type:employee"); err != nil {
+		t.Fatal(err)
+	}
+	before := ontology052JSON(t, hierarchy)
+	const cyclic = `{"instance_of":{"entity:alice":["type:employee"]},"subtype_of":{"type:employee":["type:contractor"],"type:contractor":["type:employee"]}}`
+	err := json.Unmarshal([]byte(cyclic), &hierarchy)
+	if !errors.Is(err, domain.ErrTypeCycle) {
+		t.Fatalf("cyclic decode error = %v, want ErrTypeCycle", err)
+	}
+	if after := ontology052JSON(t, hierarchy); !bytes.Equal(after, before) {
+		t.Errorf("rejected cyclic decode changed receiver: before=%s after=%s", before, after)
+	}
+	if hierarchy.IsA("entity:alice", "type:contractor") {
+		t.Error("alice matched type:contractor after rejected cyclic decode")
+	}
+}
+
+func ontology052ScopedHierarchy(t *testing.T) {
+	t.Helper()
+	admin := userPrincipal("user:admin")
+	reader := userPrincipal("user:reader")
+	catalog := mustBootstrap(t, admin.IdentityID)
+	catalog = mustCreateSpace(t, catalog, admin, "/private", nil, false)
+	catalog = mustVisSetVisibility(t, catalog, admin, "/private", domain.VisibilityPrivate, domain.VisibilityPublic)
+	catalog = mustGrant(t, catalog, admin, "/general", reader.IdentityID, domain.PermRead)
+
+	const (
+		unitA          = "unit:301"
+		unitB          = "unit:302"
+		publicParent   = "type:public_parent"
+		privateParent  = "type:private_parent"
+		hiddenAncestor = "type:hidden_ancestor"
+		visibleRoot    = "type:visible_root"
+	)
+	owners := map[string]string{
+		unitA:          "/general",
+		unitB:          "/general",
+		publicParent:   "/general",
+		hiddenAncestor: "/general",
+		visibleRoot:    "/general",
+		privateParent:  "/private",
+	}
+	for id, owner := range owners {
+		kind := domain.ObjectKindType
+		if id == unitA || id == unitB {
+			kind = domain.ObjectKindEntity
+		}
+		catalog.EntityRegistry[id] = domain.EntityMeta{EntityID: id, OwnerSpacePath: owner, ObjectKind: kind, Visibility: domain.VisibilityPublic}
+	}
+	raw := domain.NewTypeHierarchy()
+	for _, edge := range [][2]string{
+		{privateParent, hiddenAncestor},
+		{publicParent, visibleRoot},
+	} {
+		if err := raw.AddSubtypeOf(edge[0], edge[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, unit := range []string{unitA, unitB} {
+		for _, parent := range []string{publicParent, privateParent} {
+			if err := raw.AddInstanceOf(unit, parent); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	scoped, err := domain.ScopedTypeHierarchy(catalog, reader, "/general", raw)
+	if err != nil {
+		t.Fatalf("ScopedTypeHierarchy: %v", err)
+	}
+	want := []string{publicParent, visibleRoot}
+	for _, unit := range []string{unitA, unitB} {
+		if got := scoped.TypesOf(unit); !slices.Equal(got, want) {
+			t.Errorf("scoped TypesOf(%s) = %v, want %v", unit, got, want)
+		}
+		if scoped.IsA(unit, privateParent) {
+			t.Errorf("scoped IsA(%s, %s) = true, want false", unit, privateParent)
+		}
+		if scoped.IsA(unit, hiddenAncestor) {
+			t.Errorf("scoped IsA(%s, %s) = true, want false (path only via clipped parent)", unit, hiddenAncestor)
+		}
+	}
+	if got := scoped.CommonTypes(unitA, unitB); !slices.Equal(got, want) {
+		t.Errorf("scoped CommonTypes(%s, %s) = %v, want %v", unitA, unitB, got, want)
 	}
 }
 
