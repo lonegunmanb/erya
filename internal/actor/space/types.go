@@ -1,12 +1,271 @@
 package space
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
+	"maps"
 	"slices"
+	"strings"
+	"sync"
 	"time"
+	"weak"
 
+	"github.com/dapr/go-sdk/actor"
+
+	"github.com/lonegunmanb/erya/internal/actorrt"
 	"github.com/lonegunmanb/erya/internal/domain"
+	"github.com/lonegunmanb/erya/internal/protocol"
 )
+
+const schemaIndexVersion = 2
+
+type spaceQueryView struct {
+	ctrl SpaceCtrl
+	dom  SpaceDomain
+}
+
+type spaceQueryCache struct {
+	mu   sync.RWMutex
+	view *spaceQueryView
+}
+
+func (c *spaceQueryCache) get() *spaceQueryView {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.view
+}
+
+func (c *spaceQueryCache) set(view *spaceQueryView) {
+	c.mu.Lock()
+	c.view = view
+	c.mu.Unlock()
+}
+
+func (c *spaceQueryCache) invalidate() {
+	c.set(nil)
+}
+
+var (
+	spaceQueryCachesMu sync.Mutex
+	spaceQueryCaches   = make(map[weak.Pointer[SpaceActor]]weak.Pointer[spaceQueryCache])
+)
+
+func spaceQueryCacheFor(a *SpaceActor) *spaceQueryCache {
+	key := weak.Make(a)
+	spaceQueryCachesMu.Lock()
+	defer spaceQueryCachesMu.Unlock()
+	for actorKey, cacheKey := range spaceQueryCaches {
+		if actorKey.Value() == nil || cacheKey.Value() == nil {
+			delete(spaceQueryCaches, actorKey)
+		}
+	}
+	if cached := spaceQueryCaches[key].Value(); cached != nil {
+		return cached
+	}
+	cache := &spaceQueryCache{}
+	spaceQueryCaches[key] = weak.Make(cache)
+	return cache
+}
+
+type spaceQueryStateManager struct {
+	inner actor.StateManagerContext
+	cache *spaceQueryCache
+
+	mu             sync.Mutex
+	envelopeStaged bool
+}
+
+var _ actor.StateManagerContext = (*spaceQueryStateManager)(nil)
+
+func (m *spaceQueryStateManager) markEnvelopeStaged() {
+	m.mu.Lock()
+	m.envelopeStaged = true
+	m.mu.Unlock()
+}
+
+func (m *spaceQueryStateManager) clearEnvelopeStaged() {
+	m.mu.Lock()
+	m.envelopeStaged = false
+	m.mu.Unlock()
+}
+
+func (m *spaceQueryStateManager) consumeEnvelopeStaged() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	staged := m.envelopeStaged
+	m.envelopeStaged = false
+	return staged
+}
+
+func (m *spaceQueryStateManager) Add(ctx context.Context, stateName string, value any) error {
+	if err := m.inner.Add(ctx, stateName, value); err != nil {
+		return err
+	}
+	if stateName == actorrt.KeyActorEnvelope {
+		m.markEnvelopeStaged()
+	}
+	return nil
+}
+
+func (m *spaceQueryStateManager) Get(ctx context.Context, stateName string, reply any) error {
+	return m.inner.Get(ctx, stateName, reply)
+}
+
+func (m *spaceQueryStateManager) Set(ctx context.Context, stateName string, value any) error {
+	if err := m.inner.Set(ctx, stateName, value); err != nil {
+		return err
+	}
+	if stateName == actorrt.KeyActorEnvelope {
+		m.markEnvelopeStaged()
+	}
+	return nil
+}
+
+func (m *spaceQueryStateManager) SetWithTTL(ctx context.Context, stateName string, value any, ttl time.Duration) error {
+	if err := m.inner.SetWithTTL(ctx, stateName, value, ttl); err != nil {
+		return err
+	}
+	if stateName == actorrt.KeyActorEnvelope {
+		m.markEnvelopeStaged()
+	}
+	return nil
+}
+
+func (m *spaceQueryStateManager) Remove(ctx context.Context, stateName string) error {
+	if err := m.inner.Remove(ctx, stateName); err != nil {
+		return err
+	}
+	if stateName == actorrt.KeyActorEnvelope {
+		m.markEnvelopeStaged()
+	}
+	return nil
+}
+
+func (m *spaceQueryStateManager) Contains(ctx context.Context, stateName string) (bool, error) {
+	return m.inner.Contains(ctx, stateName)
+}
+
+func (m *spaceQueryStateManager) Save(ctx context.Context) error {
+	if err := m.inner.Save(ctx); err != nil {
+		m.clearEnvelopeStaged()
+		return err
+	}
+	if m.consumeEnvelopeStaged() {
+		m.cache.invalidate()
+	}
+	return nil
+}
+
+func (m *spaceQueryStateManager) Flush(ctx context.Context) {
+	m.clearEnvelopeStaged()
+	m.inner.Flush(ctx)
+}
+
+func (a *SpaceActor) SetStateManager(sm actor.StateManagerContext) {
+	if sm == nil {
+		a.ServerImplBaseCtx.SetStateManager(nil)
+		return
+	}
+	cache := spaceQueryCacheFor(a)
+	current := a.GetStateManager()
+	if sm == current {
+		return
+	}
+	if existing, ok := current.(*spaceQueryStateManager); ok {
+		if sm == actor.StateManagerContext(existing) {
+			return
+		}
+		// Host wrappers (e.g. actorhost's publishing manager) wrap the current
+		// query-aware manager. Keep that wrapper on top so host type assertions
+		// remain idempotent while the query cache hook stays in the chain.
+		a.ServerImplBaseCtx.SetStateManager(sm)
+		return
+	}
+	a.ServerImplBaseCtx.SetStateManager(&spaceQueryStateManager{inner: sm, cache: cache})
+}
+
+func SchemaTombstoneTargetKey(kind domain.TombstoneTargetKind, targetID string) string {
+	return string(kind) + "\x00" + targetID
+}
+
+func CloneOntologyLayers(in []domain.OntologyLayer) []domain.OntologyLayer {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]domain.OntologyLayer, len(in))
+	for i, layer := range in {
+		out[i] = layer.Clone()
+	}
+	return out
+}
+
+func cloneStringSliceMap(in map[string][]string) map[string][]string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string][]string, len(in))
+	for key, values := range in {
+		out[key] = slices.Clone(values)
+	}
+	return out
+}
+
+// BitemporalMetadata persists the explicit effective-time interval and
+// knowledge instant supplied at observation/claim ingestion time. Every value
+// originates from the caller; no wall-clock timestamp is ever synthesized.
+type BitemporalMetadata struct {
+	EffectiveInterval *domain.EffectiveInterval `json:"effective_interval,omitempty"`
+	KnownAt           *time.Time                `json:"known_at,omitempty"`
+}
+
+func (m BitemporalMetadata) Clone() BitemporalMetadata {
+	out := BitemporalMetadata{}
+	if m.EffectiveInterval != nil {
+		interval := *m.EffectiveInterval
+		out.EffectiveInterval = &interval
+	}
+	if m.KnownAt != nil {
+		known := *m.KnownAt
+		out.KnownAt = &known
+	}
+	return out
+}
+
+func (m BitemporalMetadata) Equal(other BitemporalMetadata) bool {
+	if (m.EffectiveInterval == nil) != (other.EffectiveInterval == nil) {
+		return false
+	}
+	if m.EffectiveInterval != nil && !effectiveIntervalEqual(*m.EffectiveInterval, *other.EffectiveInterval) {
+		return false
+	}
+	if (m.KnownAt == nil) != (other.KnownAt == nil) {
+		return false
+	}
+	if m.KnownAt != nil && !m.KnownAt.Equal(*other.KnownAt) {
+		return false
+	}
+	return true
+}
+
+func effectiveIntervalEqual(a, b domain.EffectiveInterval) bool {
+	return a.Kind == b.Kind &&
+		a.Start.Equal(b.Start) &&
+		a.End.Equal(b.End) &&
+		a.Earliest.Equal(b.Earliest) &&
+		a.Latest.Equal(b.Latest)
+}
+
+func cloneMetadataMap(in map[string]BitemporalMetadata) map[string]BitemporalMetadata {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]BitemporalMetadata, len(in))
+	for id, meta := range in {
+		out[id] = meta.Clone()
+	}
+	return out
+}
 
 type SpaceDomain struct {
 	State domain.SpaceState `json:"state"`
@@ -17,15 +276,131 @@ type SpaceDomain struct {
 	// QueryIndex caches the derived entity lookup index for readers that hold
 	// an immutable decoded domain between mutations. It is never persisted.
 	QueryIndex *domain.QueryIndex `json:"-"`
+	// ObservationMetadata and ClaimMetadata persist explicit bitemporal
+	// metadata keyed by observation/claim ID across restarts.
+	ObservationMetadata map[string]BitemporalMetadata `json:"observation_metadata,omitempty"`
+	ClaimMetadata       map[string]BitemporalMetadata `json:"claim_metadata,omitempty"`
+	// SchemaSubjectIndex maps a subject entity ID to the active schema
+	// dependency claim IDs (instance_of/subtype_of/process_bind) whose first
+	// argument is that subject. It is derived from the ledger and persisted so
+	// bounded schema reads never need a full-ledger scan or reverse lookup.
+	SchemaSubjectIndex map[string][]string `json:"schema_subject_index,omitempty"`
+	// SchemaMentionLinkIndex maps a mention ID to the mention-link IDs touching
+	// it. It keeps cut-aware canonicalization bounded to the requested cluster.
+	SchemaMentionLinkIndex map[string][]string `json:"schema_mention_link_index,omitempty"`
+	// SchemaTombstoneIndex maps a tombstone target key to the tombstone IDs
+	// targeting it. It keeps cut-aware activity checks off unrelated tombstones.
+	SchemaTombstoneIndex map[string][]string `json:"schema_tombstone_index,omitempty"`
+	// SchemaIndexVersion marks prepared derived schema indexes so legacy
+	// persisted state is prepared once during decode, never during a page read.
+	SchemaIndexVersion int `json:"schema_index_version,omitempty"`
+	// AncestorOntologies preserves the ancestor ontology snapshot used by the
+	// ordinary write path so timed claim ingestion validates the same effective
+	// ontology as an ordinary actor write.
+	AncestorOntologies []domain.OntologyLayer `json:"ancestor_ontologies,omitempty"`
+}
+
+func (d *SpaceDomain) RebuildSchemaIndexes() {
+	d.SchemaSubjectIndex = buildSchemaSubjectIndex(d.State)
+	d.SchemaMentionLinkIndex = buildSchemaMentionLinkIndex(d.State.Ledger)
+	d.SchemaTombstoneIndex = buildSchemaTombstoneIndex(d.State.Ledger)
+	d.SchemaIndexVersion = schemaIndexVersion
+}
+
+// EnsureSchemaIndexes prepares legacy persisted state before it serves a page.
+// Prepared state (SchemaIndexVersion == schemaIndexVersion) is never rebuilt.
+func (d *SpaceDomain) EnsureSchemaIndexes() {
+	if d.SchemaIndexVersion < schemaIndexVersion {
+		d.RebuildSchemaIndexes()
+	}
+}
+
+func buildSchemaSubjectIndex(state domain.SpaceState) map[string][]string {
+	index := make(map[string][]string)
+	claimIDs := make([]string, 0, len(state.Ledger.Claims))
+	for claimID := range state.Ledger.Claims {
+		claimIDs = append(claimIDs, claimID)
+	}
+	slices.SortFunc(claimIDs, func(a, b string) int {
+		ca, cb := state.Ledger.Claims[a], state.Ledger.Claims[b]
+		if ca.Seq < cb.Seq {
+			return -1
+		}
+		if ca.Seq > cb.Seq {
+			return 1
+		}
+		return strings.Compare(a, b)
+	})
+	for _, claimID := range claimIDs {
+		claim := state.Ledger.Claims[claimID]
+		if !isSchemaDependencyPredicate(claim.Predicate) {
+			continue
+		}
+		if len(claim.ArgMentionIDs) == 0 || slices.Contains(claim.ScalarArgIndexes, 0) {
+			continue
+		}
+		subject := strings.TrimSpace(claim.ArgMentionIDs[0])
+		if subject == "" {
+			continue
+		}
+		index[subject] = append(index[subject], claimID)
+	}
+	return index
+}
+
+func buildSchemaMentionLinkIndex(ledger domain.SpaceLedger) map[string][]string {
+	index := make(map[string][]string)
+	for _, linkID := range slices.Sorted(maps.Keys(ledger.MentionLinks)) {
+		link := ledger.MentionLinks[linkID]
+		if link.LeftMentionID != "" {
+			index[link.LeftMentionID] = append(index[link.LeftMentionID], linkID)
+		}
+		if link.RightMentionID != "" && link.RightMentionID != link.LeftMentionID {
+			index[link.RightMentionID] = append(index[link.RightMentionID], linkID)
+		}
+	}
+	return index
+}
+
+func buildSchemaTombstoneIndex(ledger domain.SpaceLedger) map[string][]string {
+	index := make(map[string][]string)
+	for _, id := range slices.Sorted(maps.Keys(ledger.Tombstones)) {
+		tombstone := ledger.Tombstones[id]
+		key := SchemaTombstoneTargetKey(tombstone.TargetKind, tombstone.TargetID)
+		index[key] = append(index[key], id)
+	}
+	return index
+}
+
+func isSchemaDependencyPredicate(predicate string) bool {
+	switch predicate {
+	case "instance_of", "subtype_of", "process_bind":
+		return true
+	default:
+		return false
+	}
 }
 
 func (d SpaceDomain) Clone() SpaceDomain {
-	out := SpaceDomain{State: d.State.Clone(), QueryIndex: d.QueryIndex}
+	out := SpaceDomain{
+		State:                  d.State.Clone(),
+		QueryIndex:             d.QueryIndex,
+		ObservationMetadata:    cloneMetadataMap(d.ObservationMetadata),
+		ClaimMetadata:          cloneMetadataMap(d.ClaimMetadata),
+		SchemaSubjectIndex:     cloneStringSliceMap(d.SchemaSubjectIndex),
+		SchemaMentionLinkIndex: cloneStringSliceMap(d.SchemaMentionLinkIndex),
+		SchemaTombstoneIndex:   cloneStringSliceMap(d.SchemaTombstoneIndex),
+		SchemaIndexVersion:     d.SchemaIndexVersion,
+		AncestorOntologies:     CloneOntologyLayers(d.AncestorOntologies),
+	}
 	if len(d.LastEvents) > 0 {
 		out.LastEvents = make([]domain.CognitiveEvent, len(d.LastEvents))
 		for i, event := range d.LastEvents {
 			out.LastEvents[i] = cloneCognitiveEvent(event)
 		}
+	}
+	if out.SchemaIndexVersion < schemaIndexVersion {
+		out.RebuildSchemaIndexes()
 	}
 	return out
 }
@@ -46,26 +421,34 @@ func (d *SpaceDomain) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	decoded.State.Adjacency = domain.AdjacencyIndex{}
-	*d = SpaceDomain(decoded)
+	out := SpaceDomain(decoded)
+	if out.SchemaIndexVersion < schemaIndexVersion {
+		out.RebuildSchemaIndexes()
+	}
+	*d = out
 	return nil
 }
 
 // IngestObservationReq is the Wave A observation ingestion DTO with explicit
 // effective-time interval and known-at metadata.
 type IngestObservationReq struct {
-	SpacePath         string                    `json:"space_path,omitempty"`
-	Observation       domain.Observation        `json:"observation"`
-	EffectiveInterval *domain.EffectiveInterval `json:"effective_interval,omitempty"`
-	KnownAt           *time.Time                `json:"known_at,omitempty"`
+	SpacePath          string                    `json:"space_path,omitempty"`
+	Observation        domain.Observation        `json:"observation"`
+	EffectiveInterval  *domain.EffectiveInterval `json:"effective_interval,omitempty"`
+	KnownAt            *time.Time                `json:"known_at,omitempty"`
+	AncestorOntologies []domain.OntologyLayer    `json:"ancestor_ontologies,omitempty"`
+	Catalog            *domain.CatalogState      `json:"catalog,omitempty"`
 }
 
 // IngestClaimReq is the Wave A claim ingestion DTO with explicit effective-time
 // interval and known-at metadata.
 type IngestClaimReq struct {
-	SpacePath         string                    `json:"space_path,omitempty"`
-	Claim             domain.Claim              `json:"claim"`
-	EffectiveInterval *domain.EffectiveInterval `json:"effective_interval,omitempty"`
-	KnownAt           *time.Time                `json:"known_at,omitempty"`
+	SpacePath          string                    `json:"space_path,omitempty"`
+	Claim              domain.Claim              `json:"claim"`
+	EffectiveInterval  *domain.EffectiveInterval `json:"effective_interval,omitempty"`
+	KnownAt            *time.Time                `json:"known_at,omitempty"`
+	AncestorOntologies []domain.OntologyLayer    `json:"ancestor_ontologies,omitempty"`
+	Catalog            *domain.CatalogState      `json:"catalog,omitempty"`
 }
 
 type ObservationIngestReq = IngestObservationReq
@@ -112,4 +495,214 @@ func (r QuerySchemaDepsResp) AsOfSequence() (uint64, bool) {
 		return 0, false
 	}
 	return *r.AsOfSeq, true
+}
+
+// spaceBitemporalLogic is the pure-logic extension surface for Slice 058
+// bitemporal ingestion and bounded schema dependency queries.
+type spaceBitemporalLogic interface {
+	IngestObservation(SpaceCtrl, SpaceDomain, IngestObservationReq) (SpaceDomain, error)
+	IngestClaim(SpaceCtrl, SpaceDomain, IngestClaimReq) (SpaceDomain, error)
+	QuerySchemaDependencies(SpaceCtrl, SpaceDomain, QuerySchemaDepsReq) (*QuerySchemaDepsResp, error)
+}
+
+type IngestObservationResp struct {
+	Accepted bool   `json:"accepted"`
+	Seq      uint64 `json:"seq,omitempty"`
+}
+
+type IngestClaimResp struct {
+	Accepted bool   `json:"accepted"`
+	Seq      uint64 `json:"seq,omitempty"`
+}
+
+func normalizedActorSpacePath(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", fmt.Errorf("%w: space actor id is required", domain.ErrInvalidInput)
+	}
+	normalized, err := domain.NormalizeSpacePath(trimmed)
+	if err != nil {
+		return "", err
+	}
+	return normalized, nil
+}
+
+func resolveActorIngestPath(owner, kind, raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return owner, nil
+	}
+	normalized, err := domain.NormalizeSpacePath(trimmed)
+	if err != nil {
+		return "", err
+	}
+	if normalized != owner {
+		return "", fmt.Errorf("%w: %s space %q does not match owning space %q", domain.ErrInvalidInput, kind, normalized, owner)
+	}
+	return normalized, nil
+}
+
+func enforceIngestWriteGate(catalog *domain.CatalogState, principal protocol.CallerPrincipal, owner string) error {
+	if catalog == nil {
+		return principal.Validate()
+	}
+	decision, err := domain.EvaluateV2WriteGate(*catalog, principal, owner)
+	if err != nil {
+		return err
+	}
+	switch decision.Outcome {
+	case domain.WriteGateDirect:
+		return nil
+	case domain.WriteGateReject:
+		if decision.AgentMode == domain.AgentModeReadOnly {
+			return fmt.Errorf("%w: %s", domain.ErrAgentModeReadOnly, decision.Reason)
+		}
+		return fmt.Errorf("%w: %s", domain.ErrPermissionDenied, decision.Reason)
+	case domain.WriteGatePending:
+		return fmt.Errorf("%w: write requires review approval", domain.ErrPermissionDenied)
+	default:
+		return fmt.Errorf("%w: unknown write gate outcome %q", domain.ErrPermissionDenied, decision.Outcome)
+	}
+}
+
+func (a *SpaceActor) IngestObservation(ctx context.Context, req IngestObservationReq) (*IngestObservationResp, error) {
+	owner, err := normalizedActorSpacePath(a.ID())
+	if err != nil {
+		return nil, err
+	}
+	if req.SpacePath, err = resolveActorIngestPath(owner, "request", req.SpacePath); err != nil {
+		return nil, err
+	}
+	if req.Observation.SpacePath, err = resolveActorIngestPath(owner, "observation", req.Observation.SpacePath); err != nil {
+		return nil, err
+	}
+	if err := enforceIngestWriteGate(req.Catalog, req.Observation.Author, owner); err != nil {
+		return nil, err
+	}
+
+	a.turnMu.Lock()
+	sm := a.GetStateManager()
+	env, err := a.rt.LoadEnvelope(ctx, sm, defaultSpaceCtrl, defaultSpaceDomain)
+	if err != nil {
+		a.turnMu.Unlock()
+		return nil, err
+	}
+	domCopy, err := actorrt.CloneDomain(env.Domain)
+	if err != nil {
+		a.turnMu.Unlock()
+		return nil, err
+	}
+	logic, ok := a.logic.(spaceBitemporalLogic)
+	if !ok {
+		a.turnMu.Unlock()
+		return nil, fmt.Errorf("space actor logic does not support bitemporal ingestion")
+	}
+	nextDom, err := logic.IngestObservation(env.Control, domCopy, req)
+	if err != nil {
+		a.turnMu.Unlock()
+		return nil, err
+	}
+	workEnv := env
+	workEnv.Domain = nextDom
+	if err := a.rt.SaveAtomic(ctx, sm, a.ID(), "IngestObservation", workEnv); err != nil {
+		a.turnMu.Unlock()
+		return nil, err
+	}
+	a.turnMu.Unlock()
+	if err := a.flushOutbox(ctx, sm); err != nil {
+		return nil, err
+	}
+	seq := nextDom.State.Ledger.Observations[req.Observation.ID].Seq
+	return &IngestObservationResp{Accepted: true, Seq: seq}, nil
+}
+
+func (a *SpaceActor) IngestClaim(ctx context.Context, req IngestClaimReq) (*IngestClaimResp, error) {
+	owner, err := normalizedActorSpacePath(a.ID())
+	if err != nil {
+		return nil, err
+	}
+	if req.SpacePath, err = resolveActorIngestPath(owner, "request", req.SpacePath); err != nil {
+		return nil, err
+	}
+	if err := enforceIngestWriteGate(req.Catalog, req.Claim.Author, owner); err != nil {
+		return nil, err
+	}
+
+	a.turnMu.Lock()
+	sm := a.GetStateManager()
+	env, err := a.rt.LoadEnvelope(ctx, sm, defaultSpaceCtrl, defaultSpaceDomain)
+	if err != nil {
+		a.turnMu.Unlock()
+		return nil, err
+	}
+	domCopy, err := actorrt.CloneDomain(env.Domain)
+	if err != nil {
+		a.turnMu.Unlock()
+		return nil, err
+	}
+	logic, ok := a.logic.(spaceBitemporalLogic)
+	if !ok {
+		a.turnMu.Unlock()
+		return nil, fmt.Errorf("space actor logic does not support bitemporal claim ingestion")
+	}
+	nextDom, err := logic.IngestClaim(env.Control, domCopy, req)
+	if err != nil {
+		a.turnMu.Unlock()
+		return nil, err
+	}
+	workEnv := env
+	workEnv.Domain = nextDom
+	if err := a.rt.SaveAtomic(ctx, sm, a.ID(), "IngestClaim", workEnv); err != nil {
+		a.turnMu.Unlock()
+		return nil, err
+	}
+	a.turnMu.Unlock()
+	if err := a.flushOutbox(ctx, sm); err != nil {
+		return nil, err
+	}
+	seq := nextDom.State.Ledger.Claims[req.Claim.ID].Seq
+	return &IngestClaimResp{Accepted: true, Seq: seq}, nil
+}
+
+func (a *SpaceActor) QuerySchemaDependencies(ctx context.Context, req QuerySchemaDepsReq) (*QuerySchemaDepsResp, error) {
+	a.turnMu.Lock()
+	sm := a.GetStateManager()
+	view, err := a.ensureSchemaQueryViewLocked(ctx, sm)
+	a.turnMu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	logic, ok := a.logic.(spaceBitemporalLogic)
+	if !ok {
+		return nil, fmt.Errorf("space actor logic does not support schema dependency queries")
+	}
+	return logic.QuerySchemaDependencies(view.ctrl, view.dom, req)
+}
+
+func (a *SpaceActor) ensureSchemaQueryViewLocked(
+	ctx context.Context,
+	sm actor.StateManagerContext,
+) (*spaceQueryView, error) {
+	cache := spaceQueryCacheFor(a)
+	if view := cache.get(); view != nil {
+		return view, nil
+	}
+	env, err := a.rt.LoadEnvelope(ctx, sm, defaultSpaceCtrl, defaultSpaceDomain)
+	if err != nil {
+		return nil, err
+	}
+	dom := env.Domain
+	dom.EnsureSchemaIndexes()
+	view := &spaceQueryView{
+		ctrl: env.Control,
+		dom: SpaceDomain{
+			State:                  dom.State,
+			SchemaSubjectIndex:     dom.SchemaSubjectIndex,
+			SchemaMentionLinkIndex: dom.SchemaMentionLinkIndex,
+			SchemaTombstoneIndex:   dom.SchemaTombstoneIndex,
+			SchemaIndexVersion:     dom.SchemaIndexVersion,
+		},
+	}
+	cache.set(view)
+	return view, nil
 }

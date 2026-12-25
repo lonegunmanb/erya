@@ -1,11 +1,14 @@
 package domain
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/lonegunmanb/erya/internal/actor/space"
 	domaincore "github.com/lonegunmanb/erya/internal/domain"
@@ -65,6 +68,10 @@ func (l *Logic) DecideApplyMutation(
 	nextDom := base.Clone()
 	nextDom.State = nextState
 	nextDom.QueryIndex = domaincore.BuildQueryIndex(nextState)
+	if len(req.AncestorOntologies) > 0 {
+		nextDom.AncestorOntologies = space.CloneOntologyLayers(req.AncestorOntologies)
+	}
+	nextDom.RebuildSchemaIndexes()
 	nextDom.LastEvents = events
 	_ = ctrl
 	outcome := applyOutcome(result.Outcome)
@@ -153,6 +160,10 @@ func (l *Logic) DecideReviewPending(
 	nextDom := base.Clone()
 	nextDom.State = nextState
 	nextDom.QueryIndex = domaincore.BuildQueryIndex(nextState)
+	if len(req.AncestorOntologies) > 0 {
+		nextDom.AncestorOntologies = space.CloneOntologyLayers(req.AncestorOntologies)
+	}
+	nextDom.RebuildSchemaIndexes()
 	nextDom.LastEvents = events
 	outcome := reviewOutcome(result.Outcome)
 	if outcome == space.ReviewDenied {
@@ -197,6 +208,10 @@ func (l *Logic) DecideRollbackBot(
 	nextDom := base.Clone()
 	nextDom.State = nextState
 	nextDom.QueryIndex = domaincore.BuildQueryIndex(nextState)
+	if len(req.AncestorOntologies) > 0 {
+		nextDom.AncestorOntologies = space.CloneOntologyLayers(req.AncestorOntologies)
+	}
+	nextDom.RebuildSchemaIndexes()
 	nextDom.LastEvents = events
 	return nextDom, space.RollbackDone, &space.RollbackBotResp{
 		Accepted: true,
@@ -579,6 +594,16 @@ func groundedFactForClaim(
 	activity domaincore.LedgerActivityIndex,
 	claimID string,
 ) (domaincore.SignedFactRecord, bool) {
+	return groundedFactForClaimAtSeq(state, canon, activity, claimID, 0)
+}
+
+func groundedFactForClaimAtSeq(
+	state domaincore.SpaceState,
+	canon domaincore.MentionResolution,
+	activity domaincore.LedgerActivityIndex,
+	claimID string,
+	asOfSeq uint64,
+) (domaincore.SignedFactRecord, bool) {
 	if !activity.IsClaimActive(claimID) {
 		return domaincore.SignedFactRecord{}, false
 	}
@@ -586,7 +611,7 @@ func groundedFactForClaim(
 	if !ok {
 		return domaincore.SignedFactRecord{}, false
 	}
-	roots := domaincore.ResolveIndependentRoots(state.Ledger, claim.ObsID, 0)
+	roots := domaincore.ResolveIndependentRoots(state.Ledger, claim.ObsID, asOfSeq)
 	if len(roots) == 0 {
 		return domaincore.SignedFactRecord{}, false
 	}
@@ -856,6 +881,813 @@ func rejectedReviewResp(err error) *space.ReviewPendingResp {
 
 func rejectedRollbackResp(err error) *space.RollbackBotResp {
 	return &space.RollbackBotResp{Accepted: false, ErrorCode: mapDomainErrCode(err)}
+}
+
+const (
+	schemaDepInstanceOf  = "instance_of"
+	schemaDepSubtypeOf   = "subtype_of"
+	schemaDepProcessBind = "process_bind"
+)
+
+type schemaPostingKey struct {
+	seq     uint64
+	claimID string
+}
+
+type schemaDepsCursor struct {
+	LastSeq     uint64 `json:"q"`
+	LastClaimID string `json:"c"`
+	AsOfPresent bool   `json:"p,omitempty"`
+	AsOfSeq     uint64 `json:"s,omitempty"`
+}
+
+func encodeSchemaDepsCursor(lastSeq uint64, lastClaimID string, asOf *uint64) string {
+	c := schemaDepsCursor{LastSeq: lastSeq, LastClaimID: lastClaimID}
+	if asOf != nil {
+		c.AsOfPresent = true
+		c.AsOfSeq = *asOf
+	}
+	raw, err := json.Marshal(c)
+	if err != nil {
+		return ""
+	}
+	return "sdep:" + base64.RawURLEncoding.EncodeToString(raw)
+}
+
+func decodeSchemaDepsCursor(cursor string, asOf *uint64) (schemaPostingKey, bool, error) {
+	if cursor == "" {
+		return schemaPostingKey{}, false, nil
+	}
+	encoded, ok := strings.CutPrefix(cursor, "sdep:")
+	if !ok {
+		return schemaPostingKey{}, false, fmt.Errorf("%w: malformed schema dependency cursor", domaincore.ErrInvalidInput)
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(encoded)
+	if err != nil {
+		return schemaPostingKey{}, false, fmt.Errorf("%w: malformed schema dependency cursor", domaincore.ErrInvalidInput)
+	}
+	var c schemaDepsCursor
+	if err := json.Unmarshal(raw, &c); err != nil || c.LastClaimID == "" {
+		return schemaPostingKey{}, false, fmt.Errorf("%w: malformed schema dependency cursor", domaincore.ErrInvalidInput)
+	}
+	reqPresent := asOf != nil
+	var reqSeq uint64
+	if reqPresent {
+		reqSeq = *asOf
+	}
+	if c.AsOfPresent != reqPresent || (reqPresent && c.AsOfSeq != reqSeq) {
+		return schemaPostingKey{}, false, fmt.Errorf("%w: cursor bound to a different as_of_seq cut", domaincore.ErrInvalidInput)
+	}
+	return schemaPostingKey{seq: c.LastSeq, claimID: c.LastClaimID}, true, nil
+}
+
+func isSchemaDependencyPredicate(predicate string) bool {
+	switch predicate {
+	case schemaDepInstanceOf, schemaDepSubtypeOf, schemaDepProcessBind:
+		return true
+	default:
+		return false
+	}
+}
+
+func normalizeBitemporalMetadata(
+	effective *domaincore.EffectiveInterval,
+	knownAt *time.Time,
+) (space.BitemporalMetadata, error) {
+	meta := space.BitemporalMetadata{}
+	if effective != nil {
+		normalized, err := domaincore.NormalizeEffectiveInterval(*effective)
+		if err != nil {
+			return space.BitemporalMetadata{}, err
+		}
+		meta.EffectiveInterval = &normalized
+	}
+	if knownAt != nil {
+		if knownAt.IsZero() {
+			return space.BitemporalMetadata{}, fmt.Errorf("%w: known_at must be non-zero", domaincore.ErrInvalidInput)
+		}
+		known := *knownAt
+		meta.KnownAt = &known
+	}
+	return meta, nil
+}
+
+func applyBitemporalMetadata(
+	existing map[string]space.BitemporalMetadata,
+	id string,
+	meta space.BitemporalMetadata,
+) (map[string]space.BitemporalMetadata, error) {
+	if meta.EffectiveInterval == nil && meta.KnownAt == nil {
+		return existing, nil
+	}
+	if prev, ok := existing[id]; ok && !prev.Equal(meta) {
+		return existing, fmt.Errorf("%w: conflicting bitemporal metadata for %q", domaincore.ErrConflictingID, id)
+	}
+	out := make(map[string]space.BitemporalMetadata, len(existing)+1)
+	for key, value := range existing {
+		out[key] = value.Clone()
+	}
+	out[id] = meta.Clone()
+	return out, nil
+}
+
+func resolveIngestSpacePath(dom space.SpaceDomain, candidates ...string) (string, error) {
+	owner := ""
+	if dom.State.SpacePath != "" {
+		normalized, err := domaincore.NormalizeSpacePath(dom.State.SpacePath)
+		if err != nil {
+			return "", err
+		}
+		owner = normalized
+	}
+	for _, raw := range candidates {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		normalized, err := domaincore.NormalizeSpacePath(trimmed)
+		if err != nil {
+			return "", err
+		}
+		if owner == "" {
+			owner = normalized
+			continue
+		}
+		if normalized != owner {
+			return "", fmt.Errorf("%w: space path %q does not match owning space %q", domaincore.ErrInvalidInput, normalized, owner)
+		}
+	}
+	if owner == "" {
+		return "", fmt.Errorf("%w: space_path is required", domaincore.ErrInvalidInput)
+	}
+	return owner, nil
+}
+
+func nextActorSequence(state domaincore.SpaceState) uint64 {
+	assigned := state.NextSeq
+	if assigned == 0 {
+		assigned = 1
+	}
+	bump := func(seq uint64) {
+		if seq >= assigned {
+			assigned = seq + 1
+		}
+	}
+	for _, obs := range state.Ledger.Observations {
+		bump(obs.Seq)
+	}
+	for _, claim := range state.Ledger.Claims {
+		bump(claim.Seq)
+	}
+	for _, link := range state.Ledger.MentionLinks {
+		bump(link.Seq)
+	}
+	for _, tombstone := range state.Ledger.Tombstones {
+		bump(tombstone.Seq)
+	}
+	if assigned == 0 {
+		assigned = 1
+	}
+	return assigned
+}
+
+func (l *Logic) IngestObservation(
+	ctrl space.SpaceCtrl,
+	dom space.SpaceDomain,
+	req space.IngestObservationReq,
+) (space.SpaceDomain, error) {
+	_ = ctrl
+	owner, err := resolveIngestSpacePath(dom, req.SpacePath, req.Observation.SpacePath)
+	if err != nil {
+		return dom, err
+	}
+	meta, err := normalizeBitemporalMetadata(req.EffectiveInterval, req.KnownAt)
+	if err != nil {
+		return dom, err
+	}
+	base, err := initializeSpace(dom, owner)
+	if err != nil {
+		return dom, err
+	}
+	obs := req.Observation
+	obs.SpacePath = owner
+	nextState := base.State
+	nextState.SpacePath = owner
+	if _, exists := nextState.Ledger.Observations[obs.ID]; !exists {
+		obs.Seq = nextActorSequence(nextState)
+		nextState.NextSeq = obs.Seq + 1
+	}
+	ledger, err := domaincore.AppendObservation(nextState.Ledger, obs)
+	if err != nil {
+		return dom, err
+	}
+	nextState.Ledger = ledger
+	obsMeta, err := applyBitemporalMetadata(base.ObservationMetadata, obs.ID, meta)
+	if err != nil {
+		return dom, err
+	}
+	nextDom := base.Clone()
+	nextDom.State = nextState
+	nextDom.ObservationMetadata = obsMeta
+	nextDom.QueryIndex = domaincore.BuildQueryIndex(nextState)
+	if len(req.AncestorOntologies) > 0 {
+		nextDom.AncestorOntologies = space.CloneOntologyLayers(req.AncestorOntologies)
+	}
+	nextDom.RebuildSchemaIndexes()
+	return nextDom, nil
+}
+
+func (l *Logic) IngestClaim(
+	ctrl space.SpaceCtrl,
+	dom space.SpaceDomain,
+	req space.IngestClaimReq,
+) (space.SpaceDomain, error) {
+	_ = ctrl
+	owner, err := resolveIngestSpacePath(dom, req.SpacePath)
+	if err != nil {
+		return dom, err
+	}
+	meta, err := normalizeBitemporalMetadata(req.EffectiveInterval, req.KnownAt)
+	if err != nil {
+		return dom, err
+	}
+	base, err := initializeSpace(dom, owner)
+	if err != nil {
+		return dom, err
+	}
+	claim := req.Claim
+	nextState := base.State
+	nextState.SpacePath = owner
+	if _, exists := nextState.Ledger.Claims[claim.ID]; !exists {
+		claim.Seq = nextActorSequence(nextState)
+		nextState.NextSeq = claim.Seq + 1
+	}
+	ancestors := req.AncestorOntologies
+	if len(ancestors) == 0 {
+		ancestors = base.AncestorOntologies
+	}
+	onto := effectiveOntology(ancestors, nextState, "")
+	ledger, err := domaincore.AppendClaim(nextState.Ledger, onto, claim)
+	if err != nil {
+		return dom, err
+	}
+	nextState.Ledger = ledger
+	claimMeta, err := applyBitemporalMetadata(base.ClaimMetadata, claim.ID, meta)
+	if err != nil {
+		return dom, err
+	}
+	nextDom := base.Clone()
+	nextDom.State = nextState
+	nextDom.ClaimMetadata = claimMeta
+	nextDom.QueryIndex = domaincore.BuildQueryIndex(nextState)
+	if len(req.AncestorOntologies) > 0 {
+		nextDom.AncestorOntologies = space.CloneOntologyLayers(req.AncestorOntologies)
+	}
+	nextDom.RebuildSchemaIndexes()
+	return nextDom, nil
+}
+
+func (l *Logic) DecideIngestObservation(
+	ctrl space.SpaceCtrl,
+	dom space.SpaceDomain,
+	req space.IngestObservationReq,
+) (space.SpaceDomain, error) {
+	return l.IngestObservation(ctrl, dom, req)
+}
+
+func (l *Logic) DecideIngestClaim(
+	ctrl space.SpaceCtrl,
+	dom space.SpaceDomain,
+	req space.IngestClaimReq,
+) (space.SpaceDomain, error) {
+	return l.IngestClaim(ctrl, dom, req)
+}
+
+func (l *Logic) QuerySchemaDependencies(
+	ctrl space.SpaceCtrl,
+	dom space.SpaceDomain,
+	req space.QuerySchemaDepsReq,
+) (*space.QuerySchemaDepsResp, error) {
+	_ = ctrl
+	if req.Limit <= 0 {
+		return nil, fmt.Errorf("%w: limit must be positive", domaincore.ErrInvalidInput)
+	}
+	entityIDs, err := parseSchemaDepsEntityIDs(req.EntityIDs)
+	if err != nil {
+		return nil, err
+	}
+	cursorKey, hasCursor, err := decodeSchemaDepsCursor(req.Cursor, req.AsOfSeq)
+	if err != nil {
+		return nil, err
+	}
+	resp := &space.QuerySchemaDepsResp{}
+	cut, emptyCut := schemaQueryCut(req.AsOfSeq, resp)
+	if emptyCut {
+		return resp, nil
+	}
+	dom.EnsureSchemaIndexes()
+	state := dom.State
+	view := newSchemaCutView(dom, cut)
+	entitySet, keys := schemaViewKeys(view, entityIDs)
+	limit := min(req.Limit, maxQueryScanRows)
+	facts, rowsRead, truncated, nextCursor := collectSchemaDepsFacts(
+		state, dom.SchemaSubjectIndex, view, entitySet, keys, cursorKey, hasCursor, req.AsOfSeq, limit,
+	)
+	resp.Facts = facts
+	resp.RowsRead = rowsRead
+	resp.Truncated = truncated
+	resp.NextCursor = nextCursor
+	return resp, nil
+}
+
+func schemaQueryCut(asOf *uint64, resp *space.QuerySchemaDepsResp) (uint64, bool) {
+	if asOf == nil {
+		return 0, false
+	}
+	cut := *asOf
+	echo := cut
+	resp.AsOfSeq = &echo
+	return cut, cut == 0
+}
+
+func newSchemaCutView(dom space.SpaceDomain, cut uint64) *schemaCutView {
+	return &schemaCutView{
+		ledger:         dom.State.Ledger,
+		mentionIndex:   dom.SchemaMentionLinkIndex,
+		tombstoneIndex: dom.SchemaTombstoneIndex,
+		cut:            cut,
+	}
+}
+
+func collectSchemaDepsFacts(
+	state domaincore.SpaceState,
+	subjectIndex map[string][]string,
+	view *schemaCutView,
+	entitySet map[string]bool,
+	keys []string,
+	cursorKey schemaPostingKey,
+	hasCursor bool,
+	asOf *uint64,
+	limit int,
+) ([]domaincore.SignedFactRecord, int, bool, string) {
+	buckets, positions := schemaQueryBuckets(state, subjectIndex, keys, cursorKey, hasCursor)
+	var facts []domaincore.SignedFactRecord
+	rowsRead := 0
+	truncated := false
+	lastKey := schemaPostingKey{}
+	haveLast := false
+	for {
+		bestBucket, bestSeq, bestID, found := nextSchemaPosting(buckets, positions, state.Ledger.Claims)
+		if !found {
+			break
+		}
+		if asOf != nil && bestSeq > *asOf {
+			break
+		}
+		if len(facts) >= limit || rowsRead >= maxQueryScanRows {
+			if haveLast && schemaPostingWithinCut(view, bestSeq) {
+				truncated = true
+				return facts, rowsRead, truncated, encodeSchemaDepsCursor(lastKey.seq, lastKey.claimID, asOf)
+			}
+			break
+		}
+		positions[bestBucket]++
+		rowsRead++
+		lastKey = schemaPostingKey{seq: bestSeq, claimID: bestID}
+		haveLast = true
+		if fact, ok := schemaGroundFactForPosting(state, view, entitySet, bestID); ok {
+			facts = append(facts, fact)
+		}
+	}
+	return facts, rowsRead, truncated, ""
+}
+
+func schemaQueryBuckets(
+	state domaincore.SpaceState,
+	subjectIndex map[string][]string,
+	keys []string,
+	cursorKey schemaPostingKey,
+	hasCursor bool,
+) ([][]string, []int) {
+	buckets := make([][]string, len(keys))
+	positions := make([]int, len(keys))
+	for i, key := range keys {
+		buckets[i] = subjectIndex[key]
+		if hasCursor && len(buckets[i]) > 0 {
+			positions[i] = seekSchemaBucketAfter(buckets[i], state.Ledger.Claims, cursorKey)
+		}
+	}
+	return buckets, positions
+}
+
+func nextSchemaPosting(
+	buckets [][]string,
+	positions []int,
+	claims map[string]domaincore.Claim,
+) (int, uint64, string, bool) {
+	bestBucket := -1
+	var bestSeq uint64
+	var bestID string
+	for bi := range buckets {
+		if positions[bi] >= len(buckets[bi]) {
+			continue
+		}
+		id := buckets[bi][positions[bi]]
+		seq := claims[id].Seq
+		if bestBucket == -1 || seq < bestSeq || (seq == bestSeq && id < bestID) {
+			bestBucket, bestSeq, bestID = bi, seq, id
+		}
+	}
+	return bestBucket, bestSeq, bestID, bestBucket != -1
+}
+
+func schemaGroundFactForPosting(
+	state domaincore.SpaceState,
+	view *schemaCutView,
+	entitySet map[string]bool,
+	claimID string,
+) (domaincore.SignedFactRecord, bool) {
+	claim, ok := state.Ledger.Claims[claimID]
+	if !ok || !isSchemaDependencyPredicate(claim.Predicate) {
+		return domaincore.SignedFactRecord{}, false
+	}
+	if !schemaClaimSubjectMatchesView(claim, view, entitySet) {
+		return domaincore.SignedFactRecord{}, false
+	}
+	return groundedSchemaFact(state, view, claimID)
+}
+
+func parseSchemaDepsEntityIDs(ids []string) ([]string, error) {
+	if len(ids) == 0 {
+		return nil, fmt.Errorf("%w: entity_ids are required", domaincore.ErrInvalidInput)
+	}
+	entityIDs := make([]string, 0, len(ids))
+	seen := make(map[string]bool, len(ids))
+	for _, raw := range ids {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			return nil, fmt.Errorf("%w: entity id must not be blank", domaincore.ErrInvalidInput)
+		}
+		if !seen[trimmed] {
+			seen[trimmed] = true
+			entityIDs = append(entityIDs, trimmed)
+		}
+	}
+	return entityIDs, nil
+}
+
+func seekSchemaBucketAfter(
+	bucket []string,
+	claims map[string]domaincore.Claim,
+	key schemaPostingKey,
+) int {
+	lo, hi := 0, len(bucket)
+	for lo < hi {
+		mid := int(uint(lo+hi) >> 1)
+		id := bucket[mid]
+		seq := claims[id].Seq
+		if seq < key.seq || (seq == key.seq && id <= key.claimID) {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	return lo
+}
+
+func schemaViewKeys(view *schemaCutView, entityIDs []string) (map[string]bool, []string) {
+	entitySet := make(map[string]bool, len(entityIDs)*2)
+	keySet := make(map[string]bool, len(entityIDs)*2)
+	keys := make([]string, 0, len(entityIDs))
+	addKey := func(key string) {
+		if key == "" || keySet[key] {
+			return
+		}
+		keySet[key] = true
+		keys = append(keys, key)
+	}
+	for _, id := range entityIDs {
+		cluster := resolveSchemaCluster(view, id)
+		entitySet[id] = true
+		addKey(id)
+		if cluster.canonical != "" {
+			entitySet[cluster.canonical] = true
+			addKey(cluster.canonical)
+		}
+		for _, member := range cluster.members {
+			entitySet[member] = true
+			addKey(member)
+		}
+	}
+	return entitySet, keys
+}
+
+func schemaClaimSubjectMatchesView(
+	claim domaincore.Claim,
+	view *schemaCutView,
+	entitySet map[string]bool,
+) bool {
+	if len(claim.ArgMentionIDs) == 0 || slices.Contains(claim.ScalarArgIndexes, 0) {
+		return false
+	}
+	subject := strings.TrimSpace(claim.ArgMentionIDs[0])
+	if subject == "" {
+		return false
+	}
+	return entitySet[subject] || entitySet[schemaCanonical(view, subject)]
+}
+
+type schemaCluster struct {
+	canonical string
+	members   []string
+}
+
+type schemaCutView struct {
+	ledger         domaincore.SpaceLedger
+	mentionIndex   map[string][]string
+	tombstoneIndex map[string][]string
+	cut            uint64
+
+	clusterMemo       map[string]schemaCluster
+	linkActiveMemo    map[string]bool
+	obsActiveMemo     map[string]bool
+	claimActiveMemo   map[string]bool
+	tombEffectiveMemo map[string]bool
+	rootsMemo         map[string][]string
+	rootsCached       map[string]bool
+}
+
+func schemaPostingWithinCut(v *schemaCutView, seq uint64) bool {
+	return v.cut == 0 || seq <= v.cut
+}
+
+func resolveSchemaCluster(v *schemaCutView, raw string) schemaCluster {
+	if raw == "" {
+		return schemaCluster{canonical: raw}
+	}
+	if v.clusterMemo != nil {
+		if cluster, ok := v.clusterMemo[raw]; ok {
+			return cluster
+		}
+	}
+	if len(v.mentionIndex[raw]) == 0 {
+		return schemaCluster{canonical: raw}
+	}
+	visited := schemaSameAsComponent(v, raw)
+	members := make([]string, 0, len(visited))
+	for member := range visited {
+		members = append(members, member)
+	}
+	slices.Sort(members)
+	conflict := schemaComponentHasCannotLink(v, members, visited)
+	cluster := schemaCluster{canonical: members[0], members: members}
+	if conflict {
+		cluster = schemaCluster{canonical: raw, members: []string{raw}}
+	}
+	if v.clusterMemo == nil {
+		v.clusterMemo = make(map[string]schemaCluster)
+	}
+	v.clusterMemo[raw] = cluster
+	if !conflict {
+		for _, member := range members {
+			v.clusterMemo[member] = cluster
+		}
+	}
+	return cluster
+}
+
+func schemaSameAsComponent(v *schemaCutView, raw string) map[string]bool {
+	visited := map[string]bool{raw: true}
+	queue := []string{raw}
+	for head := 0; head < len(queue); head++ {
+		current := queue[head]
+		for _, linkID := range v.mentionIndex[current] {
+			other, ok := schemaSameAsNeighbor(v, linkID, current)
+			if !ok || visited[other] {
+				continue
+			}
+			visited[other] = true
+			queue = append(queue, other)
+		}
+	}
+	return visited
+}
+
+func schemaSameAsNeighbor(v *schemaCutView, linkID, current string) (string, bool) {
+	link, ok := v.ledger.MentionLinks[linkID]
+	if !ok || link.Kind != domaincore.MentionSameAs || !schemaMentionLinkActive(v, linkID) {
+		return "", false
+	}
+	other := link.RightMentionID
+	if link.LeftMentionID != current {
+		other = link.LeftMentionID
+	}
+	return other, other != ""
+}
+
+func schemaComponentHasCannotLink(v *schemaCutView, members []string, visited map[string]bool) bool {
+	for _, member := range members {
+		for _, linkID := range v.mentionIndex[member] {
+			link, ok := v.ledger.MentionLinks[linkID]
+			if !ok || link.Kind != domaincore.MentionCannotLink || !schemaMentionLinkActive(v, linkID) {
+				continue
+			}
+			if visited[link.LeftMentionID] && visited[link.RightMentionID] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func schemaCanonical(v *schemaCutView, raw string) string {
+	return resolveSchemaCluster(v, raw).canonical
+}
+
+func schemaMentionLinkActive(v *schemaCutView, linkID string) bool {
+	if v.linkActiveMemo != nil {
+		if active, ok := v.linkActiveMemo[linkID]; ok {
+			return active
+		}
+	}
+	link, ok := v.ledger.MentionLinks[linkID]
+	active := ok && schemaPostingWithinCut(v, link.Seq) && schemaObservationActive(v, link.ObsID) &&
+		!schemaHasEffectiveTombstone(v, domaincore.TargetMentionLink, linkID)
+	if v.linkActiveMemo == nil {
+		v.linkActiveMemo = make(map[string]bool)
+	}
+	v.linkActiveMemo[linkID] = active
+	return active
+}
+
+func schemaObservationActive(v *schemaCutView, obsID string) bool {
+	if v.obsActiveMemo != nil {
+		if active, ok := v.obsActiveMemo[obsID]; ok {
+			return active
+		}
+	}
+	obs, ok := v.ledger.Observations[obsID]
+	active := ok && schemaPostingWithinCut(v, obs.Seq) &&
+		!schemaHasEffectiveTombstone(v, domaincore.TargetObservation, obsID)
+	if v.obsActiveMemo == nil {
+		v.obsActiveMemo = make(map[string]bool)
+	}
+	v.obsActiveMemo[obsID] = active
+	return active
+}
+
+func schemaClaimActive(v *schemaCutView, claimID string) bool {
+	if v.claimActiveMemo != nil {
+		if active, ok := v.claimActiveMemo[claimID]; ok {
+			return active
+		}
+	}
+	claim, ok := v.ledger.Claims[claimID]
+	active := ok && schemaPostingWithinCut(v, claim.Seq) && schemaObservationActive(v, claim.ObsID) &&
+		!schemaHasEffectiveTombstone(v, domaincore.TargetClaim, claimID)
+	if v.claimActiveMemo == nil {
+		v.claimActiveMemo = make(map[string]bool)
+	}
+	v.claimActiveMemo[claimID] = active
+	return active
+}
+
+func schemaHasEffectiveTombstone(v *schemaCutView, kind domaincore.TombstoneTargetKind, targetID string) bool {
+	ids := v.tombstoneIndex[space.SchemaTombstoneTargetKey(kind, targetID)]
+	for _, id := range ids {
+		if schemaTombstoneEffective(v, id) {
+			return true
+		}
+	}
+	return false
+}
+
+func schemaTombstoneEffective(v *schemaCutView, id string) bool {
+	visiting := make(map[string]bool)
+	return schemaEvalTombstoneEffective(v, id, visiting)
+}
+
+func schemaEvalTombstoneEffective(v *schemaCutView, id string, visiting map[string]bool) bool {
+	if len(visiting) == 0 && v.tombEffectiveMemo != nil {
+		if effective, ok := v.tombEffectiveMemo[id]; ok {
+			return effective
+		}
+	}
+	tombstone, ok := v.ledger.Tombstones[id]
+	if !ok || !schemaPostingWithinCut(v, tombstone.Seq) || visiting[id] {
+		return false
+	}
+	visiting[id] = true
+	effective := true
+	for _, retractorID := range v.tombstoneIndex[space.SchemaTombstoneTargetKey(domaincore.TargetTombstone, id)] {
+		if schemaEvalTombstoneEffective(v, retractorID, visiting) {
+			effective = false
+			break
+		}
+	}
+	delete(visiting, id)
+	if len(visiting) == 0 {
+		if v.tombEffectiveMemo == nil {
+			v.tombEffectiveMemo = make(map[string]bool)
+		}
+		v.tombEffectiveMemo[id] = effective
+	}
+	return effective
+}
+
+func schemaIndependentRoots(v *schemaCutView, obsID string) []string {
+	if v.rootsCached != nil && v.rootsCached[obsID] {
+		return v.rootsMemo[obsID]
+	}
+	roots := schemaComputeIndependentRoots(v, obsID)
+	if v.rootsMemo == nil {
+		v.rootsMemo = make(map[string][]string)
+		v.rootsCached = make(map[string]bool)
+	}
+	v.rootsMemo[obsID] = roots
+	v.rootsCached[obsID] = true
+	return roots
+}
+
+func schemaComputeIndependentRoots(v *schemaCutView, obsID string) []string {
+	if !schemaObservationActive(v, obsID) {
+		return nil
+	}
+	queue := []string{obsID}
+	visited := make(map[string]bool)
+	roots := make(map[string]bool)
+	for head := 0; head < len(queue); head++ {
+		current := queue[head]
+		if visited[current] {
+			continue
+		}
+		visited[current] = true
+		obs, ok := v.ledger.Observations[current]
+		if !ok || !schemaObservationActive(v, current) {
+			continue
+		}
+		if len(obs.CitesObsIDs) == 0 {
+			if obs.SourceKind == domaincore.SourceDirectRecord || obs.SourceKind == domaincore.SourceFirsthandWitness {
+				roots[current] = true
+			}
+			continue
+		}
+		queue = append(queue, obs.CitesObsIDs...)
+	}
+	if len(roots) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(roots))
+	for id := range roots {
+		out = append(out, id)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func groundedSchemaFact(
+	state domaincore.SpaceState,
+	view *schemaCutView,
+	claimID string,
+) (domaincore.SignedFactRecord, bool) {
+	if !schemaClaimActive(view, claimID) {
+		return domaincore.SignedFactRecord{}, false
+	}
+	claim, ok := state.Ledger.Claims[claimID]
+	if !ok {
+		return domaincore.SignedFactRecord{}, false
+	}
+	roots := schemaIndependentRoots(view, claim.ObsID)
+	if len(roots) == 0 {
+		return domaincore.SignedFactRecord{}, false
+	}
+	args := slices.Clone(claim.ArgMentionIDs)
+	scalar := make(map[int]bool, len(claim.ScalarArgIndexes))
+	for _, idx := range claim.ScalarArgIndexes {
+		scalar[idx] = true
+	}
+	for i := range args {
+		if scalar[i] {
+			continue
+		}
+		if resolved := schemaCanonical(view, args[i]); resolved != "" {
+			args[i] = resolved
+		}
+	}
+	origin := state.SpacePath
+	namespaced := make([]string, 0, len(roots))
+	for _, root := range roots {
+		namespaced = append(namespaced, namespaceQueryRoot(origin, root))
+	}
+	return domaincore.SignedFactRecord{
+		Predicate:        claim.Predicate,
+		Args:             args,
+		EntityArgIndexes: queryNonScalarIndexes(len(args), claim.ScalarArgIndexes),
+		Polarity:         claim.Polarity,
+		NamespacedRoots:  namespaced,
+		OriginSpacePath:  origin,
+		ClaimID:          claim.ID,
+	}, true
 }
 
 func mapDomainErrCode(err error) string {
