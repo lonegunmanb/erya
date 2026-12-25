@@ -1,76 +1,58 @@
 ---
 name: "adversarial-testing"
-description: "Adversarial self-testing discipline for erya: red-first TDD, real Mangle & ledger seam tests, Go test hygiene (DO/DON'T), and a 5-axis epistemic counterexample matrix to defeat confirmation bias before completing tasks."
-compatibility: "Requires go on PATH."
-metadata:
-  source: "Adapted from sofa-adversarial-testing for erya epistemic ontology & Mangle reasoning engine"
+description: "Project-agnostic mechanical adversarial testing discipline: mode-safe TDD (test-author vs implementation), real entry/serialization seams, and a 5-probe bug-escape matrix targeting sibling-method interference, key/quota collisions, weak oracles, fault-rollback pollution, and in-memory seam bypasses."
 ---
 
-# Adversarial Self-Testing for `erya`
+# Adversarial Testing Discipline
 
-Unit tests written *after* your implementation suffer from **confirmation bias**: they verify the happy path you just coded while leaving epistemic, provenance, and boundary seams wide open. Before marking any feature or `tasks.md` slice complete, switch hats and try to **break your own diff like a hostile reviewer**.
+Tests written to confirm your own mental model typically verify the happy path while leaving real failure seams wide open. Before completing your task, switch hats and **mechanically falsify** the change across real boundaries.
 
-## Core Rules
+## 1. Execution Mode Contract (Test-Author vs. Implementation)
 
-1. **Red-First TDD, Real Failure Shapes & Real Engine Seams.**
-   - **Write failing tests FIRST** (especially for bug fixes and epistemic edge cases): reproduce the **exact real failure shape** — never substitute an easier, simplified toy input — confirm it fails before your edit, then turn it green.
-   - **Test behavior through public APIs / real entry points**, not mocked illusions. For L1+ epistemic slices, instantiate the real domain engine with real `codeberg.org/TauCeti/mangle-go` parsing, stratification, evaluation, and `provenance.MemoryRecorder` wiring; for L0 runtime/toolchain slices, exercise real `analysistest.Run`, `actorrt.MemHarness`, `relay.NewInMemoryBus`, `daprhost.Start`, `specgen.GenerateGo`/`GenerateTLA`, and `tlcrunner.Verify` entry points with realistic zero-value defaults.
-   - **Validate actual serialized shapes & deterministic ordering across boundaries**: for JSON/storage/wire contracts, assert real serialized field names, types, explicit `null` vs omitted values, enum strings, and deterministic slice ordering (no Go `map` iteration jitter).
-   - Only add narrow same-package white-box tests for intricate pure algorithms (citation cycle detection, retraction forest evaluation, `SAME_AS` / `CANNOT_LINK` union-find clustering) whose combinatorial corners are impractical to exhaust solely through outer APIs — never export internal functions just to test them.
+Identify your role in the workflow first and follow its exact gate:
 
-2. **Write ONE consolidated `Test<Feature>_Adversarial` table-driven matrix before finishing.**
-   Cover every axis that applies to your diff (skip an axis only if provably inapplicable):
+- **Test-Author Mode (pre-implementation / `*_tests` worker)**:
+  - Strictly respect allowed `writable_paths`. Do not write tests requiring hooks in read-only modules unless those hooks already exist.
+  - **Compilation & Unimplemented Symbols**: Drive new behavior through **existing public entrypoints** (CLI args, command dispatchers, config/DSL parsers, message envelopes, public interfaces) whenever feasible. Reference brand-new symbols only if stubs already exist or your writable scope explicitly permits adding minimal signature stubs.
+  - **No Line-1 Skip**: Execute full fixture setup and the real production trigger FIRST. For bug fixes, assert that the **current broken behavior reproduces** first (for greenfield features, assert valid fixture setup and baseline pre-state instead), then place a single greppable skip marker (`PENDING_IMPL: <expected post-fix invariant>`) **immediately before** assertions requiring unimplemented code.
+- **Implementation / Standalone Mode (`*_impl` or single-pass worker)**:
+  - **Zero Ghost Skips**: Eliminate every `PENDING_IMPL` skip in touched modules (searching for `PENDING_IMPL` across your target scope must return zero matches) and turn pre-authored assertions green without weakening them.
+  - When fixing bugs or reworking without pre-authored tests: write the failing test reproducing the **exact real failure shape** FIRST, confirm it fails, then implement the fix.
 
-   | Axis | Concrete `erya` Counterexamples to Try |
-   |---|---|
-   | **1. Scope Overlap, Precedence & Identity Collisions** | Same-name `CASE_LOCAL` vs `GLOBAL_ACTIVE` vs `DEPRECATED` ontology terms/rules (`CaseID` cross-bleed or post-`PromoteTerm` shadowing); conflicting `SAME_AS` + `CANNOT_LINK` triangles (`A == B`, `B == C`, `A != C`); unregistered `<scope>:<key>` mentions vs registered `ScopedMention`s (preventing `"" == ""` empty-key false merges); `CANDIDATE` vs `APPROVED` vs `ONE_SHOT_GRANT` (`BoundCaseID` must never leak to another case) and `CounterexampleTriggers` overriding minimum-exposure shortcuts. |
-   | **2. Fail-Closed Grounding, Echo Loops & Nil Seams** | Circular `HEARSAY_REPOST` citations (`A -> B -> A`) or reposts citing missing/retracted `ObsID`s must resolve to zero roots (`UNKNOWN`); multi-outlet reposts and diamond Mangle proof paths sharing one witness must collapse to `1` independent root; unknown predicates, arity mismatches, missing `AccessRequest.Question`, or empty `CandidateAccessOptions` must fail closed without falling back to another entry. |
-   | **3. Out-of-Order Arrival, Retraction Trees & Time-Cut Isolation** | Orphan `RETRACT` arriving *before* target `Claim`/`Observation`; repost arriving *before* root witness; nested retract-of-retract chains; duplicate `Observation.ID` / `Claim.ID` idempotent replay; arrival-order permutations converging to identical `Belief` and `CanonicalMentions` state; `AsOfSeq` historical queries and `ReplayCandidateRule` masked-outcome runs leaking zero future facts and mutating zero live `RuleDef.Telemetry`. |
-   | **4. Encoding, Bounds & Excerpt / Atom Integrity** | Multi-byte UTF-8 (Chinese excerpts, surface text, special punctuation/quotes/newlines inside Mangle string constants); invalid predicate identifiers or non-stratified Datalog negation cycles rejected cleanly at `RegisterTerm`/`RegisterRule`; high-fanout proof DAGs hitting `MaxProofs` caps without panic; raw `Observation.Excerpt` remaining immutable when misextracted `Claim`s are retracted. |
-   | **5. Blast-Radius Completeness & Sibling Isolation** | Retracting a witness withdraws direct claims, citing reposts, and multi-hop Mangle derivations, flags dependent `JudgmentReceipt`s and `ANSWERED` `Inquiry` records (`REOPENED_NEEDS_REVIEW`), **while preserving independently grounded conclusions** (e.g. `poi` backed by disjoint accident record); backward compatibility with `specs/*/contracts/` and zero accidental edits outside task scope. |
+## 2. The 5 Mechanical Adversarial Probes
 
-3. **Go Test Hygiene (DO / DON'T).**
-   - **DO**:
-     - Write tests FIRST (TDD) and use descriptive scenario names (`Test<Area>_<Scenario>`).
-     - Use table-driven tests for comprehensive positive + error + adversarial edge-case coverage.
-     - Assert observable epistemic invariants (status, deduplicated root sets, blast-radius lists, canonical clusters) — not merely `err == nil` or fragile internal counters.
-     - Mark test helpers with `t.Helper()` and release all temp dirs/servers/handles with `t.Cleanup()`.
-     - Use `t.Parallel()` for independent tests that do **not** call `t.Setenv` / `os.Chdir` or mutate shared package state.
-   - **DON'T**:
-     - Don't delete, weaken assertions in, or `t.Skip()` existing tests merely to get green.
-     - Don't mock `mangle-go` or ledger internals — test against real in-process Mangle evaluation and provenance recording.
-     - Don't skip error paths or ignore order-dependent flakiness (fix non-deterministic map iteration at the root; never mask with retries).
-     - Don't use `time.Sleep()` for synchronization (use channels or deterministic barriers).
-     - Don't use `time.Now()` in deterministic kernel/ledger tests; pass fixed `time.Date(...)` values or zero `time.Time{}`.
-     - Verify every slice before completion with `go run ./scripts/check-go-quality.go` (which runs `gofmt`, `go vet`, `golangci-lint`, `hookspurity`, `golang.org/x/tools/cmd/deadcode`, the full test suite, and on-demand TLA+ proofs).
+Consolidate adversarial scenarios into a dedicated `Adversarial` test suite/matrix (plus race/concurrency checks where applicable). At the top of that test function, write a 5-line comment mapping **Probe 1–5** to either the specific subtest covering it or `N/A (<concrete structural reason, e.g., pure stateless math function>)`.
 
-## Test-Author Case Design Checklist (4 Classic QA Methods)
+1. **Sibling Entrypoints & Background Loops (`New State × Existing Operations`)**
+   - Locate the state owner (struct, class, actor, module, or state machine) and enumerate **all existing public operations, lifecycle teardown hooks (`Close`/`Stop`/`Cancel`), and background loops/timers**.
+   - While the owner is in the **new or modified state**, interleave and concurrently invoke existing sibling read/write operations and teardown hooks (with the language's race detector enabled) to catch state clobbering, stale caches, data races, and false completion signals.
 
-When authoring tests up front (especially in `*_tests` Test-Author workers), systematically derive cases from these 4 methods to maximize first-round defect catch without bloating `-race` runtime:
+2. **Shared Container, Key-Space & Quota Collision**
+   - Whenever distinct concepts share a map, table, cache, queue, slice, or namespace: inject **identical raw IDs/names across distinct entity kinds, scopes, or versions** and assert zero overwrite or cross-scope leakage.
+   - **Full-Quota Preemption**: Fill user/payload capacity to its exact hard limit (e.g., `N/N` slots, max buffer/queue size), then trigger system-level control actions (shutdown, eviction, tombstoning, administrative override) to verify control paths are not starved or bypassed by user data limits.
 
-1. **Boundary Value Analysis**:
-   - **Output length bounds**: for CLI `stderr`, `APIError.Details`, or multi-row lists, include at least one multi-item payload **> 512 bytes** to catch hidden truncation caps (e.g. 256B sanitizers).
-   - **Identifier bounds**: for opaque IDs (link IDs, entity IDs, keys), test **leading/trailing whitespace** (`" id "` vs `"id"`), path-traversal dot segments (`../`), URL-reserved chars (`/`, `?`, `#`, `%`), empty/blank strings, and multi-byte UTF-8.
-   - **Numeric & paging bounds**: test omitted vs `0` vs `-1` vs `limit` vs `limit+1` (e.g. `--max-hops`, `--limit`, `page_size+1`).
-2. **Equivalence Partitioning (Complete + Non-Redundant)**:
-   - Cover every distinct **principal × input-shape** equivalence class (e.g. Owner direct commit vs non-Owner PR-approved commit; pure entity args vs scalar-bearing args; omitted vs explicit `null` vs invalid enum).
-   - Pick **1 minimal representative** per class — never seed thousands of duplicate rows in `-race` unit tests (keep 2,000+ row throughput checks in `Benchmark*`).
-3. **Data-Flow Slicing (Cut at Persistence & Async Boundaries)**:
-   - Slice tests at state-commit and async-projection handoffs (e.g. after `SpaceActor` write before/after `SpaceCatalogActor` projection settles, after PR approval commit, and with an unrelated concurrent catalog write interleaved during wait) instead of only testing monolithic happy paths.
-4. **Exploratory 3-Layer Model (Focus on Feature Interactions)**:
-   - After single-feature checks, explicitly include **3–5 high-risk feature-interaction pairs** (e.g. `default_object_visibility × PR approval commit`, `entity move × search/catalog privacy`, `--max-hops 0 × imports`, `--dry-run × rollback-bot`).
-   - **Existing-Entrypoint & Upgrade/Rollback Impact Scan**: Whenever introducing a new lifecycle state (e.g. `Archived`, `Paused`), retiring a feature, or changing persisted formats, enumerate ALL existing write/query entrypoints in the same package/layer (e.g. `CreateSpace`, `MoveEntity`, `ProposePeerLink`, `SyncFootprint`, `scope_collector`) and add explicit tests for (a) each existing entrypoint encountering the new state, and (b) persisted pre-upgrade records / outbox items / rollback compatibility.
-   - Prefer `httptest.ResponseRecorder` for HTTP contract tests, reserve real TCP `httptest.NewServer` / SQLite for streaming/search/E2E seams, and never re-invoke exported `Test*` functions inside `t.Run` (use unexported helpers).
-5. **Two-Worker Test-Author (`*_tests`) Execution & Blind-Spot Rules**:
-   - **Never `t.Skip` on line 1**: Run the full fixture setup and production trigger FIRST so invalid fixtures fail immediately (and bug-fix tests prove reproduction of the old broken behavior); place `t.Skip("pending implementation in next worker")` ONLY immediately before the post-fix assertion(s).
-   - **Production Seam Requirement**: Include at least **1 real-wiring test** that flows from the real public entrypoint through production glue/builders to the real exit boundary (avoid testing only isolated helpers).
-   - **3 High-Yield Blind-Spot Checks**: Always cover (a) **principal/session switch isolation** (sign-out, principal change, permission downgrade never leaks cached drafts/state), (b) **in-flight async / cancel / duplicate-retry idempotency** (canceled request lease release, duplicate RPC retry, stale response arriving late), and (c) **real cross-boundary wire shapes** (RPC error-string transport, URL-encoded `:`/`/`, JSON `[]` vs `null`).
-   - **Respect `*_impl`'s `writable_paths` Boundary**: Before asserting behavior that depends on an adjacent read-only package/layer outside the slice's `writable_paths`, verify that the read-only layer ALREADY implements the needed production hook; never author a blocking test that forces `*_impl` to edit read-only files.
+3. **Independent Oracles & Lifecycle Survival (No Self-Blinding)**
+   - **Do not trust self-reported telemetry** (e.g., `result.ItemsScanned`, `result.Truncated`, or status flags cleared within the same step). Wrap underlying I/O, storage, or compute sinks with an independent spy/counter to verify actual read/write counts, pushed-down limits, and resource bounds.
+   - Verify state invariants survive **persistence reload / component restart AND a subsequent sibling mutation** — not merely an immediate in-memory getter.
+   - **Killability Check**: Mentally (or temporarily during implementation) remove the production guard; if the test would still pass, the assertion is self-blinding and must be rewritten.
 
-## Pre-Complete 60-Second Self-QC Checklist
+4. **Fault-Rollback Purity, In-Flight Cancellation & Context Switch**
+   - **Failed-Write / Failed-Load Purity**: Inject persistence/sink write failures and startup load errors; assert in-memory caches or projections **do not expose uncommitted mutations** and do not cache transient read failures as valid empty state.
+   - **In-Flight & Idempotent Replay**: Mutate inputs or cancel execution while an async task/operation is in-flight (late completions must not clobber newer state). Replay duplicate events/commands and semantically equivalent inputs in alternate representations (e.g., non-UTC timezone offsets vs. `Z`, unnormalized paths) without double-transitioning or false conflicts.
+   - **Context / Principal Isolation**: Switch active user, tenant, workspace, profile, or permission level mid-session and verify zero cached state or draft leakage.
 
-Before marking implementation complete, verify all four:
-- [ ] Every requirement and constrained field in the active `spec.md`, `data-model.md`, and `contracts/` has both production enforcement and a test asserting it.
-- [ ] At least one end-to-end test exercises the **real production constructor/entry point** for the active layer (for L0 Stage 1 slices: real `analysistest` / `MemHarness` / `daprhost` / `specgen` / containerized `tlcrunner`; for L1+ slices: real `internal/domain` + `mangle-go` evaluation & provenance path) with default options, checking serialized shapes wherever an I/O or wire boundary is touched.
-- [ ] Every applicable row of the 5-axis adversarial matrix above has a red-then-green regression case reproducing the real failure shape (including permutation/out-of-order checks where state transitions are involved).
-- [ ] `go run ./scripts/check-go-quality.go` passes cleanly with zero `golangci-lint` warnings, zero `deadcode` unreachable functions, zero test failures, and zero map-order nondeterminism.
+5. **Zero-Bypass External Seam & Production Assembly**
+   - Instantiate components through the **real production constructor/wiring path** with realistic defaults (including `nil`/unset optional dependencies, empty caches, and default flags) rather than hand-crafted test shortcuts.
+   - Cross at least one **real external serialization or I/O boundary** matching the project's actual interface (e.g., raw CLI `argv`/`stdin`/`stdout` bytes, on-disk file format/SQLite, IPC/RPC wire bytes, AST/DSL parser text, or local loopback transport) — avoid reducing boundary contract tests to in-memory object passing.
+   - Feed boundary-hostile inputs: language zero-values (e.g., zero timestamps, uninitialized enums), omitted vs. `null` vs. zero vs. empty collection, escaped/non-ASCII UTF-8 keys and identifiers, canonical float/int representations (`1` vs `1.0`), path-traversal/reserved characters (`../`, spaces, delimiters), oversized error/output payloads (exposing hidden buffer truncations), and error-type loss across serialized boundaries.
+
+## 3. Universal Test Hygiene
+
+- **Determinism**: Avoid wall-clock `sleep` for synchronization (use channels, condition barriers, deterministic clocks, or bounded polling helpers). Pass fixed timestamps/seeds into pure domain logic. Clean up temporary files, processes, and handles deterministically on test exit.
+- **Speed & Pyramid Budget**: Keep `-race` suites fast. Run high-cardinality combinatorial/malformed-input matrices through **in-process byte-level codecs/parsers and in-memory fakes** (never spawn subprocesses, disk DB migrations, or network listeners inside tight table loops); reserve heavy infrastructure (loopback sockets/IPC, on-disk storage, compiled CLI subprocesses) for **1–3 real-wiring seam tests per changed boundary**.
+- **Verification**: Run the project's test runner with race detection enabled and caching disabled on changed modules, followed by the project's linter/static analyzer. Never delete, skip, or weaken existing assertions just to turn a build green.
+
+## 4. Pre-Submit Gate
+
+- **If Test-Author (`*_tests`)**: (1) Target modules compile and pass the test runner; (2) The `Adversarial` suite explicitly maps all 5 probes; (3) Every `PENDING_IMPL` skip sits *after* real setup/trigger (and after pre-fix failure reproduction); (4) Zero edits outside allowed paths.
+- **If Implementation / Standalone (`*_impl`)**: (1) Zero `PENDING_IMPL` markers remain; (2) All planned parity rows and applicable 5-probe cases pass; (3) At least one real-wiring + real-boundary test passes; (4) Delivery summary records exact test names and `file:line` production entrypoints.
