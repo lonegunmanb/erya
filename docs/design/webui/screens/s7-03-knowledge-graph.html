@@ -351,9 +351,9 @@
       </div>
 
       <nav class="hud-nav" aria-label="核心工作区">
-        <button class="hud-tab" type="button" onclick="toast('跳转工作区 1：new-01 词条百科工作区')">词条百科</button>
+        <button class="hud-tab" id="nav-tab-wiki" type="button" onclick="toast('跳转工作区 1：new-01 词条百科工作区')">词条百科</button>
         <button class="hud-tab" type="button" onclick="toast('跳转工作区 2：new-02 审查与待办收件箱')">审查与待办 <span class="tab-pill tabular">5</span></button>
-        <button class="hud-tab active" type="button"><span class="tri">▲</span> 关联图谱</button>
+        <button class="hud-tab active" id="nav-tab-graph" type="button" onclick="closePendingWikiPreview()"><span class="tri">▲</span> 关联图谱</button>
         <button class="hud-tab" type="button" onclick="toast('跳转工作区 4：new-04 目录与实体管理器（批量剪切粘贴/拖拽移动与成员权限）')">目录管理</button>
       </nav>
 
@@ -420,7 +420,41 @@
 
       <!-- RIGHT MAIN GRAPH STAGE + COLLAPSIBLE TELEMETRY -->
       <div class="right-stack" id="right-stack">
-        <main class="graph-main">
+        <!-- FULL-WORKSPACE 01 WIKI PENDING ENTRY VIEW (Replaces graph main in-place — ZERO floating popup!) -->
+        <main class="graph-main" id="pending-wiki-workspace" hidden style="background:var(--bg-void); overflow:hidden;">
+          <div style="padding:8px 16px; background:rgba(154,120,56,0.16); border-bottom:1px solid var(--sig-amber); display:flex; align-items:center; justify-content:space-between; gap:12px; flex-shrink:0;">
+            <span id="pw-banner-text" style="font-size:12.5px; font-weight:700; color:var(--sig-amber-hi);">⏳ 待审新增词条（01 词条百科工作区）</span>
+            <div style="display:flex; align-items:center; gap:8px;">
+              <button class="btn btn-sm btn-sage-solid" id="pw-approve-btn" type="button">✓ 批准生效</button>
+              <button class="btn btn-sm" id="pw-reject-btn" style="border-color:var(--sig-crimson); color:var(--sig-crimson-hi);" type="button">✕ 驳回</button>
+              <button class="btn btn-sm btn-ice" type="button" onclick="closePendingWikiPreview()">← 返回关联图谱</button>
+            </div>
+          </div>
+          <div style="padding:10px 18px; background:var(--bg-surface); border-bottom:1px solid var(--border-strong); display:flex; align-items:center; justify-content:space-between; flex-shrink:0;">
+            <div style="display:flex; align-items:center; gap:10px;">
+              <span class="badge b-amber" id="pw-kind-badge">⏳ 待审词条</span>
+              <strong id="pw-title" style="font-family:var(--font-display); font-size:18px; color:#DCE5F0;">待审词条</strong>
+              <code id="pw-route" style="font-size:11.5px; color:var(--sig-ice-hi);">/wiki/pending/pr_1</code>
+            </div>
+            <div style="display:flex; gap:6px; font-size:12px;">
+              <span class="badge b-ice">阅读（待审预览）</span>
+              <span class="badge b-slate">待审核 (1)</span>
+              <span class="badge b-slate">历史 (0)</span>
+            </div>
+          </div>
+          <div style="flex:1; min-height:0; display:grid; grid-template-columns:200px 1fr 340px;">
+            <aside style="border-right:1px solid var(--border-subtle); background:var(--bg-surface); padding:14px 12px; font-size:12px; color:var(--text-secondary);">
+              <div style="font-family:var(--font-mono); font-size:10.5px; font-weight:700; color:var(--text-muted); margin-bottom:10px;">词条目录 // TOC</div>
+              <div style="padding:5px 8px; border-left:2px solid var(--sig-ice-hi); color:#DCE5F0; font-weight:600;">1. 词条摘要与结构化关联</div>
+              <div style="padding:5px 8px; margin-top:4px;">2. 提议理由与原始依据核验</div>
+              <div style="padding:5px 8px; margin-top:4px;">3. PR 行内批注线程</div>
+            </aside>
+            <article id="pw-body" style="padding:20px 26px; overflow-y:auto; font-size:13.5px; line-height:1.75; background:var(--bg-void);"></article>
+            <aside id="pw-inspector" style="border-left:1px solid var(--border-strong); background:var(--bg-surface); padding:14px; overflow-y:auto; display:flex; flex-direction:column; gap:10px;"></aside>
+          </div>
+        </main>
+
+        <main class="graph-main" id="graph-workspace-main">
           <!-- Row 1: UNION_EVAL Hop Controller + Budget + Drag & Legend Controls -->
           <div class="graph-toolbar">
             <div class="tb-group">
@@ -546,28 +580,6 @@
             <div class="log-row amber"><span style="color:var(--text-muted);">10:41:52</span><span style="color:var(--sig-amber-hi); font-weight:700;">PeerLinkPending</span><span>lnk-204 · 沪上商业集团 跨目录产权握手 (待目标确认)</span><span style="text-align:right; color:var(--text-muted);">#005119</span></div>
           </div>
         </footer>
-      </div>
-    </div>
-
-    <!-- PENDING WIKI FULL-PAGE PREVIEW MODAL (Simulates jumping to new-01 /wiki/pending/{id}) -->
-    <div class="modal-backdrop" id="pending-wiki-modal" hidden onclick="if(event.target===this) closePendingWikiPreview()">
-      <div class="modal-card reticle" style="width:760px; max-width:92vw;">
-        <span class="rc tl"></span><span class="rc tr"></span><span class="rc bl"></span><span class="rc br"></span>
-        <div style="padding:8px 14px; background:rgba(154,120,56,0.16); border-bottom:1px solid var(--sig-amber); display:flex; align-items:center; justify-content:space-between; gap:10px;">
-          <span id="pw-banner-text" style="font-size:12px; font-weight:700; color:var(--sig-amber-hi);">⏳ 待审新增词条预览</span>
-          <button class="btn btn-sm" type="button" onclick="closePendingWikiPreview()">← 返回关联图谱</button>
-        </div>
-        <div class="modal-head" style="justify-content:space-between;">
-          <div style="display:flex; align-items:center; gap:10px;">
-            <strong id="pw-title" style="font-family:var(--font-display); font-size:16px; color:#DCE5F0;">待审词条</strong>
-            <code id="pw-route" style="font-size:11px; color:var(--sig-ice-hi);">/wiki/pending/pr_1</code>
-          </div>
-          <div style="display:flex; gap:8px;">
-            <button class="btn btn-sm btn-sage-solid" id="pw-approve-btn" type="button">✓ 批准生效</button>
-            <button class="btn btn-sm" id="pw-reject-btn" style="border-color:var(--sig-crimson); color:var(--sig-crimson-hi);" type="button">✕ 驳回</button>
-          </div>
-        </div>
-        <div id="pw-body" style="padding:16px 18px; font-size:13px; max-height:62vh; overflow-y:auto;"></div>
       </div>
     </div>
 
@@ -1340,38 +1352,63 @@
     function openPendingWikiPreview(nodeId) {
       const n = nodes.find(x => x.id === nodeId);
       if (!n) return;
-      const bd = document.getElementById('pending-wiki-modal');
-      if (!bd) return;
+      const ws = document.getElementById('pending-wiki-workspace');
+      const gm = document.getElementById('graph-workspace-main');
+      if (!ws || !gm) return;
       const isArc = n.pendingOp === 'ARCHIVE';
       document.getElementById('pw-title').textContent = n.label;
       document.getElementById('pw-route').textContent = `/wiki/pending/pr_${n.id}`;
+      document.getElementById('pw-kind-badge').textContent = isArc ? '⊘ 待审软删除' : '+ 待审新增词条';
       document.getElementById('pw-banner-text').textContent = isArc
-        ? `⊘ 待审软删除词条（提议者：${n.pendingProposer || '▲ claude (MCP)'} · 尚未归档，点击批准后移入回收站）`
-        : `⏳ 待审新增词条（提议者：${n.pendingProposer || '▲ claude (MCP)'} · 尚未生效，绝不参与 Mangle 推演）`;
+        ? `⊘ 01 词条百科 · 待审软删除预览（提议者：${n.pendingProposer || '▲ claude (MCP)'} · 尚未归档）`
+        : `⏳ 01 词条百科 · 待审新增词条预览（提议者：${n.pendingProposer || '▲ claude (MCP)'} · 尚未生效，绝不参与 Mangle 推演）`;
       document.getElementById('pw-body').innerHTML = `
-        <h3 style="margin:0 0 8px; color:#DCE5F0; font-size:14px;">1. 词条摘要与结构化关联</h3>
-        <p style="margin:0 0 10px; line-height:1.7; color:var(--text-primary);">
+        <h2 style="margin:0 0 10px; color:#DCE5F0; font-size:15px; border-bottom:1px solid var(--border-subtle); padding-bottom:6px;">1. 词条摘要与结构化关联</h2>
+        <p style="margin:0 0 14px; color:var(--text-primary);">
           本词条由 <span class="badge b-ice">${n.pendingProposer || '▲ claude (MCP)'}</span> 通过受托凭据提议写入目录 <code>/china/shanghai/sales</code>：
-          关联客户 <span style="padding:1px 6px; border:1px solid #4D7396; background:#1B2638; color:#8DB4D6;">⬡ 王先生</span>，
-          并附带待审声明 <span style="padding:1px 6px; border:1px dashed #DFB564; background:rgba(154,120,56,0.14); color:#DFB564;">◇ ${isArc ? '拟软归档并断开跨目录 PeerLink' : '拟签合规审查 / 事件归属'}</span>。
+          关联客户 <span style="padding:1px 7px; border:1px solid #4D7396; background:#1B2638; color:#8DB4D6; font-weight:600;">⬡ 王先生</span>，
+          并附带待审声明 <span style="padding:1px 7px; border:1px dashed #DFB564; background:rgba(154,120,56,0.14); color:#DFB564; font-weight:600;">◇ ${isArc ? '拟软归档并断开跨目录 PeerLink' : '拟签合规审查 / 事件归属'}</span>。
         </p>
-        <h3 style="margin:12px 0 8px; color:#DCE5F0; font-size:14px;">2. 提议理由与原始依据核验</h3>
-        <p style="margin:0 0 10px; line-height:1.7; color:var(--text-secondary);">${n.pendingReason || '外部受托 Agent 整理原始材料后提交的待审提案，已自动通过语法与权限脱敏校验。'}</p>
-        <div style="padding:8px 10px; border-left:3px solid var(--sig-amber-hi); background:var(--bg-inset); font-size:12px; color:var(--text-secondary);">
-          <strong style="color:var(--sig-amber-hi);">💬 PR 行内批注（支持直接点评让对方/Agent 修改）</strong>
-          <div style="margin-top:6px; display:flex; gap:6px;">
-            <input id="pw-inline-cmt" type="text" placeholder="在此发表行内批注（如：请补充法务联系人电话与附件页码）..." style="flex:1; background:var(--bg-surface); border:1px solid var(--border-strong); color:#DCE5F0; padding:5px 8px; font-size:12px; outline:none;" />
-            <button class="btn btn-sm btn-ice" type="button" onclick="toast('已提交 PR 行内批注，待对方/Agent 修订后重审')">提交批注</button>
+        <h2 style="margin:18px 0 10px; color:#DCE5F0; font-size:15px; border-bottom:1px solid var(--border-subtle); padding-bottom:6px;">2. 提议理由与原始依据核验</h2>
+        <p style="margin:0 0 14px; color:var(--text-secondary);">${n.pendingReason || '外部受托 Agent 整理原始材料后提交的待审提案，已自动通过语法与权限脱敏校验。'}</p>
+        <h2 style="margin:18px 0 10px; color:#DCE5F0; font-size:15px; border-bottom:1px solid var(--border-subtle); padding-bottom:6px;">3. PR 行内批注线程</h2>
+        <div style="padding:10px 12px; border-left:3px solid var(--sig-amber-hi); background:var(--bg-surface); font-size:12.5px; color:var(--text-secondary);">
+          <strong style="color:var(--sig-amber-hi);">💬 发表行内批注（指出问题让对方 / MCP Agent 修订）</strong>
+          <div style="margin-top:8px; display:flex; gap:8px;">
+            <input id="pw-inline-cmt" type="text" placeholder="输入批注意见（例如：请补充法务联系人电话与附件页码）..." style="flex:1; background:var(--bg-inset); border:1px solid var(--border-strong); color:#DCE5F0; padding:6px 10px; font-size:12px; outline:none;" />
+            <button class="btn btn-sm btn-ice" type="button" onclick="toast('已提交 PR 行内批注，通知对方/Agent 修订')">提交批注</button>
+          </div>
+        </div>`;
+      document.getElementById('pw-inspector').innerHTML = `
+        <div class="box">
+          <div class="box-head"><span>审批与隔离状态</span><span class="badge ${isArc ? 'b-crimson' : 'b-amber'}">PENDING</span></div>
+          <div class="kv-row"><div class="kv-k">提交来源</div><div class="kv-v" style="color:#7DD3E8;">${n.pendingProposer || '▲ claude (MCP)'}</div></div>
+          <div class="kv-row"><div class="kv-k">归属目录</div><div class="kv-v">/china/shanghai/sales</div></div>
+          <div class="kv-row"><div class="kv-k">推演隔离</div><div class="kv-v" style="color:var(--sig-amber-hi);">批准前绝不进入推理</div></div>
+          <div class="kv-row"><div class="kv-k">无权访问</div><div class="kv-v">严格返回通用 404</div></div>
+        </div>
+        <div class="box">
+          <div class="box-head"><span>附带原始依据 ◉</span><span class="badge b-sage">PDF</span></div>
+          <div style="padding:9px 10px; font-size:12px; color:var(--text-secondary); line-height:1.55;">
+            <div><strong style="color:#DCE5F0;">合规审查函.pdf</strong> (480 KB)</div>
+            <div style="margin-top:6px;">法务合规前置审查函：确认商铺租赁前需完成主体资质复核。</div>
           </div>
         </div>`;
       document.getElementById('pw-approve-btn').onclick = () => approvePendingNode(n.id);
       document.getElementById('pw-reject-btn').onclick = () => rejectPendingNode(n.id);
-      bd.hidden = false;
+      gm.hidden = true;
+      ws.hidden = false;
+      const tw = document.getElementById('nav-tab-wiki'), tg = document.getElementById('nav-tab-graph');
+      if (tw && tg) { tw.classList.add('active'); tg.classList.remove('active'); }
     }
 
     function closePendingWikiPreview() {
-      const bd = document.getElementById('pending-wiki-modal');
-      if (bd) bd.hidden = true;
+      const ws = document.getElementById('pending-wiki-workspace');
+      const gm = document.getElementById('graph-workspace-main');
+      if (ws) ws.hidden = true;
+      if (gm) gm.hidden = false;
+      const tw = document.getElementById('nav-tab-wiki'), tg = document.getElementById('nav-tab-graph');
+      if (tw && tg) { tw.classList.remove('active'); tg.classList.add('active'); }
     }
 
     function isNodeVisible(n) {
