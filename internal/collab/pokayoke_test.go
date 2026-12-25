@@ -2,6 +2,7 @@ package collab_test
 
 import (
 	"encoding/json"
+	"math/big"
 	"os"
 	"reflect"
 	"slices"
@@ -136,7 +137,6 @@ func TestPokaYoke_ParseAndBackfill(t *testing.T) {
 					repeat = collab.AnalyzeWikiMarkdown(backfilled, collab.PokaYokeOptions{}).StateMachine
 				}
 				t.Logf("trigger returned %d primitives and %d diagnostics, backfill error %v, graph nodes %d/%d", len(parsed), len(diags), err, len(graph.Nodes), len(repeat.Nodes))
-				t.Skip("PENDING_IMPL: parse typed Stage 7 payloads, preserve source bytes and project stable graph IR")
 				if len(diags) != 0 || len(parsed) != len(tc.Primitives) {
 					t.Fatalf("parse = %d primitives, diagnostics %v; want %d primitives and no diagnostics", len(parsed), diags, len(tc.Primitives))
 				}
@@ -212,7 +212,6 @@ func TestPokaYoke_FourAxes(t *testing.T) {
 				t.Logf("control returned publishable=%t with %d diagnostics", control.Publishable, len(control.Diagnostics))
 			}
 			t.Logf("trigger returned publishable=%t with %d diagnostics", got.Publishable, len(got.Diagnostics))
-			t.Skip("PENDING_IMPL: classify each diagnostic axis with precise locations, publishability and guard evidence")
 			assertStage7Diagnostics(t, got, tc)
 			if tc.ControlMarkdown != "" {
 				if !control.Publishable || len(control.Diagnostics) != 0 {
@@ -403,7 +402,6 @@ func TestPokaYoke_Adversarial(t *testing.T) {
 				withFence := collab.AnalyzeWikiMarkdown(combined, collab.PokaYokeOptions{})
 				backfilled, err := collab.BackfillWikiMarkdown(combined, parsed)
 				t.Logf("trigger returned %d parse diagnostics, graph edges %d/%d, and backfill %d bytes (error %v)", len(diags), len(baseline.StateMachine.Edges), len(withFence.StateMachine.Edges), len(backfilled), err)
-				t.Skip("PENDING_IMPL: ordinary fences never contribute symbols or change analysis/backfill")
 				if len(diags) != 0 || len(parsed) != len(corpus.Parsing[1].Primitives)+1 {
 					t.Fatalf("combined fixture parsed %d primitives with diagnostics %+v", len(parsed), diags)
 				}
@@ -432,7 +430,6 @@ func TestPokaYoke_Adversarial(t *testing.T) {
 		}
 		result := collab.AnalyzeWikiMarkdown(tc.Markdown, collab.PokaYokeOptions{})
 		t.Logf("trigger returned %d roles, %d states, %d edges", len(result.StateMachine.Roles), len(result.StateMachine.Nodes), len(result.StateMachine.Edges))
-		t.Skip("PENDING_IMPL: independent role, state, and transition namespaces retain the same raw name")
 		if !result.Publishable || len(result.Diagnostics) != 0 {
 			t.Fatalf("same name in three kinds was rejected: %+v", result)
 		}
@@ -465,7 +462,6 @@ func TestPokaYoke_Adversarial(t *testing.T) {
 		reordered := collab.AnalyzeWikiMarkdown(tc.Reordered, collab.PokaYokeOptions{})
 		changed := collab.AnalyzeWikiMarkdown(tc.SemanticChange, collab.PokaYokeOptions{})
 		t.Logf("trigger returned digests %q / %q / %q", base.SemanticDigest, reordered.SemanticDigest, changed.SemanticDigest)
-		t.Skip("PENDING_IMPL: CE-09 digest is invariant to document presentation and reacts to a changed guard")
 		if !base.Publishable || !reordered.Publishable || !changed.Publishable {
 			t.Fatalf("CE-09 compared an invalid definition: base=%+v reordered=%+v changed=%+v", base.Diagnostics, reordered.Diagnostics, changed.Diagnostics)
 		}
@@ -511,7 +507,6 @@ func TestPokaYoke_Adversarial(t *testing.T) {
 			typeRefBodies[i], _ = collab.RedactWikiMarkdown(body.Markdown, ctx)
 		}
 		t.Logf("policy views returned %d/%d/%d/%d diagnostics and changed %t (%d Markdown bytes) for the unrestricted view, %d bytes for the rule-only view", len(first.Diagnostics), len(denied.Diagnostics), len(guardOnlyResult.Diagnostics), len(again.Diagnostics), changedFull, len(unrestrictedBody), len(guardOnlyBody))
-		t.Skip("PENDING_IMPL: no denied references in body, diagnostics, or state machine; switching visibility is isolated")
 		if changedFull || unrestrictedBody != tc.Markdown {
 			t.Fatal("unrestricted caller did not retain the original Markdown")
 		}
@@ -570,7 +565,6 @@ func TestPokaYoke_Adversarial(t *testing.T) {
 		allowed := collab.AnalyzeWikiMarkdown(tc.Markdown, collab.PokaYokeOptions{Redaction: &allow})
 		denied := collab.AnalyzeWikiMarkdown(tc.Markdown, collab.PokaYokeOptions{Redaction: &deny})
 		t.Logf("views returned %d/%d edges and %d/%d body bytes (changed %t/%t)", len(allowed.StateMachine.Edges), len(denied.StateMachine.Edges), len(allowedBody), len(deniedBody), changedAllowed, changedDenied)
-		t.Skip("PENDING_IMPL: process definition reference is redacted in the same body slot and IR field without changing validation")
 		if changedAllowed || allowedBody != tc.Markdown || allowed.StateMachine.ProcessDefID != tc.ProcessDefID {
 			t.Fatalf("allow view must preserve the body and process definition ID: body=%q IR=%+v", allowedBody, allowed.StateMachine)
 		}
@@ -607,7 +601,6 @@ func TestPokaYoke_Adversarial(t *testing.T) {
 		allowed := collab.AnalyzeWikiMarkdown(tc.Markdown, collab.PokaYokeOptions{Redaction: &full})
 		denied := collab.AnalyzeWikiMarkdown(tc.Markdown, collab.PokaYokeOptions{Redaction: &legacy})
 		t.Logf("legacy policy returned %d body bytes (changed %t) and %d edges (allow view %d)", len(body), changed, len(denied.StateMachine.Edges), len(allowed.StateMachine.Edges))
-		t.Skip("PENDING_IMPL: a policy without CanReadRule hides all rule references and preserves readable entities")
 		wantBody := tc.Markdown
 		for _, predicate := range predicates {
 			wantBody = strings.ReplaceAll(wantBody, "#guard:"+predicate+"|", "#guard:[REDACTED]|")
@@ -662,5 +655,355 @@ func assertStage7Redacted(t *testing.T, surface, output string, denied []string)
 		if strings.Contains(output, id) {
 			t.Errorf("%s leaked denied reference %q: %s", surface, id, output)
 		}
+	}
+}
+
+func TestPokaYoke_QC059_FenceTabContainer(t *testing.T) {
+	t.Parallel()
+	md := "- Example\n\n\t~~~hcl\n\t[[state:example*initial|Example]]\n\t~~~\n\n[[entity:person:public|Visible]]\n"
+	parsed, diags := collab.ParseWikiMarkdown(md, nil)
+	if len(diags) != 0 || len(parsed) != 1 || parsed[0].EntityID != "person:public" {
+		t.Fatalf("tab-indented list fence leaked into parse: primitives=%+v diagnostics=%+v", parsed, diags)
+	}
+	result := collab.AnalyzeWikiMarkdown(md, collab.PokaYokeOptions{})
+	if len(result.StateMachine.Nodes) != 0 || len(result.StateMachine.Edges) != 0 || len(result.Diagnostics) != 0 {
+		t.Fatalf("tab-indented list fence leaked into analysis: %+v / %+v", result.StateMachine, result.Diagnostics)
+	}
+	backfilled, err := collab.BackfillWikiMarkdown(md, parsed)
+	if err != nil || backfilled != md {
+		t.Fatalf("backfill changed bytes: err=%v backfilled=%q", err, backfilled)
+	}
+}
+
+func TestPokaYoke_QC059_GrammarRequiredSlots(t *testing.T) {
+	t.Parallel()
+	invalid := []string{
+		"[[role:customer->type:Person]]",
+		"[[state:pending*initial]]",
+		"[[transition:next(a->b)@on:type:Contract]]",
+		"[[transition:next(a->b)@on:type:Contract#match:customer,customer|Next]]",
+		"[[transition:next(a->b)@on:type:Contract#match:customer,customer#guard:eligible|Next]]",
+	}
+	for _, md := range invalid {
+		t.Run("invalid/"+md, func(t *testing.T) {
+			parsed, diags := collab.ParseWikiMarkdown(md, nil)
+			if len(parsed) != 0 || len(diags) != 1 || diags[0].Code != "INVALID_WIKI_SYNTAX" ||
+				diags[0].Line < 1 || diags[0].Col < 1 || diags[0].Message == "" {
+				t.Fatalf("invalid slot accepted: primitives=%+v diagnostics=%+v", parsed, diags)
+			}
+		})
+	}
+	valid := []string{
+		"[[role:customer->type:Person|Customer]]",
+		"[[state:pending*initial|Pending]]",
+		"[[transition:next(a->b)@on:type:Contract|Next]]",
+		"[[transition:next(a->b)@on:type:Contract#match:customer,property|Next]]",
+		"[[transition:next(a->b)@on:type:Contract#match:customer#guard:eligible|Next]]",
+	}
+	for _, md := range valid {
+		t.Run("valid/"+md, func(t *testing.T) {
+			parsed, diags := collab.ParseWikiMarkdown(md, nil)
+			if len(parsed) != 1 || len(diags) != 0 {
+				t.Fatalf("valid capsule rejected: primitives=%+v diagnostics=%+v", parsed, diags)
+			}
+		})
+	}
+}
+
+func TestPokaYoke_QC059_GhostPathReachability(t *testing.T) {
+	t.Parallel()
+	base := `[[state:a*initial|A]] [[state:c*terminal|C]]
+[[transition:start(a->missing)@on:type:Started|Start]]
+[[transition:end(missing->c)@on:type:Completed|End]]`
+	result := collab.AnalyzeWikiMarkdown(base, collab.PokaYokeOptions{})
+	undefined, unreachable := 0, 0
+	for _, d := range result.Diagnostics {
+		switch d.Code {
+		case "UNDEFINED_STATE":
+			undefined++
+		case "UNREACHABLE_STATE":
+			unreachable++
+		}
+	}
+	if undefined != 2 || unreachable != 1 {
+		t.Fatalf("ghost bridge diagnostics: undefined=%d unreachable=%d all=%+v", undefined, unreachable, result.Diagnostics)
+	}
+	ghostFound := false
+	for _, node := range result.StateMachine.Nodes {
+		if node.ID == "missing" && node.Ghost {
+			ghostFound = true
+		}
+	}
+	if !ghostFound || len(result.StateMachine.Edges) != 2 {
+		t.Fatalf("ghost IR not retained: %+v", result.StateMachine)
+	}
+	withDirect := base + "\n[[transition:direct(a->c)@on:type:Direct|Direct]]"
+	cleared := collab.AnalyzeWikiMarkdown(withDirect, collab.PokaYokeOptions{})
+	for _, d := range cleared.Diagnostics {
+		if d.Code == "UNREACHABLE_STATE" {
+			t.Fatalf("declared a->c did not clear unreachable: %+v", cleared.Diagnostics)
+		}
+	}
+}
+
+func TestPokaYoke_QC059_MissingInitialPosition(t *testing.T) {
+	t.Parallel()
+	md := "# Draft\r\n\r\n🚩 [[state:pending|Pending]]"
+	result := collab.AnalyzeWikiMarkdown(md, collab.PokaYokeOptions{})
+	want := collab.SourcePosition{Line: 3, Col: 3, UTF16Offset: 14}
+	for _, d := range result.Diagnostics {
+		if d.Code != "MISSING_INITIAL" {
+			continue
+		}
+		if result.Publishable || d.Position != want {
+			t.Fatalf("MISSING_INITIAL position=%+v publishable=%t, want %+v", d.Position, result.Publishable, want)
+		}
+		return
+	}
+	t.Fatalf("missing MISSING_INITIAL diagnostic: %+v", result.Diagnostics)
+}
+
+func TestPokaYoke_QC059_ExternalGuardDefaultCompetition(t *testing.T) {
+	t.Parallel()
+	md := `[[state:a*initial|A]] [[state:b*terminal|B]] [[state:c*terminal|C]]
+[[transition:standard(a->b)@on:type:Review|Standard]]
+[[transition:special(a->c)@on:type:Review#guard:external_review|Special]]`
+	result := collab.AnalyzeWikiMarkdown(md, collab.PokaYokeOptions{})
+	if !result.Publishable || len(result.Diagnostics) != 1 || result.Diagnostics[0].Code != "REQUIRES_RUNTIME_DISAMBIGUATION" || result.Diagnostics[0].Severity != "warning" {
+		t.Fatalf("unresolved mixed competition: %+v", result)
+	}
+	resolved := collab.AnalyzeWikiMarkdown(md, collab.PokaYokeOptions{ResolveGuard: func(string) (collab.GuardConstraint, bool) {
+		return collab.GuardConstraint{Field: "rate", Operator: ">", Operand: "0"}, true
+	}})
+	if resolved.Publishable || len(resolved.Diagnostics) != 1 || resolved.Diagnostics[0].Code != "GUARD_CONFLICT" {
+		t.Fatalf("resolved mixed competition: %+v", resolved)
+	}
+}
+
+func TestPokaYoke_QC059_SameTargetUnconditionalCompetition(t *testing.T) {
+	t.Parallel()
+	md := `[[state:a*initial|A]] [[state:b*terminal|B]]
+[[transition:done(a->b)@on:type:Completed|Done]]
+[[transition:finish(a->b)@on:type:Completed|Finish]]`
+	result := collab.AnalyzeWikiMarkdown(md, collab.PokaYokeOptions{})
+	if result.Publishable || len(result.Diagnostics) != 1 || result.Diagnostics[0].Code != "GUARD_CONFLICT" {
+		t.Fatalf("same-target unconditional competition: %+v", result)
+	}
+	msg := result.Diagnostics[0].Message
+	if !strings.Contains(msg, "same state") || strings.Contains(msg, "different states") || !strings.Contains(msg, "done") || !strings.Contains(msg, "finish") {
+		t.Fatalf("diagnostic text did not describe both endpoints: %q", msg)
+	}
+	control := `[[state:a*initial|A]] [[state:b*terminal|B]]
+[[transition:done(a->b)@on:type:Completed|Done]]
+[[transition:finish(a->b)@on:type:Other|Finish]]`
+	if got := collab.AnalyzeWikiMarkdown(control, collab.PokaYokeOptions{}); !got.Publishable || len(got.Diagnostics) != 0 {
+		t.Fatalf("distinct events should not compete: %+v", got)
+	}
+}
+
+func TestPokaYoke_QC059_GuardEnumSingleton(t *testing.T) {
+	t.Parallel()
+	md := `[[state:a*initial|A]] [[state:b*terminal|B]] [[state:c*terminal|C]]
+[[transition:first(a->b)@on:type:Review#guard:lower|First]]
+[[transition:second(a->c)@on:type:Review#guard:upper|Second]]`
+	guards := map[string]collab.GuardConstraint{
+		"lower": {Field: "use", Operator: "in", Values: []string{"office", "retail"}},
+		"upper": {Field: "use", Operator: "=", Operand: "office"},
+	}
+	result := collab.AnalyzeWikiMarkdown(md, collab.PokaYokeOptions{ResolveGuard: func(s string) (collab.GuardConstraint, bool) {
+		v, ok := guards[s]
+		return v, ok
+	}})
+	if result.Publishable || len(result.Diagnostics) != 1 || result.Diagnostics[0].Code != "GUARD_CONFLICT" || result.Diagnostics[0].Counterexample != "office" {
+		t.Fatalf("enum singleton overlap: %+v", result.Diagnostics)
+	}
+	guards["upper"] = collab.GuardConstraint{Field: "use", Operator: "=", Operand: "industrial"}
+	disjoint := collab.AnalyzeWikiMarkdown(md, collab.PokaYokeOptions{ResolveGuard: func(s string) (collab.GuardConstraint, bool) {
+		v, ok := guards[s]
+		return v, ok
+	}})
+	if !disjoint.Publishable || len(disjoint.Diagnostics) != 0 {
+		t.Fatalf("disjoint enum equality: %+v", disjoint.Diagnostics)
+	}
+	numeric := map[string]collab.GuardConstraint{
+		"lower": {Field: "rate", Operator: ">=", Operand: "0.5"},
+		"upper": {Field: "rate", Operator: "=", Operand: "0.5"},
+	}
+	numResult := collab.AnalyzeWikiMarkdown(md, collab.PokaYokeOptions{ResolveGuard: func(s string) (collab.GuardConstraint, bool) {
+		v, ok := numeric[s]
+		return v, ok
+	}})
+	if numResult.Publishable || len(numResult.Diagnostics) != 1 || numResult.Diagnostics[0].Code != "GUARD_CONFLICT" || numResult.Diagnostics[0].Counterexample != "0.5" {
+		t.Fatalf("numeric equality overlap changed: %+v", numResult.Diagnostics)
+	}
+}
+
+func TestPokaYoke_QC059_GuardIntervalWitnessPrecision(t *testing.T) {
+	t.Parallel()
+	md := `[[state:a*initial|A]] [[state:b*terminal|B]] [[state:c*terminal|C]]
+[[transition:first(a->b)@on:type:Review#guard:lower|First]]
+[[transition:second(a->c)@on:type:Review#guard:upper|Second]]`
+	guards := map[string]collab.GuardConstraint{
+		"lower": {Field: "rate", Operator: ">", Operand: "0.1234567"},
+		"upper": {Field: "rate", Operator: "<", Operand: "0.1234568"},
+	}
+	result := collab.AnalyzeWikiMarkdown(md, collab.PokaYokeOptions{ResolveGuard: func(s string) (collab.GuardConstraint, bool) {
+		v, ok := guards[s]
+		return v, ok
+	}})
+	for _, d := range result.Diagnostics {
+		if d.Code != "GUARD_CONFLICT" {
+			continue
+		}
+		lo, _ := new(big.Rat).SetString(guards["lower"].Operand)
+		hi, _ := new(big.Rat).SetString(guards["upper"].Operand)
+		v, ok := new(big.Rat).SetString(d.Counterexample)
+		if !ok || v.Cmp(lo) <= 0 || v.Cmp(hi) >= 0 {
+			t.Fatalf("witness %q is outside the overlap", d.Counterexample)
+		}
+		return
+	}
+	t.Fatalf("missing interval conflict: %+v", result.Diagnostics)
+}
+
+func TestPokaYoke_QC059_GuardWitnessUnitAndIntegerControl(t *testing.T) {
+	t.Parallel()
+	md := `[[state:a*initial|A]] [[state:b*terminal|B]] [[state:c*terminal|C]]
+[[transition:first(a->b)@on:type:Review#guard:at_least_50|First]]
+[[transition:second(a->c)@on:type:Review#guard:at_least_100|Second]]`
+	guards := map[string]collab.GuardConstraint{
+		"at_least_50":  {Field: "amount", Operator: ">=", Operand: "50万"},
+		"at_least_100": {Field: "amount", Operator: ">=", Operand: "100万"},
+	}
+	result := collab.AnalyzeWikiMarkdown(md, collab.PokaYokeOptions{ResolveGuard: func(s string) (collab.GuardConstraint, bool) {
+		v, ok := guards[s]
+		return v, ok
+	}})
+	if len(result.Diagnostics) != 1 || result.Diagnostics[0].Counterexample != "100万" {
+		t.Fatalf("integer unit witness changed: %+v", result.Diagnostics)
+	}
+}
+
+func TestPokaYoke_QC059_ConflictingProcessIdentity(t *testing.T) {
+	t.Parallel()
+	a := "[[process_meta:process_def:leasing|Leasing]]\n"
+	b := "[[process_meta:process_def:renewal|Renewal]]\n"
+	s := "[[state:pending*initial|Pending]]"
+	x := collab.AnalyzeWikiMarkdown(a+b+s, collab.PokaYokeOptions{})
+	y := collab.AnalyzeWikiMarkdown(b+a+s, collab.PokaYokeOptions{})
+	if x.Publishable || y.Publishable {
+		t.Fatalf("conflicting process identities passed: x=%+v y=%+v", x, y)
+	}
+	for name, r := range map[string]collab.PokaYokeResult{"x": x, "y": y} {
+		found := false
+		for _, d := range r.Diagnostics {
+			if d.Code != "CONFLICTING_PROCESS_IDENTITY" {
+				continue
+			}
+			found = true
+			if d.Position.Line != 2 || len(d.Related) != 1 || d.Related[0].Line != 1 {
+				t.Fatalf("%s conflict positions: %+v", name, d)
+			}
+		}
+		if !found {
+			t.Fatalf("%s missing conflict diagnostic: %+v", name, r.Diagnostics)
+		}
+	}
+	if x.StateMachine.ProcessDefID != y.StateMachine.ProcessDefID || x.SemanticDigest != y.SemanticDigest {
+		t.Fatalf("conflict identity/digest order-dependent: x=%q/%q y=%q/%q", x.StateMachine.ProcessDefID, x.SemanticDigest, y.StateMachine.ProcessDefID, y.SemanticDigest)
+	}
+	base := "# Leasing\n\n[[entity:person:public|Visible mention]]\n[[process_meta:process_def:leasing|Leasing]]\n[[state:pending*initial|Pending]]\n[[state:done*terminal|Done]]\n[[transition:finish(pending->done)@on:type:Contract|Finish]]\n"
+	reordered := "# 契約\n\n[[transition:finish(pending->done)@on:type:Contract|Finish]]\n[[state:done*terminal|Done]]\n[[state:pending*initial|Pending]]\n[[process_meta:process_def:leasing|Leasing]]\n"
+	baseResult := collab.AnalyzeWikiMarkdown(base, collab.PokaYokeOptions{})
+	reorderedResult := collab.AnalyzeWikiMarkdown(reordered, collab.PokaYokeOptions{})
+	if !baseResult.Publishable || !reorderedResult.Publishable || baseResult.StateMachine.ProcessDefID != "process_def:leasing" ||
+		baseResult.StateMachine.ProcessDefID != reorderedResult.StateMachine.ProcessDefID || baseResult.SemanticDigest == "" || baseResult.SemanticDigest != reorderedResult.SemanticDigest {
+		t.Fatalf("single declaration control changed: base=%+v reordered=%+v", baseResult, reorderedResult)
+	}
+}
+
+func TestPokaYoke_QC059_RestrictedDigestProjection(t *testing.T) {
+	t.Parallel()
+	md := "# Public graph\n\n[[process_meta:process_def:private_graph_canary|Leasing policy]]\n[[state:pending*initial|Pending]]\n[[state:signed*terminal|Signed]]\n[[transition:sign(pending->signed)@on:type:Contract|Sign]]\n"
+	trusted := collab.AnalyzeWikiMarkdown(md, collab.PokaYokeOptions{})
+	if trusted.SemanticDigest == "" || !trusted.Publishable {
+		t.Fatalf("trusted view missing digest: %+v", trusted)
+	}
+	allowed := collab.RedactionContext{EntityID: "process_def:visible", Policy: stage7Policy{}}
+	allowedResult := collab.AnalyzeWikiMarkdown(md, collab.PokaYokeOptions{Redaction: &allowed})
+	if allowedResult.SemanticDigest != trusted.SemanticDigest {
+		t.Fatalf("unrestricted view digest changed: %q vs %q", allowedResult.SemanticDigest, trusted.SemanticDigest)
+	}
+	denied := collab.RedactionContext{EntityID: "process_def:visible", Policy: stage7Policy{entities: []string{"process_def:private_graph_canary"}}}
+	deniedResult := collab.AnalyzeWikiMarkdown(md, collab.PokaYokeOptions{Redaction: &denied})
+	if deniedResult.SemanticDigest != "" {
+		t.Fatalf("restricted digest leaked protected semantics: %q", deniedResult.SemanticDigest)
+	}
+	reordered := "# 契約\n\n[[transition:sign(pending->signed)@on:type:Contract|Sign]]\n[[state:signed*terminal|Signed]]\n[[state:pending*initial|Pending]]\n[[process_meta:process_def:private_graph_canary|Leasing policy]]\n"
+	reorderedTrusted := collab.AnalyzeWikiMarkdown(reordered, collab.PokaYokeOptions{})
+	if reorderedTrusted.SemanticDigest == "" || reorderedTrusted.SemanticDigest != trusted.SemanticDigest {
+		t.Fatalf("CE-09 trusted digest changed: %q vs %q", reorderedTrusted.SemanticDigest, trusted.SemanticDigest)
+	}
+}
+
+func TestPokaYoke_QC059_RestrictedDiagnosticProvenance(t *testing.T) {
+	t.Parallel()
+	md := `[[state:a*initial|A]] [[state:b*terminal|B]] [[state:c*terminal|C]]
+[[transition:first(a->b)@on:type:Review#guard:first|First]]
+[[transition:second(a->c)@on:type:Review#guard:second|Second]]`
+	guards := map[string]collab.GuardConstraint{
+		"first":  {Field: "use", Operator: "in", Values: []string{"office", "retail"}},
+		"second": {Field: "use", Operator: "=", Operand: "office"},
+	}
+	resolve := func(s string) (collab.GuardConstraint, bool) {
+		v, ok := guards[s]
+		return v, ok
+	}
+	authorizedCtx := collab.RedactionContext{EntityID: "process_def:doc", Policy: stage7Policy{}}
+	authorized := collab.AnalyzeWikiMarkdown(md, collab.PokaYokeOptions{ResolveGuard: resolve, Redaction: &authorizedCtx})
+	if len(authorized.Diagnostics) != 1 || authorized.Diagnostics[0].Code != "GUARD_CONFLICT" || authorized.Diagnostics[0].Counterexample != "office" {
+		t.Fatalf("authorized diagnostic: %+v", authorized.Diagnostics)
+	}
+	authMsg := authorized.Diagnostics[0].Message
+	for _, want := range []string{"first", "second", "a", "type:Review", "office"} {
+		if !strings.Contains(authMsg, want) {
+			t.Fatalf("authorized message missing %q: %q", want, authMsg)
+		}
+	}
+	restrictedCtx := collab.RedactionContext{EntityID: "process_def:doc", Policy: stage7Policy{rules: []string{"first"}}}
+	restricted := collab.AnalyzeWikiMarkdown(md, collab.PokaYokeOptions{ResolveGuard: resolve, Redaction: &restrictedCtx})
+	if len(restricted.Diagnostics) != 1 {
+		t.Fatalf("restricted diagnostic count: %+v", restricted.Diagnostics)
+	}
+	diag := restricted.Diagnostics[0]
+	if diag.Code != "GUARD_CONFLICT" || diag.Severity != "error" {
+		t.Fatalf("restricted diagnostic code/severity changed: %+v", diag)
+	}
+	if diag.Counterexample != "" || strings.Contains(diag.Message, "office") {
+		t.Fatalf("restricted diagnostic leaked private witness: %+v", diag)
+	}
+	for _, want := range []string{`transitions "first" and "second"`, `on (a, type:Review)`, `guards "[REDACTED]" and "second"`} {
+		if !strings.Contains(diag.Message, want) {
+			t.Fatalf("restricted message lost public provenance %q: %q", want, diag.Message)
+		}
+	}
+}
+
+func TestPokaYoke_QC059_RedactionFenceMalformedReference(t *testing.T) {
+	t.Parallel()
+	md := "~~~hcl\n[[role:reviewer->type:private_fenced_canary]]\nordinary display text\n~~~\n"
+	ctx := collab.RedactionContext{EntityID: "process_def:doc", Policy: stage7Policy{entities: []string{"type:private_fenced_canary"}}}
+	redacted, changed := collab.RedactWikiMarkdown(md, ctx)
+	if !changed || strings.Contains(redacted, "type:private_fenced_canary") || !strings.Contains(redacted, "[REDACTED]") {
+		t.Fatalf("malformed fenced capsule not redacted: %q", redacted)
+	}
+	for _, want := range []string{"~~~hcl", "ordinary display text", "~~~"} {
+		if !strings.Contains(redacted, want) {
+			t.Fatalf("fence text lost %q: %q", want, redacted)
+		}
+	}
+	parsed, diags := collab.ParseWikiMarkdown(md, nil)
+	if len(parsed) != 0 || len(diags) != 0 {
+		t.Fatalf("display fence produced declarations: %+v / %+v", parsed, diags)
 	}
 }
