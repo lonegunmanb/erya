@@ -9,6 +9,20 @@ import (
 
 const validationCodeInvalidWikiSyntax = "INVALID_WIKI_SYNTAX"
 
+// StructuralReference holds the parsed target of a type, property, or process
+// declaration. Name is set for prop and Version for process_bind.
+type StructuralReference struct {
+	TargetID string `json:"target_id"`
+	Name     string `json:"name,omitempty"`
+	Version  uint64 `json:"version,omitempty"`
+}
+
+// StructuralReference returns the decoded structural payload from the AST,
+// without consulting the source. The test scaffold has no Stage 7 payloads yet.
+func (ParsedPrimitive) StructuralReference() (StructuralReference, bool) {
+	return StructuralReference{}, false
+}
+
 // ParseWikiMarkdown scans the four collaboration primitives and reports syntax diagnostics.
 func ParseWikiMarkdown(markdown string, arity func(predicate string) (int, bool)) ([]ParsedPrimitive, []ValidationError) {
 	return scanPrimitives(markdown, arity, true)
