@@ -1,10 +1,12 @@
 package domain
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/lonegunmanb/erya/internal/actor/catalog"
 	"github.com/lonegunmanb/erya/internal/actor/journal"
@@ -14,9 +16,207 @@ import (
 
 const defaultBootstrapAdminUserID = "user:admin"
 
+var (
+	// ErrObjectKindImmutable reports an attempt to change a registered entity's ObjectKind.
+	ErrObjectKindImmutable = errors.New("catalog: entity object_kind is immutable after registration")
+	// ErrManifestNotFound reports a missing immutable SemanticManifest version.
+	ErrManifestNotFound = errors.New("catalog: semantic manifest not found")
+	// ErrSnapshotNotFound reports a missing VerifiedSnapshot registration.
+	ErrSnapshotNotFound = errors.New("catalog: verified snapshot not found")
+)
+
 // Logic is the pure domain adapter backing SpaceCatalogActor.
 type Logic struct {
 	BootstrapAdminUserID string
+}
+
+func manifestStorageKey(processDefID string, version uint64) string {
+	return fmt.Sprintf("%s@%d", processDefID, version)
+}
+
+// RegisterEntity persists a new entity's immutable ObjectKind. Re-registering
+// an existing entity is idempotent when the effective ObjectKind is unchanged.
+func (l *Logic) RegisterEntity(dom catalog.CatalogDomain, req catalog.RegisterEntityReq) (catalog.CatalogDomain, *catalog.RegisterEntityResp, error) {
+	if strings.TrimSpace(req.EntityID) == "" {
+		return dom, nil, fmt.Errorf("%w: entity_id is required", domaincore.ErrInvalidInput)
+	}
+	if strings.TrimSpace(req.OwnerSpacePath) == "" {
+		return dom, nil, fmt.Errorf("%w: owner_space_path is required", domaincore.ErrInvalidInput)
+	}
+	ownerPath, err := domaincore.NormalizeSpacePath(req.OwnerSpacePath)
+	if err != nil {
+		return dom, nil, err
+	}
+	kind, err := domaincore.NormalizeObjectKind(req.ObjectKind)
+	if err != nil {
+		return dom, nil, err
+	}
+	if req.Visibility != "" && !req.Visibility.Valid() {
+		return dom, nil, fmt.Errorf("%w: invalid visibility %q", domaincore.ErrInvalidInput, req.Visibility)
+	}
+	base, err := l.bootstrap(dom)
+	if err != nil {
+		return dom, nil, err
+	}
+	// Bootstrap seeds empty Spaces with a fresh State; preserve the persisted
+	// generation so the entity mutation still advances it for SaveAtomic.
+	if dom.State.Generation > base.State.Generation {
+		base.State.Generation = dom.State.Generation
+	}
+	if existing, ok := base.State.EntityRegistry[req.EntityID]; ok {
+		if existing.EffectiveObjectKind() != kind {
+			return dom, nil, fmt.Errorf("%w: %w: entity %q registered as %q, cannot change to %q",
+				ErrObjectKindImmutable, domaincore.ErrInvalidInput, req.EntityID, existing.EffectiveObjectKind(), kind)
+		}
+		if existing.ObjectKind == "" {
+			next := base.Clone()
+			if next.State.EntityRegistry == nil {
+				next.State.EntityRegistry = make(map[string]domaincore.EntityMeta)
+			}
+			meta := existing
+			meta.ObjectKind = kind
+			next.State.EntityRegistry[req.EntityID] = meta
+			next.State.Generation++
+			return next, &catalog.RegisterEntityResp{Entity: meta}, nil
+		}
+		return base, &catalog.RegisterEntityResp{Entity: existing}, nil
+	}
+	visibility := req.Visibility
+	if visibility == "" {
+		visibility = domaincore.VisibilityInternal
+	}
+	meta := domaincore.EntityMeta{
+		EntityID:        req.EntityID,
+		OwnerSpacePath:  ownerPath,
+		Visibility:      visibility,
+		AutoAcceptLinks: req.AutoAcceptLinks,
+		ObjectKind:      kind,
+	}
+	next := base.Clone()
+	if next.State.EntityRegistry == nil {
+		next.State.EntityRegistry = make(map[string]domaincore.EntityMeta)
+	}
+	next.State.EntityRegistry[req.EntityID] = meta
+	next.State.Generation++
+	return next, &catalog.RegisterEntityResp{Entity: meta}, nil
+}
+
+// RegisterManifest stores a frozen SemanticManifest under (process_def_id,
+// version). Replays with the exact same SemanticDigest succeed idempotently;
+// digest mismatches for an existing version fail closed with a conflict error.
+func (l *Logic) RegisterManifest(dom catalog.CatalogDomain, req catalog.RegisterManifestReq) (catalog.CatalogDomain, *catalog.RegisterManifestResp, error) {
+	manifest := req.Manifest.Clone()
+	if strings.TrimSpace(manifest.ProcessDefID) != "" && manifest.Version > 0 {
+		key := manifestStorageKey(manifest.ProcessDefID, manifest.Version)
+		if existing, ok := dom.Manifests[key]; ok {
+			if existing.SemanticDigest != manifest.SemanticDigest {
+				return dom, nil, fmt.Errorf("%w: semantic manifest %s@%d already registered with digest %q, cannot overwrite with %q",
+					domaincore.ErrSnapshotConflict, manifest.ProcessDefID, manifest.Version, existing.SemanticDigest, manifest.SemanticDigest)
+			}
+			if err := manifest.Validate(); err != nil {
+				return dom, nil, err
+			}
+			return dom, &catalog.RegisterManifestResp{Manifest: existing.Clone(), Idempotent: true}, nil
+		}
+	}
+	if err := manifest.Validate(); err != nil {
+		return dom, nil, err
+	}
+	key := manifestStorageKey(manifest.ProcessDefID, manifest.Version)
+	next := dom.Clone()
+	if next.Manifests == nil {
+		next.Manifests = make(map[string]domaincore.SemanticManifest)
+	}
+	next.Manifests[key] = manifest.Clone()
+	next.State.Generation++
+	return next, &catalog.RegisterManifestResp{Manifest: manifest.Clone()}, nil
+}
+
+// GetManifest returns the immutable manifest for an exact version, or the
+// highest registered version when req.Version is zero.
+func (l *Logic) GetManifest(dom catalog.CatalogDomain, req catalog.GetManifestReq) (*catalog.GetManifestResp, error) {
+	if strings.TrimSpace(req.ProcessDefID) == "" {
+		return nil, fmt.Errorf("%w: process_def_id is required", domaincore.ErrInvalidInput)
+	}
+	if req.Version == 0 {
+		var latest *domaincore.SemanticManifest
+		for _, manifest := range dom.Manifests {
+			if manifest.ProcessDefID != req.ProcessDefID {
+				continue
+			}
+			if latest == nil || manifest.Version > latest.Version {
+				candidate := manifest
+				latest = &candidate
+			}
+		}
+		if latest == nil {
+			return nil, fmt.Errorf("%w: %w: %s", ErrManifestNotFound, domaincore.ErrEntityNotFound, req.ProcessDefID)
+		}
+		return &catalog.GetManifestResp{Manifest: latest.Clone()}, nil
+	}
+	manifest, ok := dom.Manifests[manifestStorageKey(req.ProcessDefID, req.Version)]
+	if !ok {
+		return nil, fmt.Errorf("%w: %w: %s@%d", ErrManifestNotFound, domaincore.ErrEntityNotFound, req.ProcessDefID, req.Version)
+	}
+	return &catalog.GetManifestResp{Manifest: manifest.Clone()}, nil
+}
+
+// RegisterVerifiedSnapshot registers a cross-directory VerifiedSnapshot bound
+// to an already frozen SemanticManifest version. Replays of identical snapshots
+// succeed idempotently; conflicting content under one snapshot ID fails closed.
+func (l *Logic) RegisterVerifiedSnapshot(dom catalog.CatalogDomain, req catalog.RegisterVerifiedSnapshotReq) (catalog.CatalogDomain, *catalog.RegisterVerifiedSnapshotResp, error) {
+	snapshot := req.Snapshot.Clone()
+	if err := snapshot.Validate(); err != nil {
+		return dom, nil, err
+	}
+	manifest, ok := dom.Manifests[manifestStorageKey(snapshot.ProcessDefID, snapshot.ManifestVersion)]
+	if !ok {
+		return dom, nil, &domaincore.MissingDependencyError{
+			Kind:    "semantic_manifest",
+			ID:      snapshot.ProcessDefID,
+			Version: snapshot.ManifestVersion,
+			Reason:  "verified snapshot references an unregistered semantic manifest version",
+		}
+	}
+	if manifest.SemanticDigest != snapshot.SemanticDigest {
+		return dom, nil, fmt.Errorf("%w: verified snapshot %q digest %q disagrees with registered manifest %s@%d digest %q",
+			domaincore.ErrSnapshotConflict, snapshot.SnapshotID, snapshot.SemanticDigest,
+			snapshot.ProcessDefID, snapshot.ManifestVersion, manifest.SemanticDigest)
+	}
+	if existing, ok := dom.VerifiedSnapshots[snapshot.SnapshotID]; ok {
+		existingRaw, err := json.Marshal(existing)
+		if err != nil {
+			return dom, nil, err
+		}
+		incomingRaw, err := json.Marshal(snapshot)
+		if err != nil {
+			return dom, nil, err
+		}
+		if !bytes.Equal(existingRaw, incomingRaw) {
+			return dom, nil, fmt.Errorf("%w: verified snapshot %q already registered with different content",
+				domaincore.ErrSnapshotConflict, snapshot.SnapshotID)
+		}
+		return dom, &catalog.RegisterVerifiedSnapshotResp{Snapshot: existing.Clone(), Idempotent: true}, nil
+	}
+	next := dom.Clone()
+	if next.VerifiedSnapshots == nil {
+		next.VerifiedSnapshots = make(map[string]domaincore.VerifiedSnapshot)
+	}
+	next.VerifiedSnapshots[snapshot.SnapshotID] = snapshot.Clone()
+	next.State.Generation++
+	return next, &catalog.RegisterVerifiedSnapshotResp{Snapshot: snapshot.Clone()}, nil
+}
+
+// GetVerifiedSnapshot returns a registered VerifiedSnapshot by ID.
+func (l *Logic) GetVerifiedSnapshot(dom catalog.CatalogDomain, req catalog.GetVerifiedSnapshotReq) (*catalog.GetVerifiedSnapshotResp, error) {
+	if strings.TrimSpace(req.SnapshotID) == "" {
+		return nil, fmt.Errorf("%w: snapshot_id is required", domaincore.ErrInvalidInput)
+	}
+	snapshot, ok := dom.VerifiedSnapshots[req.SnapshotID]
+	if !ok {
+		return nil, fmt.Errorf("%w: %w: %s", ErrSnapshotNotFound, domaincore.ErrEntityNotFound, req.SnapshotID)
+	}
+	return &catalog.GetVerifiedSnapshotResp{Snapshot: snapshot.Clone()}, nil
 }
 
 var _ catalog.CatalogDomainLogic = (*Logic)(nil)
