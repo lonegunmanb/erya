@@ -127,3 +127,52 @@ func (d *CatalogDomain) ReclaimOutbox(messageID string) {
 	})
 	d.jsonCacheRaw = nil
 }
+
+// RegisterEntityReq is the Wave A entity registration DTO; ObjectKind is
+// persisted on first registration and is immutable thereafter.
+type RegisterEntityReq struct {
+	EntityID        string            `json:"entity_id"`
+	OwnerSpacePath  string            `json:"owner_space_path"`
+	Visibility      domain.Visibility `json:"visibility,omitempty"`
+	AutoAcceptLinks bool              `json:"auto_accept_links,omitempty"`
+	ObjectKind      domain.ObjectKind `json:"object_kind,omitempty"`
+}
+
+type RegisterEntityResp struct {
+	Entity domain.EntityMeta `json:"entity"`
+}
+
+type RegisterManifestReq struct {
+	Manifest domain.SemanticManifest `json:"manifest"`
+}
+
+type RegisterManifestResp struct {
+	Manifest   domain.SemanticManifest `json:"manifest"`
+	Idempotent bool                    `json:"idempotent,omitempty"`
+}
+
+type GetManifestReq struct {
+	ProcessDefID string `json:"process_def_id"`
+	Version      uint64 `json:"version,omitempty"`
+}
+
+type GetManifestResp struct {
+	Manifest domain.SemanticManifest `json:"manifest"`
+}
+
+type RegisterVerifiedSnapshotReq struct {
+	Snapshot domain.VerifiedSnapshot `json:"snapshot"`
+}
+
+type RegisterVerifiedSnapshotResp struct {
+	Snapshot   domain.VerifiedSnapshot `json:"snapshot"`
+	Idempotent bool                    `json:"idempotent,omitempty"`
+}
+
+type GetVerifiedSnapshotReq struct {
+	SnapshotID string `json:"snapshot_id"`
+}
+
+type GetVerifiedSnapshotResp struct {
+	Snapshot domain.VerifiedSnapshot `json:"snapshot"`
+}

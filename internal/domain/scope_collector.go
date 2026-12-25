@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -46,6 +47,7 @@ type EvalBudget struct {
 	MaxRowsScanned     int  `json:"max_rows_scanned,omitempty"`
 	MaxPayloadBytes    int  `json:"max_payload_bytes,omitempty"`
 	MaxCreatedFacts    int  `json:"max_created_facts,omitempty"`
+	MaxSchemaRowsRead  int  `json:"max_schema_rows_read,omitempty"`
 }
 
 type ScopeRequest struct {
@@ -58,6 +60,7 @@ type ScopeRequest struct {
 
 type BudgetUsage struct {
 	RowsRead         int    `json:"rows_read"`
+	SchemaRowsRead   int    `json:"schema_rows_read,omitempty"`
 	PayloadBytes     int    `json:"payload_bytes"`
 	EntitiesVisited  int    `json:"entities_visited"`
 	FactsLoaded      int    `json:"facts_loaded"`
@@ -153,6 +156,67 @@ type BoundedWithdrawalHistoryReader interface {
 	ReadWithdrawnSpaceFactsBounded(spacePath string, limits ReadLimits) (facts []SignedFactRecord, rowsScanned, payloadBytes int, truncated bool, err error)
 }
 
+// SchemaDependencyReader is the legacy record-limited adapter extension used by
+// the read-side two-phase scope collector to fetch instance_of, subtype_of, and
+// process_bind facts for target entities without mixing schema rows into
+// business BFS. Implementations must not scan more than maxRecords storage rows
+// and must report rowsScanned; the collector fails closed on reported overruns.
+type SchemaDependencyReader interface {
+	LoadSchemaDependencies(entityIDs []string, maxRecords int) (facts []SignedFactRecord, rowsScanned int, truncated bool, err error)
+}
+
+// BoundedSchemaDependencyReader is the request-bound extension for schema
+// dependency loading. Implementations must honor ReadLimits before I/O.
+type BoundedSchemaDependencyReader interface {
+	LoadSchemaDependenciesBounded(entityIDs []string, limits ReadLimits) (facts []SignedFactRecord, rowsScanned, payloadBytes int, truncated bool, err error)
+}
+
+// ErrIncompatibleTwoPhaseReader is returned when a schema-capable reader does
+// not implement the business-only two-phase read contract. Two-phase scopes
+// fail closed instead of falling back to mixed pages that could include
+// reverse schema bindings.
+var ErrIncompatibleTwoPhaseReader = errors.New("domain: schema-capable reader lacks two-phase business-only methods")
+
+// BusinessFactReader is the two-phase adapter contract that excludes schema
+// bindings (instance_of, subtype_of, process_bind) before storage I/O and row
+// accounting. Schema-capable readers must implement it; readers without schema
+// capability keep the legacy mixed BudgetedGraphReader fallback.
+type BusinessFactReader interface {
+	LookupBusinessFactLocators(entityIDs []string) []FactLocator
+	ReadBusinessEntityFactsBounded(entityIDs []string, limits ReadLimits) (facts []SignedFactRecord, rowsScanned, payloadBytes int, truncated bool, err error)
+	ReadBusinessSpaceFactsBounded(spacePath, caseID string, limits ReadLimits) (facts []SignedFactRecord, rowsScanned, payloadBytes int, truncated bool, err error)
+	ReadBusinessFactsByLocatorsBounded(locators []FactLocator, caseID string, limits ReadLimits) (facts []SignedFactRecord, rowsScanned, payloadBytes int, truncated bool, err error)
+}
+
+// TwoPhaseWithdrawalHistoryReader is an optional extension for schema-capable
+// readers that exposes retracted ordinary business history plus forward schema
+// history without reading reverse schema rows indexed under a target.
+type TwoPhaseWithdrawalHistoryReader interface {
+	ReadTwoPhaseWithdrawnEntityFactsBounded(entityIDs, eligibleEntityIDs []string, limits ReadLimits) (facts []SignedFactRecord, rowsScanned, payloadBytes int, truncated bool, err error)
+}
+
+// TwoPhaseWithdrawalSpaceHistoryReader is the space-scoped counterpart for
+// DIRECTORY and imported-space history. Implementations return business-only
+// history for the space plus forward schema history whose endpoints are
+// eligible, excluding reverse schema rows before I/O.
+type TwoPhaseWithdrawalSpaceHistoryReader interface {
+	ReadTwoPhaseWithdrawnSpaceFactsBounded(spacePath string, eligibleEntityIDs []string, limits ReadLimits) (facts []SignedFactRecord, rowsScanned, payloadBytes int, truncated bool, err error)
+}
+
+// HasSchemaDependencyReader reports whether a graph reader supports the optional
+// schema dependency SPI. Readers without it remain valid and are treated as
+// having no schema dependency capability.
+func HasSchemaDependencyReader(reader BoundedGraphReader) bool {
+	if reader == nil {
+		return false
+	}
+	if _, ok := reader.(BoundedSchemaDependencyReader); ok {
+		return true
+	}
+	_, ok := reader.(SchemaDependencyReader)
+	return ok
+}
+
 type CollectedScope struct {
 	Request             ScopeRequest       `json:"request"`
 	Manifest            SnapshotManifest   `json:"manifest"`
@@ -166,6 +230,7 @@ type CollectedScope struct {
 
 type scopeCollector struct {
 	reader           BoundedGraphReader
+	schemaCapable    bool
 	cat              CatalogState
 	caller           protocol.CallerPrincipal
 	req              ScopeRequest
@@ -202,8 +267,15 @@ func CollectEvalScope(
 	if err != nil {
 		return CollectedScope{}, err
 	}
+	schemaCapable := HasSchemaDependencyReader(reader)
+	if schemaCapable {
+		if _, ok := reader.(BusinessFactReader); !ok {
+			return CollectedScope{}, ErrIncompatibleTwoPhaseReader
+		}
+	}
 	col := &scopeCollector{
 		reader:           reader,
+		schemaCapable:    schemaCapable,
 		cat:              cat,
 		caller:           caller,
 		req:              normalized,
@@ -231,6 +303,9 @@ func CollectEvalScope(
 		return CollectedScope{}, err
 	}
 	if err := collectWithdrawalHistory(col); err != nil {
+		return CollectedScope{}, err
+	}
+	if err := collectSchemaDependencies(col); err != nil {
 		return CollectedScope{}, err
 	}
 	if err := recordScopeDependencies(col); err != nil {
@@ -321,8 +396,11 @@ func normalizeScopeRoots(
 }
 
 func normalizeScopeBudget(budget EvalBudget) (EvalBudget, int, error) {
+	// MaxSchemaRowsRead follows the same non-negative limit contract as every
+	// other EvalBudget counter; zero remains accepted as the omitted/default
+	// value (no positive schema-row allocation is requested).
 	if budget.MaxVisitedEntities < 0 || budget.MaxEdgesRead < 0 || budget.MaxFactsRead < 0 ||
-		budget.MaxRowsScanned < 0 || budget.MaxPayloadBytes < 0 || budget.MaxCreatedFacts < 0 {
+		budget.MaxRowsScanned < 0 || budget.MaxSchemaRowsRead < 0 || budget.MaxPayloadBytes < 0 || budget.MaxCreatedFacts < 0 {
 		return EvalBudget{}, 0, fmt.Errorf("%w: budget limits must be non-negative", ErrInvalidInput)
 	}
 	hops := DefaultExpandHops
@@ -452,7 +530,7 @@ func readScopeOntologyLayer(col *scopeCollector, spacePath, caseID string) (uint
 		epoch, layer, rows, payload, truncated, err = br.ReadSpaceEpochAndOntologyBounded(spacePath, caseID, limits)
 	} else {
 		epoch, layer, err = col.reader.ReadSpaceEpochAndOntology(spacePath, caseID)
-		rows = estimateOntologyRows(layer)
+		rows = scopeOntologyRowEstimate(col, layer)
 		payload = estimateOntologyBytes(layer)
 	}
 	if err != nil {
@@ -639,7 +717,7 @@ func expandScopeFrontier(col *scopeCollector, frontier []string) ([]string, erro
 }
 
 func scopeConfirmedNeighbor(col *scopeCollector, from string, edge EntityNeighborEdge) (string, error) {
-	if !scopeEdgeConfirmed(col.cat, from, edge) {
+	if !scopeEdgeConfirmedForScope(col, from, edge) {
 		return "", nil
 	}
 	neighbor := edge.NeighborEntityID
@@ -660,9 +738,28 @@ func scopeConfirmedNeighbor(col *scopeCollector, from string, edge EntityNeighbo
 	return neighbor, nil
 }
 
+type negativeLocatorLookup func(entityIDs []string, origin, claim, predicate string) bool
+
 func scopeEdgeConfirmed(cat CatalogState, from string, edge EntityNeighborEdge) bool {
+	return scopeEdgeConfirmedWithLookup(cat, from, edge, func(entityIDs []string, origin, claim, predicate string) bool {
+		return negativeLocatorExists(cat, entityIDs, origin, claim, predicate)
+	})
+}
+
+func scopeEdgeConfirmedForScope(col *scopeCollector, from string, edge EntityNeighborEdge) bool {
+	return scopeEdgeConfirmedWithLookup(col.cat, from, edge, func(entityIDs []string, origin, claim, predicate string) bool {
+		return scopeNegativeLocatorExists(col, entityIDs, origin, claim, predicate)
+	})
+}
+
+func scopeEdgeConfirmedWithLookup(
+	cat CatalogState,
+	from string,
+	edge EntityNeighborEdge,
+	negative negativeLocatorLookup,
+) bool {
 	neighbor := strings.TrimSpace(edge.NeighborEntityID)
-	if neighbor == "" || edge.Predicate == possiblySamePredicate {
+	if neighbor == "" || edge.Predicate == possiblySamePredicate || isSchemaBindingPredicate(edge.Predicate) {
 		return false
 	}
 	if edge.PeerLinkID == "" && edge.ClaimID == "" {
@@ -684,12 +781,12 @@ func scopeEdgeConfirmed(cat CatalogState, from string, edge EntityNeighborEdge) 
 			return false
 		}
 		if link.EvidenceClaimID != "" &&
-			negativeLocatorExists(cat, endpoints, link.EvidenceOriginSpace, link.EvidenceClaimID, link.Predicate) {
+			negative(endpoints, link.EvidenceOriginSpace, link.EvidenceClaimID, link.Predicate) {
 			return false
 		}
 	}
 	if edge.ClaimID != "" &&
-		negativeLocatorExists(cat, endpoints, edge.OriginSpacePath, edge.ClaimID, edge.Predicate) {
+		negative(endpoints, edge.OriginSpacePath, edge.ClaimID, edge.Predicate) {
 		return false
 	}
 	return true
@@ -868,7 +965,7 @@ func markScopeNeighborPageDependencies(
 ) {
 	for _, from := range entityIDs {
 		for _, edge := range edges {
-			if !scopeEdgeConfirmed(col.cat, from, edge) {
+			if !scopeEdgeConfirmedForScope(col, from, edge) {
 				continue
 			}
 			readable, err := entityReadableForCaller(col.cat, col.caller, col.req.ViewerSpacePath, edge.NeighborEntityID)
@@ -950,7 +1047,7 @@ type withdrawalHistoryPage func(limits ReadLimits) (
 	[]SignedFactRecord, int, int, bool, error)
 
 func collectWithdrawalHistory(col *scopeCollector) error {
-	if col.usage.Truncated || !hasWithdrawalReader(col.reader) {
+	if col.usage.Truncated || !hasWithdrawalReader(col) {
 		return nil
 	}
 	if col.req.Mode == ScopeModeDirectory {
@@ -978,11 +1075,19 @@ func collectWithdrawalHistory(col *scopeCollector) error {
 	return nil
 }
 
-func hasWithdrawalReader(reader BoundedGraphReader) bool {
-	if _, ok := reader.(BoundedWithdrawalHistoryReader); ok {
+func hasWithdrawalReader(col *scopeCollector) bool {
+	if col.schemaCapable {
+		if _, ok := col.reader.(TwoPhaseWithdrawalHistoryReader); ok {
+			return true
+		}
+		if _, ok := col.reader.(TwoPhaseWithdrawalSpaceHistoryReader); ok {
+			return true
+		}
+	}
+	if _, ok := col.reader.(BoundedWithdrawalHistoryReader); ok {
 		return true
 	}
-	_, ok := reader.(WithdrawalHistoryReader)
+	_, ok := col.reader.(WithdrawalHistoryReader)
 	return ok
 }
 
@@ -1001,6 +1106,18 @@ func collectWithdrawnEntityHistory(col *scopeCollector) error {
 }
 
 func withdrawalEntityPage(col *scopeCollector, entityIDs []string) withdrawalHistoryPage {
+	if col.schemaCapable {
+		tw, ok := col.reader.(TwoPhaseWithdrawalHistoryReader)
+		if !ok {
+			return func(ReadLimits) ([]SignedFactRecord, int, int, bool, error) {
+				return nil, 0, 0, false, ErrIncompatibleTwoPhaseReader
+			}
+		}
+		eligible := slices.Sorted(maps.Keys(col.selected))
+		return func(limits ReadLimits) ([]SignedFactRecord, int, int, bool, error) {
+			return tw.ReadTwoPhaseWithdrawnEntityFactsBounded(entityIDs, eligible, limits)
+		}
+	}
 	if br, ok := col.reader.(BoundedWithdrawalHistoryReader); ok {
 		return func(limits ReadLimits) ([]SignedFactRecord, int, int, bool, error) {
 			return br.ReadWithdrawnEntityFactsBounded(entityIDs, limits)
@@ -1017,6 +1134,18 @@ func withdrawalEntityPage(col *scopeCollector, entityIDs []string) withdrawalHis
 }
 
 func withdrawalSpacePage(col *scopeCollector, spacePath string) withdrawalHistoryPage {
+	if col.schemaCapable {
+		tw, ok := col.reader.(TwoPhaseWithdrawalSpaceHistoryReader)
+		if !ok {
+			return func(ReadLimits) ([]SignedFactRecord, int, int, bool, error) {
+				return nil, 0, 0, false, ErrIncompatibleTwoPhaseReader
+			}
+		}
+		eligible := slices.Sorted(maps.Keys(col.selected))
+		return func(limits ReadLimits) ([]SignedFactRecord, int, int, bool, error) {
+			return tw.ReadTwoPhaseWithdrawnSpaceFactsBounded(spacePath, eligible, limits)
+		}
+	}
 	if br, ok := col.reader.(BoundedWithdrawalHistoryReader); ok {
 		return func(limits ReadLimits) ([]SignedFactRecord, int, int, bool, error) {
 			return br.ReadWithdrawnSpaceFactsBounded(spacePath, limits)
@@ -1082,7 +1211,7 @@ func appendWithdrawalPage(
 	}
 	col.rawFacts += rawLen
 	for _, rawFact := range kept {
-		fact, ok := acceptWithdrawnFact(col, rawFact, aliases, imported)
+		fact, sourcePredicate, ok := acceptWithdrawnFact(col, rawFact, aliases, imported)
 		if !ok {
 			continue
 		}
@@ -1092,7 +1221,12 @@ func appendWithdrawalPage(
 		}
 		col.withdrawnKeys[key] = true
 		col.withdrawn = append(col.withdrawn, fact)
-		markFactSpaces(col, fact)
+		if col.schemaCapable &&
+			(isSchemaBindingPredicate(fact.Predicate) || isSchemaBindingPredicate(sourcePredicate)) {
+			markSchemaFactSpaces(col, fact)
+		} else {
+			markFactSpaces(col, fact)
+		}
 	}
 	return nil
 }
@@ -1102,23 +1236,23 @@ func acceptWithdrawnFact(
 	raw SignedFactRecord,
 	aliases map[string]string,
 	imported bool,
-) (SignedFactRecord, bool) {
+) (SignedFactRecord, string, bool) {
 	fact := normalizeSignedFact(raw)
 	sourcePredicate := fact.Predicate
 	if replacement := aliases[fact.Predicate]; replacement != "" {
 		fact.Predicate = replacement
 	}
 	if !scopeWithdrawnFactAccepted(col, fact, sourcePredicate, imported) {
-		return SignedFactRecord{}, false
+		return SignedFactRecord{}, "", false
 	}
 	if imported {
 		if fact.CaseID != "" {
-			return SignedFactRecord{}, false
+			return SignedFactRecord{}, "", false
 		}
 	} else if !withdrawnFactCaseVisible(col.req.CaseID, fact) {
-		return SignedFactRecord{}, false
+		return SignedFactRecord{}, "", false
 	}
-	return fact, true
+	return fact, sourcePredicate, true
 }
 
 func scopeWithdrawnFactAccepted(
@@ -1127,7 +1261,14 @@ func scopeWithdrawnFactAccepted(
 	sourcePredicate string,
 	imported bool,
 ) bool {
-	if !scopeFactSourceAuthorized(col, fact, sourcePredicate) {
+	if col.schemaCapable && (isSchemaBindingPredicate(fact.Predicate) || isSchemaBindingPredicate(sourcePredicate)) {
+		// Historical schema bindings stay eligible for WITHDRAWN attribution,
+		// but only through the withdrawal case, ACL and package rules. They
+		// never become active facts or selected entities.
+		if !schemaFactVisibleWithPredicate(col, fact, sourcePredicate) {
+			return false
+		}
+	} else if !scopeFactSourceCommonAuthorized(col, fact, sourcePredicate) {
 		return false
 	}
 	entityIDs := signedFactEntityIDs(fact)
@@ -1162,12 +1303,63 @@ func directoryEntityFactTargets(col *scopeCollector) []string {
 	return ids
 }
 
+func businessLocatorsForEntities(col *scopeCollector, entityIDs []string) map[string][]FactLocator {
+	out := make(map[string][]FactLocator, len(entityIDs))
+	if !col.schemaCapable {
+		for _, id := range entityIDs {
+			out[id] = col.cat.EntityFactIndex[id]
+		}
+		return out
+	}
+	ids := uniqueSortedStrings(entityIDs)
+	requested := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		requested[id] = true
+	}
+	reader := col.reader.(BusinessFactReader)
+	locators := reader.LookupBusinessFactLocators(ids)
+	seen := make(map[string]map[string]bool, len(ids))
+	for _, locator := range locators {
+		if isSchemaBindingPredicate(locator.Predicate) {
+			continue
+		}
+		key := projectedLocatorKey(locator)
+		for _, id := range locator.EntityArgIDs {
+			if !requested[id] {
+				continue
+			}
+			if seen[id] == nil {
+				seen[id] = make(map[string]bool)
+			}
+			if seen[id][key] {
+				continue
+			}
+			seen[id][key] = true
+			out[id] = append(out[id], locator)
+		}
+	}
+	return out
+}
+
+func businessLocators(col *scopeCollector, entityID string) []FactLocator {
+	return businessLocatorsForEntities(col, []string{entityID})[entityID]
+}
+
 func directoryEntityNeedsFactRead(col *scopeCollector, entityID string) bool {
 	meta, ok := col.cat.EntityRegistry[entityID]
 	if !ok || meta.OwnerSpacePath != col.req.ViewerSpacePath {
 		return true
 	}
-	for _, locator := range col.cat.EntityFactIndex[entityID] {
+	var locators []FactLocator
+	if col.schemaCapable {
+		// Two-phase scopes load schema bindings through Phase 2 for selected
+		// entities. Reverse schema locators under a local type are not ordinary
+		// external business fact sources and must not schedule sibling reads.
+		locators = businessLocators(col, entityID)
+	} else {
+		locators = col.cat.EntityFactIndex[entityID]
+	}
+	for _, locator := range locators {
 		origin, err := NormalizeSpacePath(locator.OriginSpacePath)
 		if err != nil || origin == col.req.ViewerSpacePath {
 			continue
@@ -1183,19 +1375,101 @@ func directoryEntityNeedsFactRead(col *scopeCollector, entityID string) bool {
 
 type scopeFactPageReader func(limits ReadLimits, remaining int) ([]SignedFactRecord, int, int, bool, error)
 
+type projectedEntityFactPlan struct {
+	origins  []string
+	expected map[string]map[string]FactLocator
+}
+
 func readScopeEntityFacts(col *scopeCollector, entityIDs []string, dedup bool) ([]SignedFactRecord, error) {
 	if len(entityIDs) == 0 || col.usage.Truncated {
 		return nil, nil
 	}
+	normalIDs := entityIDs
+	var projected projectedEntityFactPlan
+	if col.schemaCapable {
+		normalIDs, projected = splitSchemaCapableEntityReads(col, entityIDs)
+	}
+	for _, origin := range projected.origins {
+		markSpaceDependency(col, origin)
+	}
 	if err := samplePendingEpochs(col); err != nil {
 		return nil, err
 	}
+	var out []SignedFactRecord
+	if len(normalIDs) > 0 && !col.usage.Truncated {
+		facts, err := readScopeEntityFactsPage(col, normalIDs, dedup)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, facts...)
+	}
+	if len(projected.origins) > 0 && !col.usage.Truncated {
+		facts, err := readProjectedBusinessSpaceFacts(col, projected, dedup)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, facts...)
+	}
+	return out, nil
+}
+
+// splitSchemaCapableEntityReads projects schema-capable entity reads onto the
+// catalog's ordinary business locator origins. Entities with catalog locators
+// are read from those business-only origins instead of the mixed entity page,
+// so reverse schema bindings indexed under a target are never fetched.
+func splitSchemaCapableEntityReads(
+	col *scopeCollector,
+	entityIDs []string,
+) ([]string, projectedEntityFactPlan) {
+	plan := projectedEntityFactPlan{expected: make(map[string]map[string]FactLocator)}
+	normal := make([]string, 0, len(entityIDs))
+	imported := make(map[string]bool, len(col.factImportSpaces))
+	for _, imp := range col.factImportSpaces {
+		imported[imp.SpacePath] = true
+	}
+	origins := make(map[string]bool)
+	for _, entityID := range entityIDs {
+		if _, hasCatalogLocators := col.cat.EntityFactIndex[entityID]; !hasCatalogLocators {
+			normal = append(normal, entityID)
+			continue
+		}
+		for _, locator := range businessLocators(col, entityID) {
+			origin, err := NormalizeSpacePath(locator.OriginSpacePath)
+			if err != nil || imported[origin] {
+				continue
+			}
+			if col.req.Mode == ScopeModeDirectory && origin == col.req.ViewerSpacePath {
+				continue
+			}
+			readable, err := originSpaceReadable(col.cat, col.caller, origin)
+			if err != nil || !readable {
+				continue
+			}
+			origins[origin] = true
+			if plan.expected[origin] == nil {
+				plan.expected[origin] = make(map[string]FactLocator)
+			}
+			plan.expected[origin][projectedLocatorKey(locator)] = locator
+		}
+	}
+	plan.origins = slices.Sorted(maps.Keys(origins))
+	return normal, plan
+}
+
+func readScopeEntityFactsPage(col *scopeCollector, entityIDs []string, dedup bool) ([]SignedFactRecord, error) {
 	remaining := col.budget.MaxFactsRead - col.rawFacts
 	if remaining <= 0 {
 		truncateScope(col, "max_facts_read")
 		return nil, nil
 	}
 	read := func(limits ReadLimits, remaining int) ([]SignedFactRecord, int, int, bool, error) {
+		if col.schemaCapable {
+			bfr, ok := col.reader.(BusinessFactReader)
+			if !ok {
+				return nil, 0, 0, false, ErrIncompatibleTwoPhaseReader
+			}
+			return bfr.ReadBusinessEntityFactsBounded(entityIDs, limits)
+		}
 		if br, ok := col.reader.(BudgetedGraphReader); ok {
 			return br.BatchReadEntityFactsBounded(entityIDs, limits)
 		}
@@ -1207,6 +1481,107 @@ func readScopeEntityFacts(col *scopeCollector, entityIDs []string, dedup bool) (
 		return scopeFactAcceptedWithSource(col, fact, fact.Predicate, false)
 	}
 	return readScopeFactPageBound(col, remaining, read, dedup, discover)
+}
+
+func readProjectedBusinessSpaceFacts(
+	col *scopeCollector,
+	plan projectedEntityFactPlan,
+	dedup bool,
+) ([]SignedFactRecord, error) {
+	var out []SignedFactRecord
+	for _, origin := range plan.origins {
+		if col.usage.Truncated {
+			break
+		}
+		expected := plan.expected[origin]
+		if len(expected) == 0 {
+			continue
+		}
+		facts, err := readScopeSpaceFactsProjected(col, origin, expected, dedup)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, facts...)
+	}
+	return out, nil
+}
+
+func readScopeSpaceFactsProjected(
+	col *scopeCollector,
+	spacePath string,
+	expected map[string]FactLocator,
+	dedup bool,
+) ([]SignedFactRecord, error) {
+	if col.usage.Truncated {
+		return nil, nil
+	}
+	remaining := col.budget.MaxFactsRead - col.rawFacts
+	if remaining <= 0 {
+		truncateScope(col, "max_facts_read")
+		return nil, nil
+	}
+	// A viewer case overlay may only contribute projected case-local evidence
+	// from the viewer's own base space. Unimported external origins are read
+	// globally so a same-named overlay in another space never leaks in.
+	caseID := ""
+	if spacePath == col.req.ViewerSpacePath {
+		caseID = col.req.CaseID
+	}
+	expectedKeys := make(map[string]bool, len(expected))
+	for key := range expected {
+		expectedKeys[key] = true
+	}
+	read := func(limits ReadLimits, remaining int) ([]SignedFactRecord, int, int, bool, error) {
+		bfr, ok := col.reader.(BusinessFactReader)
+		if !ok {
+			return nil, 0, 0, false, ErrIncompatibleTwoPhaseReader
+		}
+		locators := make([]FactLocator, 0, len(expected))
+		for _, key := range slices.Sorted(maps.Keys(expected)) {
+			locators = append(locators, expected[key])
+		}
+		facts, rows, payload, truncated, err := bfr.ReadBusinessFactsByLocatorsBounded(locators, caseID, limits)
+		if err != nil {
+			return nil, rows, payload, truncated, err
+		}
+		return filterProjectedBusinessFacts(facts, expectedKeys, spacePath, caseID), rows, payload, truncated, nil
+	}
+	discover := func(fact SignedFactRecord) bool {
+		return scopeFactAcceptedWithSource(col, fact, fact.Predicate, false)
+	}
+	return readScopeFactPageBound(col, remaining, read, dedup, discover)
+}
+
+func filterProjectedBusinessFacts(
+	facts []SignedFactRecord,
+	expected map[string]bool,
+	originSpacePath, activeCaseID string,
+) []SignedFactRecord {
+	kept := make([]SignedFactRecord, 0, len(facts))
+	for _, raw := range facts {
+		fact := normalizeSignedFact(raw)
+		if fact.OriginSpacePath != originSpacePath {
+			continue
+		}
+		if !expected[projectedFactKey(fact)] {
+			continue
+		}
+		if !withdrawnFactCaseVisible(activeCaseID, fact) {
+			continue
+		}
+		kept = append(kept, raw)
+	}
+	return kept
+}
+
+func projectedFactKey(fact SignedFactRecord) string {
+	return fact.OriginSpacePath + "\x00" + fact.ClaimID + "\x00" +
+		fact.Predicate + "\x00" + string(fact.Polarity)
+}
+
+func projectedLocatorKey(locator FactLocator) string {
+	return locator.OriginSpacePath + "\x00" + locator.ClaimID + "\x00" +
+		locator.Predicate + "\x00" + string(locator.Polarity)
 }
 
 func readScopeSpaceFacts(col *scopeCollector, spacePath, caseID string) ([]SignedFactRecord, error) {
@@ -1222,6 +1597,13 @@ func readScopeSpaceFacts(col *scopeCollector, spacePath, caseID string) ([]Signe
 		return nil, nil
 	}
 	read := func(limits ReadLimits, remaining int) ([]SignedFactRecord, int, int, bool, error) {
+		if col.schemaCapable {
+			bfr, ok := col.reader.(BusinessFactReader)
+			if !ok {
+				return nil, 0, 0, false, ErrIncompatibleTwoPhaseReader
+			}
+			return bfr.ReadBusinessSpaceFactsBounded(spacePath, caseID, limits)
+		}
 		if br, ok := col.reader.(BudgetedGraphReader); ok {
 			return br.ReadSpaceFactsBounded(spacePath, caseID, limits)
 		}
@@ -1446,7 +1828,22 @@ func normalizeSignedFact(fact SignedFactRecord) SignedFactRecord {
 }
 
 func scopeFactSourceAuthorized(col *scopeCollector, fact SignedFactRecord, sourcePredicate string) bool {
-	if !scopeFactLinkConfirmedWithSource(col.cat, fact, sourcePredicate) {
+	// Two-phase scopes (readers exposing the schema SPI) route schema bindings
+	// exclusively through authorized forward schema loading in Phase 2. Legacy
+	// readers without the schema SPI keep the historical behavior where schema
+	// predicates are ordinary facts in Phase 1.
+	if col.schemaCapable && (isSchemaBindingPredicate(fact.Predicate) || isSchemaBindingPredicate(sourcePredicate)) {
+		return false
+	}
+	return scopeFactSourceCommonAuthorized(col, fact, sourcePredicate)
+}
+
+// scopeFactSourceCommonAuthorized checks link confirmation, origin readability
+// and endpoint ACL without applying the active Phase 1 schema exclusion. It is
+// shared with withdrawal history attribution, which must stay independent of
+// active fact routing.
+func scopeFactSourceCommonAuthorized(col *scopeCollector, fact SignedFactRecord, sourcePredicate string) bool {
+	if !scopeFactLinkConfirmedForScope(col, fact, sourcePredicate) {
 		return false
 	}
 	if fact.OriginSpacePath != "" {
@@ -1494,6 +1891,27 @@ func scopeFactLinkConfirmedWithSource(
 	fact SignedFactRecord,
 	sourcePredicate string,
 ) bool {
+	return scopeFactLinkConfirmedWithLookup(cat, fact, sourcePredicate, func(entityIDs []string, origin, claim, predicate string) bool {
+		return negativeLocatorExists(cat, entityIDs, origin, claim, predicate)
+	})
+}
+
+func scopeFactLinkConfirmedForScope(
+	col *scopeCollector,
+	fact SignedFactRecord,
+	sourcePredicate string,
+) bool {
+	return scopeFactLinkConfirmedWithLookup(col.cat, fact, sourcePredicate, func(entityIDs []string, origin, claim, predicate string) bool {
+		return scopeNegativeLocatorExists(col, entityIDs, origin, claim, predicate)
+	})
+}
+
+func scopeFactLinkConfirmedWithLookup(
+	cat CatalogState,
+	fact SignedFactRecord,
+	sourcePredicate string,
+	negative negativeLocatorLookup,
+) bool {
 	if fact.Predicate == possiblySamePredicate || sourcePredicate == possiblySamePredicate {
 		return false
 	}
@@ -1518,13 +1936,13 @@ func scopeFactLinkConfirmedWithSource(
 			return false
 		}
 		if link.EvidenceClaimID != "" &&
-			negativeLocatorExists(cat, entityIDs, link.EvidenceOriginSpace, link.EvidenceClaimID, link.Predicate) {
+			negative(entityIDs, link.EvidenceOriginSpace, link.EvidenceClaimID, link.Predicate) {
 			return false
 		}
 		return true
 	}
 	if fact.ClaimID != "" && fact.Polarity != PolarityNegative &&
-		negativeLocatorExists(cat, entityIDs, fact.OriginSpacePath, fact.ClaimID, sourcePredicate) {
+		negative(entityIDs, fact.OriginSpacePath, fact.ClaimID, sourcePredicate) {
 		return false
 	}
 	return true
@@ -1551,6 +1969,40 @@ func linkEvidenceMismatch(link PeerLink, fact SignedFactRecord) bool {
 	return false
 }
 
+func scopeNegativeLocatorExists(
+	col *scopeCollector,
+	entityIDs []string,
+	origin, claim, predicate string,
+) bool {
+	if claim == "" {
+		return false
+	}
+	if !col.schemaCapable {
+		return negativeLocatorExists(col.cat, entityIDs, origin, claim, predicate)
+	}
+	ids := uniqueSortedStrings(entityIDs)
+	locators := businessLocatorsForEntities(col, ids)
+	for _, entityID := range ids {
+		for _, locator := range locators[entityID] {
+			if negativeLocatorMatches(locator, origin, claim, predicate) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func negativeLocatorMatches(locator FactLocator, origin, claim, predicate string) bool {
+	if locator.OriginSpacePath != origin || locator.ClaimID != claim ||
+		locator.Polarity != PolarityNegative {
+		return false
+	}
+	if predicate != "" && locator.Predicate != "" && locator.Predicate != predicate {
+		return false
+	}
+	return true
+}
+
 func negativeLocatorExists(
 	cat CatalogState,
 	entityIDs []string,
@@ -1561,14 +2013,9 @@ func negativeLocatorExists(
 	}
 	for _, entityID := range uniqueSortedStrings(entityIDs) {
 		for _, locator := range cat.EntityFactIndex[entityID] {
-			if locator.OriginSpacePath != origin || locator.ClaimID != claim ||
-				locator.Polarity != PolarityNegative {
-				continue
+			if negativeLocatorMatches(locator, origin, claim, predicate) {
+				return true
 			}
-			if predicate != "" && locator.Predicate != "" && locator.Predicate != predicate {
-				continue
-			}
-			return true
 		}
 	}
 	return false
@@ -1853,6 +2300,16 @@ func estimateOntologyRows(layer OntologyLayer) int {
 	return len(layer.Terms) + len(layer.Rules)
 }
 
+func scopeOntologyRowEstimate(col *scopeCollector, layer OntologyLayer) int {
+	if col.schemaCapable {
+		if estimateOntologyBytes(layer) > 2 {
+			return 1
+		}
+		return 0
+	}
+	return estimateOntologyRows(layer)
+}
+
 func estimateOntologyBytes(layer OntologyLayer) int {
 	encoded, err := json.Marshal(layer)
 	if err != nil {
@@ -1918,25 +2375,59 @@ func uniqueSortedStrings(values []string) []string {
 	return out
 }
 
-func markSpaceDependency(col *scopeCollector, rawPath string) {
+func readableDependencySpace(col *scopeCollector, rawPath string) (string, bool) {
 	if strings.TrimSpace(rawPath) == "" {
-		return
+		return "", false
 	}
 	path, err := NormalizeSpacePath(rawPath)
 	if err != nil {
-		return
+		return "", false
 	}
 	if _, ok := col.cat.Spaces[path]; !ok {
-		return
+		return "", false
 	}
 	readable, err := originSpaceReadable(col.cat, col.caller, path)
 	if err != nil || !readable {
+		return "", false
+	}
+	return path, true
+}
+
+func markSpaceDependency(col *scopeCollector, rawPath string) {
+	if path, ok := readableDependencySpace(col, rawPath); ok {
+		col.dependencySpaces[path] = true
+	}
+}
+
+func isSchemaTargetEntity(col *scopeCollector, entityID string) bool {
+	if meta, ok := col.cat.EntityRegistry[entityID]; ok {
+		if meta.ObjectKind == ObjectKindType || meta.ObjectKind == ObjectKindProcessDefinition {
+			return true
+		}
+	}
+	return strings.HasPrefix(entityID, "type:") || strings.HasPrefix(entityID, "process:")
+}
+
+// markSchemaEntitySpaces records only an entity's owning space for schema
+// dependencies. It deliberately avoids incident fact-locator lists and shared
+// footprint entries so forward schema closures stay independent of unrelated
+// bindings from sibling spaces.
+func markSchemaEntitySpaces(col *scopeCollector, entityID string) {
+	if meta, ok := col.cat.EntityRegistry[entityID]; ok {
+		markSpaceDependency(col, meta.OwnerSpacePath)
 		return
 	}
-	col.dependencySpaces[path] = true
+	visible, _ := splitEntityFootprints(col.cat, col.caller, col.cat.EntityFootprints[entityID])
+	if len(visible) > 0 {
+		markSpaceDependency(col, visible[0].SpacePath)
+	}
 }
 
 func markEntitySpaces(col *scopeCollector, entityID string) {
+	if isSchemaTargetEntity(col, entityID) {
+		markSchemaEntitySpaces(col, entityID)
+		return
+	}
 	if meta, ok := col.cat.EntityRegistry[entityID]; ok {
 		markSpaceDependency(col, meta.OwnerSpacePath)
 	}
@@ -1944,7 +2435,13 @@ func markEntitySpaces(col *scopeCollector, entityID string) {
 	for _, fp := range visible {
 		markSpaceDependency(col, fp.SpacePath)
 	}
-	for _, locator := range col.cat.EntityFactIndex[entityID] {
+	var locators []FactLocator
+	if col.schemaCapable {
+		locators = businessLocators(col, entityID)
+	} else {
+		locators = col.cat.EntityFactIndex[entityID]
+	}
+	for _, locator := range locators {
 		markSpaceDependency(col, locator.OriginSpacePath)
 	}
 }
@@ -1984,6 +2481,55 @@ func markFactSpaces(col *scopeCollector, fact SignedFactRecord) {
 	}
 }
 
+// markSchemaFactSpaces records forward-only schema dependencies: the fact
+// origin, endpoints' owning spaces and namespaced evidence roots. It never
+// scans incident catalog locator lists, so unrelated bindings in sibling spaces
+// cannot inflate schema closure costs or manifest epochs.
+func markSchemaFactSpaces(col *scopeCollector, fact SignedFactRecord) {
+	spaces, links := schemaFactDependencySpaces(col, fact)
+	for _, path := range spaces {
+		col.dependencySpaces[path] = true
+	}
+	for _, linkID := range links {
+		col.touchedLinks[linkID] = true
+	}
+}
+
+func schemaFactDependencySpaces(col *scopeCollector, fact SignedFactRecord) ([]string, []string) {
+	spaces := make([]string, 0, len(fact.EntityArgIndexes)+2)
+	appendReadable := func(rawPath string) {
+		if path, ok := readableDependencySpace(col, rawPath); ok {
+			spaces = append(spaces, path)
+		}
+	}
+	appendReadable(fact.OriginSpacePath)
+	for _, entityID := range signedFactEntityIDs(fact) {
+		if meta, ok := col.cat.EntityRegistry[entityID]; ok {
+			appendReadable(meta.OwnerSpacePath)
+			continue
+		}
+		visible, _ := splitEntityFootprints(col.cat, col.caller, col.cat.EntityFootprints[entityID])
+		if len(visible) > 0 {
+			appendReadable(visible[0].SpacePath)
+		}
+	}
+	for _, root := range fact.NamespacedRoots {
+		if idx := strings.IndexByte(root, '#'); idx > 0 {
+			appendReadable(root[:idx])
+		}
+	}
+	var links []string
+	if strings.TrimSpace(fact.PeerLinkID) != "" {
+		links = append(links, fact.PeerLinkID)
+		if link, ok := col.cat.PeerLinks[fact.PeerLinkID]; ok {
+			appendReadable(link.EvidenceOriginSpace)
+			appendReadable(link.SourceSpacePath)
+			appendReadable(link.TargetSpacePath)
+		}
+	}
+	return uniqueSortedStrings(spaces), uniqueStrings(links)
+}
+
 func samplePendingEpochs(col *scopeCollector) error {
 	if col.usage.Truncated {
 		return nil
@@ -2007,6 +2553,539 @@ func samplePendingEpochs(col *scopeCollector) error {
 		}
 	}
 	return nil
+}
+
+type schemaReadOutcome struct {
+	facts     []SignedFactRecord
+	rows      int
+	payload   int
+	truncated bool
+	bounded   bool
+}
+
+type schemaDiscoveryBase struct {
+	spaces map[string]bool
+	epochs map[string]uint64
+	links  map[string]bool
+}
+
+func snapshotSchemaDiscoveryBase(col *scopeCollector) schemaDiscoveryBase {
+	return schemaDiscoveryBase{
+		spaces: maps.Clone(col.dependencySpaces),
+		epochs: maps.Clone(col.epochs),
+		links:  maps.Clone(col.touchedLinks),
+	}
+}
+
+func collectSchemaDependencies(col *scopeCollector) error {
+	if col.usage.Truncated || col.budget.MaxSchemaRowsRead <= 0 || !HasSchemaDependencyReader(col.reader) {
+		return nil
+	}
+	entityIDs := slices.Sorted(maps.Keys(col.selected))
+	if len(entityIDs) == 0 {
+		return nil
+	}
+	if err := samplePendingEpochs(col); err != nil {
+		return err
+	}
+	if col.usage.Truncated {
+		return nil
+	}
+	base := snapshotSchemaDiscoveryBase(col)
+	retainedSpaces := make(map[string]bool)
+	retainedLinks := make(map[string]bool)
+	finalized := false
+	defer func() {
+		if !finalized {
+			pruneSchemaDiscovery(col, base, nil, nil, nil)
+		}
+	}()
+	for attempt := 0; attempt <= len(col.cat.Spaces); attempt++ {
+		if col.usage.Truncated {
+			return nil
+		}
+		limits, reason := schemaReadLimits(col)
+		if reason != "" {
+			truncateScope(col, reason)
+			return nil
+		}
+		outcome, err := readScopeSchemaDependencies(col, entityIDs, limits)
+		if err != nil {
+			return err
+		}
+		rejected, truncatedReason := chargeSchemaReadOutcome(col, outcome, limits)
+		if truncatedReason != "" {
+			truncateScope(col, truncatedReason)
+		}
+		if rejected {
+			return nil
+		}
+		candidates := acceptedSchemaFacts(col, outcome.facts)
+		retainSchemaCandidates(col, candidates, retainedSpaces, retainedLinks)
+		if hasMissingDependencyEpochs(col) {
+			if col.usage.Truncated || outcome.truncated {
+				return nil
+			}
+			if err := samplePendingEpochs(col); err != nil {
+				return err
+			}
+			continue
+		}
+		finalizeSchemaDependencies(col, base, candidates, retainedSpaces, retainedLinks)
+		finalized = true
+		return nil
+	}
+	truncateScope(col, "max_schema_rows_read")
+	return nil
+}
+
+func retainSchemaCandidates(
+	col *scopeCollector,
+	candidates []SignedFactRecord,
+	retainedSpaces, retainedLinks map[string]bool,
+) {
+	for _, fact := range candidates {
+		// Keep authorized query dependencies sampled during discovery even
+		// if a later reread no longer returns the row: the absence is only
+		// publishable while those sampled epochs remain validated.
+		spaces, links := schemaFactDependencySpaces(col, fact)
+		for _, path := range spaces {
+			retainedSpaces[path] = true
+		}
+		for _, linkID := range links {
+			retainedLinks[linkID] = true
+		}
+		markSchemaFactSpaces(col, fact)
+	}
+}
+
+func schemaReadLimits(col *scopeCollector) (ReadLimits, string) {
+	remainingSchema := col.budget.MaxSchemaRowsRead - col.usage.SchemaRowsRead
+	remainingRows := col.budget.MaxRowsScanned - col.usage.RowsRead
+	remainingPayload := col.budget.MaxPayloadBytes - col.usage.PayloadBytes
+	remainingFacts := col.budget.MaxFactsRead - col.rawFacts
+	switch {
+	case remainingSchema <= 0:
+		return ReadLimits{}, "max_schema_rows_read"
+	case remainingRows <= 0:
+		return ReadLimits{}, "max_rows_scanned"
+	case remainingPayload <= 0:
+		return ReadLimits{}, "max_payload_bytes"
+	case remainingFacts <= 0:
+		return ReadLimits{}, "max_facts_read"
+	}
+	scanCap := minInt(remainingSchema, remainingRows)
+	return ReadLimits{
+		MaxRecords:      minInt(scanCap, remainingFacts),
+		MaxRows:         scanCap,
+		MaxPayloadBytes: remainingPayload,
+	}, ""
+}
+
+func readScopeSchemaDependencies(
+	col *scopeCollector,
+	entityIDs []string,
+	limits ReadLimits,
+) (schemaReadOutcome, error) {
+	if br, ok := col.reader.(BoundedSchemaDependencyReader); ok {
+		facts, rows, payload, truncated, err := br.LoadSchemaDependenciesBounded(entityIDs, limits)
+		return schemaReadOutcome{
+			facts: facts, rows: rows, payload: payload, truncated: truncated, bounded: true,
+		}, err
+	}
+	sr := col.reader.(SchemaDependencyReader)
+	facts, rows, truncated, err := sr.LoadSchemaDependencies(entityIDs, limits.MaxRecords)
+	return schemaReadOutcome{
+		facts: facts, rows: rows, payload: estimateFactsBytes(facts), truncated: truncated,
+	}, err
+}
+
+func chargeSchemaReadOutcome(
+	col *scopeCollector,
+	outcome schemaReadOutcome,
+	limits ReadLimits,
+) (bool, string) {
+	remainingSchema := col.budget.MaxSchemaRowsRead - col.usage.SchemaRowsRead
+	remainingRows := col.budget.MaxRowsScanned - col.usage.RowsRead
+	remainingFacts := col.budget.MaxFactsRead - col.rawFacts
+	rawCount := len(outcome.facts)
+	overRows := limits.MaxRows > 0 && outcome.rows > limits.MaxRows
+	if !outcome.bounded && limits.MaxRecords > 0 && outcome.rows > limits.MaxRecords {
+		overRows = true
+	}
+	overPayload := outcome.payload > limits.MaxPayloadBytes
+	overRecords := limits.MaxRecords > 0 && rawCount > limits.MaxRecords
+	switch {
+	case overPayload:
+		truncateScope(col, "max_payload_bytes")
+	case overRecords:
+		truncateScope(col, schemaRecordCapReason(remainingSchema, remainingRows, remainingFacts))
+	case overRows:
+		truncateScope(col, schemaScanCapReason(remainingSchema, remainingRows))
+	}
+	accountScopeRows(col, outcome.rows)
+	accountScopeSchemaRows(col, outcome.rows)
+	accountScopePayload(col, outcome.payload)
+	col.rawFacts += rawCount
+	if overPayload || overRecords || overRows {
+		return true, ""
+	}
+	if rawCount >= remainingFacts {
+		truncateScope(col, "max_facts_read")
+	}
+	if outcome.truncated && !col.usage.Truncated {
+		return false, schemaTruncatedReason(outcome, limits, remainingSchema, remainingRows, remainingFacts)
+	}
+	return false, ""
+}
+
+func schemaScanCapReason(remainingSchema, remainingRows int) string {
+	if remainingSchema <= remainingRows {
+		return "max_schema_rows_read"
+	}
+	return "max_rows_scanned"
+}
+
+func schemaRecordCapReason(remainingSchema, remainingRows, remainingFacts int) string {
+	if remainingFacts <= remainingSchema && remainingFacts <= remainingRows {
+		return "max_facts_read"
+	}
+	return schemaScanCapReason(remainingSchema, remainingRows)
+}
+
+func schemaTruncatedReason(
+	outcome schemaReadOutcome,
+	limits ReadLimits,
+	remainingSchema, remainingRows, remainingFacts int,
+) string {
+	rawCount := len(outcome.facts)
+	switch {
+	case remainingFacts <= remainingSchema && remainingFacts <= remainingRows && rawCount >= remainingFacts:
+		return "max_facts_read"
+	case remainingSchema <= remainingRows && outcome.rows >= remainingSchema:
+		return "max_schema_rows_read"
+	case outcome.rows >= remainingRows || (limits.MaxRows > 0 && outcome.rows >= limits.MaxRows):
+		return "max_rows_scanned"
+	case limits.MaxRecords > 0 && rawCount >= limits.MaxRecords:
+		return schemaRecordCapReason(remainingSchema, remainingRows, remainingFacts)
+	case outcome.bounded:
+		return "max_payload_bytes"
+	default:
+		return "max_schema_rows_read"
+	}
+}
+
+func accountScopeSchemaRows(col *scopeCollector, rows int) {
+	if rows <= 0 {
+		return
+	}
+	col.usage.SchemaRowsRead += rows
+	if col.budget.MaxSchemaRowsRead > 0 && col.usage.SchemaRowsRead >= col.budget.MaxSchemaRowsRead {
+		truncateScope(col, "max_schema_rows_read")
+	}
+}
+
+func acceptedSchemaFacts(col *scopeCollector, facts []SignedFactRecord) []SignedFactRecord {
+	visible := make([]SignedFactRecord, 0, len(facts))
+	seen := make(map[string]bool, len(facts))
+	for _, raw := range facts {
+		fact := normalizeSignedFact(raw)
+		if !schemaFactVisible(col, fact) {
+			continue
+		}
+		key := canonicalFactKey(fact)
+		if seen[key] || col.factKeys[key] {
+			continue
+		}
+		seen[key] = true
+		visible = append(visible, fact)
+	}
+	closure := schemaClosureFromSelected(col, visible)
+	accepted := make([]SignedFactRecord, 0, len(closure))
+	acceptedKeys := make(map[string]bool, len(closure))
+	for _, fact := range closure {
+		aliased, source := schemaFactImportAlias(col, fact)
+		key := canonicalFactKey(aliased)
+		if acceptedKeys[key] || col.factKeys[key] {
+			continue
+		}
+		acceptedKeys[key] = true
+		if source != "" && !slices.Contains(col.importedSources, source) {
+			col.importedSources = append(col.importedSources, source)
+		}
+		accepted = append(accepted, aliased)
+	}
+	if len(col.importedSources) > 0 {
+		slices.Sort(col.importedSources)
+	}
+	return accepted
+}
+
+func schemaFactImportAlias(col *scopeCollector, fact SignedFactRecord) (SignedFactRecord, string) {
+	origin, err := NormalizeSpacePath(fact.OriginSpacePath)
+	if err != nil {
+		return fact, ""
+	}
+	for _, imp := range col.factImportSpaces {
+		if imp.SpacePath != origin {
+			continue
+		}
+		if replacement := imp.PredicateAliases[fact.Predicate]; replacement != "" {
+			fact.Predicate = replacement
+		}
+		return fact, imp.SpacePath
+	}
+	return fact, ""
+}
+
+// schemaClosureFromSelected keeps only authorized schema rows reachable by a
+// forward chain from the selected entities. An adapter may surface a global
+// parent row after traversing a case-local or otherwise filtered binding; that
+// branch is unreachable and must not enter the scope or its dependency epochs.
+func schemaClosureFromSelected(
+	col *scopeCollector,
+	accepted []SignedFactRecord,
+) []SignedFactRecord {
+	reachable := make(map[string]bool, len(col.selected)+len(accepted))
+	for id := range col.selected {
+		reachable[id] = true
+	}
+	admitted := make([]bool, len(accepted))
+	for {
+		changed := false
+		for i, fact := range accepted {
+			if admitted[i] {
+				continue
+			}
+			subject, target, ok := schemaBindingEdge(fact)
+			if !ok || !reachable[subject] {
+				continue
+			}
+			admitted[i] = true
+			if !reachable[target] {
+				reachable[target] = true
+			}
+			changed = true
+		}
+		if !changed {
+			break
+		}
+	}
+	closure := make([]SignedFactRecord, 0, len(accepted))
+	for i, fact := range accepted {
+		if admitted[i] {
+			closure = append(closure, fact)
+		}
+	}
+	return closure
+}
+
+func schemaBindingEdge(fact SignedFactRecord) (string, string, bool) {
+	if !isSchemaBindingPredicate(fact.Predicate) || len(fact.Args) < 2 {
+		return "", "", false
+	}
+	subject, target := strings.TrimSpace(fact.Args[0]), strings.TrimSpace(fact.Args[1])
+	if subject == "" || target == "" {
+		return "", "", false
+	}
+	return subject, target, true
+}
+
+func finalizeSchemaDependencies(
+	col *scopeCollector,
+	base schemaDiscoveryBase,
+	candidates []SignedFactRecord,
+	retainedSpaces, retainedLinks map[string]bool,
+) {
+	pruneSchemaDiscovery(col, base, candidates, retainedSpaces, retainedLinks)
+	for _, fact := range candidates {
+		key := canonicalFactKey(fact)
+		if col.factKeys[key] {
+			continue
+		}
+		col.factKeys[key] = true
+		col.facts = append(col.facts, fact)
+	}
+}
+
+func pruneSchemaDiscovery(
+	col *scopeCollector,
+	base schemaDiscoveryBase,
+	accepted []SignedFactRecord,
+	retainedSpaces, retainedLinks map[string]bool,
+) {
+	neededSpaces := maps.Clone(base.spaces)
+	neededLinks := maps.Clone(base.links)
+	for path := range retainedSpaces {
+		neededSpaces[path] = true
+	}
+	for id := range retainedLinks {
+		neededLinks[id] = true
+	}
+	for _, fact := range accepted {
+		spaces, links := schemaFactDependencySpaces(col, fact)
+		for _, path := range spaces {
+			neededSpaces[path] = true
+		}
+		for _, id := range links {
+			neededLinks[id] = true
+		}
+	}
+	for path := range col.dependencySpaces {
+		if neededSpaces[path] {
+			continue
+		}
+		delete(col.dependencySpaces, path)
+		if _, ok := base.epochs[path]; !ok {
+			delete(col.epochs, path)
+		}
+	}
+	for id := range col.touchedLinks {
+		if !neededLinks[id] {
+			delete(col.touchedLinks, id)
+		}
+	}
+}
+
+func schemaFactVisible(col *scopeCollector, fact SignedFactRecord) bool {
+	return schemaFactVisibleWithPredicate(col, fact, fact.Predicate)
+}
+
+// schemaFactVisibleWithPredicate authorizes a schema binding using its original
+// source predicate while preserving any imported alias on the stored fact.
+func schemaFactVisibleWithPredicate(
+	col *scopeCollector,
+	fact SignedFactRecord,
+	sourcePredicate string,
+) bool {
+	if !schemaFactCaseVisible(col, fact) {
+		return false
+	}
+	if !schemaFactSourceAuthorizedWithPredicate(col, fact, sourcePredicate) {
+		return false
+	}
+	for _, entityID := range signedFactEntityIDs(fact) {
+		if !schemaEntityPackageCheckRequired(col, fact, entityID) {
+			continue
+		}
+		if !schemaEntityPackageVisible(col, entityID) {
+			return false
+		}
+	}
+	return true
+}
+
+func schemaFactCaseVisible(col *scopeCollector, fact SignedFactRecord) bool {
+	if fact.CaseID == "" {
+		return true
+	}
+	origin := fact.OriginSpacePath
+	if strings.TrimSpace(origin) == "" {
+		origin = col.req.ViewerSpacePath
+	}
+	normalized, err := NormalizeSpacePath(origin)
+	if err != nil || normalized != col.req.ViewerSpacePath {
+		// Imported case-local schema rows follow the global-only visibility policy.
+		return false
+	}
+	return col.req.CaseID != "" && fact.CaseID == col.req.CaseID
+}
+
+func schemaEntityPackageCheckRequired(col *scopeCollector, fact SignedFactRecord, entityID string) bool {
+	if !col.selected[entityID] || isSchemaTargetEntity(col, entityID) {
+		return true
+	}
+	for idx, arg := range fact.Args {
+		if arg == entityID && schemaTargetArgPosition(fact.Predicate, idx) {
+			return true
+		}
+	}
+	return false
+}
+
+func schemaTargetArgPosition(predicate string, idx int) bool {
+	switch predicate {
+	case "instance_of", "process_bind":
+		return idx == 1
+	case "subtype_of":
+		return idx == 0 || idx == 1
+	}
+	return false
+}
+
+// schemaFactSourceAuthorizedWithPredicate confirms schema bindings under the
+// active-schema adapter contract without scanning reverse catalog locator lists.
+func schemaFactSourceAuthorizedWithPredicate(
+	col *scopeCollector,
+	fact SignedFactRecord,
+	sourcePredicate string,
+) bool {
+	if !isSchemaBindingPredicate(sourcePredicate) || sourcePredicate == possiblySamePredicate {
+		return false
+	}
+	if fact.OriginSpacePath != "" {
+		if !archiveSpaceVisible(col.cat, fact.OriginSpacePath) {
+			return false
+		}
+		readable, err := originSpaceReadable(col.cat, col.caller, fact.OriginSpacePath)
+		if err != nil || !readable {
+			return false
+		}
+	}
+	entityIDs := uniqueStrings(signedFactEntityIDs(fact))
+	for _, entityID := range entityIDs {
+		if !entityActiveInCatalog(col.cat, entityID) {
+			return false
+		}
+		readable, err := entityReadableForCaller(col.cat, col.caller, col.req.ViewerSpacePath, entityID)
+		if err != nil || !readable {
+			return false
+		}
+	}
+	if fact.PeerLinkID != "" {
+		link, ok := col.cat.PeerLinks[fact.PeerLinkID]
+		if !ok || link.Status != PeerLinkActive || link.Predicate != sourcePredicate {
+			return false
+		}
+		if !factMatchesLinkEntities(link, entityIDs) || linkEvidenceMismatch(link, fact) {
+			return false
+		}
+	}
+	return true
+}
+
+func schemaEntityPackageVisible(col *scopeCollector, entityID string) bool {
+	viewer := col.req.ViewerSpacePath
+	if meta, ok := col.cat.EntityRegistry[entityID]; ok && meta.OwnerSpacePath != "" {
+		owner, err := NormalizeSpacePath(meta.OwnerSpacePath)
+		if err != nil {
+			return false
+		}
+		return schemaSpaceInPackageScope(col, viewer, owner)
+	}
+	for _, entry := range col.cat.EntityFootprints[entityID] {
+		owner, err := NormalizeSpacePath(entry.SpacePath)
+		if err != nil {
+			continue
+		}
+		if schemaSpaceInPackageScope(col, viewer, owner) {
+			return true
+		}
+	}
+	return false
+}
+
+func schemaSpaceInPackageScope(col *scopeCollector, viewer, owner string) bool {
+	if owner == viewer || IsStrictAncestor(owner, viewer) {
+		return true
+	}
+	node := col.cat.Spaces[viewer]
+	for _, imp := range node.Imports {
+		if imp.SpacePath == owner {
+			return true
+		}
+	}
+	return false
 }
 
 func recordScopeDependencies(col *scopeCollector) error {
@@ -2049,7 +3128,7 @@ func readSpaceEpochDependency(col *scopeCollector, path string) (uint64, bool, e
 	if err != nil {
 		return 0, false, err
 	}
-	if !chargeSpaceEpochCost(col, estimateOntologyRows(layer), estimateOntologyBytes(layer), limits, false) {
+	if !chargeSpaceEpochCost(col, scopeOntologyRowEstimate(col, layer), estimateOntologyBytes(layer), limits, false) {
 		return 0, false, nil
 	}
 	return epoch, true, nil
@@ -2202,6 +3281,7 @@ type catalogEntityDigest struct {
 	ArchivedBy      string     `json:"archived_by,omitempty"`
 	ArchiveBatchID  string     `json:"archive_batch_id,omitempty"`
 	ArchiveMode     string     `json:"archive_mode,omitempty"`
+	ObjectKind      ObjectKind `json:"object_kind,omitempty"`
 }
 
 type catalogPeerLinkDigest struct {

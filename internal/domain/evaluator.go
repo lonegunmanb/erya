@@ -29,11 +29,13 @@ type EvalOptions struct {
 }
 
 type EvalSnapshot struct {
-	AsOfSeq       uint64                  `json:"as_of_seq"`
-	Mentions      MentionResolution       `json:"mentions"`
-	Facts         map[string]GroundedFact `json:"facts"`
-	OrderedFacts  []GroundedFact          `json:"ordered_facts"`
-	RuleHitCounts map[string]uint64       `json:"rule_hit_counts,omitempty"`
+	AsOfSeq              uint64                  `json:"as_of_seq"`
+	Mentions             MentionResolution       `json:"mentions"`
+	Facts                map[string]GroundedFact `json:"facts"`
+	OrderedFacts         []GroundedFact          `json:"ordered_facts"`
+	RuleHitCounts        map[string]uint64       `json:"rule_hit_counts,omitempty"`
+	SafeFactKeys         map[string]bool         `json:"-"`
+	UnsafeRootsByFactKey map[string][]string     `json:"-"`
 }
 
 type factMeta struct {
@@ -49,15 +51,17 @@ type evalEDB struct {
 }
 
 type evalCoreResult struct {
-	store             factstore.SimpleInMemoryStore
-	edbPosRoots       map[string]map[string]bool
-	negRootsByFactKey map[string]map[string]bool
-	factMeta          map[string]factMeta
-	posRootsByFactKey map[string]map[string]bool
-	triggeredRuleIDs  map[string][]string
-	proofCounts       map[string]int
-	ruleHitCounts     map[string]uint64
-	mentions          MentionResolution
+	store                factstore.SimpleInMemoryStore
+	edbPosRoots          map[string]map[string]bool
+	negRootsByFactKey    map[string]map[string]bool
+	factMeta             map[string]factMeta
+	posRootsByFactKey    map[string]map[string]bool
+	triggeredRuleIDs     map[string][]string
+	proofCounts          map[string]int
+	ruleHitCounts        map[string]uint64
+	mentions             MentionResolution
+	safeFactKeys         map[string]bool
+	unsafeRootsByFactKey map[string]map[string]bool
 }
 
 type rootResolution struct {
@@ -149,16 +153,21 @@ func evaluateFromEDB(
 			edb.factMeta[key] = meta
 		}
 	}
+	safeFactKeys, unsafeRootsByFactKey := computeDerivationSafety(
+		rec, edb.factMeta, posRoots, edb.edbPosRoots, edb.negRootsByFactKey,
+	)
 	return evalCoreResult{
-		store:             edb.store,
-		edbPosRoots:       edb.edbPosRoots,
-		negRootsByFactKey: edb.negRootsByFactKey,
-		factMeta:          edb.factMeta,
-		posRootsByFactKey: posRoots,
-		triggeredRuleIDs:  triggered,
-		proofCounts:       proofs,
-		ruleHitCounts:     hitCounts,
-		mentions:          mentions,
+		store:                edb.store,
+		edbPosRoots:          edb.edbPosRoots,
+		negRootsByFactKey:    edb.negRootsByFactKey,
+		factMeta:             edb.factMeta,
+		posRootsByFactKey:    posRoots,
+		triggeredRuleIDs:     triggered,
+		proofCounts:          proofs,
+		ruleHitCounts:        hitCounts,
+		mentions:             mentions,
+		safeFactKeys:         safeFactKeys,
+		unsafeRootsByFactKey: unsafeRootsByFactKey,
 	}, nil
 }
 
@@ -669,6 +678,299 @@ func extractDerivedProofRoots(
 	return posRoots, metas, triggered, proofCounts, nil
 }
 
+type derivationSafetyEvent struct {
+	outputKey string
+	posKeys   []string
+	negKeys   []string
+	negOK     bool
+}
+
+func computeDerivationSafety(
+	rec *provenance.MemoryRecorder,
+	factMeta map[string]factMeta,
+	posRoots map[string]map[string]bool,
+	edbPosRoots map[string]map[string]bool,
+	negRoots map[string]map[string]bool,
+) (map[string]bool, map[string]map[string]bool) {
+	keys := collectDerivationSafetyKeys(factMeta, posRoots, negRoots)
+	safe, contested := seedDerivationSafety(keys, factMeta, posRoots, edbPosRoots, negRoots)
+	events := collectDerivationSafetyEvents(rec, posRoots)
+	propagateDerivationSafety(events, safe, negRoots)
+	unsafeRoots := seedContestedUnsafeRoots(contested, safe, posRoots, negRoots)
+	eventsByOutput := make(map[string][]int)
+	for i, ev := range events {
+		eventsByOutput[ev.outputKey] = append(eventsByOutput[ev.outputKey], i)
+	}
+	collector := derivationRootContext{
+		safe:           safe,
+		contested:      contested,
+		posRoots:       posRoots,
+		negRoots:       negRoots,
+		events:         events,
+		eventsByOutput: eventsByOutput,
+		unsafeRoots:    unsafeRoots,
+	}
+	for key := range keys {
+		if !safe[key] && len(posRoots[key]) > 0 {
+			collector.collect(key, make(map[string]bool))
+		}
+	}
+	return safe, unsafeRoots
+}
+
+func collectDerivationSafetyKeys(
+	factMeta map[string]factMeta,
+	posRoots map[string]map[string]bool,
+	negRoots map[string]map[string]bool,
+) map[string]bool {
+	keys := make(map[string]bool)
+	for key := range factMeta {
+		keys[key] = true
+	}
+	for key := range posRoots {
+		keys[key] = true
+	}
+	for key := range negRoots {
+		keys[key] = true
+	}
+	return keys
+}
+
+func seedDerivationSafety(
+	keys map[string]bool,
+	factMeta map[string]factMeta,
+	posRoots map[string]map[string]bool,
+	edbPosRoots map[string]map[string]bool,
+	negRoots map[string]map[string]bool,
+) (map[string]bool, map[string]bool) {
+	safe := make(map[string]bool, len(keys))
+	contested := make(map[string]bool)
+	for key := range keys {
+		hasNeg := len(negRoots[key]) > 0
+		hasPos := len(posRoots[key]) > 0
+		meta, ok := factMeta[key]
+		edbHasPos := ok && len(edbPosRoots[buildFactAtom(meta.predicate, meta.args).String()]) > 0
+		if edbHasPos && !hasNeg {
+			safe[key] = true
+		}
+		if hasPos && hasNeg {
+			contested[key] = true
+		}
+	}
+	return safe, contested
+}
+
+func propagateDerivationSafety(
+	events []derivationSafetyEvent,
+	safe map[string]bool,
+	negRoots map[string]map[string]bool,
+) {
+	waiters := make(map[string][]int)
+	remaining := make([]int, len(events))
+	eligible := make([]bool, len(events))
+	for i, ev := range events {
+		if !ev.negOK || len(ev.posKeys) == 0 {
+			continue
+		}
+		eligible[i] = true
+		for _, key := range uniqueOrderedStrings(ev.posKeys) {
+			if !safe[key] {
+				remaining[i]++
+				waiters[key] = append(waiters[key], i)
+			}
+		}
+	}
+	var queue []string
+	for i := range events {
+		if !eligible[i] || remaining[i] != 0 {
+			continue
+		}
+		out := events[i].outputKey
+		if !safe[out] && len(negRoots[out]) == 0 {
+			safe[out] = true
+			queue = append(queue, out)
+		}
+	}
+	for len(queue) > 0 {
+		key := queue[0]
+		queue = queue[1:]
+		for _, idx := range waiters[key] {
+			remaining[idx]--
+			if remaining[idx] != 0 || !eligible[idx] {
+				continue
+			}
+			out := events[idx].outputKey
+			if !safe[out] && len(negRoots[out]) == 0 {
+				safe[out] = true
+				queue = append(queue, out)
+			}
+		}
+	}
+}
+
+func seedContestedUnsafeRoots(
+	contested map[string]bool,
+	safe map[string]bool,
+	posRoots map[string]map[string]bool,
+	negRoots map[string]map[string]bool,
+) map[string]map[string]bool {
+	unsafeRoots := make(map[string]map[string]bool)
+	for key := range contested {
+		if safe[key] {
+			continue
+		}
+		roots := make(map[string]bool)
+		for root := range posRoots[key] {
+			roots[root] = true
+		}
+		for root := range negRoots[key] {
+			roots[root] = true
+		}
+		if len(roots) > 0 {
+			unsafeRoots[key] = roots
+		}
+	}
+	return unsafeRoots
+}
+
+type derivationRootContext struct {
+	safe           map[string]bool
+	contested      map[string]bool
+	posRoots       map[string]map[string]bool
+	negRoots       map[string]map[string]bool
+	events         []derivationSafetyEvent
+	eventsByOutput map[string][]int
+	unsafeRoots    map[string]map[string]bool
+}
+
+func (c derivationRootContext) collect(key string, visiting map[string]bool) map[string]bool {
+	if roots, ok := c.unsafeRoots[key]; ok {
+		return roots
+	}
+	if c.safe[key] || len(c.posRoots[key]) == 0 || visiting[key] {
+		return nil
+	}
+	visiting[key] = true
+	defer delete(visiting, key)
+	roots := make(map[string]bool)
+	for _, idx := range c.eventsByOutput[key] {
+		ev := c.events[idx]
+		for _, pk := range ev.posKeys {
+			if c.contested[pk] && !c.safe[pk] {
+				for root := range c.posRoots[pk] {
+					roots[root] = true
+				}
+				for root := range c.negRoots[pk] {
+					roots[root] = true
+				}
+			} else if !c.safe[pk] && len(c.posRoots[pk]) > 0 {
+				for root := range c.collect(pk, visiting) {
+					roots[root] = true
+				}
+			}
+		}
+	}
+	if len(roots) > 0 {
+		c.unsafeRoots[key] = roots
+	}
+	return roots
+}
+
+func collectDerivationSafetyEvents(
+	rec *provenance.MemoryRecorder,
+	posRoots map[string]map[string]bool,
+) []derivationSafetyEvent {
+	if rec == nil {
+		return nil
+	}
+	var events []derivationSafetyEvent
+	for _, ev := range rec.Events() {
+		outputKey, ok := atomFactKey(ev.Output)
+		if !ok {
+			continue
+		}
+		posKeys := make([]string, 0, len(ev.PremiseFacts))
+		valid := true
+		for _, atom := range eventPositivePremises(ev) {
+			key, ok := atomFactKey(atom)
+			if !ok {
+				valid = false
+				break
+			}
+			if len(posRoots[key]) == 0 {
+				valid = false
+				break
+			}
+			posKeys = append(posKeys, key)
+		}
+		negKeys, negOK := eventNegatedPremises(ev)
+		events = append(events, derivationSafetyEvent{
+			outputKey: outputKey,
+			posKeys:   posKeys,
+			negKeys:   negKeys,
+			negOK:     valid && negOK,
+		})
+	}
+	return events
+}
+
+func eventNegatedPremises(ev *provenance.Event) ([]string, bool) {
+	var subst ast.Subst
+	switch ev.Kind {
+	case provenance.EventRule:
+		subst = ev.Subst
+	case provenance.EventLet:
+		subst = ev.Row
+	case provenance.EventDo:
+		for _, premise := range ev.Rule.Premises {
+			if _, ok := premise.(ast.NegAtom); ok {
+				return nil, false
+			}
+		}
+		return nil, true
+	default:
+		return nil, false
+	}
+	var keys []string
+	for _, premise := range ev.Rule.Premises {
+		neg, ok := premise.(ast.NegAtom)
+		if !ok {
+			continue
+		}
+		applied, ok := neg.ApplySubst(subst).(ast.NegAtom)
+		if !ok || !applied.IsGround() {
+			return nil, false
+		}
+		key, ok := atomFactKey(applied.Atom)
+		if !ok {
+			return nil, false
+		}
+		keys = append(keys, key)
+	}
+	return keys, true
+}
+
+func atomFactKey(atom ast.Atom) (string, bool) {
+	args, ok := factArgsToStrings(atom)
+	if !ok {
+		return "", false
+	}
+	return CanonicalFactKey(atom.Predicate.Symbol, args), true
+}
+
+func uniqueOrderedStrings(values []string) []string {
+	seen := make(map[string]bool, len(values))
+	out := make([]string, 0, len(values))
+	for _, value := range values {
+		if seen[value] {
+			continue
+		}
+		seen[value] = true
+		out = append(out, value)
+	}
+	return out
+}
+
 func collectHistoricalGrounded(historical map[string]bool, ghost evalCoreResult, live *evalCoreResult) {
 	for key := range ghost.posRootsByFactKey {
 		historical[key] = true
@@ -739,12 +1041,95 @@ func assembleGroundedSnapshot(asOfSeq uint64, res evalCoreResult, historical map
 		ordered = append(ordered, grounded)
 	}
 	return EvalSnapshot{
-		AsOfSeq:       asOfSeq,
-		Mentions:      res.mentions,
-		Facts:         facts,
-		OrderedFacts:  ordered,
-		RuleHitCounts: res.ruleHitCounts,
+		AsOfSeq:              asOfSeq,
+		Mentions:             res.mentions,
+		Facts:                facts,
+		OrderedFacts:         ordered,
+		RuleHitCounts:        res.ruleHitCounts,
+		SafeFactKeys:         res.safeFactKeys,
+		UnsafeRootsByFactKey: sortedUnsafeRoots(res.unsafeRootsByFactKey),
 	}
+}
+
+func sortedUnsafeRoots(in map[string]map[string]bool) map[string][]string {
+	out := make(map[string][]string, len(in))
+	for key, roots := range in {
+		if len(roots) == 0 {
+			continue
+		}
+		out[key] = sortedSetKeys(roots)
+	}
+	return out
+}
+
+// AdjudicatedSafeFacts projects a five-state adjudicated snapshot into the
+// guard-safe confirmed_* fact set. Only SUPPORTED facts with at least one
+// supporting root and no refuting roots are exported, and only when input
+// coverage is complete. Binary boolean facts p(x, "true") collapse to unary
+// confirmed_p(x) so guards cannot collide with the raw p/2 predicate.
+func AdjudicatedSafeFacts(snap EvalSnapshot, coverage InputCoverage) []BaselineFact {
+	if !coverage.Complete {
+		return nil
+	}
+	facts := make([]BaselineFact, 0, len(snap.OrderedFacts))
+	seen := make(map[string]bool, len(snap.OrderedFacts))
+	for _, fact := range snap.OrderedFacts {
+		if !factIsAdjudicatedSafe(snap, fact) {
+			continue
+		}
+		projected := projectConfirmedFact(fact)
+		key := CanonicalFactKey(projected.Predicate, projected.Args)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		facts = append(facts, projected)
+	}
+	slices.SortFunc(facts, func(a, b BaselineFact) int {
+		if c := strings.Compare(a.Predicate, b.Predicate); c != 0 {
+			return c
+		}
+		return strings.Compare(CanonicalFactKey(a.Predicate, a.Args), CanonicalFactKey(b.Predicate, b.Args))
+	})
+	return facts
+}
+
+func factIsAdjudicatedSafe(snap EvalSnapshot, fact GroundedFact) bool {
+	if !isSafeAdjudicatedFact(fact) {
+		return false
+	}
+	if snap.SafeFactKeys != nil && !snap.SafeFactKeys[fact.FactKey] {
+		return false
+	}
+	return true
+}
+
+func isSafeAdjudicatedFact(fact GroundedFact) bool {
+	if fact.Status != StatusSupported {
+		return false
+	}
+	if len(fact.RefutingRootObsIDs) > 0 {
+		return false
+	}
+	return len(fact.SupportingRootObsIDs) > 0
+}
+
+func projectConfirmedFact(fact GroundedFact) BaselineFact {
+	predicate, args := confirmedProjection(fact.Predicate, fact.Args)
+	return BaselineFact{
+		Predicate:  predicate,
+		Args:       args,
+		RootObsIDs: slices.Clone(fact.SupportingRootObsIDs),
+	}
+}
+
+func confirmedProjection(predicate string, args []string) (string, []string) {
+	projected := "confirmed_" + predicate
+	projectedArgs := slices.Clone(args)
+	if len(args) == 2 && args[1] == "true" {
+		projectedArgs = projectedArgs[:1]
+	}
+	return projected, projectedArgs
 }
 
 func QueryFactStatus(snap EvalSnapshot, predicate string, args ...string) GroundedFact {

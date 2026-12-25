@@ -38,6 +38,69 @@ func normalizeVisibility(raw Visibility, field string) (Visibility, error) {
 	return raw, nil
 }
 
+// ObjectKind identifies the ontological category of a catalog entity.
+type ObjectKind string
+
+const (
+	ObjectKindEntity            ObjectKind = "entity"
+	ObjectKindType              ObjectKind = "type"
+	ObjectKindEvent             ObjectKind = "event"
+	ObjectKindProcessDefinition ObjectKind = "process_definition"
+	ObjectKindProcessInstance   ObjectKind = "process_instance"
+
+	// DefaultObjectKind is applied to legacy entities that carry no explicit kind.
+	DefaultObjectKind ObjectKind = ObjectKindEntity
+)
+
+// Valid reports whether the kind is one of the five Stage 7 object kinds.
+func (k ObjectKind) Valid() bool {
+	switch k {
+	case ObjectKindEntity,
+		ObjectKindType,
+		ObjectKindEvent,
+		ObjectKindProcessDefinition,
+		ObjectKindProcessInstance:
+		return true
+	default:
+		return false
+	}
+}
+
+// Effective returns the persisted kind or the backward-compatible default.
+func (k ObjectKind) Effective() ObjectKind {
+	if k == "" {
+		return DefaultObjectKind
+	}
+	return k
+}
+
+// NormalizeObjectKind validates a kind and defaults the empty legacy value to entity.
+func NormalizeObjectKind(raw ObjectKind) (ObjectKind, error) {
+	if raw == "" {
+		return DefaultObjectKind, nil
+	}
+	if !raw.Valid() {
+		return "", fmt.Errorf("%w: object_kind must be entity, type, event, process_definition, or process_instance", ErrInvalidInput)
+	}
+	return raw, nil
+}
+
+// ParseObjectKind parses and validates a wire-level object kind string.
+func ParseObjectKind(raw string) (ObjectKind, error) {
+	return NormalizeObjectKind(ObjectKind(raw))
+}
+
+// AllObjectKinds returns the frozen Wave A object kind order.
+func AllObjectKinds() []ObjectKind {
+	return []ObjectKind{
+		ObjectKindEntity,
+		ObjectKindType,
+		ObjectKindEvent,
+		ObjectKindProcessDefinition,
+		ObjectKindProcessInstance,
+	}
+}
+
 type ImportMode string
 
 const (
@@ -70,6 +133,12 @@ type EntityMeta struct {
 	ArchivedBy      string     `json:"archived_by,omitempty"`
 	ArchiveBatchID  string     `json:"archive_batch_id,omitempty"`
 	ArchiveMode     string     `json:"archive_mode,omitempty"`
+	ObjectKind      ObjectKind `json:"object_kind,omitempty"`
+}
+
+// EffectiveObjectKind returns the entity's explicit kind or the legacy default.
+func (m EntityMeta) EffectiveObjectKind() ObjectKind {
+	return m.ObjectKind.Effective()
 }
 
 type PredicateConflict struct {
