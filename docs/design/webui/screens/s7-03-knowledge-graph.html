@@ -435,6 +435,10 @@
             </div>
 
             <div class="tb-group">
+              <label class="btn btn-sm" style="display:inline-flex; align-items:center; gap:5px; border-color:var(--sig-amber); color:var(--sig-amber-hi);" title="叠加显示外部 Agent 经 MCP 提交、尚未批准的待审新增/关联/软删除（虚线态不参与推理）">
+                <input type="checkbox" id="toggle-pending-overlay" checked onchange="togglePendingOverlay(this.checked)" style="accent-color:#DFB564; margin:0;" />
+                <span>叠加待审变更 (<span id="pending-count">0</span>)</span>
+              </label>
               <button class="btn btn-sm btn-ice" id="reopen-legend-btn" type="button" hidden onclick="toggleLegend(true)">ⓘ 打开图元说明</button>
               <button class="btn btn-sm" type="button" onclick="fitCanvasView()" title="缩放并居中显示全部已展开节点">⊞ 适应全图</button>
               <button class="btn btn-sm" type="button" onclick="unpinAll()">解除全部定锚</button>
@@ -525,16 +529,21 @@
           <div class="console-bar">
             <div style="display:flex; align-items:center; gap:10px; min-width:0;">
               <span style="color:var(--sig-sage-hi); font-weight:700;">● /api/v1/ws LIVE</span>
-              <span style="color:var(--text-muted);">CURSOR #004912</span>
-              <span style="color:var(--text-secondary); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
-                最新：[EntityPreview] 统一方案 B 全菱形关系图谱渲染完成 (3.4ms · 1 哑对象硬截断)
+              <span style="color:var(--text-muted);" id="ws-cursor-lbl">CURSOR #005120</span>
+              <span id="ws-latest-msg" style="color:var(--text-secondary); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+                最新：[EntityPreview] Stage 7 零交叉直线图谱就绪（点击右侧按钮模拟外部 MCP Agent 提交待审变更）
               </span>
             </div>
-            <button class="btn btn-sm" id="console-toggle-btn" type="button" onclick="toggleConsole()">展开事件流 ▲</button>
+            <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+              <button class="btn btn-sm" style="border-color:#3B8EA5; color:#7DD3E8;" type="button" onclick="simulateMcpAddEntity()">▶ MCP 新增条目+关联</button>
+              <button class="btn btn-sm" style="border-color:#3B8EA5; color:#7DD3E8;" type="button" onclick="simulateMcpAddEvent()">▶ MCP 新增事件</button>
+              <button class="btn btn-sm" style="border-color:var(--sig-crimson); color:var(--sig-crimson-hi);" type="button" onclick="simulateMcpSoftDelete()">▶ MCP 软删除条目</button>
+              <button class="btn btn-sm" id="console-toggle-btn" type="button" onclick="toggleConsole()">展开事件流 ▲</button>
+            </div>
           </div>
-          <div class="console-stream">
-            <div class="log-row sage"><span style="color:var(--text-muted);">11:02:14</span><span style="color:var(--sig-sage-hi); font-weight:700;">EntityPreview</span><span>POST /api/v1/entities/preview · 实体⬡ / 声明◇ / 依据◉ 全统一 (3.4ms)</span><span style="text-align:right; color:var(--text-muted);">#004912</span></div>
-            <div class="log-row amber"><span style="color:var(--text-muted);">10:41:52</span><span style="color:var(--sig-amber-hi); font-weight:700;">PeerLinkPending</span><span>lnk-204 · 启明创投二期基金 领投 浦东星河实业 (待握手)</span><span style="text-align:right; color:var(--text-muted);">#004911</span></div>
+          <div class="console-stream" id="ws-console-stream">
+            <div class="log-row sage"><span style="color:var(--text-muted);">11:02:14</span><span style="color:var(--sig-sage-hi); font-weight:700;">EntityPreview</span><span>POST /api/v1/entities/preview · Stage 7 5类 ObjectKind 全直线零交叉就绪 (3.4ms)</span><span style="text-align:right; color:var(--text-muted);">#005120</span></div>
+            <div class="log-row amber"><span style="color:var(--text-muted);">10:41:52</span><span style="color:var(--sig-amber-hi); font-weight:700;">PeerLinkPending</span><span>lnk-204 · 沪上商业集团 跨目录产权握手 (待目标确认)</span><span style="text-align:right; color:var(--text-muted);">#005119</span></div>
           </div>
         </footer>
       </div>
@@ -1041,7 +1050,273 @@
       return pts.join(' ');
     }
 
-    function isNodeVisible(n) { return n.manualExpand || n.hop <= currentHops; }
+    let showPendingOverlay = true;
+    let wsCursor = 5120;
+    let pendingDemoSeq = 1;
+
+    function togglePendingOverlay(show) {
+      showPendingOverlay = show;
+      renderGraph();
+      renderDetailInspector();
+      toast(show ? '已开启待审变更叠加层（虚线态仅作审查，不参与推理）' : '已隐藏待审变更叠加层，仅显示已生效真值');
+    }
+
+    function updatePendingCounter() {
+      const cnt = nodes.filter(n => n.pendingOp === 'ADD' || n.pendingOp === 'ARCHIVE').length;
+      const el = document.getElementById('pending-count');
+      if (el) el.textContent = String(cnt);
+    }
+
+    function appendWsLog(tone, tag, msg) {
+      wsCursor += 1;
+      const curStr = '#' + String(wsCursor).padStart(6, '0');
+      const cl = document.getElementById('ws-cursor-lbl');
+      if (cl) cl.textContent = 'CURSOR ' + curStr;
+      const lm = document.getElementById('ws-latest-msg');
+      if (lm) lm.textContent = `最新：[${tag}] ${msg}`;
+      const stream = document.getElementById('ws-console-stream');
+      if (stream) {
+        const now = new Date();
+        const ts = now.toTimeString().slice(0, 8);
+        const row = document.createElement('div');
+        row.className = 'log-row ' + tone;
+        const color = tone === 'crimson' ? 'var(--sig-crimson-hi)' : (tone === 'amber' ? 'var(--sig-amber-hi)' : 'var(--sig-sage-hi)');
+        row.innerHTML = `<span style="color:var(--text-muted);">${ts}</span><span style="color:${color}; font-weight:700;">${tag}</span><span>${msg}</span><span style="text-align:right; color:var(--text-muted);">${curStr}</span>`;
+        stream.prepend(row);
+      }
+    }
+
+    function pickBestPendingPlacement(parent, hasObs) {
+      const focal = nodes.find(n => n.id === 'n_xinghe') || { x: 410, y: 380 };
+      const isFocal = parent.id === focal.id;
+      const preferred = isFocal ? null : Math.atan2(parent.y - focal.y, parent.x - focal.x);
+      const vis = nodes.filter(isNodeVisible);
+      let best = { angle: -Math.PI * 0.78, scale: 1.0, score: -Infinity };
+
+      // Scan 36 angles x 3 radial rings; score ACTUAL (claim, target, obs) clearance with ZERO 0-deg bias on focal!
+      const scales = [1.0, 1.32, 1.65];
+      for (const sc of scales) {
+        const rClaim = 148 * sc;
+        const rTarget = 290 * sc;
+        const rObs = 210 * sc;
+        for (let k = 0; k < 36; k++) {
+          const a = (Math.PI * 2 * k) / 36;
+          const pts = [
+            { x: parent.x + Math.cos(a) * rClaim, y: parent.y + Math.sin(a) * rClaim, r: 58 },
+            { x: parent.x + Math.cos(a) * rTarget, y: parent.y + Math.sin(a) * rTarget, r: 68 }
+          ];
+          if (hasObs) {
+            pts.push({ x: parent.x + Math.cos(a + 0.34) * rObs, y: parent.y + Math.sin(a + 0.34) * rObs, r: 46 });
+          }
+          let minClear = Infinity;
+          for (const p of pts) {
+            for (const ex of vis) {
+              if (ex.id === parent.id) continue;
+              const exR = (ex.shape === 'diamond' || ex.shape === 'flag' || ex.shape === 'pinst' || ex.shape === 'pdef' || ex.shape === 'uml') ? ex.r + 32 : ex.r + 14;
+              const clear = Math.hypot(p.x - ex.x, p.y - ex.y) - (p.r + exR);
+              if (clear < minClear) minClear = clear;
+            }
+          }
+          let score = minClear - (sc - 1.0) * 28;
+          if (preferred !== null) {
+            const diff = Math.abs(Math.atan2(Math.sin(a - preferred), Math.cos(a - preferred)));
+            score += (Math.PI - diff) * 18;
+          }
+          if (score > best.score) best = { angle: a, scale: sc, score };
+        }
+        // Stop early at the tightest ring that already has clean >= 28px clearance!
+        if (best.score >= 28) break;
+      }
+      return best;
+    }
+
+    function popSpawnPendingBranch(parent, claimSpec, targetSpec, obsSpec, summaryMsg) {
+      const place = pickBestPendingPlacement(parent, !!obsSpec);
+      const outAngle = place.angle;
+      const sc = place.scale;
+      const cTarget = { x: parent.x + Math.cos(outAngle) * (148 * sc), y: parent.y + Math.sin(outAngle) * (148 * sc) };
+      const pTarget = { x: parent.x + Math.cos(outAngle) * (290 * sc), y: parent.y + Math.sin(outAngle) * (290 * sc) };
+      const claimObj = { ...claimSpec, manualExpand: true, x: parent.x, y: parent.y, parentExpandId: parent.id };
+      const targetObj = { ...targetSpec, manualExpand: true, x: parent.x, y: parent.y, parentExpandId: parent.id };
+      nodes.push(claimObj, targetObj);
+      links.push({ from: parent.id, to: claimObj.id, style: 'PENDING_TARGET' });
+      links.push({ from: claimObj.id, to: targetObj.id, style: 'PENDING_TARGET' });
+      const animTargets = [
+        { node: claimObj, tx: cTarget.x, ty: cTarget.y },
+        { node: targetObj, tx: pTarget.x, ty: pTarget.y }
+      ];
+      if (obsSpec) {
+        const obsTheta = outAngle + 0.34;
+        const obsObj = { ...obsSpec, manualExpand: true, x: parent.x, y: parent.y, parentExpandId: parent.id };
+        nodes.push(obsObj);
+        links.push({ from: obsObj.id, to: claimObj.id, style: 'CITES' });
+        animTargets.push({ node: obsObj, tx: parent.x + Math.cos(obsTheta) * (210 * sc), ty: parent.y + Math.sin(obsTheta) * (210 * sc) });
+      }
+      if (!showPendingOverlay) {
+        showPendingOverlay = true;
+        const cb = document.getElementById('toggle-pending-overlay');
+        if (cb) cb.checked = true;
+      }
+      updatePendingCounter();
+      updateLiveBudgetChip();
+      const start = performance.now();
+      function step(now) {
+        const t = Math.min(1, (now - start) / 360);
+        const e = 1 - Math.pow(1 - t, 3);
+        animTargets.forEach(item => {
+          item.node.x = parent.x + (item.tx - parent.x) * e;
+          item.node.y = parent.y + (item.ty - parent.y) * e;
+        });
+        renderGraph();
+        if (t < 1) requestAnimationFrame(step);
+        else {
+          fitCanvasView();
+          selectNode(targetObj.id);
+        }
+      }
+      requestAnimationFrame(step);
+      appendWsLog('amber', 'PendingQueued', summaryMsg);
+      toast(`▲ claude 经 MCP 提交待审变更：${targetObj.label}（点击虚线节点可在右侧直接批准/驳回）`);
+    }
+
+    function simulateMcpAddEntity() {
+      const parent = nodes.find(n => n.id === 'n_xinghe');
+      if (!parent) return;
+      const idx = pendingDemoSeq++;
+      const cid = `c_pend_add_${idx}`, nid = `n_pend_add_${idx}`, oid = `obs_pend_add_${idx}`;
+      popSpawnPendingBranch(
+        parent,
+        { id: cid, shape: 'diamond', kind: 'claim', state: 'PENDING_TARGET', pendingOp: 'ADD', pendingProposer: '▲ claude (MCP)', pendingGroup: nid,
+          label: '拟签合规审查', sub: '⏳ 待审新增 · MCP', hop: 1, pinned: false, r: 27,
+          subject: '⬡ 王先生', predicate: '◇ 委托法务合规前置审查（待批准）', object: `⬡ 浦东法务合规部 #${idx}`, obsIds: [oid] },
+        { id: nid, shape: 'hex', kind: 'entity', vis: 'INTERNAL', pendingOp: 'ADD', pendingProposer: '▲ claude (MCP)', pendingGroup: nid,
+          pendingReason: 'Agent 整理微信沟通记录后提议新增关联主体与审查关系（附原始 PDF 依据）',
+          label: `浦东法务合规部`, sub: '⏳ + 待审 · ▲ claude', hop: 1, pinned: false, autoAccept: false, deg: 1, expandable: true, expanded: false, r: 34 },
+        { id: oid, shape: 'circle', kind: 'obs', obsType: 'file', fileExt: 'PDF', pendingOp: 'ADD', pendingGroup: nid,
+          label: '合规审查函.pdf', sub: '📄 待审依据', hop: 1, pinned: false, r: 22,
+          url: 'https://blob.erya.internal/obs/legal-review-1225.pdf', size: '480 KB · 原始依据', hash: 'sha256:8e1a...f20',
+          excerpt: '法务合规前置审查函：确认商铺租赁前需完成主体资质复核。', targetClaim: cid },
+        `op=ADD_ENTITY+ADD_CLAIM proposer=agent:claude entity="浦东法务合规部" (PENDING · 未入推演)`
+      );
+    }
+
+    function simulateMcpAddEvent() {
+      const parent = nodes.find(n => n.id === 'n_qiming') || nodes.find(n => n.id === 'n_xinghe');
+      if (!parent) return;
+      const idx = pendingDemoSeq++;
+      const cid = `c_pend_evt_${idx}`, nid = `n_pend_evt_${idx}`;
+      popSpawnPendingBranch(
+        parent,
+        { id: cid, shape: 'diamond', kind: 'claim', state: 'PENDING_TARGET', pendingOp: 'ADD', pendingProposer: '▲ claude (MCP)', pendingGroup: nid,
+          label: 'part_of · 待审', sub: '⏳ 事件归属待审', hop: 2, pinned: false, r: 26,
+          subject: '⚡ 12-26 二次复勘', predicate: '◇ 归属过程：商铺租赁跟进 P1（待批准）', object: '▤ 商铺租赁跟进 P1', obsIds: [] },
+        { id: nid, shape: 'flag', kind: 'entity', vis: 'PUBLIC', pendingOp: 'ADD', pendingProposer: '▲ claude (MCP)', pendingGroup: nid,
+          pendingReason: 'Agent 根据 12-26 物业预约回执提议新增复勘领域事件并关联至 P1',
+          label: '⚡ 12-26 二次复勘', sub: '⏳ + 待审事件 · ▲ claude', hop: 2, pinned: false, autoAccept: false, deg: 1, expandable: true, expanded: false, r: 35 },
+        null,
+        `op=ADD_EVENT+PART_OF proposer=agent:claude event="⚡ 12-26 二次复勘" -> P1 (PENDING · 未入推演)`
+      );
+    }
+
+    function simulateMcpSoftDelete() {
+      const target = nodes.find(n => n.id === 'n_super' && !n.pendingOp) || nodes.find(n => n.kind === 'entity' && n.id !== 'n_xinghe' && !n.pendingOp);
+      if (!target) {
+        toast('当前画布上待软删除的示例节点已标记，请先批准或驳回后再试');
+        return;
+      }
+      target.pendingOp = 'ARCHIVE';
+      target.pendingProposer = '▲ claude (MCP)';
+      target.pendingReason = 'Agent 核查工商变更公告后提议软归档该条目（归档进回收站，保留 AS-OF 历史追溯；跨目录 PeerLink 将同步断开且不静默复活）';
+      if (!showPendingOverlay) {
+        showPendingOverlay = true;
+        const cb = document.getElementById('toggle-pending-overlay');
+        if (cb) cb.checked = true;
+      }
+      updatePendingCounter();
+      selectNode(target.id);
+      appendWsLog('crimson', 'ArchiveProposed', `op=ARCHIVE_ENTITY proposer=agent:claude target="${target.label}" (PENDING · 原位红虚线警示)`);
+      toast(`▲ claude 经 MCP 提议软删除「${target.label}」（已标红虚线+删除线，点击右侧可批准/驳回）`);
+    }
+
+    function approvePendingNode(nodeId) {
+      const n = nodes.find(x => x.id === nodeId);
+      if (!n || !n.pendingOp) return;
+      if (n.pendingOp === 'ADD') {
+        const grp = n.pendingGroup || n.id;
+        nodes.forEach(x => {
+          if (x.pendingGroup === grp || x.id === n.id) {
+            delete x.pendingOp;
+            delete x.pendingGroup;
+            delete x.pendingProposer;
+            delete x.pendingReason;
+            if (x.kind === 'claim') { x.state = 'ACTIVE'; x.sub = 'ACTIVE · 已批准'; }
+            else if (x.kind === 'obs') { x.sub = '📄 已核验依据'; }
+            else { x.sub = x.shape === 'flag' ? '12-26 · 已生效事件' : '/china/shanghai/sales · 已生效'; }
+          }
+        });
+        links.forEach(l => {
+          const a = nodes.find(x => x.id === l.from), b = nodes.find(x => x.id === l.to);
+          if ((a && a.id === n.id) || (b && b.id === n.id) || (a && a.kind === 'claim' && a.state === 'ACTIVE' && l.style === 'PENDING_TARGET')) {
+            if (l.style === 'PENDING_TARGET') l.style = 'ACTIVE';
+          }
+        });
+        updatePendingCounter();
+        renderGraph();
+        renderDetailInspector();
+        appendWsLog('sage', 'PendingApproved', `已批准「${n.label}」正式落账：虚线已转为实线并纳入 Mangle 推演`);
+        toast(`✓ 已批准生效：「${n.label}」已从虚线转为实线并正式纳入推理`);
+      } else if (n.pendingOp === 'ARCHIVE') {
+        const removedLabel = n.label;
+        const removeIds = new Set([n.id]);
+        links.forEach(l => {
+          if (l.from === n.id) { const b = nodes.find(x => x.id === l.to); if (b && b.kind === 'claim') removeIds.add(b.id); }
+          if (l.to === n.id) { const a = nodes.find(x => x.id === l.from); if (a && a.kind === 'claim') removeIds.add(a.id); }
+        });
+        for (let i = nodes.length - 1; i >= 0; i--) { if (removeIds.has(nodes[i].id)) nodes.splice(i, 1); }
+        for (let i = links.length - 1; i >= 0; i--) { if (removeIds.has(links[i].from) || removeIds.has(links[i].to)) links.splice(i, 1); }
+        selectedId = 'n_xinghe';
+        updatePendingCounter();
+        updateLiveBudgetChip();
+        renderGraph();
+        renderDetailInspector();
+        appendWsLog('crimson', 'EntityArchived', `已批准软删除「${removedLabel}」移入回收站（跨目录 PeerLink 已断开，AS-OF 历史保留）`);
+        toast(`✓ 已批准软删除：「${removedLabel}」已移入归档回收站`);
+      }
+    }
+
+    function rejectPendingNode(nodeId) {
+      const n = nodes.find(x => x.id === nodeId);
+      if (!n || !n.pendingOp) return;
+      if (n.pendingOp === 'ADD') {
+        const grp = n.pendingGroup || n.id;
+        const removedLabel = n.label;
+        const removeIds = new Set(nodes.filter(x => x.pendingGroup === grp || x.id === n.id).map(x => x.id));
+        for (let i = nodes.length - 1; i >= 0; i--) { if (removeIds.has(nodes[i].id)) nodes.splice(i, 1); }
+        for (let i = links.length - 1; i >= 0; i--) { if (removeIds.has(links[i].from) || removeIds.has(links[i].to)) links.splice(i, 1); }
+        selectedId = 'n_xinghe';
+        updatePendingCounter();
+        updateLiveBudgetChip();
+        renderGraph();
+        renderDetailInspector();
+        appendWsLog('amber', 'PendingRejected', `已驳回待审新增「${removedLabel}」，虚线图元已清除`);
+        toast(`✕ 已驳回新增提议：「${removedLabel}」已从画布移除`);
+      } else if (n.pendingOp === 'ARCHIVE') {
+        const restoredLabel = n.label;
+        delete n.pendingOp;
+        delete n.pendingProposer;
+        delete n.pendingReason;
+        updatePendingCounter();
+        renderGraph();
+        renderDetailInspector();
+        appendWsLog('sage', 'ArchiveRejected', `已驳回对「${restoredLabel}」的软删除提议，节点恢复正常实线态`);
+        toast(`✕ 已驳回软删除：「${restoredLabel}」已恢复正常态`);
+      }
+    }
+
+    function isNodeVisible(n) {
+      if (n.pendingOp === 'ADD' && !showPendingOverlay) return false;
+      return n.manualExpand || n.hop <= currentHops;
+    }
 
     function renderGraph() {
       const edgesLayer = document.getElementById('edges-layer');
@@ -1071,7 +1346,9 @@
         if (!isNodeVisible(a) || !isNodeVisible(b)) return;
         // Dynamically inherit state from claim node if claim mutated
         const claimNode = a.kind === 'claim' ? a : (b.kind === 'claim' ? b : null);
-        const st = l.style === 'CITES' ? 'CITES' : (claimNode ? claimNode.state : l.style);
+        const isArchiveEdge = showPendingOverlay && (a.pendingOp === 'ARCHIVE' || b.pendingOp === 'ARCHIVE');
+        const isPendingAddEdge = showPendingOverlay && (a.pendingOp === 'ADD' || b.pendingOp === 'ADD');
+        const st = isArchiveEdge ? 'REVOKED' : (isPendingAddEdge && l.style !== 'CITES' ? 'PENDING_TARGET' : (l.style === 'CITES' ? 'CITES' : (claimNode ? claimNode.state : l.style)));
 
         const dx = b.x - a.x, dy = b.y - a.y;
         const dist = Math.hypot(dx, dy) || 1;
@@ -1158,16 +1435,33 @@
              </g>`
           : '';
 
+        const pendingAdd = showPendingOverlay && n.pendingOp === 'ADD';
+        const pendingArc = showPendingOverlay && n.pendingOp === 'ARCHIVE';
+        const haloRx = (n.shape === 'diamond' || n.shape === 'flag' || n.shape === 'pinst' || n.shape === 'pdef' || n.shape === 'uml') ? n.r + 32 : n.r + 14;
+        const haloRy = (n.shape === 'diamond' || n.shape === 'flag' || n.shape === 'pinst' || n.shape === 'pdef' || n.shape === 'uml') ? n.r + 10 : n.r + 14;
+        const pendingBadge = pendingAdd
+          ? `<g><rect x="${-haloRx}" y="${-haloRy - 18}" width="64" height="16" fill="#1B2638" stroke="#DFB564" stroke-width="1.2" stroke-dasharray="3 2" /><text x="${-haloRx + 32}" y="${-haloRy - 7}" text-anchor="middle" fill="#DFB564" font-family="JetBrains Mono" font-size="9" font-weight="700">+ 待审 · ▲</text></g>`
+          : (pendingArc
+            ? `<g><rect x="${-haloRx}" y="${-haloRy - 18}" width="72" height="16" fill="#2A1418" stroke="#DF7B7E" stroke-width="1.3" stroke-dasharray="3 2" /><text x="${-haloRx + 36}" y="${-haloRy - 7}" text-anchor="middle" fill="#DF7B7E" font-family="JetBrains Mono" font-size="9" font-weight="700">⊘ 待归档 · ▲</text></g>`
+            : '');
+        const pendingHalo = pendingAdd
+          ? `<rect x="${-haloRx}" y="${-haloRy}" width="${haloRx * 2}" height="${haloRy * 2}" fill="rgba(154,120,56,0.07)" stroke="#DFB564" stroke-width="1.5" stroke-dasharray="6 4" />`
+          : (pendingArc
+            ? `<rect x="${-haloRx}" y="${-haloRy}" width="${haloRx * 2}" height="${haloRy * 2}" fill="rgba(158,62,66,0.10)" stroke="#DF7B7E" stroke-width="1.8" stroke-dasharray="5 3" />`
+            : '');
+
         const subY = n.shape === 'diamond' ? n.r + 10 : n.shape === 'circle' ? -n.r - 6 : n.r + 14;
         nHtml += `
-          <g class="g-node${dim ? ' dimmed' : ''}" data-nid="${n.id}" transform="translate(${n.x.toFixed(1)}, ${n.y.toFixed(1)})">
+          <g class="g-node${dim ? ' dimmed' : ''}" data-nid="${n.id}" transform="translate(${n.x.toFixed(1)}, ${n.y.toFixed(1)})" style="${pendingAdd ? 'opacity:0.88;' : ''}">
+            ${pendingHalo}
             ${ret}
             ${shapeSvg}
             ${pinBadge}
             ${autoBadge}
             ${expandBadge}
-            <text x="0" y="3" text-anchor="middle" fill="${n.shape === 'opaque' ? '#9BA6B4' : '#E2EAF4'}" font-family="Noto Sans SC, IBM Plex Sans" font-size="${n.shape === 'diamond' ? 10 : 10.5}" font-weight="700">${n.label}</text>
-            <text x="0" y="${subY}" text-anchor="middle" fill="#8C9BAE" font-family="JetBrains Mono" font-size="9" font-weight="600">${n.sub}</text>
+            ${pendingBadge}
+            <text x="0" y="3" text-anchor="middle" fill="${pendingArc ? '#DF7B7E' : (n.shape === 'opaque' ? '#9BA6B4' : '#E2EAF4')}" ${pendingArc ? 'text-decoration="line-through"' : ''} font-family="Noto Sans SC, IBM Plex Sans" font-size="${n.shape === 'diamond' ? 10 : 10.5}" font-weight="700">${n.label}</text>
+            <text x="0" y="${subY}" text-anchor="middle" fill="${pendingAdd ? '#DFB564' : (pendingArc ? '#DF7B7E' : '#8C9BAE')}" font-family="JetBrains Mono" font-size="9" font-weight="600">${n.sub}</text>
           </g>`;
       });
       nodesLayer.innerHTML = nHtml;
@@ -1530,6 +1824,36 @@
       const pane = document.getElementById('rtab-detail');
       const n = nodes.find(i => i.id === selectedId);
       if (!n) return;
+
+      // 0. PENDING MCP CHANGE REVIEW CARD (In-place Approve / Reject for dashed pending nodes!)
+      if (showPendingOverlay && (n.pendingOp === 'ADD' || n.pendingOp === 'ARCHIVE')) {
+        const isArc = n.pendingOp === 'ARCHIVE';
+        const borderCol = isArc ? 'var(--sig-crimson-hi)' : 'var(--sig-amber-hi)';
+        const badgeCls = isArc ? 'b-crimson' : 'b-amber';
+        const opTitle = isArc ? '⊘ 待审软删除 / 归档提议' : '+ 待审新增条目 / 关联提议';
+        pane.innerHTML = `
+          <div class="box reticle" style="border-left:3px solid ${borderCol};">
+            <span class="rc tl"></span><span class="rc tr"></span><span class="rc bl"></span><span class="rc br"></span>
+            <div class="box-head">
+              <span style="color:${borderCol};">${opTitle}</span>
+              <span class="badge ${badgeCls}">PENDING · 未入推演</span>
+            </div>
+            <div class="kv-row"><div class="kv-k">目标对象</div><div class="kv-v"><strong style="color:#DCE5F0;">${n.label}</strong></div></div>
+            <div class="kv-row"><div class="kv-k">提交来源</div><div class="kv-v" style="color:#7DD3E8;">${n.pendingProposer || '▲ claude (MCP)'}</div></div>
+            <div class="kv-row"><div class="kv-k">推演隔离</div><div class="kv-v" style="color:var(--sig-amber-hi);">绝不进入 Mangle / 状态机真值</div></div>
+            <div style="padding:8px 10px; font-size:12px; color:var(--text-secondary); line-height:1.55; border-top:1px solid var(--border-subtle);">
+              ${n.pendingReason || '外部受托 Agent 通过 MCP 提交的待审查变更，需人类 Owner 核验后方可落账生效。'}
+            </div>
+            <div style="padding:8px 10px; display:flex; flex-direction:column; gap:8px; border-top:1px solid var(--border-subtle);">
+              <input id="pending-review-comment" type="text" placeholder="审批批注（可选演示，生产环境必填）..." style="width:100%; background:var(--bg-inset); border:1px solid var(--border-strong); color:#DCE5F0; padding:6px 8px; font-size:12px; outline:none;" />
+              <div style="display:flex; gap:8px;">
+                <button class="btn btn-sage-solid" style="flex:1; justify-content:center;" type="button" onclick="approvePendingNode('${n.id}')">✓ 批准生效</button>
+                <button class="btn" style="flex:1; justify-content:center; border-color:var(--sig-crimson); color:var(--sig-crimson-hi);" type="button" onclick="rejectPendingNode('${n.id}')">✕ 驳回</button>
+              </div>
+            </div>
+          </div>`;
+        return;
+      }
 
       // 1. OPAQUE STUB
       if (n.kind === 'opaque') {

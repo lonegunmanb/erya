@@ -12,7 +12,8 @@
 1. **`new-03` 关联图谱 v3.0（`GraphCanvas.vue` + `GraphLegendBar.vue`）**：
    - **完整保留既有 `new-03` 零交叉直线平面扇区拖拽算法、光标锚定缩放、同心跳数环与无限 `+`/`−` 渐进展开**（严禁引入曲线边或破坏 `0.00px` 冻结）；
    - 增量支持 5 类 `ObjectKind` ≤6 边几何图元：`⬡ 实体`（`auto_accept_links` 角标改为 `⇄`）、`⚡ 事件`（燕尾旗+闪电）、`⊞ 类型`（UML `«type»` 隔舱类框，标注同类隔离不展开）、`▣ 过程定义`（双竖壁蓝图）、`▤ 过程实例`（左侧状态色条 + UML 下划线实例名 + `@vN`）；
-   - 更新 `GraphLegendBar.vue` 为 7 图元微缩 SVG 形状说明条（可收起/重新展开与按种类勾选显隐）。
+   - 更新 `GraphLegendBar.vue` 为 7 图元微缩 SVG 形状说明条（可收起/重新展开与按种类勾选显隐）；
+   - **近实时待审变更叠加层与原位审批（全入口统一：REST API / CLI / MCP / WebUI）**：顶部提供 `[✓] 叠加待审变更 (N)` 一键开关，订阅 `/api/v1/ws`（`pending_queued` / `link_proposed` / `fact_committed` / 归档提案）并按需同步当前目录待审项：待审新增条目以琥珀虚线框 + `+ 待审` 落位于净空最大的空旷扇区（既有节点 `0.00px` 冻结、多角度×多半径扫描防重叠）、待审关联以流动琥珀虚线 `◇` 展示、待审软删除原位叠红虚线框 + 删除线 + `⊘ 待归档`；点击任意虚线待审图元在右侧检视窗原位批准（瞬间转实线/移入回收站）或驳回；**严禁虚线待审态进入推演真值，且严格遵循 `CanCallerReadObject` 权限裁剪**。
 2. **`new-02` 审查与待办增量（`ReviewInboxView.vue` + 独立组件 `SpawnDriftReviewCard.vue`）**：
    - 审阅事件自动建单 PR 时展示“拟建单效果摘要（定义版本 + `#key` + 预期新建 P1）”；
    - 审批返回 `409 SPAWN_PROPOSAL_DRIFTED` 时弹出醒目双栏对比块（原预览：新建 P1 → 当前实时：推进 P2），禁用原直接批准按钮并强制重新预览确认；
@@ -42,8 +43,9 @@
 
 ### 3.1 主流程测试（Happy Path）
 1. `graph_renders_all_five_object_kinds_with_straight_edges_and_svg_legend`：断言 `⬡`/`⚡`/`⊞`/`▣`/`▤` 全部严格 ≤6 边渲染、连线全为 `<line>` 零曲线、图例开关显隐与无限 `+`/`−` 展开正常。
-2. `inbox_handles_409_spawn_proposal_drifted_with_repreview_gate`：模拟审批返回 `409 SPAWN_PROPOSAL_DRIFTED` -> 展示新建 P1 vs 推进 P2 双栏对比并禁用原直批钮，重新预览确认后成功提交。
-3. `space_kind_filter_and_auto_spawn_policy_toggle_work`：按 5 类 `ObjectKind` 过滤目录对象列表，切换目录级自动建单开关正确持久化。
+2. `graph_ws_pending_overlay_zero_overlap_and_inplace_review`：模拟经 `/api/v1/ws` 收到来自 API/CLI/MCP 的待审新增条目、待审事件与待审软删除 -> 虚线图元零重叠落位且既有节点 `0.00px` 冻结，关闭开关隐藏虚线叠加，右侧原位批准后转实线/移出、驳回后撤销。
+3. `inbox_handles_409_spawn_proposal_drifted_with_repreview_gate`：模拟审批返回 `409 SPAWN_PROPOSAL_DRIFTED` -> 展示新建 P1 vs 推进 P2 双栏对比并禁用原直批钮，重新预览确认后成功提交。
+4. `space_kind_filter_and_auto_spawn_policy_toggle_work`：按 5 类 `ObjectKind` 过滤目录对象列表，切换目录级自动建单开关正确持久化。
 
 ### 3.2 典型错误流程测试（Typical Error Paths）
 1. `type_node_never_expands_same_kind_instances_in_graph`：UML `«type» 客户` 节点不提供反向全量展开按钮，遵守两阶段防扇出隔离契约。
