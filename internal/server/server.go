@@ -112,30 +112,40 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 			r.Get("/events/poll", events.handlePoll)
 			r.Get("/events/stream", events.handleStream)
 			r.Get("/search", searchHandlers.handleSearch)
-			r.Put("/spaces/visibility", v2.handleSetVisibility)
-			r.Put("/spaces/imports", v2.handleSetImports)
-			r.Post("/links", v2.handleProposePeerLink)
-			r.Post("/links/{linkID}/modify", v2.handleModifyPeerLink)
-			r.Post("/links/{linkID}/review", v2.handleReviewPeerLink)
-			r.Post("/links/{linkID}/revoke", v2.handleRevokePeerLink)
-			r.Post("/entities/move", v2.handleMoveEntity)
-			r.Put("/entities/{entityID}/settings", v2.handleUpdateEntitySettings)
-			r.Post("/eval", v2.handleEval)
-			r.Post("/eval/revalidate", v2.handleRevalidate)
-			r.Post("/auth/session", sessionHandlers.handleIssue)
-			r.Delete("/auth/session", sessionHandlers.handleDelete)
-			r.Post("/blobs", blobHandlers.handleUpload)
-			r.Get("/blobs/{blobID}/meta", blobHandlers.handleMeta)
-			r.Get("/wiki/proposals", wiki.handleListProposals)
-			r.Post("/wiki/proposals/{proposalID}/review", wiki.handleReviewProposal)
-			r.Get("/wiki/{entityID}", wiki.handleGetWiki)
-			r.Put("/wiki/{entityID}", wiki.handlePutWiki)
-			r.Get("/drafts", wiki.handleGetDrafts)
-			r.Put("/drafts", wiki.handlePutDraft)
-			r.Delete("/drafts", wiki.handleDeleteDraft)
+			registerV2AndCollabRoutes(r, v2, sessionHandlers, blobHandlers, wiki)
 		})
 	})
 	return &Server{handler: router, coordinator: coordinator, client: client}, nil
+}
+
+func registerV2AndCollabRoutes(
+	r chi.Router,
+	v2 *v2Handlers,
+	sessionHandlers *sessionHandlers,
+	blobHandlers *blobHandlers,
+	wiki *wikiHandlers,
+) {
+	r.Put("/spaces/visibility", v2.handleSetVisibility)
+	r.Put("/spaces/imports", v2.handleSetImports)
+	r.Post("/links", v2.handleProposePeerLink)
+	r.Post("/links/{linkID}/modify", v2.handleModifyPeerLink)
+	r.Post("/links/{linkID}/review", v2.handleReviewPeerLink)
+	r.Post("/links/{linkID}/revoke", v2.handleRevokePeerLink)
+	r.Post("/entities/move", v2.handleMoveEntity)
+	r.Put("/entities/{entityID}/settings", v2.handleUpdateEntitySettings)
+	r.Post("/eval", v2.handleEval)
+	r.Post("/eval/revalidate", v2.handleRevalidate)
+	r.Post("/auth/session", sessionHandlers.handleIssue)
+	r.Delete("/auth/session", sessionHandlers.handleDelete)
+	r.Post("/blobs", blobHandlers.handleUpload)
+	r.Get("/blobs/{blobID}/meta", blobHandlers.handleMeta)
+	r.Get("/wiki/proposals", wiki.handleListProposals)
+	r.Post("/wiki/proposals/{proposalID}/review", wiki.handleReviewProposal)
+	r.Get("/wiki/{entityID}", wiki.handleGetWiki)
+	r.Put("/wiki/{entityID}", wiki.handlePutWiki)
+	r.Get("/drafts", wiki.handleGetDrafts)
+	r.Put("/drafts", wiki.handlePutDraft)
+	r.Delete("/drafts", wiki.handleDeleteDraft)
 }
 
 func configureWebUI(router chi.Router) {

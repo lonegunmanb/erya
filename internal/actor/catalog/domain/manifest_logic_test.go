@@ -680,7 +680,7 @@ func TestCatalogManifest_Adversarial(t *testing.T) {
 	})
 
 	t.Run("utf8_and_clone_isolation", func(t *testing.T) {
-		utf8Manifest := manifestTestManifest(t, "process:租赁", 1, "eligible(X) :- role(X, 承租人, _).")
+		utf8Manifest := manifestTestManifest(t, "process:租赁", 1, `eligible(X) :- role(X, "承租人", _).`)
 		dom, resp, err := logic.RegisterManifest(catalog.CatalogDomain{}, catalog.RegisterManifestReq{Manifest: utf8Manifest})
 		if err != nil {
 			t.Fatalf("RegisterManifest UTF-8: %v", err)
@@ -691,7 +691,7 @@ func TestCatalogManifest_Adversarial(t *testing.T) {
 		if err != nil {
 			t.Fatalf("GetManifest UTF-8: %v", err)
 		}
-		if got.Manifest.ExecutableDefinitions[0].Clause != "eligible(X) :- role(X, 承租人, _)." {
+		if got.Manifest.ExecutableDefinitions[0].Clause != `eligible(X) :- role(X, "承租人", _).` {
 			t.Fatalf("stored manifest mutated through response clone: %q", got.Manifest.ExecutableDefinitions[0].Clause)
 		}
 		if got.Manifest.TypeVersions["type:Lease"] != 1 {
