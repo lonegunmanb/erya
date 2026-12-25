@@ -5,10 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
+	"codeberg.org/TauCeti/mangle-go/ast"
+	"codeberg.org/TauCeti/mangle-go/parse"
 	"github.com/lonegunmanb/erya/internal/actor/catalog"
 	"github.com/lonegunmanb/erya/internal/actor/space"
 	"github.com/lonegunmanb/erya/internal/collab"
@@ -37,6 +42,20 @@ func wikiValidationError(diags []collab.ValidationError) *wikiError {
 		Code:    ErrCodeInvalidWikiSyntax,
 		Message: "invalid wiki syntax",
 		Details: WikiValidationDetails{Errors: diags},
+	}
+}
+
+func wikiPokaYokeError(result collab.PokaYokeResult) *wikiError {
+	publishable := result.Publishable
+	return &wikiError{
+		Status:  http.StatusBadRequest,
+		Code:    ErrCodeInvalidWikiSyntax,
+		Message: "invalid wiki syntax",
+		Details: processPublishValidationDetails{
+			Publishable:  &publishable,
+			Diagnostics:  result.Diagnostics,
+			StateMachine: result.StateMachine,
+		},
 	}
 }
 
@@ -88,9 +107,197 @@ type wikiPlan struct {
 	Proposes           []wikiProposeOp
 	PendingAdds        []collab.PendingLedgerAddSpec
 	Layers             []domain.OntologyLayer
+	Manifest           *domain.SemanticManifest
+	ManifestTypeRefs   []string
+	ObjectKind         domain.ObjectKind
+	PokaYoke           collab.PokaYokeResult
+	EffectiveOntology  domain.EffectiveOntology
 }
 
 var wikiSystemPrincipal = protocol.CallerPrincipal{Kind: protocol.PrincipalSystem, IdentityID: "system:wiki"}
+
+// wikiStoresByClient lets publish preflight resolve Wiki documents (for example
+// an event's owning process instance binding) without changing the existing
+// buildWikiPlan call signature in handlers_wiki.go.
+var wikiStoresByClient sync.Map
+
+func registerWikiStoreForClient(client *ActorClient, store collab.Store) {
+	if client != nil && store != nil {
+		wikiStoresByClient.Store(client, store)
+	}
+}
+
+func wikiStoreForClient(client *ActorClient) collab.Store {
+	if client == nil {
+		return nil
+	}
+	if value, ok := wikiStoresByClient.Load(client); ok {
+		return value.(collab.Store)
+	}
+	return nil
+}
+
+type wikiStagedManifest struct {
+	manifest  domain.SemanticManifest
+	committed bool
+}
+
+// wikiManifestCommitStore defers immutable SemanticManifest registration until
+// the Wiki document commit has succeeded, so a failed store write cannot leave
+// an orphan manifest addressable in the catalog.
+type wikiManifestCommitStore struct {
+	collab.Store
+	client *ActorClient
+	mu     sync.Mutex
+	staged map[string]wikiStagedManifest
+}
+
+func newWikiManifestCommitStore(store collab.Store, client *ActorClient) collab.Store {
+	if store == nil {
+		return nil
+	}
+	return &wikiManifestCommitStore{
+		Store:  store,
+		client: client,
+		staged: make(map[string]wikiStagedManifest),
+	}
+}
+
+func wikiManifestStageKey(entityID string, version uint64) string {
+	return fmt.Sprintf("%s@%d", entityID, version)
+}
+
+func (s *wikiManifestCommitStore) stage(plan *wikiPlan) {
+	if s == nil || plan == nil || plan.ObjectKind != domain.ObjectKindProcessDefinition || plan.Manifest == nil {
+		return
+	}
+	s.mu.Lock()
+	s.staged[wikiManifestStageKey(plan.EntityID, plan.TargetVersion)] = wikiStagedManifest{
+		manifest: plan.Manifest.Clone(),
+	}
+	s.mu.Unlock()
+}
+
+func (s *wikiManifestCommitStore) discard(entityID string, version uint64) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	delete(s.staged, wikiManifestStageKey(entityID, version))
+	s.mu.Unlock()
+}
+
+func (s *wikiManifestCommitStore) markCommitted(entityID string, version uint64) *domain.SemanticManifest {
+	if s == nil {
+		return nil
+	}
+	key := wikiManifestStageKey(entityID, version)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry, ok := s.staged[key]
+	if !ok {
+		return nil
+	}
+	entry.committed = true
+	s.staged[key] = entry
+	copied := entry.manifest.Clone()
+	return &copied
+}
+
+func (s *wikiManifestCommitStore) complete(entityID string, version uint64) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	delete(s.staged, wikiManifestStageKey(entityID, version))
+	s.mu.Unlock()
+}
+
+func (s *wikiManifestCommitStore) finalizeCommitted(ctx context.Context, entityID string, version uint64) error {
+	if s == nil || s.client == nil {
+		return nil
+	}
+	key := wikiManifestStageKey(entityID, version)
+	s.mu.Lock()
+	entry, ok := s.staged[key]
+	shouldFinalize := ok && entry.committed
+	if shouldFinalize {
+		entry.committed = false
+		s.staged[key] = entry
+	}
+	s.mu.Unlock()
+	if !shouldFinalize {
+		return nil
+	}
+	if err := wikiRegisterProcessManifest(ctx, s.client, entry.manifest); err != nil {
+		// Keep the committed entry staged so a later read or publish can retry
+		// finalization after a transient catalog failure.
+		s.mu.Lock()
+		entry.committed = true
+		s.staged[key] = entry
+		s.mu.Unlock()
+		return err
+	}
+	s.complete(entityID, version)
+	return nil
+}
+
+func (s *wikiManifestCommitStore) PutWikiDocument(ctx context.Context, base uint64, doc collab.WikiDocument) (collab.WikiDocument, error) {
+	stored, err := s.Store.PutWikiDocument(ctx, base, doc)
+	if err != nil {
+		s.discard(doc.EntityID, doc.Version)
+		return collab.WikiDocument{}, err
+	}
+	if s.markCommitted(doc.EntityID, doc.Version) != nil {
+		if finalizeErr := s.finalizeCommitted(ctx, doc.EntityID, doc.Version); finalizeErr != nil {
+			return collab.WikiDocument{}, finalizeErr
+		}
+	}
+	return stored, nil
+}
+
+func (s *wikiManifestCommitStore) CommitProposalApproval(
+	ctx context.Context,
+	lease collab.ProposalApprovalLease,
+	doc collab.WikiDocument,
+	reviewer protocol.CallerPrincipal,
+	comment string,
+) (collab.WikiDocument, collab.WikiProposal, error) {
+	stored, proposal, err := s.Store.CommitProposalApproval(ctx, lease, doc, reviewer, comment)
+	if err != nil {
+		s.discard(doc.EntityID, doc.Version)
+		return collab.WikiDocument{}, collab.WikiProposal{}, err
+	}
+	if s.markCommitted(doc.EntityID, doc.Version) != nil {
+		if finalizeErr := s.finalizeCommitted(ctx, doc.EntityID, doc.Version); finalizeErr != nil {
+			return collab.WikiDocument{}, collab.WikiProposal{}, finalizeErr
+		}
+	}
+	return stored, proposal, nil
+}
+
+func (s *wikiManifestCommitStore) GetWikiDocument(ctx context.Context, entityID string, version uint64) (collab.WikiDocument, error) {
+	doc, err := s.Store.GetWikiDocument(ctx, entityID, version)
+	if err != nil {
+		return doc, err
+	}
+	if version == 0 {
+		_ = s.finalizeCommitted(ctx, entityID, doc.Version)
+	}
+	return doc, nil
+}
+
+func stageWikiManifest(store collab.Store, plan *wikiPlan) {
+	if stager, ok := store.(*wikiManifestCommitStore); ok {
+		stager.stage(plan)
+	}
+}
+
+func discardWikiManifest(store collab.Store, plan *wikiPlan) {
+	if stager, ok := store.(*wikiManifestCommitStore); ok && plan != nil {
+		stager.discard(plan.EntityID, plan.TargetVersion)
+	}
+}
 
 //nolint:funlen,gocognit // Preflight validates every wiki primitive form in one ordered pass.
 func buildWikiPlan(
@@ -127,7 +334,17 @@ func buildWikiPlan(
 	}
 	ownerLedger := ownerState.Ledger
 
-	parsed, parseDiags := collab.ParseWikiMarkdown(markdown, nil)
+	markdownArity := func(predicate string) (int, bool) {
+		if predicate == domain.RolePredicate {
+			return domain.RoleArity, true
+		}
+		term, ok := terms[predicate]
+		if !ok || term.Kind != domain.TermPredicate {
+			return 0, false
+		}
+		return len(term.Roles), true
+	}
+	parsed, parseDiags := collab.ParseWikiMarkdown(markdown, markdownArity)
 	diags := make([]collab.ValidationError, 0, len(parseDiags))
 	for _, d := range parseDiags {
 		diags = append(diags, normalizeWikiDiag(d))
@@ -138,7 +355,7 @@ func buildWikiPlan(
 
 	var baseParsed []collab.ParsedPrimitive
 	if baseDoc != nil && strings.TrimSpace(baseDoc.ContentMarkdown) != "" {
-		baseParsed, _ = collab.ParseWikiMarkdown(baseDoc.ContentMarkdown, nil)
+		baseParsed, _ = collab.ParseWikiMarkdown(baseDoc.ContentMarkdown, markdownArity)
 	}
 	baseByClaim := make(map[string]collab.ParsedPrimitive)
 	baseByLink := make(map[string]collab.ParsedPrimitive)
@@ -162,16 +379,43 @@ func buildWikiPlan(
 		}
 	}
 
+	effectiveOntology, werr := wikiCollectEffectiveOntology(ctx, client, cat, ownerSpace)
+	if werr != nil {
+		return nil, werr
+	}
 	plan := &wikiPlan{
-		EntityID:       entityID,
-		OwnerSpacePath: ownerSpace,
-		BaseVersion:    baseVersion,
-		TargetVersion:  targetVersion,
-		Layers:         layers,
-		Primitives:     make([]collab.ParsedPrimitive, len(parsed)),
-		PendingAdds:    make([]collab.PendingLedgerAddSpec, 0),
+		EntityID:          entityID,
+		OwnerSpacePath:    ownerSpace,
+		BaseVersion:       baseVersion,
+		TargetVersion:     targetVersion,
+		Layers:            layers,
+		Primitives:        make([]collab.ParsedPrimitive, len(parsed)),
+		PendingAdds:       make([]collab.PendingLedgerAddSpec, 0),
+		ObjectKind:        wikiObjectKind(meta),
+		EffectiveOntology: effectiveOntology,
 	}
 	copy(plan.Primitives, parsed)
+	selfKind := wikiEntityKindForMeta(meta)
+
+	resolveGuard := wikiGuardResolver(plan.EffectiveOntology)
+	pokaYoke := collab.AnalyzeWikiMarkdown(markdown, collab.PokaYokeOptions{ResolveGuard: resolveGuard})
+	plan.PokaYoke = pokaYoke
+	if wikiObjectKindRequiresPokaYoke(plan.ObjectKind) && !pokaYoke.Publishable {
+		redactionPolicy := processPublishPolicyForOntology(cat, acting, plan.EffectiveOntology)
+		redacted := collab.AnalyzeWikiMarkdown(markdown, collab.PokaYokeOptions{
+			ResolveGuard: resolveGuard,
+			Redaction:    &collab.RedactionContext{EntityID: entityID, Policy: redactionPolicy},
+		})
+		return nil, wikiPokaYokeError(redacted)
+	}
+	bindings := wikiProcessBindings(parsed)
+	if bindingDiags := wikiValidateProcessBindings(ctx, client, cat, acting, parsed); len(bindingDiags) > 0 {
+		return nil, wikiValidationError(bindingDiags)
+	}
+	roleMaxCardinality := make(map[wikiRoleProjectionKey]int)
+	if werr := wikiPrepareProcessManifest(ctx, client, cat, meta, plan, parsed, ownerLedger); werr != nil {
+		return nil, werr
+	}
 
 	fallbackObsID := fmt.Sprintf("obs-wiki-%s-v%d", entityID, targetVersion)
 	needFallbackObs := false
@@ -270,8 +514,7 @@ func buildWikiPlan(
 				addDiag(p, "UNKNOWN_TARGET", "relation target entity is not readable")
 				continue
 			}
-			selfKind := wikiEntityKind(entityID)
-			targetKind := wikiEntityKind(targetMeta.EntityID)
+			targetKind := wikiEntityKindForMeta(targetMeta)
 			sourceKind, destKind := selfKind, targetKind
 			if p.Direction == collab.DirectionIncoming {
 				sourceKind, destKind = targetKind, selfKind
@@ -362,6 +605,56 @@ func buildWikiPlan(
 				addDiag(p, "ARITY_MISMATCH", "claim argument count does not match predicate arity")
 				continue
 			}
+			if p.Predicate == domain.RolePredicate && len(p.Args) == domain.RoleArity {
+				if code, message, maxCardinality := wikiValidateRoleClaim(
+					ctx, client, cat, meta, acting, bindings, ownerLedger, p,
+				); code != "" {
+					addDiag(p, code, message)
+					continue
+				} else if !p.Negative {
+					roleMaxCardinality[wikiRoleProjectionKeyForClaim(p, entityID)] = maxCardinality
+				}
+				argValues, scalarIndexes := wikiClaimArgValues(p, entityID)
+				if errMsg := wikiCheckObservation(ownerLedger, p.ObservationID, acting); errMsg != "" {
+					addDiag(p, "INVALID_OBSERVATION", errMsg)
+					continue
+				}
+				isNew := p.ClaimID == ""
+				claimID := p.ClaimID
+				obsID := p.ObservationID
+				if isNew {
+					claimID = fmt.Sprintf("clm-wiki-%s-v%d-%d", entityID, targetVersion, i)
+				}
+				if obsID == "" && acting.Kind != protocol.PrincipalAgent {
+					obsID = fallbackObsID
+					needFallbackObs = true
+				}
+				if isNew {
+					polarity := domain.PolarityPositive
+					if p.Negative {
+						polarity = domain.PolarityNegative
+					}
+					plan.Mutation.Claims = append(plan.Mutation.Claims, domain.Claim{
+						ID:               claimID,
+						ObsID:            obsID,
+						Predicate:        p.Predicate,
+						ArgMentionIDs:    argValues,
+						ScalarArgIndexes: scalarIndexes,
+						Polarity:         polarity,
+						Author:           acting,
+					})
+					plan.PendingAdds = append(plan.PendingAdds, collab.PendingLedgerAddSpec{
+						Kind:          collab.PrimitiveClaim,
+						Predicate:     p.Predicate,
+						Args:          append([]collab.PrimitiveArg(nil), p.Args...),
+						Negative:      p.Negative,
+						ObservationID: obsID,
+					})
+				}
+				plan.Primitives[i].ClaimID = claimID
+				plan.Primitives[i].ObservationID = obsID
+				continue
+			}
 			roleOK := true
 			argValues := make([]string, len(p.Args))
 			scalarIndexes := make([]int, 0)
@@ -369,7 +662,7 @@ func buildWikiPlan(
 				role := term.Roles[ai]
 				switch arg.Kind {
 				case collab.PrimitiveArgSelf:
-					if !wikiRoleAcceptsKind(role.EntityKind, wikiEntityKind(entityID)) {
+					if !wikiRoleAcceptsKind(role.EntityKind, selfKind) {
 						roleOK = false
 					}
 					argValues[ai] = entityID
@@ -379,7 +672,7 @@ func buildWikiPlan(
 						roleOK = false
 						break
 					}
-					if !wikiRoleAcceptsKind(role.EntityKind, wikiEntityKind(targetMeta.EntityID)) {
+					if !wikiRoleAcceptsKind(role.EntityKind, wikiEntityKindForMeta(targetMeta)) {
 						roleOK = false
 					}
 					argValues[ai] = arg.Value
@@ -512,6 +805,9 @@ func buildWikiPlan(
 	if len(diags) > 0 {
 		return nil, wikiValidationError(diags)
 	}
+	if roleDiags := wikiValidateProjectedRoleCardinality(parsed, retracts, entityID, ownerLedger, roleMaxCardinality); len(roleDiags) > 0 {
+		return nil, wikiValidationError(roleDiags)
+	}
 
 	if needFallbackObs {
 		plan.Mutation.Observations = append(plan.Mutation.Observations, domain.Observation{
@@ -566,6 +862,37 @@ func wikiEntityKind(entityID string) string {
 		return entityID[:idx]
 	}
 	return ""
+}
+
+func wikiObjectKind(meta domain.EntityMeta) domain.ObjectKind {
+	kind := meta.EffectiveObjectKind()
+	if kind == "" {
+		return domain.ObjectKindEntity
+	}
+	return kind
+}
+
+func wikiEntityKindForMeta(meta domain.EntityMeta) string {
+	if meta.ObjectKind == "" {
+		return wikiEntityKind(meta.EntityID)
+	}
+	switch meta.ObjectKind {
+	case domain.ObjectKindType:
+		return "type"
+	case domain.ObjectKindEvent:
+		return "event"
+	case domain.ObjectKindProcessDefinition:
+		return "process_def"
+	case domain.ObjectKindProcessInstance:
+		return "process"
+	case domain.ObjectKindEntity:
+		if prefix := wikiEntityKind(meta.EntityID); prefix != "" {
+			return prefix
+		}
+		return "entity"
+	default:
+		return string(meta.ObjectKind)
+	}
 }
 
 func wikiValidateBoundClaim(
@@ -952,6 +1279,13 @@ func executeWikiPlan(
 	if werr != nil {
 		return werr
 	}
+	stageWikiManifest(operation.store, plan)
+	stagedOK := false
+	defer func() {
+		if !stagedOK {
+			discardWikiManifest(operation.store, plan)
+		}
+	}()
 	ownership := newWikiOperationOwnership(marker)
 	state, err := client.rawState(ctx, plan.OwnerSpacePath)
 	if err != nil || state == nil {
@@ -1105,6 +1439,7 @@ func executeWikiPlan(
 			return wikiCommandError(resp.ErrorCode)
 		}
 	}
+	stagedOK = true
 	return nil
 }
 
@@ -1121,4 +1456,1438 @@ func wikiStoreError(err error, notFoundMessage string) *wikiError {
 	default:
 		return internalWikiError()
 	}
+}
+
+func wikiObjectKindRequiresPokaYoke(kind domain.ObjectKind) bool {
+	switch kind {
+	case domain.ObjectKindType, domain.ObjectKindProcessDefinition, domain.ObjectKindProcessInstance:
+		return true
+	default:
+		return false
+	}
+}
+
+func wikiSpaceEffectiveLayer(
+	cat domain.CatalogState,
+	spacePath string,
+	layer domain.OntologyLayer,
+) domain.OntologyLayer {
+	norm, err := domain.NormalizeSpacePath(spacePath)
+	if err != nil {
+		return layer
+	}
+	node, ok := cat.Spaces[norm]
+	if !ok || node.DefaultObjectVisibility == "" {
+		return layer
+	}
+	out := layer.Clone()
+	for name, term := range out.Terms {
+		if strings.TrimSpace(string(term.Visibility)) == "" {
+			term.Visibility = node.DefaultObjectVisibility
+			out.Terms[name] = term
+		}
+	}
+	for id, rule := range out.Rules {
+		if strings.TrimSpace(string(rule.Visibility)) == "" {
+			rule.Visibility = node.DefaultObjectVisibility
+			out.Rules[id] = rule
+		}
+	}
+	return out
+}
+
+func wikiCollectEffectiveOntology(
+	ctx context.Context,
+	client *ActorClient,
+	cat domain.CatalogState,
+	ownerSpace string,
+) (domain.EffectiveOntology, *wikiError) {
+	owner, err := domain.NormalizeSpacePath(ownerSpace)
+	if err != nil {
+		return domain.EffectiveOntology{}, internalWikiError()
+	}
+	ownerState, err := client.rawState(ctx, owner)
+	if err != nil || ownerState == nil {
+		return domain.EffectiveOntology{}, internalWikiError()
+	}
+	local := wikiSpaceEffectiveLayer(cat, owner, ownerState.Ontology)
+	imports := make([]domain.ImportedOntology, 0)
+	if node, ok := cat.Spaces[owner]; ok {
+		for _, imp := range node.Imports {
+			target, normErr := domain.NormalizeSpacePath(imp.SpacePath)
+			if normErr != nil {
+				return domain.EffectiveOntology{}, internalWikiError()
+			}
+			if _, exists := cat.Spaces[target]; !exists {
+				continue
+			}
+			targetState, stateErr := client.rawState(ctx, target)
+			if stateErr != nil || targetState == nil {
+				return domain.EffectiveOntology{}, internalWikiError()
+			}
+			imports = append(imports, domain.ImportedOntology{
+				SpacePath: target,
+				Import:    imp,
+				Layer:     wikiSpaceEffectiveLayer(cat, target, targetState.Ontology),
+			})
+		}
+	}
+	merged, mergeErr := domain.MergeImportedOntologies(cat, wikiSystemPrincipal, owner, local, imports)
+	if mergeErr != nil {
+		return domain.EffectiveOntology{}, internalWikiError()
+	}
+	return domain.ResolveEffectiveOntology([]domain.OntologyLayer{merged}, domain.NewOntologyLayer(), nil, ""), nil
+}
+
+func wikiGuardResolver(onto domain.EffectiveOntology) func(string) (collab.GuardConstraint, bool) {
+	return func(predicate string) (collab.GuardConstraint, bool) {
+		rule, ok := wikiLookupOntologyRule(onto, predicate)
+		if !ok {
+			return collab.GuardConstraint{}, false
+		}
+		return wikiGuardConstraint(rule.MangleClause)
+	}
+}
+
+func wikiLookupOntologyRule(onto domain.EffectiveOntology, name string) (domain.RuleDef, bool) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return domain.RuleDef{}, false
+	}
+	if rule, ok := onto.Rules[name]; ok && rule.Lifecycle == domain.LifecycleActive {
+		return rule, true
+	}
+	ids := make([]string, 0, len(onto.Rules))
+	for id := range onto.Rules {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		rule := onto.Rules[id]
+		if rule.Lifecycle != domain.LifecycleActive {
+			continue
+		}
+		if rule.HeadPredicate == name ||
+			strings.TrimPrefix(id, "rule:") == name ||
+			strings.TrimPrefix(id, "guard:") == name {
+			return rule, true
+		}
+	}
+	return domain.RuleDef{}, false
+}
+
+func wikiLookupOntologyTerm(onto domain.EffectiveOntology, names ...string) (domain.TermDef, bool) {
+	for _, name := range names {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		if term, ok := onto.Terms[name]; ok && term.Kind == domain.TermPredicate {
+			return term, true
+		}
+	}
+	return domain.TermDef{}, false
+}
+
+var (
+	wikiGuardAtomPattern    = regexp.MustCompile(`([a-z][a-z0-9_]*)\s*\(([^()]*)\)`)
+	wikiGuardComparePattern = regexp.MustCompile(`([A-Za-z_][A-Za-z0-9_]*)\s*(>=|<=|!=|==|=|>|<)\s*("(?:[^"\\]|\\.)*"|-?[0-9]+(?:\.[0-9]+)?|[A-Za-z_][A-Za-z0-9_:.-]*)`)
+)
+
+func wikiGuardConstraint(clause string) (collab.GuardConstraint, bool) {
+	bodyStart := strings.Index(clause, ":-")
+	if bodyStart < 0 {
+		return collab.GuardConstraint{}, false
+	}
+	body := clause[bodyStart+2:]
+	varByPredicate := make(map[string]string)
+	for _, match := range wikiGuardAtomPattern.FindAllStringSubmatch(body, -1) {
+		predicate, args := match[1], match[2]
+		if predicate == domain.RolePredicate {
+			continue
+		}
+		for _, rawArg := range strings.Split(args, ",") {
+			token := strings.TrimSpace(rawArg)
+			if token == "" || !wikiIsMangleVariable(token) {
+				continue
+			}
+			if _, exists := varByPredicate[token]; !exists {
+				varByPredicate[token] = predicate
+			}
+		}
+	}
+	for _, match := range wikiGuardComparePattern.FindAllStringSubmatch(body, -1) {
+		left, op, right := match[1], match[2], match[3]
+		field, operand, normalizedOp := "", "", op
+		switch {
+		case wikiIsMangleVariable(left) && !wikiIsMangleVariable(right):
+			field, operand = varByPredicate[left], wikiTrimGuardLiteral(right)
+		case wikiIsMangleVariable(right) && !wikiIsMangleVariable(left):
+			field, operand = varByPredicate[right], wikiTrimGuardLiteral(left)
+			normalizedOp = wikiReverseInequality(op)
+		default:
+			continue
+		}
+		if field == "" || operand == "" {
+			continue
+		}
+		if normalizedOp == "==" {
+			normalizedOp = "="
+		}
+		return collab.GuardConstraint{Field: field, Operator: normalizedOp, Operand: operand}, true
+	}
+	return collab.GuardConstraint{}, false
+}
+
+func wikiIsMangleVariable(token string) bool {
+	if token == "" {
+		return false
+	}
+	first := token[0]
+	return (first >= 'A' && first <= 'Z') || first == '_'
+}
+
+func wikiTrimGuardLiteral(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if len(trimmed) >= 2 && trimmed[0] == '"' && trimmed[len(trimmed)-1] == '"' {
+		if unquoted, err := strconv.Unquote(trimmed); err == nil {
+			return unquoted
+		}
+		return trimmed[1 : len(trimmed)-1]
+	}
+	return trimmed
+}
+
+func wikiReverseInequality(op string) string {
+	switch op {
+	case ">":
+		return "<"
+	case ">=":
+		return "<="
+	case "<":
+		return ">"
+	case "<=":
+		return ">="
+	default:
+		return op
+	}
+}
+
+func wikiRuleReferences(clause string) []string {
+	unit, err := parse.Unit(strings.NewReader(clause))
+	if err != nil {
+		return nil
+	}
+	seen := make(map[string]bool)
+	addAtom := func(atom ast.Atom) {
+		if atom.Predicate.IsBuiltin() || atom.Predicate.Symbol == "" {
+			return
+		}
+		seen[atom.Predicate.Symbol] = true
+	}
+	var collect func(ast.Term)
+	collect = func(term ast.Term) {
+		switch typed := term.(type) {
+		case ast.Atom:
+			addAtom(typed)
+		case ast.NegAtom:
+			addAtom(typed.Atom)
+		case ast.TemporalAtom:
+			addAtom(typed.Atom)
+		case ast.TemporalLiteral:
+			collect(typed.Literal)
+		}
+	}
+	for _, clause := range unit.Clauses {
+		for _, premise := range clause.Premises {
+			collect(premise)
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for name := range seen {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
+type wikiProcessBinding struct {
+	DefinitionID string
+	Version      uint64
+}
+
+func wikiProcessBindings(parsed []collab.ParsedPrimitive) []wikiProcessBinding {
+	out := make([]wikiProcessBinding, 0)
+	for _, p := range parsed {
+		if p.Kind != collab.PrimitiveProcessBind || strings.TrimSpace(p.EntityID) == "" {
+			continue
+		}
+		version, ok := wikiProcessBindVersion(p)
+		if !ok {
+			continue
+		}
+		out = append(out, wikiProcessBinding{DefinitionID: p.EntityID, Version: version})
+	}
+	return out
+}
+
+func wikiProcessBindVersion(p collab.ParsedPrimitive) (uint64, bool) {
+	for _, arg := range p.Args {
+		if arg.Kind != collab.PrimitiveArgKind("VERSION") {
+			continue
+		}
+		version, err := strconv.ParseUint(arg.Value, 10, 64)
+		if err != nil || version == 0 {
+			return 0, false
+		}
+		return version, true
+	}
+	return 0, false
+}
+
+func wikiValidateProcessBindings(
+	ctx context.Context,
+	client *ActorClient,
+	cat domain.CatalogState,
+	acting protocol.CallerPrincipal,
+	parsed []collab.ParsedPrimitive,
+) []collab.ValidationError {
+	bindings := make([]collab.ParsedPrimitive, 0, 1)
+	for _, p := range parsed {
+		if p.Kind == collab.PrimitiveProcessBind {
+			bindings = append(bindings, p)
+		}
+	}
+	if len(bindings) == 0 {
+		return nil
+	}
+	diags := make([]collab.ValidationError, 0, len(bindings))
+	addDiag := func(p collab.ParsedPrimitive, code, message string) {
+		line, col := p.Line, p.Col
+		if line < 1 {
+			line = 1
+		}
+		if col < 1 {
+			col = 1
+		}
+		diags = append(diags, collab.ValidationError{Line: line, Col: col, Code: code, Message: message})
+	}
+	if len(bindings) > 1 {
+		addDiag(bindings[1], "AMBIGUOUS_PROCESS_BIND", "a document may bind at most one process definition")
+	}
+	for _, p := range bindings {
+		version, ok := wikiProcessBindVersion(p)
+		if !ok || strings.TrimSpace(p.EntityID) == "" {
+			addDiag(p, "INVALID_PROCESS_BIND", "process binding requires a definition id and positive version")
+			continue
+		}
+		meta, found := wikiLiveMeta(cat, p.EntityID)
+		if !found || meta.EffectiveObjectKind() != domain.ObjectKindProcessDefinition || !wikiCanReadEntity(cat, acting, p.EntityID) {
+			addDiag(p, "UNKNOWN_PROCESS_DEFINITION", "process binding target is not a readable process definition")
+			continue
+		}
+		resp, err := client.GetManifest(ctx, catalog.GetManifestReq{ProcessDefID: p.EntityID, Version: version})
+		if err != nil || resp == nil || resp.Manifest.Version != version {
+			addDiag(p, "UNKNOWN_PROCESS_MANIFEST", fmt.Sprintf("process definition %q has no published manifest version %d", p.EntityID, version))
+		}
+	}
+	return diags
+}
+
+func wikiClaimArgValues(p collab.ParsedPrimitive, entityID string) ([]string, []int) {
+	args := make([]string, len(p.Args))
+	scalars := make([]int, 0, 1)
+	for i, arg := range p.Args {
+		switch arg.Kind {
+		case collab.PrimitiveArgSelf:
+			args[i] = entityID
+		case collab.PrimitiveArgEntity:
+			args[i] = arg.Value
+		default:
+			args[i] = arg.Value
+			scalars = append(scalars, i)
+		}
+	}
+	return args, scalars
+}
+
+type wikiRoleProjectionKey struct {
+	subject string
+	role    string
+}
+
+func wikiRoleProjectionKeyForClaim(p collab.ParsedPrimitive, entityID string) wikiRoleProjectionKey {
+	if len(p.Args) != domain.RoleArity {
+		return wikiRoleProjectionKey{}
+	}
+	subject := p.Args[0].Value
+	if p.Args[0].Kind == collab.PrimitiveArgSelf {
+		subject = entityID
+	}
+	return wikiRoleProjectionKey{subject: subject, role: strings.TrimSpace(p.Args[1].Value)}
+}
+
+func wikiValidateRoleClaim(
+	ctx context.Context,
+	client *ActorClient,
+	cat domain.CatalogState,
+	meta domain.EntityMeta,
+	acting protocol.CallerPrincipal,
+	bindings []wikiProcessBinding,
+	ledger domain.SpaceLedger,
+	p collab.ParsedPrimitive,
+) (string, string, int) {
+	subjectID, subjectMeta, code, message := wikiRoleSubject(cat, meta, acting, p.Args[0])
+	if code != "" {
+		return code, message, 0
+	}
+	if p.Args[1].Kind != collab.PrimitiveArgScalar || strings.TrimSpace(p.Args[1].Value) == "" {
+		return "INVALID_ROLE", "role name must be a scalar value", 0
+	}
+	roleName := strings.TrimSpace(p.Args[1].Value)
+	if p.Args[2].Kind != collab.PrimitiveArgEntity {
+		return "INVALID_ROLE", "role object must be an entity reference", 0
+	}
+	objectID := p.Args[2].Value
+	if _, ok := wikiReadableMeta(cat, acting, objectID); !ok {
+		return "UNKNOWN_TARGET", "role object is not readable", 0
+	}
+	subjectKind := subjectMeta.EffectiveObjectKind()
+	if subjectKind != domain.ObjectKindProcessInstance && subjectKind != domain.ObjectKindEvent {
+		return "ROLE_SUBJECT_KIND", "role subject must be a process instance or event", 0
+	}
+	ownerID := subjectID
+	if subjectKind == domain.ObjectKindEvent {
+		owners := wikiEventOwningInstances(cat, ledger, subjectID)
+		switch len(owners) {
+		case 0:
+			return "MISSING_PROCESS_BIND", "event role subject has no owning process instance", 0
+		case 1:
+			ownerID = owners[0]
+		default:
+			return "AMBIGUOUS_PROCESS_OWNER", "event role subject has more than one owning process instance", 0
+		}
+	}
+	binding, code, message := wikiBindingForInstance(
+		ctx, client, meta.EntityID, ownerID, bindings,
+	)
+	if code != "" {
+		return code, message, 0
+	}
+	manifestResp, err := client.GetManifest(ctx, catalog.GetManifestReq{
+		ProcessDefID: binding.DefinitionID,
+		Version:      binding.Version,
+	})
+	if err != nil || manifestResp == nil {
+		return "UNKNOWN_PROCESS_MANIFEST", "bound process definition manifest is not available", 0
+	}
+	var spec *domain.RoleSpec
+	for i := range manifestResp.Manifest.RoleSpecs {
+		if manifestResp.Manifest.RoleSpecs[i].Name == roleName {
+			spec = &manifestResp.Manifest.RoleSpecs[i]
+			break
+		}
+	}
+	if spec == nil {
+		return "UNKNOWN_ROLE", fmt.Sprintf("role %q is not declared by the bound process definition", roleName), 0
+	}
+	maxCardinality := spec.MaxCardinality
+	if maxCardinality <= 0 {
+		maxCardinality = 1
+	}
+	if code, message := wikiValidateRoleTargetType(
+		ctx, client, cat, meta, objectID, spec.AllowedTargetTypes(), ledger,
+	); code != "" {
+		return code, message, 0
+	}
+	return "", "", maxCardinality
+}
+
+func wikiValidateRoleTargetType(
+	ctx context.Context,
+	client *ActorClient,
+	cat domain.CatalogState,
+	meta domain.EntityMeta,
+	objectID string,
+	allowed []string,
+	ledger domain.SpaceLedger,
+) (string, string) {
+	if len(allowed) == 0 {
+		return "", ""
+	}
+	hierarchy, werr := wikiCollectLiveTypeHierarchy(
+		ctx, client, cat, meta.OwnerSpacePath, objectID, allowed, ledger,
+	)
+	if werr != nil {
+		return "TYPE_HIERARCHY_INVALID", werr.Message
+	}
+	for _, targetType := range allowed {
+		if hierarchy.IsA(objectID, targetType) {
+			return "", ""
+		}
+	}
+	return "ROLE_TYPE_MISMATCH", fmt.Sprintf("role object %q does not satisfy its declared target type", objectID)
+}
+
+func wikiRoleSubject(
+	cat domain.CatalogState,
+	meta domain.EntityMeta,
+	acting protocol.CallerPrincipal,
+	arg collab.PrimitiveArg,
+) (string, domain.EntityMeta, string, string) {
+	switch arg.Kind {
+	case collab.PrimitiveArgSelf:
+		return meta.EntityID, meta, "", ""
+	case collab.PrimitiveArgEntity:
+		target, ok := wikiReadableMeta(cat, acting, arg.Value)
+		if !ok {
+			return "", domain.EntityMeta{}, "UNKNOWN_TARGET", "role subject is not readable"
+		}
+		return target.EntityID, target, "", ""
+	default:
+		return "", domain.EntityMeta{}, "INVALID_ROLE", "role subject must be self or an entity reference"
+	}
+}
+
+func wikiEventOwningInstances(cat domain.CatalogState, ledger domain.SpaceLedger, eventID string) []string {
+	owners := make(map[string]bool)
+	for id, claim := range ledger.Claims {
+		if claim.Predicate != "part_of" || claim.Polarity != domain.PolarityPositive ||
+			len(claim.ArgMentionIDs) != 2 || claim.ArgMentionIDs[0] != eventID ||
+			!domain.IsClaimActive(ledger, id, 0) {
+			continue
+		}
+		if meta, ok := wikiLiveMeta(cat, claim.ArgMentionIDs[1]); ok && meta.EffectiveObjectKind() == domain.ObjectKindProcessInstance {
+			owners[claim.ArgMentionIDs[1]] = true
+		}
+	}
+	return wikiSortedSet(owners)
+}
+
+func wikiBindingForInstance(
+	ctx context.Context,
+	client *ActorClient,
+	pageID, subjectID string,
+	pageBindings []wikiProcessBinding,
+) (wikiProcessBinding, string, string) {
+	var bindings []wikiProcessBinding
+	if subjectID == pageID {
+		bindings = pageBindings
+	} else {
+		store := wikiStoreForClient(client)
+		if store == nil {
+			return wikiProcessBinding{}, "MISSING_PROCESS_BIND", "process instance document store is unavailable"
+		}
+		doc, err := store.GetWikiDocument(ctx, subjectID, 0)
+		if err != nil {
+			return wikiProcessBinding{}, "MISSING_PROCESS_BIND", "process instance has no published document binding"
+		}
+		parsed, _ := collab.ParseWikiMarkdown(doc.ContentMarkdown, nil)
+		bindings = wikiProcessBindings(parsed)
+	}
+	switch len(bindings) {
+	case 0:
+		return wikiProcessBinding{}, "MISSING_PROCESS_BIND", "role subject requires a bound process definition version"
+	case 1:
+		return bindings[0], "", ""
+	default:
+		return wikiProcessBinding{}, "AMBIGUOUS_PROCESS_BIND", "role subject has more than one process definition binding"
+	}
+}
+
+func wikiValidateProjectedRoleCardinality(
+	parsed []collab.ParsedPrimitive,
+	retracts []collab.RetractLinkSpec,
+	entityID string,
+	ledger domain.SpaceLedger,
+	maxByKey map[wikiRoleProjectionKey]int,
+) []collab.ValidationError {
+	retracted := make(map[string]bool)
+	for _, spec := range retracts {
+		if spec.Kind == collab.RetractClaim {
+			retracted[spec.ClaimID] = true
+		}
+	}
+	active := make(map[wikiRoleProjectionKey]int)
+	for id, claim := range ledger.Claims {
+		if claim.Predicate != domain.RolePredicate || claim.Polarity != domain.PolarityPositive ||
+			len(claim.ArgMentionIDs) != domain.RoleArity || !domain.IsClaimActive(ledger, id, 0) || retracted[id] {
+			continue
+		}
+		key := wikiRoleProjectionKey{subject: claim.ArgMentionIDs[0], role: strings.TrimSpace(claim.ArgMentionIDs[1])}
+		active[key]++
+	}
+	added := make(map[wikiRoleProjectionKey][]collab.ParsedPrimitive)
+	parsedByKey := make(map[wikiRoleProjectionKey][]collab.ParsedPrimitive)
+	for _, p := range parsed {
+		if p.Kind != collab.PrimitiveClaim || p.Predicate != domain.RolePredicate ||
+			len(p.Args) != domain.RoleArity || p.Negative {
+			continue
+		}
+		key := wikiRoleProjectionKeyForClaim(p, entityID)
+		parsedByKey[key] = append(parsedByKey[key], p)
+		if p.ClaimID == "" {
+			added[key] = append(added[key], p)
+		}
+	}
+	diags := make([]collab.ValidationError, 0)
+	for key, claims := range parsedByKey {
+		maxCardinality := maxByKey[key]
+		if maxCardinality <= 0 {
+			maxCardinality = 1
+		}
+		projected := active[key] + len(added[key])
+		if projected <= maxCardinality {
+			continue
+		}
+		offending := added[key]
+		if len(offending) == 0 {
+			offending = claims
+		}
+		for _, p := range offending {
+			line, col := p.Line, p.Col
+			if line < 1 {
+				line = 1
+			}
+			if col < 1 {
+				col = 1
+			}
+			diags = append(diags, collab.ValidationError{
+				Line: line, Col: col, Code: "ROLE_CARDINALITY",
+				Message: fmt.Sprintf("role %q for subject %q exceeds maximum cardinality %d", key.role, key.subject, maxCardinality),
+			})
+		}
+	}
+	sort.Slice(diags, func(i, j int) bool {
+		if diags[i].Line != diags[j].Line {
+			return diags[i].Line < diags[j].Line
+		}
+		return diags[i].Col < diags[j].Col
+	})
+	return diags
+}
+
+func wikiPrepareProcessManifest(
+	ctx context.Context,
+	client *ActorClient,
+	cat domain.CatalogState,
+	meta domain.EntityMeta,
+	plan *wikiPlan,
+	parsed []collab.ParsedPrimitive,
+	ownerLedger domain.SpaceLedger,
+) *wikiError {
+	if plan.ObjectKind != domain.ObjectKindProcessDefinition {
+		return nil
+	}
+	roles, typeRefs, guardNames := wikiManifestRolesAndRefs(plan.PokaYoke.StateMachine, parsed)
+	manifest := domain.SemanticManifest{
+		ProcessDefID:        plan.EntityID,
+		Version:             plan.TargetVersion,
+		RoleSpecs:           roles,
+		RuleVersions:        map[string]uint64{},
+		TypeHierarchy:       domain.NewTypeHierarchy(),
+		PredicateSignatures: map[string]domain.PredicateSignature{},
+	}
+	if werr := wikiAppendGuardClosure(&manifest, plan.EffectiveOntology, guardNames); werr != nil {
+		return werr
+	}
+	manifest.ExecutableDefinitions = append(
+		manifest.ExecutableDefinitions,
+		wikiStateMachineDefinitions(plan.PokaYoke.StateMachine)...,
+	)
+	manifest.Imports = wikiManifestImports(cat, meta.OwnerSpacePath)
+	plan.ManifestTypeRefs = wikiUniqueSorted(typeRefs)
+	hierarchy, werr := wikiCollectTypeHierarchy(ctx, client, cat, meta.OwnerSpacePath, plan, parsed, ownerLedger)
+	if werr != nil {
+		return werr
+	}
+	manifest.TypeHierarchy = hierarchy
+	typeVersions, werr := wikiResolveManifestTypeVersions(ctx, client, cat, manifest, plan.ManifestTypeRefs, parsed)
+	if werr != nil {
+		return werr
+	}
+	manifest.TypeVersions = typeVersions
+	plan.Manifest = &manifest
+	return nil
+}
+
+func wikiResolveManifestTypeVersions(
+	ctx context.Context,
+	client *ActorClient,
+	cat domain.CatalogState,
+	manifest domain.SemanticManifest,
+	refs []string,
+	parsed []collab.ParsedPrimitive,
+) (map[string]uint64, *wikiError) {
+	ids := wikiManifestTypeIDs(manifest, refs)
+	versions := make(map[string]uint64, len(ids))
+	store := wikiStoreForClient(client)
+	for _, typeID := range ids {
+		line, col := wikiTypeReferencePosition(parsed, typeID)
+		meta, ok := wikiLiveMeta(cat, typeID)
+		if !ok || meta.EffectiveObjectKind() != domain.ObjectKindType {
+			return nil, wikiValidationError([]collab.ValidationError{{
+				Line: line, Col: col, Code: "UNKNOWN_TYPE",
+				Message: fmt.Sprintf("referenced type %q is not registered as an ObjectKindType", typeID),
+			}})
+		}
+		if store == nil {
+			return nil, wikiValidationError([]collab.ValidationError{{
+				Line: line, Col: col, Code: "UNKNOWN_TYPE",
+				Message: fmt.Sprintf("referenced type %q has no resolvable published version", typeID),
+			}})
+		}
+		doc, err := store.GetWikiDocument(ctx, typeID, 0)
+		if errors.Is(err, collab.ErrNotFound) || (err == nil && doc.Version == 0) {
+			return nil, wikiValidationError([]collab.ValidationError{{
+				Line: line, Col: col, Code: "UNKNOWN_TYPE",
+				Message: fmt.Sprintf("referenced type %q has no published immutable version", typeID),
+			}})
+		}
+		if err != nil {
+			return nil, internalWikiError()
+		}
+		versions[typeID] = doc.Version
+	}
+	return versions, nil
+}
+
+func wikiTypeReferencePosition(parsed []collab.ParsedPrimitive, typeID string) (int, int) {
+	for _, p := range parsed {
+		matched := p.EntityID == typeID
+		if !matched {
+			for _, arg := range p.Args {
+				if arg.Kind == collab.PrimitiveArgEntity && arg.Value == typeID {
+					matched = true
+					break
+				}
+			}
+		}
+		if !matched {
+			continue
+		}
+		line, col := p.Line, p.Col
+		if line < 1 {
+			line = 1
+		}
+		if col < 1 {
+			col = 1
+		}
+		return line, col
+	}
+	return 1, 1
+}
+
+func wikiManifestRolesAndRefs(
+	ir collab.StateMachineIR,
+	parsed []collab.ParsedPrimitive,
+) ([]domain.RoleSpec, []string, []string) {
+	roles := make([]domain.RoleSpec, 0, len(ir.Roles))
+	typeRefs := make([]string, 0)
+	guardSet := make(map[string]bool)
+	for _, role := range ir.Roles {
+		if strings.TrimSpace(role.Name) == "" {
+			continue
+		}
+		roles = append(roles, domain.RoleSpec{
+			Name:           role.Name,
+			TargetType:     role.TypeID,
+			MaxCardinality: 1,
+		})
+		if role.TypeID != "" {
+			typeRefs = append(typeRefs, role.TypeID)
+		}
+	}
+	slices.SortFunc(roles, func(a, b domain.RoleSpec) int {
+		return strings.Compare(a.Name, b.Name)
+	})
+	for _, edge := range ir.Edges {
+		if edge.EventTypeID != "" {
+			typeRefs = append(typeRefs, edge.EventTypeID)
+		}
+		if guard := strings.TrimSpace(edge.Guard); guard != "" {
+			guardSet[guard] = true
+		}
+	}
+	for _, p := range parsed {
+		if p.Kind == collab.PrimitiveTypeMeta && p.EntityID != "" {
+			typeRefs = append(typeRefs, p.EntityID)
+		}
+	}
+	guardNames := make([]string, 0, len(guardSet))
+	for guard := range guardSet {
+		guardNames = append(guardNames, guard)
+	}
+	sort.Strings(guardNames)
+	return roles, typeRefs, guardNames
+}
+
+type wikiRuleWork struct {
+	name     string
+	guard    bool
+	required bool
+}
+
+type wikiRuleOccurrence struct {
+	key       string
+	canonical string
+	base      string
+	mapKey    string
+	head      string
+	rule      domain.RuleDef
+}
+
+func wikiOntologyRuleOccurrences(onto domain.EffectiveOntology) []wikiRuleOccurrence {
+	keys := make([]string, 0, len(onto.Rules))
+	for key := range onto.Rules {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	occurrences := make([]wikiRuleOccurrence, 0, len(keys))
+	for _, key := range keys {
+		rule := onto.Rules[key]
+		if rule.Lifecycle != domain.LifecycleActive {
+			continue
+		}
+		canonical := strings.TrimSpace(rule.ID)
+		if canonical == "" {
+			canonical = strings.TrimSpace(key)
+		}
+		if canonical == "" {
+			canonical = strings.TrimSpace(rule.HeadPredicate)
+		}
+		if canonical == "" {
+			continue
+		}
+		base := wikiManifestRuleID(rule)
+		if base == "" {
+			base = canonical
+		}
+		head := strings.TrimSpace(rule.HeadPredicate)
+		occurrences = append(occurrences, wikiRuleOccurrence{
+			key:       canonical + "\x00" + strings.TrimSpace(rule.OriginSpace) + "\x00" + head + "\x00" + strconv.FormatUint(rule.Version, 10),
+			canonical: canonical,
+			base:      base,
+			mapKey:    strings.TrimSpace(key),
+			head:      head,
+			rule:      rule,
+		})
+	}
+	return occurrences
+}
+
+func wikiLookupRuleOccurrences(occurrences []wikiRuleOccurrence, name string) []wikiRuleOccurrence {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil
+	}
+	seen := make(map[string]bool)
+	matched := make([]wikiRuleOccurrence, 0, 1)
+	for _, occurrence := range occurrences {
+		if occurrence.base != name && occurrence.canonical != name && occurrence.mapKey != name && occurrence.head != name {
+			continue
+		}
+		if seen[occurrence.key] {
+			continue
+		}
+		seen[occurrence.key] = true
+		matched = append(matched, occurrence)
+	}
+	return matched
+}
+
+func wikiAppendGuardClosure(
+	manifest *domain.SemanticManifest,
+	onto domain.EffectiveOntology,
+	guardNames []string,
+) *wikiError {
+	processed, order, guardKinds, werr := wikiCollectGuardOccurrences(onto, guardNames)
+	if werr != nil {
+		return werr
+	}
+	wikiFreezeGuardOccurrences(manifest, onto, processed, order, guardKinds)
+	return nil
+}
+
+func wikiCollectGuardOccurrences(
+	onto domain.EffectiveOntology,
+	guardNames []string,
+) (map[string]wikiRuleOccurrence, []string, map[string]bool, *wikiError) {
+	occurrences := wikiOntologyRuleOccurrences(onto)
+	guardSet := make(map[string]bool, len(guardNames))
+	queue := make([]wikiRuleWork, 0, len(guardNames)+4)
+	for _, guard := range guardNames {
+		guardSet[strings.TrimSpace(guard)] = true
+		queue = append(queue, wikiRuleWork{name: guard, guard: true, required: true})
+	}
+	processed := make(map[string]wikiRuleOccurrence)
+	order := make([]string, 0)
+	guardKinds := make(map[string]bool)
+	for len(queue) > 0 {
+		item := queue[0]
+		queue = queue[1:]
+		next, werr := wikiProcessGuardWork(occurrences, guardSet, processed, &order, guardKinds, item)
+		if werr != nil {
+			return nil, nil, nil, werr
+		}
+		queue = append(queue, next...)
+	}
+	return processed, order, guardKinds, nil
+}
+
+func wikiProcessGuardWork(
+	occurrences []wikiRuleOccurrence,
+	guardSet map[string]bool,
+	processed map[string]wikiRuleOccurrence,
+	order *[]string,
+	guardKinds map[string]bool,
+	item wikiRuleWork,
+) ([]wikiRuleWork, *wikiError) {
+	if strings.TrimSpace(item.name) == "" {
+		return nil, nil
+	}
+	matched := wikiLookupRuleOccurrences(occurrences, item.name)
+	if len(matched) == 0 {
+		if !item.required {
+			return nil, nil
+		}
+		return nil, wikiValidationError([]collab.ValidationError{{
+			Line:    1,
+			Col:     1,
+			Code:    "UNKNOWN_GUARD",
+			Message: fmt.Sprintf("process guard %q is not defined in the effective ontology", item.name),
+		}})
+	}
+	next := make([]wikiRuleWork, 0)
+	for _, occurrence := range matched {
+		directGuard := item.guard || guardSet[occurrence.base] || guardSet[occurrence.canonical] ||
+			guardSet[occurrence.mapKey] || guardSet[occurrence.head] || guardSet[item.name]
+		if directGuard {
+			guardKinds[occurrence.key] = true
+		}
+		if _, exists := processed[occurrence.key]; exists {
+			continue
+		}
+		processed[occurrence.key] = occurrence
+		*order = append(*order, occurrence.key)
+		for _, ref := range wikiRuleReferences(occurrence.rule.MangleClause) {
+			if len(wikiLookupRuleOccurrences(occurrences, ref)) > 0 {
+				next = append(next, wikiRuleWork{name: ref})
+			}
+		}
+	}
+	return next, nil
+}
+
+func wikiFreezeGuardOccurrences(
+	manifest *domain.SemanticManifest,
+	onto domain.EffectiveOntology,
+	processed map[string]wikiRuleOccurrence,
+	order []string,
+	guardKinds map[string]bool,
+) {
+	baseCounts := make(map[string]int)
+	for _, key := range order {
+		baseCounts[processed[key].base]++
+	}
+	usedIDs := make(map[string]bool)
+	for _, key := range order {
+		occurrence := processed[key]
+		frozen := occurrence.rule.ImmutableRule()
+		if frozen.Version == 0 {
+			frozen.Version = 1
+		}
+		defID := occurrence.base
+		if baseCounts[occurrence.base] > 1 {
+			defID = wikiPreferredRuleID(occurrence)
+		}
+		defID = wikiUniqueRuleID(defID, occurrence, usedIDs)
+		usedIDs[defID] = true
+		kind := "rule"
+		if guardKinds[occurrence.key] {
+			kind = "guard"
+		}
+		ruleCopy := frozen
+		manifest.RuleVersions[defID] = frozen.Version
+		manifest.ExecutableDefinitions = append(manifest.ExecutableDefinitions, domain.ExecutableDefinition{
+			DefinitionID: defID,
+			Kind:         kind,
+			Predicate:    frozen.HeadPredicate,
+			Version:      frozen.Version,
+			Rule:         &ruleCopy,
+		})
+		if term, termOK := wikiLookupOntologyTerm(onto, frozen.HeadPredicate, defID, occurrence.base, occurrence.canonical); termOK {
+			sigKey := strings.TrimSpace(frozen.HeadPredicate)
+			if sigKey == "" {
+				sigKey = defID
+			}
+			manifest.PredicateSignatures[sigKey] = wikiSignatureForTerm(sigKey, term)
+		}
+	}
+}
+
+func wikiPreferredRuleID(occurrence wikiRuleOccurrence) string {
+	if candidate := strings.TrimSpace(occurrence.canonical); candidate != "" {
+		return candidate
+	}
+	return strings.TrimSpace(occurrence.base)
+}
+
+func wikiUniqueRuleID(candidate string, occurrence wikiRuleOccurrence, used map[string]bool) string {
+	candidate = strings.TrimSpace(candidate)
+	if candidate == "" {
+		candidate = strings.TrimSpace(occurrence.base)
+	}
+	if candidate == "" {
+		candidate = occurrence.head
+	}
+	if !used[candidate] {
+		return candidate
+	}
+	origin := strings.Trim(occurrence.rule.OriginSpace, "/")
+	if origin == "" {
+		origin = "rule"
+	}
+	candidate = origin + ":" + occurrence.base
+	if !used[candidate] {
+		return candidate
+	}
+	candidate = fmt.Sprintf("%s#%d", candidate, occurrence.rule.Version)
+	for suffix := 2; used[candidate]; suffix++ {
+		candidate = fmt.Sprintf("%s#%d-%d", origin+":"+occurrence.base, occurrence.rule.Version, suffix)
+	}
+	return candidate
+}
+
+func wikiManifestRuleID(rule domain.RuleDef) string {
+	id := strings.TrimSpace(rule.ID)
+	if id == "" {
+		return strings.TrimSpace(rule.HeadPredicate)
+	}
+	for _, prefix := range []string{"rule:", "guard:"} {
+		if strings.HasPrefix(id, prefix) {
+			return strings.TrimSpace(strings.TrimPrefix(id, prefix))
+		}
+	}
+	if strings.HasPrefix(id, "/") {
+		if idx := strings.LastIndex(id, ":"); idx >= 0 && idx+1 < len(id) {
+			id = id[idx+1:]
+		}
+		if idx := strings.Index(id, "#"); idx > 0 {
+			id = id[:idx]
+		}
+	}
+	if id != "" {
+		return id
+	}
+	return strings.TrimSpace(rule.HeadPredicate)
+}
+
+func wikiSignatureForTerm(name string, term domain.TermDef) domain.PredicateSignature {
+	roles := slices.Clone(term.Roles)
+	argTypes := make([]string, len(roles))
+	for i, role := range roles {
+		argTypes[i] = role.EntityKind
+	}
+	return domain.PredicateSignature{
+		Predicate: name,
+		Arity:     len(roles),
+		ArgTypes:  argTypes,
+		Roles:     roles,
+	}
+}
+
+func wikiStateMachineDefinitions(ir collab.StateMachineIR) []domain.ExecutableDefinition {
+	out := make([]domain.ExecutableDefinition, 0, len(ir.Nodes)+len(ir.Edges))
+	for _, node := range ir.Nodes {
+		if node.Ghost || strings.TrimSpace(node.ID) == "" {
+			continue
+		}
+		clause := fmt.Sprintf("state(%q).", node.ID)
+		if node.Initial {
+			clause = fmt.Sprintf("state(%q, %q).", node.ID, "initial")
+		}
+		out = append(out, domain.ExecutableDefinition{
+			DefinitionID: "state:" + node.ID,
+			Kind:         "state",
+			Predicate:    "state",
+			Clause:       clause,
+		})
+	}
+	for _, edge := range ir.Edges {
+		if strings.TrimSpace(edge.ID) == "" {
+			continue
+		}
+		clause := fmt.Sprintf(
+			"transition(%s, %s, %s, %q, %q, %q).",
+			edge.ID, edge.From, edge.To, edge.EventTypeID, edge.Guard, strings.Join(edge.MatchRoles, ","),
+		)
+		out = append(out, domain.ExecutableDefinition{
+			DefinitionID: "transition:" + edge.ID,
+			Kind:         "transition",
+			Predicate:    "transition",
+			Clause:       clause,
+		})
+	}
+	return out
+}
+
+func wikiManifestImports(cat domain.CatalogState, ownerSpace string) []domain.ManifestImportAlias {
+	node, ok := cat.Spaces[ownerSpace]
+	if !ok {
+		return nil
+	}
+	usedAliases := make(map[string]bool)
+	entries := make([]domain.ManifestImportAlias, 0, len(node.Imports))
+	for _, imp := range node.Imports {
+		norm, err := domain.NormalizeSpacePath(imp.SpacePath)
+		if err != nil {
+			continue
+		}
+		alias := strings.Trim(norm, "/")
+		if alias == "" {
+			alias = "root"
+		}
+		alias = strings.ReplaceAll(alias, "/", "-")
+		baseAlias := alias
+		for suffix := 2; usedAliases[alias]; suffix++ {
+			alias = fmt.Sprintf("%s-%d", baseAlias, suffix)
+		}
+		usedAliases[alias] = true
+		entry := domain.ManifestImportAlias{Alias: alias, TargetSpacePath: norm}
+		if len(imp.PredicateAliases) > 0 {
+			entry.PredicateAliases = make(map[string]string, len(imp.PredicateAliases))
+			for k, v := range imp.PredicateAliases {
+				entry.PredicateAliases[k] = v
+			}
+		}
+		entries = append(entries, entry)
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		return entries[i].Alias < entries[j].Alias
+	})
+	return entries
+}
+
+type wikiTypeHierarchyBuilder struct {
+	hierarchy         domain.TypeHierarchy
+	seenEdges         map[string]bool
+	ids               map[string]bool
+	includeInstanceOf bool
+}
+
+func newWikiTypeHierarchyBuilder(includeInstanceOf bool) *wikiTypeHierarchyBuilder {
+	return &wikiTypeHierarchyBuilder{
+		hierarchy:         domain.NewTypeHierarchy(),
+		seenEdges:         make(map[string]bool),
+		ids:               make(map[string]bool),
+		includeInstanceOf: includeInstanceOf,
+	}
+}
+
+func (b *wikiTypeHierarchyBuilder) addID(id string) {
+	if strings.TrimSpace(id) != "" {
+		b.ids[id] = true
+	}
+}
+
+func (b *wikiTypeHierarchyBuilder) addEdge(predicate, left, right string) *wikiError {
+	if left == "" || right == "" {
+		return nil
+	}
+	if predicate == "instance_of" && !b.includeInstanceOf {
+		return nil
+	}
+	key := predicate + "\x00" + left + "\x00" + right
+	if b.seenEdges[key] {
+		return nil
+	}
+	b.seenEdges[key] = true
+	var err error
+	if predicate == "subtype_of" {
+		err = b.hierarchy.AddSubtypeOf(left, right)
+	} else {
+		err = b.hierarchy.AddInstanceOf(left, right)
+	}
+	if err != nil {
+		return wikiValidationError([]collab.ValidationError{{
+			Line:    1,
+			Col:     1,
+			Code:    "TYPE_HIERARCHY_INVALID",
+			Message: err.Error(),
+		}})
+	}
+	return nil
+}
+
+func wikiCollectTypeHierarchy(
+	ctx context.Context,
+	client *ActorClient,
+	cat domain.CatalogState,
+	ownerSpace string,
+	plan *wikiPlan,
+	parsed []collab.ParsedPrimitive,
+	ownerLedger domain.SpaceLedger,
+) (domain.TypeHierarchy, *wikiError) {
+	return wikiCollectTypeHierarchyInternal(ctx, client, cat, ownerSpace, plan, parsed, ownerLedger, false)
+}
+
+func wikiCollectLiveTypeHierarchy(
+	ctx context.Context,
+	client *ActorClient,
+	cat domain.CatalogState,
+	ownerSpace string,
+	objectID string,
+	targetTypes []string,
+	ownerLedger domain.SpaceLedger,
+) (domain.TypeHierarchy, *wikiError) {
+	refs := make([]string, 0, len(targetTypes)+1)
+	if strings.TrimSpace(objectID) != "" {
+		refs = append(refs, objectID)
+	}
+	refs = append(refs, targetTypes...)
+	plan := &wikiPlan{ManifestTypeRefs: wikiUniqueSorted(refs)}
+	return wikiCollectTypeHierarchyInternal(ctx, client, cat, ownerSpace, plan, nil, ownerLedger, true)
+}
+
+func wikiCollectTypeHierarchyInternal(
+	ctx context.Context,
+	client *ActorClient,
+	cat domain.CatalogState,
+	ownerSpace string,
+	plan *wikiPlan,
+	parsed []collab.ParsedPrimitive,
+	ownerLedger domain.SpaceLedger,
+	includeInstanceOf bool,
+) (domain.TypeHierarchy, *wikiError) {
+	builder := newWikiTypeHierarchyBuilder(includeInstanceOf)
+	for _, ref := range plan.ManifestTypeRefs {
+		builder.addID(ref)
+	}
+	for _, p := range parsed {
+		builder.addID(p.EntityID)
+		for _, arg := range p.Args {
+			if arg.Kind == collab.PrimitiveArgEntity {
+				builder.addID(arg.Value)
+			}
+		}
+	}
+	spaces := wikiSchemaSpaces(cat, ownerSpace, plan.ManifestTypeRefs, parsed)
+	ledgers := map[string]domain.SpaceLedger{ownerSpace: ownerLedger}
+	for _, spacePath := range spaces {
+		ledger, ok := ledgers[spacePath]
+		if !ok {
+			state, err := client.rawState(ctx, spacePath)
+			if err != nil || state == nil {
+				continue
+			}
+			ledger = state.Ledger
+			ledgers[spacePath] = ledger
+		}
+		if werr := wikiAddLedgerTypeEdges(builder, ledger); werr != nil {
+			return domain.TypeHierarchy{}, werr
+		}
+	}
+	for round := 0; round < 8; round++ {
+		idList := wikiSortedSet(builder.ids)
+		if len(idList) == 0 || len(spaces) == 0 {
+			break
+		}
+		before := len(builder.ids)
+		if werr := wikiQuerySchemaTypeRound(ctx, client, spaces, idList, builder); werr != nil {
+			return domain.TypeHierarchy{}, werr
+		}
+		if len(builder.ids) == before {
+			break
+		}
+	}
+	return builder.hierarchy, nil
+}
+
+func wikiAddLedgerTypeEdges(builder *wikiTypeHierarchyBuilder, ledger domain.SpaceLedger) *wikiError {
+	for id, claim := range ledger.Claims {
+		if claim.Predicate != "instance_of" && claim.Predicate != "subtype_of" {
+			continue
+		}
+		if claim.Polarity != domain.PolarityPositive || len(claim.ArgMentionIDs) != 2 ||
+			!domain.IsClaimActive(ledger, id, 0) {
+			continue
+		}
+		builder.addID(claim.ArgMentionIDs[0])
+		builder.addID(claim.ArgMentionIDs[1])
+		if werr := builder.addEdge(claim.Predicate, claim.ArgMentionIDs[0], claim.ArgMentionIDs[1]); werr != nil {
+			return werr
+		}
+	}
+	return nil
+}
+
+func wikiQuerySchemaTypeRound(
+	ctx context.Context,
+	client *ActorClient,
+	spaces, idList []string,
+	builder *wikiTypeHierarchyBuilder,
+) *wikiError {
+	for _, spacePath := range spaces {
+		cursor := ""
+		for page := 0; page < 16; page++ {
+			resp, err := client.QuerySchemaDependencies(ctx, spacePath, space.QuerySchemaDepsReq{
+				EntityIDs: idList,
+				Limit:     200,
+				Cursor:    cursor,
+			})
+			if err != nil || resp == nil {
+				break
+			}
+			for _, fact := range resp.Facts {
+				if fact.Polarity != domain.PolarityPositive || len(fact.Args) != 2 ||
+					(fact.Predicate != "instance_of" && fact.Predicate != "subtype_of") {
+					continue
+				}
+				builder.addID(fact.Args[0])
+				builder.addID(fact.Args[1])
+				if werr := builder.addEdge(fact.Predicate, fact.Args[0], fact.Args[1]); werr != nil {
+					return werr
+				}
+			}
+			if !resp.Truncated || resp.NextCursor == "" {
+				break
+			}
+			cursor = resp.NextCursor
+		}
+	}
+	return nil
+}
+
+func wikiSchemaSpaces(
+	cat domain.CatalogState,
+	ownerSpace string,
+	typeRefs []string,
+	parsed []collab.ParsedPrimitive,
+) []string {
+	seen := make(map[string]bool)
+	spaces := make([]string, 0)
+	work := make([]string, 0)
+	add := func(path string) {
+		norm, err := domain.NormalizeSpacePath(path)
+		if err != nil || seen[norm] {
+			return
+		}
+		seen[norm] = true
+		spaces = append(spaces, norm)
+		work = append(work, norm)
+	}
+	add(ownerSpace)
+	for len(work) > 0 {
+		spacePath := work[0]
+		work = work[1:]
+		node, ok := cat.Spaces[spacePath]
+		if !ok {
+			continue
+		}
+		for _, imp := range node.Imports {
+			add(imp.SpacePath)
+		}
+	}
+	for _, ref := range typeRefs {
+		if meta, ok := wikiLiveMeta(cat, ref); ok {
+			add(meta.OwnerSpacePath)
+		}
+	}
+	for _, p := range parsed {
+		if meta, ok := wikiLiveMeta(cat, p.EntityID); ok {
+			add(meta.OwnerSpacePath)
+		}
+		for _, arg := range p.Args {
+			if arg.Kind == collab.PrimitiveArgEntity {
+				if meta, ok := wikiLiveMeta(cat, arg.Value); ok {
+					add(meta.OwnerSpacePath)
+				}
+			}
+		}
+	}
+	sort.Strings(spaces)
+	return spaces
+}
+
+func wikiRegisterProcessManifest(
+	ctx context.Context,
+	client *ActorClient,
+	candidate domain.SemanticManifest,
+) error {
+	if latest, err := client.GetManifest(ctx, catalog.GetManifestReq{ProcessDefID: candidate.ProcessDefID}); err == nil && latest != nil {
+		compare := candidate.Clone()
+		compare.Version = latest.Manifest.Version
+		compare.SemanticDigest = ""
+		if digest, derr := compare.ComputeSemanticDigest(); derr == nil && digest == latest.Manifest.SemanticDigest {
+			return nil
+		}
+		if candidate.Version <= latest.Manifest.Version {
+			candidate.Version = latest.Manifest.Version + 1
+		}
+	}
+	built, err := domain.BuildSemanticManifest(candidate)
+	if err != nil {
+		return err
+	}
+	_, err = client.RegisterManifest(ctx, catalog.RegisterManifestReq{Manifest: built})
+	return err
+}
+
+func wikiManifestTypeIDs(manifest domain.SemanticManifest, refs []string) []string {
+	set := make(map[string]bool)
+	add := func(id string) {
+		if strings.TrimSpace(id) != "" {
+			set[id] = true
+		}
+	}
+	for _, ref := range refs {
+		add(ref)
+	}
+	for _, spec := range manifest.RoleSpecs {
+		for _, target := range spec.AllowedTargetTypes() {
+			add(target)
+		}
+	}
+	for _, types := range manifest.TypeHierarchy.InstanceOf() {
+		for _, typeID := range types {
+			add(typeID)
+		}
+	}
+	for subtype, supers := range manifest.TypeHierarchy.SubtypeOf() {
+		add(subtype)
+		for _, super := range supers {
+			add(super)
+		}
+	}
+	out := make([]string, 0, len(set))
+	for id := range set {
+		out = append(out, id)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func wikiUniqueSorted(values []string) []string {
+	seen := make(map[string]bool, len(values))
+	out := make([]string, 0, len(values))
+	for _, value := range values {
+		trimmed := strings.TrimSpace(value)
+		if trimmed == "" || seen[trimmed] {
+			continue
+		}
+		seen[trimmed] = true
+		out = append(out, trimmed)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func wikiSortedSet(values map[string]bool) []string {
+	out := make([]string, 0, len(values))
+	for value := range values {
+		out = append(out, value)
+	}
+	sort.Strings(out)
+	return out
 }

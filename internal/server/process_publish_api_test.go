@@ -201,9 +201,6 @@ func testProcessPublishFreeze(t *testing.T) {
 	}
 	latest, latestErr := processPublishManifest(t, f, 0)
 	original, originalErr := processPublishManifest(t, f, 1)
-	if errors.Is(initialErr, catalogdomain.ErrManifestNotFound) && errors.Is(latestErr, catalogdomain.ErrManifestNotFound) {
-		t.Skip("PENDING_IMPL: Wiki publish freezes a catalog manifest and title-only edits keep its semantic digest")
-	}
 	if initialErr != nil || latestErr != nil || originalErr != nil || initial == nil || latest == nil || original == nil {
 		t.Fatalf("catalog manifest: v1=%v latest=%v original=%v", initialErr, latestErr, originalErr)
 	}
@@ -267,9 +264,6 @@ func testProcessPublishImportedClosure(t *testing.T) {
 	frozen, frozenErr := processPublishManifest(t, f, 1)
 	applyProcessPublishRules(t, f, leasingRulesPath, nil, processPublishRule(leasingHelper, leasingHelperV4, leasingRulesPath, 4, domain.VisibilityPublic))
 	after, afterErr := processPublishManifest(t, f, 1)
-	if errors.Is(frozenErr, catalogdomain.ErrManifestNotFound) && errors.Is(afterErr, catalogdomain.ErrManifestNotFound) {
-		t.Skip("PENDING_IMPL: publishing an imported guard freezes its executable dependency closure and alias")
-	}
 	if frozenErr != nil || afterErr != nil || frozen == nil || after == nil {
 		t.Fatalf("read frozen manifest before and after the helper update: %v / %v", frozenErr, afterErr)
 	}
@@ -419,15 +413,6 @@ func processPublishRaw(t *testing.T, f *wikiFixture, method, path string, header
 	return rec.Code, rec.Body.Bytes()
 }
 
-func processPublishRouteNotRegistered(t *testing.T, f *wikiFixture, path string, status int) bool {
-	t.Helper()
-	if status != http.StatusNotFound {
-		return false
-	}
-	get, _ := f.do(t, http.MethodGet, path, adminHeaders(), nil)
-	return get == http.StatusNotFound
-}
-
 func processPublishDiffPath(id string) string {
 	return "/api/v1/processes/" + url.PathEscape(id) + "/diff-upgrade"
 }
@@ -466,9 +451,6 @@ func testProcessPublishDiffUpgrade(t *testing.T) {
 	current, err := f.store.GetWikiDocument(t.Context(), leasingInstance, 0)
 	if err != nil || !reflect.DeepEqual(instance, current) || !reflect.DeepEqual(evidence, f.ledger(t, leasingSpace)) {
 		t.Fatalf("guard upgrade/diff mutated source evidence or instance binding: instance=%+v error=%v", current, err)
-	}
-	if processPublishRouteNotRegistered(t, f, path, status) {
-		t.Skip("PENDING_IMPL: diff-upgrade compares guard v1→v2 and replay over unchanged evidence while the instance stays pinned")
 	}
 	if status != http.StatusOK {
 		t.Fatalf("diff-upgrade status=%d body=%s", status, raw)
@@ -526,8 +508,13 @@ type processPublishDiffView struct {
 		OldVersion uint64 `json:"old_version"`
 		NewVersion uint64 `json:"new_version"`
 	} `json:"changed_guards"`
-	ChangedRoles []processPublishRoleChange `json:"changed_roles"`
-	Replay       struct {
+	ChangedRoles       []processPublishRoleChange `json:"changed_roles"`
+	ChangedTransitions []struct {
+		ID     string `json:"id"`
+		OldID  string `json:"old_id"`
+		Change string `json:"change"`
+	} `json:"changed_transitions"`
+	Replay struct {
 		Pinned *processPublishReplaySide `json:"pinned"`
 		Target *processPublishReplaySide `json:"target"`
 	} `json:"replay"`
@@ -638,21 +625,11 @@ func testProcessPublishDiagnostics(t *testing.T) {
 				path := processPublishValidatePath(leasingDef)
 				status, raw := f.do(t, http.MethodPost, path, adminHeaders(), map[string]string{"content_markdown": tc.markdown})
 				assertProcessPublishReadOnly(t, f, []collab.WikiDocument{base}, before, baseManifest, baseErr)
-				if processPublishRouteNotRegistered(t, f, path, status) {
-					t.Skip("PENDING_IMPL: valid JSON /validate rejects the draft with its precise Poka Yoke diagnostic")
-				}
 				assertAPIError(t, status, http.StatusBadRequest, server.ErrCodeInvalidWikiSyntax, raw)
 				assertProcessPublishDiagnostic(t, raw, tc.code, tc.line, tc.col, tc.evidence)
 			})
 			t.Run("publish_rollback", func(t *testing.T) {
 				status, raw := f.do(t, http.MethodPut, wikiAPI+leasingDef, adminHeaders(), server.WikiPutReq{BaseVersion: base.Version, ContentMarkdown: tc.markdown})
-				if status == http.StatusOK {
-					got := stage6Decode[server.WikiPutResp](t, raw)
-					if got.Document == nil || got.Document.Version != base.Version+1 || got.Document.ContentMarkdown != tc.markdown {
-						t.Fatalf("unexpected apparent legacy publish: %s", raw)
-					}
-					t.Skip("PENDING_IMPL: publish rejects the specified Poka Yoke error before changing Wiki, ledger, or manifest state")
-				}
 				assertAPIError(t, status, http.StatusBadRequest, server.ErrCodeInvalidWikiSyntax, raw)
 				assertProcessPublishDiagnostic(t, raw, tc.code, tc.line, tc.col, tc.evidence)
 				assertProcessPublishReadOnly(t, f, []collab.WikiDocument{base}, before, baseManifest, baseErr)
@@ -815,9 +792,6 @@ func testProcessPublishRoleKind(t *testing.T) {
 	}
 	f.publish(t, invalid, 0, "# Ordinary entity")
 	status, raw := f.do(t, http.MethodPut, wikiAPI+invalid, adminHeaders(), server.WikiPutReq{BaseVersion: 1, ContentMarkdown: leasingBinding + "\n" + claim})
-	if status == http.StatusOK && hasRole(invalid) {
-		t.Skip("PENDING_IMPL: role/3 respects registered ObjectKind when an ordinary entity has the same ID prefix as a process instance")
-	}
 	assertAPIError(t, status, http.StatusBadRequest, server.ErrCodeInvalidWikiSyntax, raw)
 	if hasRole(invalid) || !hasRole(valid) {
 		t.Fatalf("rejected role write changed ledger state: %s", raw)
@@ -838,9 +812,6 @@ func testProcessPublishMalformed(t *testing.T) {
 		for i, body := range row.bodies {
 			t.Run(fmt.Sprintf("%s/%d", row.name, i), func(t *testing.T) {
 				status, raw := processPublishRaw(t, f, http.MethodPost, row.path, adminHeaders(), body)
-				if processPublishRouteNotRegistered(t, f, row.path, status) {
-					t.Skip("PENDING_IMPL: registered route reports malformed JSON via the HTTP error envelope")
-				}
 				env := v2DecodeError(t, raw)
 				if status != http.StatusBadRequest || env.Code == "" || env.Message == "" {
 					t.Fatalf("malformed request %q status=%d body=%s", body, status, raw)
@@ -902,9 +873,6 @@ func testProcessPublishRedaction(t *testing.T) {
 				t.Fatalf("switching principal changed full view: first=%d %s last=%d %s", fullStatus, full, againStatus, again)
 			}
 			assertProcessPublishReadOnly(t, f, []collab.WikiDocument{def, instance}, before, manifest, manifestErr)
-			if processPublishRouteNotRegistered(t, f, r.path, fullStatus) {
-				t.Skip("PENDING_IMPL: full view includes guard and type data while the restricted reviewer receives a usable redacted result")
-			}
 			if r.name == "validate" {
 				assertAPIError(t, fullStatus, http.StatusBadRequest, server.ErrCodeInvalidWikiSyntax, full)
 				assertAPIError(t, limitedStatus, http.StatusBadRequest, server.ErrCodeInvalidWikiSyntax, limited)
@@ -1006,4 +974,652 @@ func checkProcessPublishPublicRoleDelta(raw []byte) error {
 		return fmt.Errorf("diff lost or changed public observer role delta: %+v", public)
 	}
 	return nil
+}
+
+func TestProcessPublishAPIRegressions(t *testing.T) {
+	t.Run("publish_saga_retry", testProcessPublishSagaRetry)
+	t.Run("dangling_bind", testProcessPublishDanglingBind)
+	t.Run("role_batch_cardinality", testProcessPublishRoleCardinality)
+	t.Run("missing_type_pin", testProcessPublishMissingTypePin)
+	t.Run("provider_collision", testProcessPublishProviderCollision)
+	t.Run("declared_initial_state", testProcessPublishDeclaredInitialState)
+	t.Run("replay_final_state", testProcessPublishReplayFinalState)
+	t.Run("match_roles_roundtrip", testProcessPublishMatchRolesRoundtrip)
+	t.Run("event_role_definition_type", testProcessPublishEventRoleType)
+	t.Run("live_type_membership_title_digest", testProcessPublishLiveTypeMembership)
+	t.Run("publish_error_redaction", testProcessPublishErrorRedaction)
+	t.Run("replay_visibility_provenance", testProcessPublishReplayVisibility)
+	t.Run("transition_diff_without_events", testProcessPublishTransitionDiff)
+}
+
+func testProcessPublishTransitionDiff(t *testing.T) {
+	f := newProcessPublishFixture(t)
+	md := strings.Replace(leasingMarkdown, "#guard:"+leasingGuard, "", 1)
+	f.publish(t, leasingDef, 0, md)
+	f.publish(t, leasingInstance, 0, leasingBinding)
+	f.publish(t, leasingDef, 1, strings.Replace(md, "transition:view(", "transition:inspect(", 1))
+	status, raw := processPublishRaw(t, f, http.MethodPost, processPublishDiffPath(leasingInstance), adminHeaders(), leasingCutJSON)
+	if status != http.StatusOK {
+		t.Fatalf("HTTP %d: %s", status, raw)
+	}
+	got := stage6Decode[processPublishDiffView](t, raw)
+	if len(got.ChangedTransitions) != 2 {
+		t.Fatalf("want removed view and added inspect transition diffs: %s", raw)
+	}
+	removed, added := false, false
+	for _, change := range got.ChangedTransitions {
+		switch change.Change {
+		case "removed":
+			removed = change.OldID == "view"
+		case "added":
+			added = change.ID == "inspect"
+		}
+	}
+	if !removed || !added {
+		t.Fatalf("transition diff must represent old view and new inspect: %s", raw)
+	}
+	for name, side := range map[string]*processPublishReplaySide{"pinned": got.Replay.Pinned, "target": got.Replay.Target} {
+		if side == nil || len(side.Projections) != 0 || side.State != "pending" {
+			t.Fatalf("%s replay must remain empty at a cut without events: %s", name, raw)
+		}
+	}
+}
+
+func processPublishStateIDs(manifest domain.SemanticManifest) []string {
+	ids := make([]string, 0)
+	for _, definition := range manifest.ExecutableDefinitions {
+		if strings.HasPrefix(definition.DefinitionID, "state:") {
+			ids = append(ids, definition.DefinitionID)
+		}
+	}
+	return ids
+}
+
+func processPublishRoleClaimID(t *testing.T, f *wikiFixture, subject, role, object string) string {
+	t.Helper()
+	ledger := f.ledger(t, leasingSpace)
+	for id, claim := range ledger.Claims {
+		if claim.Predicate == "role" && slices.Equal(claim.ArgMentionIDs, []string{subject, role, object}) &&
+			domain.IsClaimActive(ledger, id, 0) {
+			return id
+		}
+	}
+	t.Fatalf("active role claim not found: subject=%s role=%s object=%s", subject, role, object)
+	return ""
+}
+
+func processPublishRoleClaimCount(t *testing.T, f *wikiFixture, subject, role string) int {
+	t.Helper()
+	ledger := f.ledger(t, leasingSpace)
+	count := 0
+	for id, claim := range ledger.Claims {
+		if claim.Predicate == "role" && len(claim.ArgMentionIDs) == 3 &&
+			claim.ArgMentionIDs[0] == subject && claim.ArgMentionIDs[1] == role &&
+			domain.IsClaimActive(ledger, id, 0) {
+			count++
+		}
+	}
+	return count
+}
+
+func processPublishReplayBaseTerms() []domain.TermDef {
+	return []domain.TermDef{
+		spaceTerm("part_of", domain.TermPredicate, []domain.RoleDef{{Name: "event", EntityKind: "event"}, {Name: "instance", EntityKind: "process"}}, false),
+		spaceTerm("instance_of", domain.TermPredicate, []domain.RoleDef{{Name: "event", EntityKind: "event"}, {Name: "type", EntityKind: "type"}}, false),
+		spaceTerm("effective_at", domain.TermPredicate, []domain.RoleDef{{Name: "event", EntityKind: "event"}, {Name: "instant", EntityKind: "string"}}, false),
+	}
+}
+
+func processPublishRoleTerm(subjectKind, objectKind string) domain.TermDef {
+	return spaceTerm("role", domain.TermPredicate, []domain.RoleDef{
+		{Name: "subject", EntityKind: subjectKind},
+		{Name: "name", EntityKind: "string"},
+		{Name: "object", EntityKind: objectKind},
+	}, false)
+}
+
+func appendProcessPublishReplayEvent(
+	m *domain.WriteMutation,
+	spacePath, obsID, eventID, instanceID, typeID, effectiveAt string,
+	extraMentions []domain.ScopedMention,
+	extraClaims []domain.Claim,
+) {
+	m.Observations = append(m.Observations, spaceTestObservation(obsID, spacePath, "event "+eventID, adminPrincipal))
+	mentions := []domain.ScopedMention{
+		spaceTestMention(eventID, obsID, "event", eventID),
+		spaceTestMention(instanceID, obsID, "process", "Instance"),
+		spaceTestMention(typeID, obsID, "type", "Viewing"),
+	}
+	mentions = append(mentions, extraMentions...)
+	seen := make(map[string]bool, len(m.Mentions))
+	for _, mention := range m.Mentions {
+		seen[mention.ID] = true
+	}
+	for _, mention := range mentions {
+		if seen[mention.ID] {
+			continue
+		}
+		seen[mention.ID] = true
+		m.Mentions = append(m.Mentions, mention)
+	}
+	add := func(id, predicate string, args []string, scalar ...int) {
+		claim := spaceTestClaim(id, obsID, predicate, args, domain.PolarityPositive, adminPrincipal)
+		claim.ScalarArgIndexes = scalar
+		m.Claims = append(m.Claims, claim)
+	}
+	add(obsID+"-part", "part_of", []string{eventID, instanceID})
+	add(obsID+"-kind", "instance_of", []string{eventID, typeID})
+	add(obsID+"-at", "effective_at", []string{eventID, effectiveAt}, 1)
+	for _, claim := range extraClaims {
+		claim.ObsID = obsID
+		m.Claims = append(m.Claims, claim)
+	}
+}
+
+func testProcessPublishSagaRetry(t *testing.T) {
+	f := newProcessPublishFixture(t)
+	srv, err := server.NewServer(f.cluster.Invoker(), server.Options{CollabStore: f.store})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.handler = srv.Handler()
+	f.store.failPut.Store(true)
+	failed := `[[process_meta:process_def:leasing|Lease]]
+[[state:orphan*initial|Orphan]]`
+	status, raw := f.do(t, http.MethodPut, wikiAPI+leasingDef, adminHeaders(), server.WikiPutReq{ContentMarkdown: failed})
+	if status != http.StatusInternalServerError {
+		t.Fatalf("expected simulated store failure, got %d %s", status, raw)
+	}
+	if got, err := processPublishManifest(t, f, 1); !errors.Is(err, catalogdomain.ErrManifestNotFound) {
+		t.Fatalf("failed publication left manifest: %v (present=%v)", err, got != nil)
+	}
+	committed := `[[process_meta:process_def:leasing|Committed lease]]
+[[state:committed*initial|Committed]]`
+	doc := f.publish(t, leasingDef, 0, committed)
+	if doc.Version != 1 {
+		t.Fatalf("retry did not commit at v1: %+v", doc)
+	}
+	stored, err := processPublishManifest(t, f, 1)
+	if err != nil || stored == nil {
+		t.Fatalf("retry manifest missing: %v", err)
+	}
+	states := processPublishStateIDs(stored.Manifest)
+	if !slices.Contains(states, "state:committed") || slices.Contains(states, "state:orphan") {
+		t.Fatalf("v1 exposed wrong semantics after failed publish: %v", states)
+	}
+}
+
+func testProcessPublishDanglingBind(t *testing.T) {
+	f := newProcessPublishFixture(t)
+	f.publish(t, leasingDef, 0, `[[process_meta:process_def:leasing|Lease]]
+[[state:pending*initial|Pending]]`)
+	instance := f.publish(t, leasingInstance, 0, leasingBinding)
+	status, raw := f.do(t, http.MethodPut, wikiAPI+leasingInstance, adminHeaders(), server.WikiPutReq{
+		BaseVersion:     instance.Version,
+		ContentMarkdown: `[[process_bind:process_def:leasing@2|Lease v2]]`,
+	})
+	assertAPIError(t, status, http.StatusBadRequest, server.ErrCodeInvalidWikiSyntax, raw)
+	if !strings.Contains(string(raw), "UNKNOWN_PROCESS_MANIFEST") {
+		t.Fatalf("dangling binding lacked diagnostic: %s", raw)
+	}
+	current, err := f.store.GetWikiDocument(t.Context(), leasingInstance, 0)
+	if err != nil || current.ContentMarkdown != leasingBinding {
+		t.Fatalf("rejected binding changed instance: %+v error=%v", current, err)
+	}
+	status, raw = f.do(t, http.MethodPut, wikiAPI+leasingInstance, adminHeaders(), server.WikiPutReq{
+		BaseVersion:     instance.Version,
+		ContentMarkdown: leasingBinding + "\n[[process_bind:process_def:leasing@1|Duplicate]]",
+	})
+	assertAPIError(t, status, http.StatusBadRequest, server.ErrCodeInvalidWikiSyntax, raw)
+	if !strings.Contains(string(raw), "AMBIGUOUS_PROCESS_BIND") {
+		t.Fatalf("ambiguous binding lacked diagnostic: %s", raw)
+	}
+	f.publish(t, leasingDef, 1, `[[process_meta:process_def:leasing|Lease]]
+[[state:pending*initial|Pending]]
+[[state:viewed*terminal|Viewed]]
+[[transition:view(pending->viewed)@on:type:Viewing|View]]`)
+	upgraded := f.publish(t, leasingInstance, 1, `[[process_bind:process_def:leasing@2|Lease v2]]`)
+	if !strings.Contains(upgraded.ContentMarkdown, "@2") {
+		t.Fatalf("valid upgrade did not persist: %+v", upgraded)
+	}
+	status, raw = processPublishRaw(t, f, http.MethodPost, processPublishDiffPath(leasingInstance), adminHeaders(), leasingCutJSON)
+	if status != http.StatusOK {
+		t.Fatalf("published upgrade did not resolve: %d %s", status, raw)
+	}
+}
+
+func testProcessPublishRoleCardinality(t *testing.T) {
+	f := newProcessPublishFixture(t)
+	const first, second, obs = "event:stage060-role-first", "event:stage060-role-second", "obs-stage060-two-roles"
+	for _, id := range []string{first, second} {
+		processPublishRegister(t, f, id, leasingSpace, domain.ObjectKindEvent, domain.VisibilityPublic)
+	}
+	m := v2FactMutation(leasingSpace, obs, "claim-stage060-role-first", "instance_of", domain.PolarityPositive, adminPrincipal,
+		v2Arg{ID: first, Kind: "event", Surface: "First"}, v2Arg{ID: leasingType, Kind: "type", Surface: "Viewing"})
+	m.Terms = []domain.TermDef{
+		processPublishRoleTerm("process", "event"),
+		spaceTerm("instance_of", domain.TermPredicate, []domain.RoleDef{{Name: "instance", EntityKind: "event"}, {Name: "type", EntityKind: "type"}}, false),
+	}
+	m.Mentions = append(m.Mentions, spaceTestMention(second, obs, "event", "Second"))
+	m.Claims = append(m.Claims, spaceTestClaim("claim-stage060-role-second", obs, "instance_of", []string{second, leasingType}, domain.PolarityPositive, adminPrincipal))
+	v2ApplyMutation(t, f.testAPI, adminHeaders(), leasingSpace, "Seed role targets", m, http.StatusOK)
+	f.publish(t, leasingDef, 0, `[[process_meta:process_def:leasing|Lease]]
+[[state:pending*initial|Pending]]
+[[role:viewer->type:Viewing|Viewer]]`)
+	firstClaim := `[[claim:role(self, "viewer", event:stage060-role-first)]]`
+	secondClaim := `[[claim:role(self, "viewer", event:stage060-role-second)]]`
+	status, raw := f.do(t, http.MethodPut, wikiAPI+leasingInstance, adminHeaders(), server.WikiPutReq{
+		ContentMarkdown: leasingBinding + "\n" + firstClaim + "\n" + secondClaim,
+	})
+	assertAPIError(t, status, http.StatusBadRequest, server.ErrCodeInvalidWikiSyntax, raw)
+	if !strings.Contains(string(raw), "ROLE_CARDINALITY") {
+		t.Fatalf("batch role violation lacked ROLE_CARDINALITY: %s", raw)
+	}
+	if _, err := f.store.GetWikiDocument(t.Context(), leasingInstance, 0); !errors.Is(err, collab.ErrNotFound) {
+		t.Fatalf("rejected role batch wrote a Wiki document: %v", err)
+	}
+	if count := processPublishRoleClaimCount(t, f, leasingInstance, "viewer"); count != 0 {
+		t.Fatalf("rejected role batch wrote %d ledger claims", count)
+	}
+	doc := f.publish(t, leasingInstance, 0, leasingBinding+"\n"+firstClaim)
+	oldClaimID := processPublishRoleClaimID(t, f, leasingInstance, "viewer", first)
+	status, raw = f.do(t, http.MethodPut, wikiAPI+leasingInstance, adminHeaders(), server.WikiPutReq{
+		BaseVersion:     doc.Version,
+		ContentMarkdown: leasingBinding + "\n" + secondClaim,
+		RetractLinks: []collab.RetractLinkSpec{{
+			Kind: collab.RetractClaim, ClaimID: oldClaimID, Reason: "replace viewer",
+		}},
+	})
+	if status != http.StatusOK {
+		t.Fatalf("role replacement with explicit retraction failed: %d %s", status, raw)
+	}
+	if count := processPublishRoleClaimCount(t, f, leasingInstance, "viewer"); count != 1 {
+		t.Fatalf("replacement left %d active viewer bindings", count)
+	}
+	processPublishRoleClaimID(t, f, leasingInstance, "viewer", second)
+}
+
+func testProcessPublishMissingTypePin(t *testing.T) {
+	f := newProcessPublishFixture(t)
+	const missing = "type:UnregisteredViewing"
+	markdown := `[[process_meta:process_def:leasing|Lease]]
+[[state:pending*initial|Pending]]
+[[role:viewer->` + missing + `|Viewer]]`
+	status, raw := f.do(t, http.MethodPut, wikiAPI+leasingDef, adminHeaders(), server.WikiPutReq{ContentMarkdown: markdown})
+	assertAPIError(t, status, http.StatusBadRequest, server.ErrCodeInvalidWikiSyntax, raw)
+	if !strings.Contains(string(raw), "UNKNOWN_TYPE") {
+		t.Fatalf("unregistered type lacked UNKNOWN_TYPE diagnostic: %s", raw)
+	}
+	if got, err := processPublishManifest(t, f, 1); !errors.Is(err, catalogdomain.ErrManifestNotFound) {
+		t.Fatalf("missing type left manifest: %v (present=%v)", err, got != nil)
+	}
+	processPublishRegister(t, f, missing, leasingSpace, domain.ObjectKindType, domain.VisibilityPublic)
+	f.publish(t, missing, 0, "[[type_meta:"+missing+"|Unregistered]]")
+	f.publish(t, leasingDef, 0, markdown)
+	stored, err := processPublishManifest(t, f, 1)
+	if err != nil || stored == nil || stored.Manifest.TypeVersions[missing] != 1 {
+		t.Fatalf("registered type pin missing: %+v error=%v", stored, err)
+	}
+}
+
+func testProcessPublishProviderCollision(t *testing.T) {
+	f := newProcessPublishFixture(t)
+	createTestSpaces(t, f.testAPI, adminHeaders(), "/one", "/two")
+	for _, path := range []string{"/one", "/two"} {
+		v2SetImports(t, f.testAPI, adminHeaders(), path, v2RootImports(), http.StatusOK)
+		v2Call(t, f.testAPI, http.MethodPut, "/api/v1/spaces/visibility", adminHeaders(), map[string]any{
+			"space_path": path, "package_visibility": "PUBLIC", "default_object_visibility": "PUBLIC",
+		}, http.StatusOK)
+	}
+	roles := []domain.RoleDef{{Name: "event", EntityKind: "event"}}
+	oneTerms := []domain.TermDef{spaceTerm("first_fact", domain.TermPredicate, roles, false), spaceTerm("first_guard", domain.TermPredicate, roles, false)}
+	twoTerms := []domain.TermDef{spaceTerm("second_fact", domain.TermPredicate, roles, false), spaceTerm("second_guard", domain.TermPredicate, roles, false)}
+	for i := range oneTerms {
+		oneTerms[i].OriginSpace, oneTerms[i].Visibility = "/one", domain.VisibilityPublic
+		twoTerms[i].OriginSpace, twoTerms[i].Visibility = "/two", domain.VisibilityPublic
+	}
+	applyProcessPublishRules(t, f, "/one", oneTerms, processPublishRule("shared", "first_guard(E) :- first_fact(E).", "/one", 1, domain.VisibilityPublic))
+	applyProcessPublishRules(t, f, "/two", twoTerms, processPublishRule("shared", "second_guard(E) :- second_fact(E).", "/two", 2, domain.VisibilityPublic))
+	imports := append(v2RootImports(),
+		map[string]any{"space_path": "/one", "mode": "ONTOLOGY_AND_RULES"},
+		map[string]any{"space_path": "/two", "mode": "ONTOLOGY_AND_RULES"},
+	)
+	v2SetImports(t, f.testAPI, adminHeaders(), leasingSpace, imports, http.StatusOK)
+	f.publish(t, leasingDef, 0, `[[process_meta:process_def:leasing|Lease]]
+[[state:pending*initial|Pending]]
+[[state:middle|Middle]]
+[[state:done*terminal|Done]]
+[[transition:first(pending->middle)@on:type:Viewing#guard:first_guard|First]]
+[[transition:second(middle->done)@on:type:Viewing#guard:second_guard|Second]]`)
+	stored, err := processPublishManifest(t, f, 1)
+	if err != nil || stored == nil {
+		t.Fatalf("collision manifest missing: %v", err)
+	}
+	found := map[string]bool{}
+	for _, definition := range stored.Manifest.ExecutableDefinitions {
+		if definition.Kind != "guard" || definition.Rule == nil {
+			continue
+		}
+		switch definition.Rule.HeadPredicate {
+		case "first_guard":
+			found["first"] = definition.Version == 1 && definition.Rule.MangleClause == "first_guard(E) :- first_fact(E)." &&
+				stored.Manifest.RuleVersions[definition.DefinitionID] == 1
+		case "second_guard":
+			found["second"] = definition.Version == 2 && definition.Rule.MangleClause == "second_guard(E) :- second_fact(E)." &&
+				stored.Manifest.RuleVersions[definition.DefinitionID] == 2
+		}
+	}
+	if !found["first"] || !found["second"] || len(stored.Manifest.RuleVersions) < 2 {
+		t.Fatalf("colliding provider rules did not freeze independently: found=%v versions=%v", found, stored.Manifest.RuleVersions)
+	}
+}
+
+func testProcessPublishDeclaredInitialState(t *testing.T) {
+	f := newProcessPublishFixture(t)
+	f.publish(t, leasingDef, 0, `[[process_meta:process_def:leasing|Lease]]
+[[state:review|Review]]
+[[state:pending*initial|Pending]]
+[[transition:a_back(review->pending)@on:type:Viewing|Back]]
+[[transition:z_out(pending->review)@on:type:Viewing|Out]]`)
+	f.publish(t, leasingInstance, 0, leasingBinding)
+	body := strings.Replace(leasingCutJSON, `version":2`, `version":1`, 1)
+	status, raw := processPublishRaw(t, f, http.MethodPost, processPublishDiffPath(leasingInstance), adminHeaders(), body)
+	if status != http.StatusOK {
+		t.Fatalf("HTTP %d: %s", status, raw)
+	}
+	got := stage6Decode[processPublishDiffView](t, raw)
+	for name, side := range map[string]*processPublishReplaySide{"pinned": got.Replay.Pinned, "target": got.Replay.Target} {
+		if side == nil || side.State != "pending" || len(side.Projections) != 0 {
+			t.Fatalf("%s replay did not start at declared pending: %s", name, raw)
+		}
+	}
+}
+
+func testProcessPublishReplayFinalState(t *testing.T) {
+	f := newProcessPublishFixture(t)
+	f.publish(t, leasingDef, 0, `[[process_meta:process_def:leasing|Lease]]
+[[state:pending*initial|Pending]]
+[[state:review|Review]]
+[[state:done*terminal|Done]]
+[[transition:z_review(pending->review)@on:type:Viewing|Review]]
+[[transition:a_finish(review->done)@on:type:Viewing|Finish]]`)
+	f.publish(t, leasingInstance, 0, leasingBinding)
+	const secondEvent, secondObs = "event:stage060-second-viewing", "obs-stage060-second-viewing"
+	processPublishRegister(t, f, leasingEvent, leasingSpace, domain.ObjectKindEvent, domain.VisibilityPublic)
+	processPublishRegister(t, f, secondEvent, leasingSpace, domain.ObjectKindEvent, domain.VisibilityPublic)
+	m := domain.WriteMutation{Terms: processPublishReplayBaseTerms()}
+	appendProcessPublishReplayEvent(&m, leasingSpace, "obs-stage060-first-viewing", leasingEvent, leasingInstance, leasingType, "2026-12-25T14:35:00Z", nil, nil)
+	appendProcessPublishReplayEvent(&m, leasingSpace, secondObs, secondEvent, leasingInstance, leasingType, "2026-12-25T14:37:00Z", nil, nil)
+	v2ApplyMutation(t, f.testAPI, adminHeaders(), leasingSpace, "Record two sequential viewings", m, http.StatusOK)
+	body := strings.Replace(leasingCutJSON, `version":2`, `version":1`, 1)
+	status, raw := processPublishRaw(t, f, http.MethodPost, processPublishDiffPath(leasingInstance), adminHeaders(), body)
+	if status != http.StatusOK {
+		t.Fatalf("HTTP %d: %s", status, raw)
+	}
+	got := stage6Decode[processPublishDiffView](t, raw)
+	for name, side := range map[string]*processPublishReplaySide{"pinned": got.Replay.Pinned, "target": got.Replay.Target} {
+		if side == nil || len(side.Projections) != 2 || side.State != "done" {
+			t.Fatalf("%s replay did not finish in chronological order: %s", name, raw)
+		}
+	}
+}
+
+func testProcessPublishMatchRolesRoundtrip(t *testing.T) {
+	f := newProcessPublishFixture(t)
+	const personType, propertyType = "type:Person", "type:Property"
+	const buyer, property = "entity:stage060-buyer", "entity:stage060-property"
+	const partialEvent, fullEvent = "event:stage060-partial-match", "event:stage060-full-match"
+	for _, typeID := range []string{personType, propertyType} {
+		processPublishRegister(t, f, typeID, leasingSpace, domain.ObjectKindType, domain.VisibilityPublic)
+		f.publish(t, typeID, 0, "[[type_meta:"+typeID+"|"+strings.TrimPrefix(typeID, "type:")+"]]")
+	}
+	for _, id := range []string{buyer, property} {
+		processPublishRegister(t, f, id, leasingSpace, domain.ObjectKindEntity, domain.VisibilityPublic)
+	}
+	for _, id := range []string{partialEvent, fullEvent} {
+		processPublishRegister(t, f, id, leasingSpace, domain.ObjectKindEvent, domain.VisibilityPublic)
+	}
+	m := domain.WriteMutation{Terms: append(processPublishReplayBaseTerms(), processPublishRoleTerm("string", "person"))}
+	const partialObs, fullObs = "obs-stage060-partial-match", "obs-stage060-full-match"
+	appendProcessPublishReplayEvent(&m, leasingSpace, partialObs, partialEvent, leasingInstance, leasingType, "2026-12-25T14:35:00Z",
+		[]domain.ScopedMention{spaceTestMention(buyer, partialObs, "person", "Buyer")},
+		[]domain.Claim{spaceTestClaim("claim-stage060-partial-buyer", partialObs, "role", []string{partialEvent, "buyer", buyer}, domain.PolarityPositive, adminPrincipal)},
+	)
+	appendProcessPublishReplayEvent(&m, leasingSpace, fullObs, fullEvent, leasingInstance, leasingType, "2026-12-25T14:37:00Z",
+		[]domain.ScopedMention{
+			spaceTestMention(buyer, fullObs, "person", "Buyer"),
+			spaceTestMention(property, fullObs, "person", "Property"),
+		},
+		[]domain.Claim{
+			spaceTestClaim("claim-stage060-full-buyer", fullObs, "role", []string{fullEvent, "buyer", buyer}, domain.PolarityPositive, adminPrincipal),
+			spaceTestClaim("claim-stage060-full-property", fullObs, "role", []string{fullEvent, "property", property}, domain.PolarityPositive, adminPrincipal),
+		},
+	)
+	m.Claims = append(m.Claims,
+		spaceTestClaim("claim-stage060-instance-buyer", partialObs, "role", []string{leasingInstance, "buyer", buyer}, domain.PolarityPositive, adminPrincipal),
+		spaceTestClaim("claim-stage060-instance-property", partialObs, "role", []string{leasingInstance, "property", property}, domain.PolarityPositive, adminPrincipal),
+	)
+	v2ApplyMutation(t, f.testAPI, adminHeaders(), leasingSpace, "Seed multi-role match events", m, http.StatusOK)
+	f.publish(t, leasingDef, 0, `[[process_meta:process_def:leasing|Lease]]
+[[state:pending*initial|Pending]]
+[[state:viewed*terminal|Viewed]]
+[[role:buyer->type:Person|Buyer]]
+[[role:property->type:Property|Property]]
+[[transition:view(pending->viewed)@on:type:Viewing#match:buyer,property|View]]`)
+	f.publish(t, leasingInstance, 0, leasingBinding)
+	stored, err := processPublishManifest(t, f, 1)
+	if err != nil || stored == nil {
+		t.Fatalf("match-role manifest missing: %v", err)
+	}
+	foundClause := ""
+	for _, definition := range stored.Manifest.ExecutableDefinitions {
+		if definition.DefinitionID == "transition:view" {
+			foundClause = definition.Clause
+		}
+	}
+	if !strings.Contains(foundClause, `"buyer,property"`) {
+		t.Fatalf("frozen transition lost multi-role matcher: %q", foundClause)
+	}
+	earlyCut := strings.NewReplacer(`version":2`, `version":1`, "14:40:00Z", "14:36:00Z").Replace(leasingCutJSON)
+	status, raw := processPublishRaw(t, f, http.MethodPost, processPublishDiffPath(leasingInstance), adminHeaders(), earlyCut)
+	if status != http.StatusOK {
+		t.Fatalf("partial match cut HTTP %d: %s", status, raw)
+	}
+	early := stage6Decode[processPublishDiffView](t, raw)
+	if early.Replay.Pinned == nil || early.Replay.Pinned.State != "pending" || len(early.Replay.Pinned.Projections) != 0 {
+		t.Fatalf("event matching only buyer advanced replay: %s", raw)
+	}
+	fullCut := strings.Replace(leasingCutJSON, `version":2`, `version":1`, 1)
+	status, raw = processPublishRaw(t, f, http.MethodPost, processPublishDiffPath(leasingInstance), adminHeaders(), fullCut)
+	if status != http.StatusOK {
+		t.Fatalf("full match cut HTTP %d: %s", status, raw)
+	}
+	full := stage6Decode[processPublishDiffView](t, raw)
+	if full.Replay.Pinned == nil || full.Replay.Pinned.State != "viewed" || len(full.Replay.Pinned.Projections) != 1 ||
+		full.Replay.Pinned.Projections[0].EventID != fullEvent {
+		t.Fatalf("event matching both roles did not advance replay: %s", raw)
+	}
+}
+
+func testProcessPublishEventRoleType(t *testing.T) {
+	f := newProcessPublishFixture(t)
+	seedLeasingGuard(t, f)
+	f.publish(t, leasingDef, 0, leasingMarkdown+"\n[[role:viewer->type:Viewing|Viewer]]")
+	f.publish(t, leasingInstance, 0, leasingBinding)
+	seedLeasingReplayEvidence(t, f)
+	roleTerm := processPublishRoleTerm("event", "event")
+	v2ApplyMutation(t, f.testAPI, adminHeaders(), leasingSpace, "Declare event role predicate", domain.WriteMutation{Terms: []domain.TermDef{roleTerm}}, http.StatusOK)
+	const target = "event:stage060-untyped-viewer"
+	processPublishRegister(t, f, target, leasingSpace, domain.ObjectKindEvent, domain.VisibilityPublic)
+	claim := `[[claim:role(self, "viewer", event:stage060-untyped-viewer)]]`
+	status, raw := f.do(t, http.MethodPut, wikiAPI+leasingEvent, adminHeaders(), server.WikiPutReq{ContentMarkdown: claim})
+	assertAPIError(t, status, http.StatusBadRequest, server.ErrCodeInvalidWikiSyntax, raw)
+	if !strings.Contains(string(raw), "ROLE_TARGET_TYPE") && !strings.Contains(string(raw), "UNKNOWN_TYPE") && !strings.Contains(string(raw), "ROLE") {
+		t.Fatalf("event role rejection lacked type diagnostic: %s", raw)
+	}
+	m := v2FactMutation(leasingSpace, "obs-stage060-untyped-viewer", "claim-stage060-untyped-viewer-kind", "instance_of", domain.PolarityPositive, adminPrincipal,
+		v2Arg{ID: target, Kind: "event", Surface: "Untyped viewer"}, v2Arg{ID: leasingType, Kind: "type", Surface: "Viewing"})
+	ledger := f.ledger(t, leasingSpace)
+	m.Mentions = slices.DeleteFunc(m.Mentions, func(mention domain.ScopedMention) bool {
+		_, exists := ledger.Mentions[mention.ID]
+		return exists
+	})
+	v2ApplyMutation(t, f.testAPI, adminHeaders(), leasingSpace, "Classify event role target", m, http.StatusOK)
+	status, raw = f.do(t, http.MethodPut, wikiAPI+leasingEvent, adminHeaders(), server.WikiPutReq{ContentMarkdown: claim})
+	if status != http.StatusOK {
+		t.Fatalf("typed event role target was rejected: %d %s", status, raw)
+	}
+}
+
+func testProcessPublishLiveTypeMembership(t *testing.T) {
+	f := newProcessPublishFixture(t)
+	const markdown = `[[process_meta:process_def:leasing|Lease]]
+[[state:pending*initial|Pending]]
+[[role:viewer->type:Viewing|Viewer]]`
+	f.publish(t, leasingDef, 0, markdown)
+	initial, err := processPublishManifest(t, f, 1)
+	if err != nil || initial == nil {
+		t.Fatalf("initial manifest missing: %v", err)
+	}
+	const target = "event:stage060-new-viewer"
+	processPublishRegister(t, f, target, leasingSpace, domain.ObjectKindEvent, domain.VisibilityPublic)
+	m := v2FactMutation(leasingSpace, "obs-stage060-new-viewer", "claim-stage060-new-viewer-type", "instance_of", domain.PolarityPositive, adminPrincipal,
+		v2Arg{ID: target, Kind: "event", Surface: "New viewer"}, v2Arg{ID: leasingType, Kind: "type", Surface: "Viewing"})
+	m.Terms = []domain.TermDef{processPublishRoleTerm("process", "event"), spaceTerm("instance_of", domain.TermPredicate, []domain.RoleDef{{Name: "instance", EntityKind: "event"}, {Name: "type", EntityKind: "type"}}, false)}
+	v2ApplyMutation(t, f.testAPI, adminHeaders(), leasingSpace, "Classify a newly registered viewer", m, http.StatusOK)
+	status, raw := f.do(t, http.MethodPut, wikiAPI+leasingInstance, adminHeaders(), server.WikiPutReq{
+		ContentMarkdown: leasingBinding + "\n" + `[[claim:role(self, "viewer", event:stage060-new-viewer)]]`,
+	})
+	if status != http.StatusOK {
+		t.Fatalf("new membership for pinned type was rejected: %d %s", status, raw)
+	}
+	f.publish(t, leasingDef, 1, strings.Replace(markdown, "|Lease]]", "|Lease renamed]]", 1))
+	latest, err := processPublishManifest(t, f, 0)
+	if err != nil || latest == nil || latest.Manifest.Version != 1 || latest.Manifest.SemanticDigest != initial.Manifest.SemanticDigest {
+		t.Fatalf("title edit or live membership changed frozen schema: latest=%+v error=%v", latest, err)
+	}
+}
+
+func testProcessPublishErrorRedaction(t *testing.T) {
+	f := newProcessPublishFixture(t)
+	const hiddenType = "type:stage060-confidential-inspection"
+	const hiddenGuard = "stage060_confidential_guard"
+	const hiddenInput = "stage060_confidential_evidence"
+	processPublishRegister(t, f, hiddenType, "/vault", domain.ObjectKindType, domain.VisibilityPublic)
+	f.publish(t, hiddenType, 0, "[[type_meta:"+hiddenType+"|Confidential type]]")
+	v2Call(t, f.testAPI, http.MethodPut, "/api/v1/spaces/visibility", adminHeaders(), map[string]any{
+		"space_path": "/vault", "package_visibility": "PUBLIC", "default_object_visibility": "PUBLIC",
+	}, http.StatusOK)
+	v2SetImports(t, f.testAPI, adminHeaders(), leasingSpace, append(v2RootImports(), map[string]any{
+		"space_path": "/vault", "mode": "ONTOLOGY_AND_RULES",
+	}), http.StatusOK)
+	role := []domain.RoleDef{{Name: "event", EntityKind: "event"}}
+	terms := []domain.TermDef{
+		spaceTerm(hiddenGuard, domain.TermPredicate, role, true),
+		spaceTerm(hiddenInput, domain.TermPredicate, role, true),
+		spaceTerm("confirmed_hidden", domain.TermPredicate, role, true),
+	}
+	for i := range terms {
+		terms[i].OriginSpace = "/vault"
+	}
+	applyProcessPublishRules(t, f, "/vault", terms, processPublishRule(hiddenGuard, hiddenGuard+"(E) :- "+hiddenInput+"(E).", "/vault", 1, domain.VisibilityPublic))
+	v1 := strings.Replace(leasingMarkdown, "#guard:"+leasingGuard, "", 1) + "\n[[role:viewer->type:Viewing|Viewer]]"
+	doc := f.publish(t, leasingDef, 0, v1)
+	applyProcessPublishRules(t, f, "/vault", nil, processPublishRule(hiddenGuard, hiddenGuard+"(E) :- "+hiddenInput+"(E), confirmed_hidden(E).", "/vault", 2, domain.VisibilityPublic))
+	v2 := strings.NewReplacer("viewer->type:Viewing", "viewer->"+hiddenType, "@on:type:Viewing", "@on:type:Viewing#guard:"+hiddenGuard).Replace(v1) + "\n[[role:observer->type:Viewing|Observer]]"
+	draft := strings.Replace(v2, "@on:type:Viewing", "@on:"+hiddenType, 1) + "\n[[state:declined*terminal|Declined]]\n[[transition:decline(pending->declined)@on:" + hiddenType + "#guard:" + hiddenGuard + "|Decline]]"
+	reqBody, err := json.Marshal(server.WikiPutReq{BaseVersion: doc.Version, ContentMarkdown: draft})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fullStatus, full := processPublishRaw(t, f, http.MethodPut, wikiAPI+leasingDef, adminHeaders(), string(reqBody))
+	limitedStatus, limited := processPublishRaw(t, f, http.MethodPut, wikiAPI+leasingDef, wikiEditor, string(reqBody))
+	assertAPIError(t, fullStatus, http.StatusBadRequest, server.ErrCodeInvalidWikiSyntax, full)
+	assertAPIError(t, limitedStatus, http.StatusBadRequest, server.ErrCodeInvalidWikiSyntax, limited)
+	for _, canary := range []string{hiddenGuard, hiddenType} {
+		if !bytes.Contains(full, []byte(canary)) {
+			t.Fatalf("authorized publish error lacks canary %q: %s", canary, full)
+		}
+	}
+	for _, canary := range []string{hiddenGuard, hiddenType, hiddenInput, "/vault"} {
+		if bytes.Contains(limited, []byte(canary)) {
+			t.Fatalf("limited publish error leaked %q: %s", canary, limited)
+		}
+	}
+	current, err := f.store.GetWikiDocument(t.Context(), leasingDef, 0)
+	if err != nil || current.Version != 1 || current.ContentMarkdown != v1 {
+		t.Fatalf("rejected publish changed definition: %+v error=%v", current, err)
+	}
+	if got, err := processPublishManifest(t, f, 2); !errors.Is(err, catalogdomain.ErrManifestNotFound) {
+		t.Fatalf("rejected publish registered v2: %v (present=%v)", err, got != nil)
+	}
+}
+
+func testProcessPublishReplayVisibility(t *testing.T) {
+	f := newProcessPublishFixture(t)
+	const secretEntity = "entity:stage060-secret-witness"
+	processPublishRegister(t, f, secretEntity, "/vault", domain.ObjectKindEntity, domain.VisibilityPrivate)
+	rolesEvent := []domain.RoleDef{{Name: "event", EntityKind: "event"}}
+	rolesWitness := []domain.RoleDef{{Name: "event", EntityKind: "event"}, {Name: "witness", EntityKind: "person"}}
+	terms := []domain.TermDef{
+		spaceTerm("public_fact", domain.TermPredicate, rolesEvent, false),
+		spaceTerm("secret_fact", domain.TermPredicate, rolesWitness, false),
+		spaceTerm("confirmed_public_fact", domain.TermPredicate, rolesEvent, false),
+		spaceTerm("confirmed_secret_fact", domain.TermPredicate, rolesWitness, false),
+		spaceTerm("public_guard", domain.TermPredicate, rolesEvent, false),
+		spaceTerm("secret_guard", domain.TermPredicate, rolesEvent, false),
+	}
+	for i := range terms {
+		terms[i].OriginSpace, terms[i].Visibility = leasingSpace, domain.VisibilityPublic
+	}
+	applyProcessPublishRules(t, f, leasingSpace, terms,
+		processPublishRule("public_guard", "public_guard(E) :- confirmed_public_fact(E).", leasingSpace, 1, domain.VisibilityPublic),
+		processPublishRule("secret_guard", "secret_guard(E) :- confirmed_secret_fact(E, X).", leasingSpace, 2, domain.VisibilityPublic),
+	)
+	f.publish(t, leasingDef, 0, `[[process_meta:process_def:leasing|Lease]]
+[[state:pending*initial|Pending]]
+[[state:middle|Middle]]
+[[state:secret*terminal|Secret]]
+[[transition:public_move(pending->middle)@on:type:Viewing#guard:public_guard|Public]]
+[[transition:secret_move(middle->secret)@on:type:Viewing#guard:secret_guard|Secret]]`)
+	f.publish(t, leasingInstance, 0, leasingBinding)
+	const publicEvent, secretEvent = "event:stage060-public-viewing", "event:stage060-secret-viewing"
+	const publicObs, secretObs = "obs-stage060-public-viewing", "obs-stage060-secret-viewing"
+	processPublishRegister(t, f, publicEvent, leasingSpace, domain.ObjectKindEvent, domain.VisibilityPublic)
+	processPublishRegister(t, f, secretEvent, leasingSpace, domain.ObjectKindEvent, domain.VisibilityPublic)
+	m := domain.WriteMutation{Terms: processPublishReplayBaseTerms()}
+	appendProcessPublishReplayEvent(&m, leasingSpace, publicObs, publicEvent, leasingInstance, leasingType, "2026-12-25T14:35:00Z",
+		nil,
+		[]domain.Claim{spaceTestClaim("claim-stage060-public-fact", publicObs, "public_fact", []string{publicEvent}, domain.PolarityPositive, adminPrincipal)},
+	)
+	appendProcessPublishReplayEvent(&m, leasingSpace, secretObs, secretEvent, leasingInstance, leasingType, "2026-12-25T14:37:00Z",
+		[]domain.ScopedMention{spaceTestMention(secretEntity, secretObs, "person", "Secret witness")},
+		[]domain.Claim{spaceTestClaim("claim-stage060-secret-fact", secretObs, "secret_fact", []string{secretEvent, secretEntity}, domain.PolarityPositive, adminPrincipal)},
+	)
+	v2ApplyMutation(t, f.testAPI, adminHeaders(), leasingSpace, "Record public and restricted provenance", m, http.StatusOK)
+	body := strings.Replace(leasingCutJSON, `version":2`, `version":1`, 1)
+	fullStatus, full := processPublishRaw(t, f, http.MethodPost, processPublishDiffPath(leasingInstance), adminHeaders(), body)
+	limitedStatus, limited := processPublishRaw(t, f, http.MethodPost, processPublishDiffPath(leasingInstance), wikiEditor, body)
+	if fullStatus != http.StatusOK || limitedStatus != http.StatusOK {
+		t.Fatalf("diff-upgrade full=%d %s limited=%d %s", fullStatus, full, limitedStatus, limited)
+	}
+	fullView := stage6Decode[processPublishDiffView](t, full)
+	if fullView.Replay.Pinned == nil || fullView.Replay.Pinned.State != "secret" || len(fullView.Replay.Pinned.Projections) != 2 {
+		t.Fatalf("authorized replay lost restricted branch: %s", full)
+	}
+	for _, canary := range []string{"secret", secretEvent, "claim-stage060-secret-fact"} {
+		if !bytes.Contains(full, []byte(canary)) {
+			t.Fatalf("authorized replay lacks canary %q: %s", canary, full)
+		}
+	}
+	limitedView := stage6Decode[processPublishDiffView](t, limited)
+	if limitedView.Replay.Pinned == nil || limitedView.Replay.Pinned.State != "middle" || len(limitedView.Replay.Pinned.Projections) != 1 ||
+		limitedView.Replay.Pinned.Projections[0].EventID != publicEvent {
+		t.Fatalf("limited replay included restricted branch: %s", limited)
+	}
+	for _, canary := range []string{"secret", secretEvent, "claim-stage060-secret-fact", secretEntity} {
+		if bytes.Contains(limited, []byte(canary)) {
+			t.Fatalf("limited replay leaked %q: %s", canary, limited)
+		}
+	}
 }

@@ -77,8 +77,10 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 	sessions := newSessionManager(opts.SessionTTL)
 	sessionHandlers := newSessionHandlers(sessions, opts.Authenticator, origins)
 	blobHandlers := newBlobHandlers(client, opts.BlobStore)
-	wiki := newWikiHandlers(client, opts.CollabStore)
-	inbox := newInboxHandlers(client, opts.CollabStore, wiki)
+	wikiStore := newWikiManifestCommitStore(opts.CollabStore, client)
+	registerWikiStoreForClient(client, wikiStore)
+	wiki := newWikiHandlers(client, wikiStore)
+	inbox := newInboxHandlers(client, wikiStore, wiki)
 	router := chi.NewRouter()
 	configureWebUI(router)
 	router.Get("/healthz", handleHealthz)
@@ -143,9 +145,15 @@ func registerV2AndCollabRoutes(
 	r.Post("/wiki/proposals/{proposalID}/review", wiki.handleReviewProposal)
 	r.Get("/wiki/{entityID}", wiki.handleGetWiki)
 	r.Put("/wiki/{entityID}", wiki.handlePutWiki)
+	registerProcessPublishRoutes(r, wiki)
 	r.Get("/drafts", wiki.handleGetDrafts)
 	r.Put("/drafts", wiki.handlePutDraft)
 	r.Delete("/drafts", wiki.handleDeleteDraft)
+}
+
+func registerProcessPublishRoutes(r chi.Router, wiki *wikiHandlers) {
+	r.Post("/wiki/{entityID}/validate", wiki.handleValidateWiki)
+	r.Post("/processes/{entityID}/diff-upgrade", wiki.handleDiffUpgrade)
 }
 
 func configureWebUI(router chi.Router) {

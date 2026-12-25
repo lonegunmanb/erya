@@ -424,6 +424,41 @@ func invokeCatalogMethod(
 	payload []byte,
 ) ([]byte, error) {
 	switch method {
+	case "RegisterEntity":
+		var req catalog.RegisterEntityReq
+		if err := decodeRequest(payload, &req); err != nil {
+			return nil, err
+		}
+		resp, err := inst.RegisterEntity(ctx, req)
+		return marshalIfNoErr(resp, err)
+	case "RegisterManifest":
+		var req catalog.RegisterManifestReq
+		if err := decodeRequest(payload, &req); err != nil {
+			return nil, err
+		}
+		resp, err := inst.RegisterManifest(ctx, req)
+		return marshalIfNoErr(resp, err)
+	case "GetManifest":
+		var req catalog.GetManifestReq
+		if err := decodeRequest(payload, &req); err != nil {
+			return nil, err
+		}
+		resp, err := inst.GetManifest(ctx, req)
+		return marshalIfNoErr(resp, err)
+	case "RegisterVerifiedSnapshot":
+		var req catalog.RegisterVerifiedSnapshotReq
+		if err := decodeRequest(payload, &req); err != nil {
+			return nil, err
+		}
+		resp, err := inst.RegisterVerifiedSnapshot(ctx, req)
+		return marshalIfNoErr(resp, err)
+	case "GetVerifiedSnapshot":
+		var req catalog.GetVerifiedSnapshotReq
+		if err := decodeRequest(payload, &req); err != nil {
+			return nil, err
+		}
+		resp, err := inst.GetVerifiedSnapshot(ctx, req)
+		return marshalIfNoErr(resp, err)
 	case "ApplyCatalogCommand":
 		var req catalog.CatalogCommandReq
 		if err := decodeRequest(payload, &req); err != nil {
@@ -559,6 +594,27 @@ func invokeSpaceMethod(
 	payload []byte,
 ) ([]byte, error) {
 	switch method {
+	case "QuerySchemaDependencies":
+		var req space.QuerySchemaDepsReq
+		if err := decodeRequest(payload, &req); err != nil {
+			return nil, err
+		}
+		resp, err := inst.QuerySchemaDependencies(ctx, req)
+		return marshalIfNoErr(resp, err)
+	case "IngestObservation":
+		var req space.IngestObservationReq
+		if err := decodeRequest(payload, &req); err != nil {
+			return nil, err
+		}
+		resp, err := inst.IngestObservation(ctx, req)
+		return marshalIfNoErr(resp, err)
+	case "IngestClaim":
+		var req space.IngestClaimReq
+		if err := decodeRequest(payload, &req); err != nil {
+			return nil, err
+		}
+		resp, err := inst.IngestClaim(ctx, req)
+		return marshalIfNoErr(resp, err)
 	case "ApplyMutation":
 		var req space.ApplyMutationReq
 		if err := decodeRequest(payload, &req); err != nil {
