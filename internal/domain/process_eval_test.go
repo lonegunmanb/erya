@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lonegunmanb/erya/internal/domain"
@@ -29,13 +30,15 @@ type process055Rule struct {
 	match, comparison, external        string
 }
 type process055Input struct {
-	manifest   domain.SemanticManifest
-	partOf     domain.PartOfView
-	facts      domain.EvalSnapshot
-	coverage   domain.InputCoverage
-	instances  []process055Instance
-	deliveries []process055Delivery
-	rules      []process055Rule
+	manifest      domain.SemanticManifest
+	partOf        domain.PartOfView
+	facts         domain.EvalSnapshot
+	coverage      domain.InputCoverage
+	instances     []process055Instance
+	deliveries    []process055Delivery
+	rules         []process055Rule
+	perspectiveID string
+	exclusions    []domain.StaticExclusionProof
 }
 
 // These fields describe test observations, not a required production API shape.
@@ -53,9 +56,53 @@ func evaluateProcess055(t *testing.T, input process055Input) process055Result {
 	if len(input.deliveries) == 0 || len(input.rules) == 0 || len(input.instances) == 0 || input.manifest.SemanticDigest == "" {
 		t.Fatal("process fixture is missing a delivery, transition, instance, or frozen manifest")
 	}
-	// Replace this adapter with the real process entrypoint when it lands.
-	t.Skip("pending implementation in next worker")
-	return process055Result{}
+	instances := make([]domain.ProcessInstance, 0, len(input.instances))
+	for _, instance := range input.instances {
+		instances = append(instances, domain.ProcessInstance{ID: instance.id, States: instance.states})
+	}
+	events := make([]domain.ProcessEvent, 0, len(input.deliveries))
+	for _, delivery := range input.deliveries {
+		events = append(events, domain.ProcessEvent{ID: delivery.id, Kind: delivery.kind})
+	}
+	transitions := make([]domain.ProcessTransitionSpec, 0, len(input.rules))
+	for _, rule := range input.rules {
+		transitions = append(transitions, domain.ProcessTransitionSpec{
+			ID:          rule.id,
+			Dimension:   rule.dimension,
+			FromState:   rule.from,
+			ToState:     rule.to,
+			EventKind:   rule.eventKind,
+			MatchClause: rule.match,
+			Comparison:  rule.comparison,
+			GuardRuleID: rule.external,
+		})
+	}
+	got, err := domain.EvaluateProcess(domain.ProcessEvalInput{
+		Manifest:         input.manifest,
+		Facts:            input.facts,
+		PartOf:           input.partOf,
+		Coverage:         input.coverage,
+		Instances:        instances,
+		Events:           events,
+		Transitions:      transitions,
+		PerspectiveID:    input.perspectiveID,
+		StaticExclusions: input.exclusions,
+	})
+	if err != nil {
+		t.Fatalf("evaluate process: %v", err)
+	}
+	disputed := make([]string, 0, len(got.DisputedRootObsIDs))
+	for _, root := range got.DisputedRootObsIDs {
+		disputed = append(disputed, "claim:"+strings.TrimPrefix(root, "obs:"))
+	}
+	return process055Result{
+		projections:      got.Projections,
+		truth:            got.GuardTruth,
+		candidates:       got.HeldCandidates,
+		confirmed:        got.ConfirmedFacts,
+		disputedClaimIDs: disputed,
+		conflict:         got.Conflict,
+	}
 }
 
 func process055ViewingRule() process055Rule {
@@ -723,4 +770,684 @@ func process055CheckDedupFields(t *testing.T, p domain.TransitionProjection) {
 	if changed.DedupKey() != p.DedupKey() {
 		t.Fatal("next state or the evidence basis changed the dedup identity")
 	}
+}
+
+func process055SnapshotWithDisputedRole(
+	t *testing.T,
+	manifest domain.SemanticManifest,
+	onto domain.EffectiveOntology,
+	safeRoles []domain.RoleFact,
+	disputed domain.RoleFact,
+	seq uint64,
+) domain.EvalSnapshot {
+	t.Helper()
+	baseline := make([]domain.BaselineFact, 0, len(safeRoles)+1)
+	for _, role := range safeRoles {
+		baseline = append(baseline, domain.BaselineFact{
+			Predicate: role.Predicate(), Args: role.Args(), RootObsIDs: []string{"obs:booking:" + role.Subject}, OriginSpace: "/general",
+		})
+	}
+	baseline = append(baseline, domain.BaselineFact{
+		Predicate: disputed.Predicate(), Args: disputed.Args(), RootObsIDs: []string{"obs:booking:" + disputed.Subject}, OriginSpace: "/general",
+	})
+	ledger := ev012Observation(t, domain.NewSpaceLedger(), "obs:role-dispute", domain.SourceFirsthandWitness, nil, seq)
+	ledger = ev012Claim(t, ledger, onto, "claim:role-dispute", "obs:role-dispute", disputed.Predicate(), disputed.Args(), domain.PolarityNegative, seq)
+	snap, err := domain.EvaluateSpace(onto, baseline, ledger, domain.EvalOptions{AsOfSeq: seq})
+	if err != nil {
+		t.Fatalf("evaluate disputed role snapshot: %v", err)
+	}
+	for _, role := range safeRoles {
+		process055RequireStatus(t, snap, domain.StatusSupported, role.Predicate(), role.Args()...)
+	}
+	process055RequireStatus(t, snap, domain.StatusContested, disputed.Predicate(), disputed.Args()...)
+	return snap
+}
+
+func TestProcessEval_RegressionQC001ComparisonCoverage(t *testing.T) {
+	t.Parallel()
+	manifest := process055Manifest(t)
+	onto := process055Ontology()
+	for _, value := range []string{"true", "false"} {
+		t.Run("clipped_"+value, func(t *testing.T) {
+			t.Parallel()
+			ledger := process055Claim(t, domain.NewSpaceLedger(), onto, "visible-completion", view055A, "completed", value, domain.PolarityPositive, 1)
+			facts := process055Snapshot(t, manifest, onto, ledger, nil, 1)
+			rule := process055ViewingRule()
+			rule.match, rule.comparison = "", `completed(E,"true")`
+			in := process055InputForView(t, manifest, facts, rule)
+			in.coverage = domain.IncompleteInputCoverage("permissions clipped")
+			if value == "false" {
+				fallback := rule
+				fallback.id, fallback.comparison, fallback.to = "fallback", "", "closed"
+				in.rules = append(in.rules, fallback)
+			}
+			got := evaluateProcess055(t, in)
+			if got.truth[rule.id] != domain.GuardUnknown {
+				t.Fatalf("clipped comparison truth = %q, want UNKNOWN", got.truth[rule.id])
+			}
+			if len(got.projections) != 0 {
+				t.Fatalf("clipped comparison advanced: %+v", got.projections)
+			}
+			if value == "false" {
+				process055WantCandidates(t, got.candidates, rule.id, "fallback")
+			}
+		})
+	}
+	t.Run("complete_positive_control", func(t *testing.T) {
+		t.Parallel()
+		ledger := process055Claim(t, domain.NewSpaceLedger(), onto, "visible-completion", view055A, "completed", "true", domain.PolarityPositive, 1)
+		facts := process055Snapshot(t, manifest, onto, ledger, nil, 1)
+		rule := process055ViewingRule()
+		rule.match, rule.comparison = "", `completed(E,"true")`
+		got := evaluateProcess055(t, process055InputForView(t, manifest, facts, rule))
+		if got.truth[rule.id] != domain.GuardTrue {
+			t.Fatalf("complete comparison truth = %q, want TRUE", got.truth[rule.id])
+		}
+		process055WantProjection(t, got.projections, manifest, lease055A, view055A, rule)
+	})
+	t.Run("complete_negative_control", func(t *testing.T) {
+		t.Parallel()
+		ledger := process055Claim(t, domain.NewSpaceLedger(), onto, "visible-completion", view055A, "completed", "false", domain.PolarityPositive, 1)
+		facts := process055Snapshot(t, manifest, onto, ledger, nil, 1)
+		rule := process055ViewingRule()
+		rule.match, rule.comparison = "", `completed(E,"true")`
+		fallback := rule
+		fallback.id, fallback.comparison, fallback.to = "fallback", "", "closed"
+		got := evaluateProcess055(t, process055InputForView(t, manifest, facts, rule, fallback))
+		if got.truth[rule.id] != domain.GuardFalse {
+			t.Fatalf("complete negative comparison truth = %q, want FALSE", got.truth[rule.id])
+		}
+		process055WantProjection(t, got.projections, manifest, lease055A, view055A, fallback)
+	})
+}
+
+func TestProcessEval_RegressionQC002ScalarComparisons(t *testing.T) {
+	t.Parallel()
+	manifest := process055Manifest(t)
+	onto := process055Ontology()
+	for _, tc := range []struct {
+		name, predicate, expression, value string
+		extraValues                        []string
+		want                               domain.GuardTruth
+	}{
+		{name: "enum_mismatch", predicate: "verification", expression: `verification(E,"ok")`, value: "denied", want: domain.GuardFalse},
+		{name: "enum_match", predicate: "verification", expression: `verification(E,"ok")`, value: "ok", want: domain.GuardTrue},
+		{name: "absent_value", predicate: "verification", expression: `verification(E,"ok")`, value: "", want: domain.GuardUnknown},
+		{name: "numeric_90", predicate: "verification", expression: `verification(E) >= 100`, value: "90", want: domain.GuardFalse},
+		{name: "numeric_100", predicate: "verification", expression: `verification(E) >= 100`, value: "100", want: domain.GuardTrue},
+		{name: "numeric_120", predicate: "verification", expression: `verification(E) >= 100`, value: "120", want: domain.GuardTrue},
+		{name: "boolean_inconsistent", predicate: "completed", expression: `completed(E,"true")`, value: "false", extraValues: []string{"true"}, want: domain.GuardContested},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ledger := domain.NewSpaceLedger()
+			if tc.value != "" {
+				ledger = process055Claim(t, ledger, onto, "value", view055A, tc.predicate, tc.value, domain.PolarityPositive, 1)
+			}
+			seq := uint64(2)
+			for _, extra := range tc.extraValues {
+				ledger = process055Claim(t, ledger, onto, "extra-"+extra, view055A, tc.predicate, extra, domain.PolarityPositive, seq)
+				seq++
+			}
+			facts := process055Snapshot(t, manifest, onto, ledger, nil, seq)
+			rule := process055ViewingRule()
+			rule.match, rule.comparison = "", tc.expression
+			got := evaluateProcess055(t, process055InputForView(t, manifest, facts, rule))
+			if got.truth[rule.id] != tc.want {
+				t.Fatalf("comparison truth = %q, want %q (projections=%+v)", got.truth[rule.id], tc.want, got.projections)
+			}
+			if tc.want == domain.GuardTrue {
+				process055WantProjection(t, got.projections, manifest, lease055A, view055A, rule)
+			} else if len(got.projections) != 0 {
+				t.Fatalf("non-TRUE comparison advanced: %+v", got.projections)
+			}
+		})
+	}
+}
+
+func TestProcessEval_RegressionQC003PartOfOwnership(t *testing.T) {
+	t.Parallel()
+	manifest := process055Manifest(t)
+	onto := process055Ontology()
+	roles := slices.Concat(
+		process055Roles(lease055A, "unit:301", "person:one"),
+		process055Roles(lease055B, "unit:301", "person:two"),
+		process055Roles(view055A, "unit:301", "person:substitute"),
+	)
+	facts := process055Snapshot(t, manifest, onto, domain.NewSpaceLedger(), roles, 0)
+	partOf, err := domain.BuildPartOfView([]domain.PartOfEdge{
+		{ChildID: view055A, ParentID: lease055A, PerspectiveID: "agency"},
+		{ChildID: view055A, ParentID: lease055B, PerspectiveID: "owner"},
+	})
+	if err != nil {
+		t.Fatalf("build ambiguous part_of view: %v", err)
+	}
+	base := func() process055Input {
+		in := process055InputForView(t, manifest, facts, process055ViewingRule())
+		in.instances = append(in.instances, process055Lease(lease055B))
+		in.partOf = partOf
+		return in
+	}
+	t.Run("ambiguous_perspectives_hold_both", func(t *testing.T) {
+		t.Parallel()
+		got := evaluateProcess055(t, base())
+		if len(got.projections) != 0 {
+			t.Fatalf("ambiguous ownership advanced: %+v", got.projections)
+		}
+		process055WantCandidates(t, got.candidates, lease055A, lease055B)
+	})
+	t.Run("perspective_resolves_agency", func(t *testing.T) {
+		t.Parallel()
+		in := base()
+		in.perspectiveID = "agency"
+		got := evaluateProcess055(t, in)
+		process055WantProjection(t, got.projections, manifest, lease055A, view055A, process055ViewingRule())
+	})
+	t.Run("perspective_resolves_owner", func(t *testing.T) {
+		t.Parallel()
+		in := base()
+		in.perspectiveID = "owner"
+		got := evaluateProcess055(t, in)
+		process055WantProjection(t, got.projections, manifest, lease055B, view055A, process055ViewingRule())
+	})
+	t.Run("explicit_owner_outside_batch_never_advances_loaded", func(t *testing.T) {
+		t.Parallel()
+		in := process055InputForView(t, manifest, facts, process055ViewingRule())
+		in.partOf = process055Memberships(t, lease055B, view055A)
+		got := evaluateProcess055(t, in)
+		if len(got.projections) != 0 {
+			t.Fatalf("event owned by unevaluated %s advanced loaded instance: %+v", lease055B, got.projections)
+		}
+	})
+	t.Run("single_direct_owner_advances", func(t *testing.T) {
+		t.Parallel()
+		got := evaluateProcess055(t, process055InputForView(t, manifest, facts, process055ViewingRule()))
+		process055WantProjection(t, got.projections, manifest, lease055A, view055A, process055ViewingRule())
+	})
+}
+
+func TestProcessEval_RegressionQC004RoleMatchCompetition(t *testing.T) {
+	t.Parallel()
+	manifest := process055Manifest(t)
+	onto := process055Ontology()
+	needsMatch := process055ViewingRule()
+	fallback := needsMatch
+	fallback.id, fallback.match, fallback.to = "fallback", "", "unverified"
+	t.Run("missing_event_roles_hold_both", func(t *testing.T) {
+		t.Parallel()
+		facts := process055Snapshot(t, manifest, onto, domain.NewSpaceLedger(), process055Roles(lease055A, "unit:301", "person:agent"), 0)
+		got := evaluateProcess055(t, process055InputForView(t, manifest, facts, needsMatch, fallback))
+		if len(got.projections) != 0 {
+			t.Fatalf("unknown role eliminated competitor: %+v", got.projections)
+		}
+		process055WantCandidates(t, got.candidates, needsMatch.id, fallback.id)
+	})
+	t.Run("grounded_role_mismatch_eliminates_conditional", func(t *testing.T) {
+		t.Parallel()
+		roles := slices.Concat(
+			process055Roles(lease055A, "unit:301", "person:agent"),
+			[]domain.RoleFact{
+				domain.NewRoleFact(view055A, "customer", "person:王先生"),
+				domain.NewRoleFact(view055A, "property", "unit:302"),
+				domain.NewRoleFact(view055A, "salesperson", "person:substitute"),
+			},
+		)
+		facts := process055Snapshot(t, manifest, onto, domain.NewSpaceLedger(), roles, 0)
+		got := evaluateProcess055(t, process055InputForView(t, manifest, facts, needsMatch, fallback))
+		if got.truth[needsMatch.id] != domain.GuardFalse {
+			t.Fatalf("grounded role mismatch truth = %q, want FALSE", got.truth[needsMatch.id])
+		}
+		process055WantProjection(t, got.projections, manifest, lease055A, view055A, fallback)
+	})
+	t.Run("disputed_role_holds_both", func(t *testing.T) {
+		t.Parallel()
+		safeRoles := slices.Concat(
+			process055Roles(lease055A, "unit:301", "person:agent"),
+			[]domain.RoleFact{
+				domain.NewRoleFact(view055A, "property", "unit:301"),
+				domain.NewRoleFact(view055A, "salesperson", "person:substitute"),
+			},
+		)
+		facts := process055SnapshotWithDisputedRole(t, manifest, onto, safeRoles, domain.NewRoleFact(view055A, "customer", "person:王先生"), 1)
+		got := evaluateProcess055(t, process055InputForView(t, manifest, facts, needsMatch, fallback))
+		if len(got.projections) != 0 {
+			t.Fatalf("disputed role eliminated competitor: %+v", got.projections)
+		}
+		process055WantCandidates(t, got.candidates, needsMatch.id, fallback.id)
+	})
+}
+
+func TestProcessEval_RegressionQC005EventIdentityAndOrder(t *testing.T) {
+	t.Parallel()
+	manifest := process055Manifest(t)
+	t.Run("duplicate_delivery_consumes_one_transition", func(t *testing.T) {
+		t.Parallel()
+		first := process055ViewingRule()
+		first.match = ""
+		followUp := first
+		followUp.id, followUp.from, followUp.to = "record-followup-viewing", "viewed", "viewed-twice"
+		in := process055InputForView(t, manifest, domain.EvalSnapshot{}, first, followUp)
+		in.deliveries = append(in.deliveries, in.deliveries[0])
+		got := evaluateProcess055(t, in)
+		process055WantProjection(t, got.projections, manifest, lease055A, view055A, first)
+	})
+	t.Run("caller_order_beats_opaque_ids", func(t *testing.T) {
+		t.Parallel()
+		viewRule := process055ViewingRule()
+		viewRule.match = ""
+		signRule := viewRule
+		signRule.id, signRule.eventKind, signRule.from, signRule.to = "sign", "sign", "viewed", "signed"
+		in := process055InputForView(t, manifest, domain.EvalSnapshot{}, viewRule, signRule)
+		in.deliveries = []process055Delivery{{"event:z-viewing", view055}, {"event:a-signing", "sign"}}
+		in.partOf = process055Memberships(t, lease055A, in.deliveries[0].id, in.deliveries[1].id)
+		got := evaluateProcess055(t, in)
+		if len(got.projections) != 2 {
+			t.Fatalf("ordered viewing-then-signing history produced %+v", got.projections)
+		}
+		var viewProj, signProj domain.TransitionProjection
+		for _, p := range got.projections {
+			switch p.RuleID {
+			case viewRule.id:
+				viewProj = p
+			case signRule.id:
+				signProj = p
+			}
+		}
+		if viewProj.RuleID == "" || signProj.RuleID == "" {
+			t.Fatalf("missing projection for viewing or signing: %+v", got.projections)
+		}
+		if signProj.PrevStateID != "viewed" || signProj.NextStateID != "signed" {
+			t.Fatalf("signing did not follow viewing state: %+v", signProj)
+		}
+		if viewProj.DedupKey() == signProj.DedupKey() {
+			t.Fatal("distinct ordered events share a dedup key")
+		}
+	})
+}
+
+func TestProcessEval_RegressionQC006ConfirmedProjectionIdentity(t *testing.T) {
+	t.Parallel()
+	t.Run("legacy_prefixed_claim_cannot_alias_guard", func(t *testing.T) {
+		t.Parallel()
+		guard := process055RuleDef("eligible", `eligible(E) :- confirmed_completed(E).`)
+		manifest := process055Manifest(t, guard)
+		onto := process055Ontology()
+		ledger := process055Claim(t, domain.NewSpaceLedger(), onto, "yes", view055A, "completed", "true", domain.PolarityPositive, 1)
+		ledger = process055Claim(t, ledger, onto, "no", view055A, "completed", "true", domain.PolarityNegative, 2)
+		ledger = ev012Observation(t, ledger, "obs:legacy", domain.SourceFirsthandWitness, nil, 3)
+		ledger = ev012Claim(t, ledger, onto, "claim:legacy", "obs:legacy", "confirmed_completed", []string{view055A}, domain.PolarityPositive, 3)
+		facts := process055Snapshot(t, manifest, onto, ledger, nil, 3)
+		rule := process055ViewingRule()
+		rule.match, rule.external = "", guard.ID
+		got := evaluateProcess055(t, process055InputForView(t, manifest, facts, rule))
+		if got.truth[rule.id] != domain.GuardContested {
+			t.Fatalf("legacy confirmed_completed aliased guard truth = %q, want CONTESTED", got.truth[rule.id])
+		}
+		if len(got.projections) != 0 {
+			t.Fatalf("legacy confirmed_completed satisfied disputed guard: %+v", got.projections)
+		}
+	})
+	t.Run("role_arity_preserved", func(t *testing.T) {
+		t.Parallel()
+		guard := process055RuleDef("role_viewing", `role_viewing(E) :- confirmed_role(E, "property", "true").`)
+		manifest := process055Manifest(t, guard)
+		onto := process055Ontology()
+		roles := process055Roles(view055A, "true", "person:substitute")
+		facts := process055Snapshot(t, manifest, onto, domain.NewSpaceLedger(), roles, 0)
+		safe := domain.AdjudicatedSafeFacts(facts, domain.CompleteInputCoverage())
+		found := false
+		for _, atom := range safe {
+			if atom.Predicate == "confirmed_role" && slices.Equal(atom.Args, []string{view055A, "property", "true"}) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("role/3 projection lost arity: %+v", safe)
+		}
+		rule := process055ViewingRule()
+		rule.match, rule.external = "", guard.ID
+		got := evaluateProcess055(t, process055InputForView(t, manifest, facts, rule))
+		process055WantProjection(t, got.projections, manifest, lease055A, view055A, rule)
+	})
+}
+
+func TestProcessEval_RegressionQC007DerivedContestedPremise(t *testing.T) {
+	t.Parallel()
+	raw := process055RuleDef("raw_completion", `raw_completion(E) :- completed(E, "true").`)
+	guard := process055RuleDef("eligible", `eligible(E) :- confirmed_raw_completion(E).`)
+	manifest := process055Manifest(t, guard)
+	onto := process055Ontology(raw)
+	onto.Terms["raw_completion"] = domain.TermDef{
+		Name: "raw_completion", Kind: domain.TermPredicate,
+		Roles: []domain.RoleDef{{Name: "subject", EntityKind: "string"}}, Lifecycle: domain.LifecycleActive, Version: 1,
+	}
+	t.Run("contested_premise_cannot_launder", func(t *testing.T) {
+		t.Parallel()
+		ledger := process055Claim(t, domain.NewSpaceLedger(), onto, "yes", view055A, "completed", "true", domain.PolarityPositive, 1)
+		ledger = process055Claim(t, ledger, onto, "no", view055A, "completed", "true", domain.PolarityNegative, 2)
+		facts := process055Snapshot(t, manifest, onto, ledger, nil, 2)
+		process055RequireStatus(t, facts, domain.StatusContested, "completed", view055A, "true")
+		process055RequireStatus(t, facts, domain.StatusSupported, "raw_completion", view055A)
+		rule := process055ViewingRule()
+		rule.match, rule.external = "", guard.ID
+		got := evaluateProcess055(t, process055InputForView(t, manifest, facts, rule))
+		if got.truth[rule.id] == domain.GuardTrue || len(got.projections) != 0 {
+			t.Fatalf("contested premise laundered through raw_completion: truth=%q projections=%+v", got.truth[rule.id], got.projections)
+		}
+	})
+	t.Run("independent_safe_proof_advances", func(t *testing.T) {
+		t.Parallel()
+		ledger := process055Claim(t, domain.NewSpaceLedger(), onto, "safe", view055A, "completed", "true", domain.PolarityPositive, 1)
+		facts := process055Snapshot(t, manifest, onto, ledger, nil, 1)
+		rule := process055ViewingRule()
+		rule.match, rule.external = "", guard.ID
+		got := evaluateProcess055(t, process055InputForView(t, manifest, facts, rule))
+		process055WantProjection(t, got.projections, manifest, lease055A, view055A, rule)
+	})
+	t.Run("unrelated_dispute_does_not_block", func(t *testing.T) {
+		t.Parallel()
+		ledger := process055Claim(t, domain.NewSpaceLedger(), onto, "safe", view055A, "completed", "true", domain.PolarityPositive, 1)
+		ledger = process055Claim(t, ledger, onto, "other-yes", view055B, "completed", "true", domain.PolarityPositive, 2)
+		ledger = process055Claim(t, ledger, onto, "other-no", view055B, "completed", "true", domain.PolarityNegative, 2)
+		facts := process055Snapshot(t, manifest, onto, ledger, nil, 2)
+		rule := process055ViewingRule()
+		rule.match, rule.external = "", guard.ID
+		got := evaluateProcess055(t, process055InputForView(t, manifest, facts, rule))
+		process055WantProjection(t, got.projections, manifest, lease055A, view055A, rule)
+	})
+}
+
+func TestProcessEval_RegressionQC008ExternalDisputeBinding(t *testing.T) {
+	t.Parallel()
+	unconditional := process055ViewingRule()
+	unconditional.match = ""
+	for _, tc := range []struct {
+		name, body, helper, target string
+		roles                      []domain.RoleFact
+	}{
+		{name: "alpha_renamed", body: `eligible(X) :- confirmed_completed(X).`, target: view055A},
+		{
+			name: "joined", body: `eligible(E) :- confirmed_role(E, "customer", C), confirmed_completed(C).`, target: "person:customer",
+			roles: []domain.RoleFact{
+				domain.NewRoleFact(view055A, "customer", "person:customer"),
+				domain.NewRoleFact(view055A, "property", "unit:301"),
+				domain.NewRoleFact(view055A, "salesperson", "person:substitute"),
+			},
+		},
+		{name: "transitive", body: `eligible(E) :- helper_check(E).`, helper: `helper_check(E) :- confirmed_completed(E).`, target: view055A},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			guard := process055RuleDef("eligible", tc.body)
+			guards := []domain.RuleDef{guard}
+			if tc.helper != "" {
+				guards = append(guards, process055RuleDef("helper_check", tc.helper))
+			}
+			manifest := process055Manifest(t, guards...)
+			onto := process055Ontology()
+			ledger := process055Claim(t, domain.NewSpaceLedger(), onto, "yes", tc.target, "completed", "true", domain.PolarityPositive, 1)
+			ledger = process055Claim(t, ledger, onto, "no", tc.target, "completed", "true", domain.PolarityNegative, 2)
+			facts := process055Snapshot(t, manifest, onto, ledger, tc.roles, 2)
+			external := unconditional
+			external.id, external.to, external.external = "eligible", "approved", guard.ID
+			got := evaluateProcess055(t, process055InputForView(t, manifest, facts, unconditional, external))
+			process055WantCompetition(t, got, manifest, unconditional, external, domain.GuardTrue, domain.GuardContested, "held")
+			process055WantCandidates(t, got.disputedClaimIDs, "claim:yes", "claim:no")
+		})
+	}
+	t.Run("sibling_event_dispute_does_not_block", func(t *testing.T) {
+		t.Parallel()
+		guard := process055RuleDef("eligible", `eligible(E) :- confirmed_completed(E).`)
+		manifest := process055Manifest(t, guard)
+		onto := process055Ontology(guard)
+		ledger := process055Claim(t, domain.NewSpaceLedger(), onto, "target-yes", view055A, "completed", "true", domain.PolarityPositive, 1)
+		ledger = process055Claim(t, ledger, onto, "sibling-yes", view055B, "completed", "true", domain.PolarityPositive, 2)
+		ledger = process055Claim(t, ledger, onto, "sibling-no", view055B, "completed", "true", domain.PolarityNegative, 2)
+		facts := process055Snapshot(t, manifest, onto, ledger, nil, 2)
+		rule := process055ViewingRule()
+		rule.match, rule.external = "", guard.ID
+		got := evaluateProcess055(t, process055InputForView(t, manifest, facts, rule))
+		if got.truth[rule.id] != domain.GuardTrue {
+			t.Fatalf("sibling dispute leaked into target guard: %q", got.truth[rule.id])
+		}
+		process055WantProjection(t, got.projections, manifest, lease055A, view055A, rule)
+	})
+}
+
+func TestProcessEval_RegressionQC009ExternalNegationDispute(t *testing.T) {
+	t.Parallel()
+	guard := process055RuleDef("eligible", `eligible(E) :- confirmed_verification(E, "ok"), !confirmed_completed(E).`)
+	manifest := process055Manifest(t, guard)
+	onto := process055Ontology()
+	verified := func() domain.SpaceLedger {
+		return process055Claim(t, domain.NewSpaceLedger(), onto, "verified", view055A, "verification", "ok", domain.PolarityPositive, 1)
+	}
+	rule := process055ViewingRule()
+	rule.match, rule.external = "", guard.ID
+	t.Run("contested_completion_not_negated", func(t *testing.T) {
+		t.Parallel()
+		ledger := verified()
+		ledger = process055Claim(t, ledger, onto, "yes", view055A, "completed", "true", domain.PolarityPositive, 2)
+		ledger = process055Claim(t, ledger, onto, "no", view055A, "completed", "true", domain.PolarityNegative, 3)
+		facts := process055Snapshot(t, manifest, onto, ledger, nil, 3)
+		got := evaluateProcess055(t, process055InputForView(t, manifest, facts, rule))
+		if got.truth[rule.id] != domain.GuardContested {
+			t.Fatalf("negation consumed dispute: truth=%q", got.truth[rule.id])
+		}
+		if len(got.projections) != 0 {
+			t.Fatalf("negation advanced on disputed completion: %+v", got.projections)
+		}
+	})
+	t.Run("known_covered_absence_advances", func(t *testing.T) {
+		t.Parallel()
+		facts := process055Snapshot(t, manifest, onto, verified(), nil, 1)
+		got := evaluateProcess055(t, process055InputForView(t, manifest, facts, rule))
+		process055WantProjection(t, got.projections, manifest, lease055A, view055A, rule)
+	})
+	t.Run("clipped_absence_unknown", func(t *testing.T) {
+		t.Parallel()
+		facts := process055Snapshot(t, manifest, onto, verified(), nil, 1)
+		in := process055InputForView(t, manifest, facts, rule)
+		in.coverage = domain.IncompleteInputCoverage("permission clipped")
+		got := evaluateProcess055(t, in)
+		if got.truth[rule.id] != domain.GuardUnknown {
+			t.Fatalf("clipped negation truth = %q, want UNKNOWN", got.truth[rule.id])
+		}
+		if len(got.projections) != 0 {
+			t.Fatalf("clipped negation advanced: %+v", got.projections)
+		}
+	})
+	t.Run("clipped_dispute_conservative_unknown", func(t *testing.T) {
+		t.Parallel()
+		ledger := verified()
+		ledger = process055Claim(t, ledger, onto, "yes", view055A, "completed", "true", domain.PolarityPositive, 2)
+		ledger = process055Claim(t, ledger, onto, "no", view055A, "completed", "true", domain.PolarityNegative, 3)
+		facts := process055Snapshot(t, manifest, onto, ledger, nil, 3)
+		in := process055InputForView(t, manifest, facts, rule)
+		in.coverage = domain.IncompleteInputCoverage("permission clipped")
+		got := evaluateProcess055(t, in)
+		if got.truth[rule.id] != domain.GuardUnknown {
+			t.Fatalf("clipped dispute truth = %q, want UNKNOWN", got.truth[rule.id])
+		}
+		if len(got.projections) != 0 {
+			t.Fatalf("clipped dispute advanced: %+v", got.projections)
+		}
+	})
+}
+
+func TestProcessEval_RegressionQC010PinnedGuardIsolation(t *testing.T) {
+	t.Parallel()
+	first := process055RuleDef("eligible", `eligible(E) :- confirmed_completed(E).`)
+	other := process055RuleDef("eligible", `eligible(E) :- confirmed_verification(E, "ok").`)
+	other.ID = "rule:eligible-for-review"
+	manifest := process055Manifest(t, first, other)
+	onto := process055Ontology()
+	ledger := process055Claim(t, domain.NewSpaceLedger(), onto, "review-only", view055A, "verification", "ok", domain.PolarityPositive, 1)
+	facts := process055Snapshot(t, manifest, onto, ledger, nil, 1)
+	ruleA := process055ViewingRule()
+	ruleA.id, ruleA.match, ruleA.external = "completion-guard", "", first.ID
+	ruleB := ruleA
+	ruleB.id, ruleB.to, ruleB.external = "review-guard", "reviewed", other.ID
+	t.Run("unmet_pinned_guard_stays_false", func(t *testing.T) {
+		t.Parallel()
+		got := evaluateProcess055(t, process055InputForView(t, manifest, facts, ruleA))
+		if got.truth[ruleA.id] != domain.GuardFalse {
+			t.Fatalf("unmet pinned guard truth = %q, want FALSE", got.truth[ruleA.id])
+		}
+		if len(got.projections) != 0 {
+			t.Fatalf("unmet pinned guard advanced: %+v", got.projections)
+		}
+	})
+	t.Run("satisfied_pinned_guard_advances_alone", func(t *testing.T) {
+		t.Parallel()
+		got := evaluateProcess055(t, process055InputForView(t, manifest, facts, ruleA, ruleB))
+		if got.truth[ruleA.id] != domain.GuardFalse || got.truth[ruleB.id] != domain.GuardTrue {
+			t.Fatalf("pinned guard truths = %v, want %s=FALSE %s=TRUE", got.truth, ruleA.id, ruleB.id)
+		}
+		process055WantProjection(t, got.projections, manifest, lease055A, view055A, ruleB)
+	})
+}
+
+func TestProcessEval_RegressionQC011StaticExclusion(t *testing.T) {
+	t.Parallel()
+	guard := process055RuleDef("eligible", `eligible(E) :- confirmed_completed(E).`)
+	manifest := process055Manifest(t, guard)
+	onto := process055Ontology(guard)
+	facts := process055Snapshot(t, manifest, onto, domain.NewSpaceLedger(), nil, 0)
+	left := process055ViewingRule()
+	left.id, left.match = "left", ""
+	right := left
+	right.id, right.to, right.external = "right", "reviewed", guard.ID
+	input := func() process055Input {
+		in := process055InputForView(t, manifest, facts, left, right)
+		in.coverage = domain.IncompleteInputCoverage("visibility clipped")
+		return in
+	}
+	validProof := domain.StaticExclusionProof{
+		ProcessDefID: manifest.ProcessDefID, ProcessDefVersion: manifest.Version,
+		Dimension: sales055, EventID: view055A, BranchA: left.id, BranchB: right.id, Basis: "validated static mutex",
+	}
+	t.Run("unproven_competitor_holds", func(t *testing.T) {
+		t.Parallel()
+		got := evaluateProcess055(t, input())
+		if got.truth[left.id] != domain.GuardTrue || got.truth[right.id] != domain.GuardUnknown {
+			t.Fatalf("guard truths = %v, want left=TRUE right=UNKNOWN", got.truth)
+		}
+		if len(got.projections) != 0 {
+			t.Fatalf("unproven competitor advanced: %+v", got.projections)
+		}
+		process055WantCandidates(t, got.candidates, left.id, right.id)
+	})
+	t.Run("valid_exclusion_advances", func(t *testing.T) {
+		t.Parallel()
+		in := input()
+		in.exclusions = []domain.StaticExclusionProof{validProof}
+		got := evaluateProcess055(t, in)
+		process055WantProjection(t, got.projections, manifest, lease055A, view055A, left)
+	})
+	t.Run("stale_version_exclusion_ignored", func(t *testing.T) {
+		t.Parallel()
+		stale := validProof
+		stale.ProcessDefVersion = manifest.Version - 1
+		in := input()
+		in.exclusions = []domain.StaticExclusionProof{stale}
+		got := evaluateProcess055(t, in)
+		if len(got.projections) != 0 {
+			t.Fatalf("stale exclusion advanced: %+v", got.projections)
+		}
+		process055WantCandidates(t, got.candidates, left.id, right.id)
+	})
+	t.Run("unrelated_pair_exclusion_ignored", func(t *testing.T) {
+		t.Parallel()
+		unrelated := validProof
+		unrelated.BranchB = "other-rule"
+		in := input()
+		in.exclusions = []domain.StaticExclusionProof{unrelated}
+		got := evaluateProcess055(t, in)
+		if len(got.projections) != 0 {
+			t.Fatalf("unrelated exclusion advanced: %+v", got.projections)
+		}
+		process055WantCandidates(t, got.candidates, left.id, right.id)
+	})
+}
+
+func TestProcessEval_RegressionQC013EmittedProjectionWire(t *testing.T) {
+	t.Parallel()
+	guard := process055RuleDef("verified_viewing", `verified_viewing(E) :- confirmed_verification(E, "ok").`)
+	manifest := process055Manifest(t, guard)
+	onto := process055Ontology()
+	ledger := process055Claim(t, domain.NewSpaceLedger(), onto, "wire-evidence", view055A, "verification", "ok", domain.PolarityPositive, 1)
+	roles := slices.Concat(process055Roles(lease055A, "unit:301", "person:小刘"), process055Roles(view055A, "unit:301", "person:小王"))
+	facts := process055Snapshot(t, manifest, onto, ledger, roles, 1)
+	rule := process055ViewingRule()
+	rule.match, rule.external = "", guard.ID
+	got := evaluateProcess055(t, process055InputForView(t, manifest, facts, rule))
+	if len(got.projections) != 1 {
+		t.Fatalf("emitted %d projections, want 1: %+v", len(got.projections), got.projections)
+	}
+	emitted := got.projections[0]
+	raw, err := json.Marshal(emitted)
+	if err != nil {
+		t.Fatalf("marshal emitted projection: %v", err)
+	}
+	var decoded domain.TransitionProjection
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("decode emitted projection: %v", err)
+	}
+	if err := decoded.Validate(); err != nil {
+		t.Fatalf("decoded invalid emitted projection: %v", err)
+	}
+	if decoded.DedupKey() != emitted.DedupKey() || decoded.GuardTruth != domain.GuardTrue || !decoded.InputCoverage.Complete {
+		t.Fatalf("emitted projection lost identity or truth on the wire: %+v", decoded)
+	}
+	found := false
+	for _, fact := range got.confirmed {
+		if fact.Predicate == "confirmed_verification" && slices.Equal(fact.Args, []string{view055A, "ok"}) {
+			if !slices.Equal(fact.RootObsIDs, []string{"obs:wire-evidence"}) {
+				t.Fatalf("confirmed evidence basis roots = %v, want [obs:wire-evidence]", fact.RootObsIDs)
+			}
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("emitted transition lacks its confirmed evidence basis: %+v", got.confirmed)
+	}
+}
+
+func TestProcessEval_RegressionQC014MixedPolarityDispute(t *testing.T) {
+	t.Parallel()
+	guard := process055RuleDef("eligible", `eligible(E) :- confirmed_completed(E), !confirmed_verification(E, "ok").`)
+	manifest := process055Manifest(t, guard)
+	onto := process055Ontology()
+	fallback := process055ViewingRule()
+	fallback.match = ""
+	guarded := process055ViewingRule()
+	guarded.id, guarded.match, guarded.external, guarded.to = "guarded", "", guard.ID, "approved"
+	t.Run("mixed_polarity_disputes_hold_fallback", func(t *testing.T) {
+		t.Parallel()
+		ledger := domain.NewSpaceLedger()
+		ledger = process055Claim(t, ledger, onto, "done", view055A, "completed", "true", domain.PolarityPositive, 1)
+		ledger = process055Claim(t, ledger, onto, "not-done", view055A, "completed", "true", domain.PolarityNegative, 2)
+		ledger = process055Claim(t, ledger, onto, "verified", view055A, "verification", "ok", domain.PolarityPositive, 3)
+		ledger = process055Claim(t, ledger, onto, "not-verified", view055A, "verification", "ok", domain.PolarityNegative, 4)
+		facts := process055Snapshot(t, manifest, onto, ledger, nil, 4)
+		process055RequireStatus(t, facts, domain.StatusContested, "completed", view055A, "true")
+		process055RequireStatus(t, facts, domain.StatusContested, "verification", view055A, "ok")
+		got := evaluateProcess055(t, process055InputForView(t, manifest, facts, fallback, guarded))
+		process055WantCompetition(t, got, manifest, fallback, guarded, domain.GuardTrue, domain.GuardContested, "held")
+		process055WantCandidates(t, got.disputedClaimIDs, "claim:done", "claim:not-done", "claim:verified", "claim:not-verified")
+	})
+	t.Run("determinate_negated_premise_blocks_guard", func(t *testing.T) {
+		t.Parallel()
+		ledger := domain.NewSpaceLedger()
+		ledger = process055Claim(t, ledger, onto, "done", view055A, "completed", "true", domain.PolarityPositive, 1)
+		ledger = process055Claim(t, ledger, onto, "not-done", view055A, "completed", "true", domain.PolarityNegative, 2)
+		ledger = process055Claim(t, ledger, onto, "verified", view055A, "verification", "ok", domain.PolarityPositive, 3)
+		facts := process055Snapshot(t, manifest, onto, ledger, nil, 3)
+		process055RequireStatus(t, facts, domain.StatusContested, "completed", view055A, "true")
+		process055RequireStatus(t, facts, domain.StatusSupported, "verification", view055A, "ok")
+		got := evaluateProcess055(t, process055InputForView(t, manifest, facts, fallback, guarded))
+		process055WantCompetition(t, got, manifest, fallback, guarded, domain.GuardTrue, domain.GuardFalse, "left")
+	})
 }
