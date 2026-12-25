@@ -2,7 +2,9 @@ package catalog
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"hash/maphash"
 	"slices"
 	"sync"
@@ -26,9 +28,11 @@ func (p CatalogOutboxPayload) Clone() CatalogOutboxPayload {
 }
 
 type CatalogDomain struct {
-	State         domain.CatalogState    `json:"state"`
-	LastEvent     *domain.CognitiveEvent `json:"last_event,omitempty"`
-	OutboxHistory []CatalogOutboxPayload `json:"outbox_history,omitempty"`
+	State             domain.CatalogState                `json:"state"`
+	LastEvent         *domain.CognitiveEvent             `json:"last_event,omitempty"`
+	OutboxHistory     []CatalogOutboxPayload             `json:"outbox_history,omitempty"`
+	Manifests         map[string]domain.SemanticManifest `json:"manifests,omitempty"`
+	VerifiedSnapshots map[string]domain.VerifiedSnapshot `json:"verified_snapshots,omitempty"`
 
 	jsonCacheRaw []byte
 }
@@ -44,6 +48,18 @@ func (d CatalogDomain) Clone() CatalogDomain {
 		out.OutboxHistory = make([]CatalogOutboxPayload, len(d.OutboxHistory))
 		for i := range d.OutboxHistory {
 			out.OutboxHistory[i] = d.OutboxHistory[i].Clone()
+		}
+	}
+	if len(d.Manifests) > 0 {
+		out.Manifests = make(map[string]domain.SemanticManifest, len(d.Manifests))
+		for key, manifest := range d.Manifests {
+			out.Manifests[key] = manifest.Clone()
+		}
+	}
+	if len(d.VerifiedSnapshots) > 0 {
+		out.VerifiedSnapshots = make(map[string]domain.VerifiedSnapshot, len(d.VerifiedSnapshots))
+		for key, snapshot := range d.VerifiedSnapshots {
+			out.VerifiedSnapshots[key] = snapshot.Clone()
 		}
 	}
 	return out
@@ -175,4 +191,134 @@ type GetVerifiedSnapshotReq struct {
 
 type GetVerifiedSnapshotResp struct {
 	Snapshot domain.VerifiedSnapshot `json:"snapshot"`
+}
+
+// catalogRegistrationDomain is implemented by catalog domain adapters that
+// support immutable ObjectKind, SemanticManifest, and VerifiedSnapshot storage.
+type catalogRegistrationDomain interface {
+	RegisterEntity(CatalogDomain, RegisterEntityReq) (CatalogDomain, *RegisterEntityResp, error)
+	RegisterManifest(CatalogDomain, RegisterManifestReq) (CatalogDomain, *RegisterManifestResp, error)
+	GetManifest(CatalogDomain, GetManifestReq) (*GetManifestResp, error)
+	RegisterVerifiedSnapshot(CatalogDomain, RegisterVerifiedSnapshotReq) (CatalogDomain, *RegisterVerifiedSnapshotResp, error)
+	GetVerifiedSnapshot(CatalogDomain, GetVerifiedSnapshotReq) (*GetVerifiedSnapshotResp, error)
+}
+
+func (a *SpaceCatalogActor) registrationDomainLogic() (catalogRegistrationDomain, error) {
+	logic, ok := a.logic.(catalogRegistrationDomain)
+	if !ok {
+		return nil, errors.New("catalog: actor logic does not support registration operations")
+	}
+	return logic, nil
+}
+
+// RegisterEntity registers immutable ObjectKind metadata through the catalog
+// actor turn lock and persists changed state atomically.
+func (a *SpaceCatalogActor) RegisterEntity(ctx context.Context, req RegisterEntityReq) (*RegisterEntityResp, error) {
+	logic, err := a.registrationDomainLogic()
+	if err != nil {
+		return nil, err
+	}
+	a.turnMu.Lock()
+	defer a.turnMu.Unlock()
+	sm := a.GetStateManager()
+	env, err := a.rt.LoadEnvelope(ctx, sm, defaultCatalogCtrl, defaultCatalogDomain)
+	if err != nil {
+		return nil, err
+	}
+	nextDom, resp, err := logic.RegisterEntity(env.Domain.Clone(), req)
+	if err != nil {
+		return nil, err
+	}
+	if nextDom.State.Generation != env.Domain.State.Generation {
+		env.Domain = nextDom
+		if err := a.rt.SaveAtomic(ctx, sm, a.ID(), "RegisterEntity", env); err != nil {
+			return nil, err
+		}
+	}
+	return resp, nil
+}
+
+// RegisterManifest stores an immutable SemanticManifest version through the
+// catalog actor turn lock and persists changed state atomically.
+func (a *SpaceCatalogActor) RegisterManifest(ctx context.Context, req RegisterManifestReq) (*RegisterManifestResp, error) {
+	logic, err := a.registrationDomainLogic()
+	if err != nil {
+		return nil, err
+	}
+	a.turnMu.Lock()
+	defer a.turnMu.Unlock()
+	sm := a.GetStateManager()
+	env, err := a.rt.LoadEnvelope(ctx, sm, defaultCatalogCtrl, defaultCatalogDomain)
+	if err != nil {
+		return nil, err
+	}
+	nextDom, resp, err := logic.RegisterManifest(env.Domain.Clone(), req)
+	if err != nil {
+		return nil, err
+	}
+	if nextDom.State.Generation != env.Domain.State.Generation {
+		env.Domain = nextDom
+		if err := a.rt.SaveAtomic(ctx, sm, a.ID(), "RegisterManifest", env); err != nil {
+			return nil, err
+		}
+	}
+	return resp, nil
+}
+
+// GetManifest resolves an exact SemanticManifest version, or the highest
+// registered version for the process when Version is zero.
+func (a *SpaceCatalogActor) GetManifest(ctx context.Context, req GetManifestReq) (*GetManifestResp, error) {
+	logic, err := a.registrationDomainLogic()
+	if err != nil {
+		return nil, err
+	}
+	a.turnMu.Lock()
+	defer a.turnMu.Unlock()
+	env, err := a.rt.LoadEnvelope(ctx, a.GetStateManager(), defaultCatalogCtrl, defaultCatalogDomain)
+	if err != nil {
+		return nil, err
+	}
+	return logic.GetManifest(env.Domain, req)
+}
+
+// RegisterVerifiedSnapshot stores a VerifiedSnapshot through the catalog actor
+// turn lock and persists changed state atomically.
+func (a *SpaceCatalogActor) RegisterVerifiedSnapshot(ctx context.Context, req RegisterVerifiedSnapshotReq) (*RegisterVerifiedSnapshotResp, error) {
+	logic, err := a.registrationDomainLogic()
+	if err != nil {
+		return nil, err
+	}
+	a.turnMu.Lock()
+	defer a.turnMu.Unlock()
+	sm := a.GetStateManager()
+	env, err := a.rt.LoadEnvelope(ctx, sm, defaultCatalogCtrl, defaultCatalogDomain)
+	if err != nil {
+		return nil, err
+	}
+	nextDom, resp, err := logic.RegisterVerifiedSnapshot(env.Domain.Clone(), req)
+	if err != nil {
+		return nil, err
+	}
+	if nextDom.State.Generation != env.Domain.State.Generation {
+		env.Domain = nextDom
+		if err := a.rt.SaveAtomic(ctx, sm, a.ID(), "RegisterVerifiedSnapshot", env); err != nil {
+			return nil, err
+		}
+	}
+	return resp, nil
+}
+
+// GetVerifiedSnapshot returns a registered VerifiedSnapshot by ID.
+func (a *SpaceCatalogActor) GetVerifiedSnapshot(ctx context.Context, req GetVerifiedSnapshotReq) (*GetVerifiedSnapshotResp, error) {
+	logic, err := a.registrationDomainLogic()
+	if err != nil {
+		return nil, err
+	}
+	a.turnMu.Lock()
+	defer a.turnMu.Unlock()
+	env, err := a.rt.LoadEnvelope(ctx, a.GetStateManager(), defaultCatalogCtrl, defaultCatalogDomain)
+	if err != nil {
+		return nil, err
+	}
+	return logic.GetVerifiedSnapshot(env.Domain, req)
 }
