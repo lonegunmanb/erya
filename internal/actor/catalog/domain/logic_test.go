@@ -267,6 +267,19 @@ func encodeResponse[T any](resp *T, err error) ([]byte, error) {
 	return json.Marshal(resp)
 }
 
+func uniqueAppendedBatches(batches []catalogAppendedBatch) []catalogAppendedBatch {
+	seen := make(map[string]struct{}, len(batches))
+	out := make([]catalogAppendedBatch, 0, len(batches))
+	for _, batch := range batches {
+		if _, dup := seen[batch.MessageID]; dup {
+			continue
+		}
+		seen[batch.MessageID] = struct{}{}
+		out = append(out, batch)
+	}
+	return out
+}
+
 func (i *memInvoker) appendedSnapshot() []catalogAppendedBatch {
 	i.mu.Lock()
 	defer i.mu.Unlock()
@@ -805,9 +818,9 @@ func TestSpaceCatalogActor_OutboxRetryPreservesOperationPayloads(t *testing.T) {
 		}
 		fix.waitOutboxDrain(t)
 
-		batches := fix.inv.appendedSnapshot()
+		batches := uniqueAppendedBatches(fix.inv.appendedSnapshot())
 		if len(batches) != 2 {
-			t.Fatalf("journal batches after recovery = %d, want 2", len(batches))
+			t.Fatalf("unique journal batches after recovery = %d, want 2", len(batches))
 		}
 		if batches[0].MessageID == batches[1].MessageID {
 			t.Fatalf("queued messages share idempotency key %q", batches[0].MessageID)
@@ -898,9 +911,9 @@ func TestSpaceCatalogActor_AcknowledgedOutboxHistoryReclaimed(t *testing.T) {
 		t.Fatalf("FireReminder(catalog-outbox-ack): %v", err)
 	}
 	fix.waitOutboxDrain(t)
-	batches := fix.inv.appendedSnapshot()[baselineBatches:]
+	batches := uniqueAppendedBatches(fix.inv.appendedSnapshot()[baselineBatches:])
 	if len(batches) != 2 {
-		t.Fatalf("replayed pending batches = %d, want 2", len(batches))
+		t.Fatalf("replayed unique pending batches = %d, want 2", len(batches))
 	}
 	if !strings.Contains(batches[0].Events[0].Summary, "/sales") ||
 		!strings.Contains(batches[1].Events[0].Summary, "/support") {

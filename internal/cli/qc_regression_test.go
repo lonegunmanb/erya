@@ -3,6 +3,9 @@ package cli
 import (
 	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,6 +17,22 @@ import (
 	"github.com/lonegunmanb/erya/internal/domain"
 	"github.com/lonegunmanb/erya/internal/protocol"
 )
+
+const qcVisibilityStallLimit = time.Second
+
+func checkVisibilityStallLimit(elapsed time.Duration, op string) error {
+	if elapsed > qcVisibilityStallLimit {
+		return fmt.Errorf("%s stalled for %v", op, elapsed)
+	}
+	return nil
+}
+
+func requireWithinVisibilityStallLimit(t testing.TB, elapsed time.Duration, op string) {
+	t.Helper()
+	if err := checkVisibilityStallLimit(elapsed, op); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestCLIV2_QC001_MultiConflictDetailsNotTruncated(t *testing.T) {
 	t.Parallel()
@@ -133,7 +152,6 @@ func TestCLIV2_QC003_EntityIDsPreserveBoundaryWhitespace(t *testing.T) {
 }
 
 func TestCLIV2_QC004_MixedEntityScalarClaimUsesDefaultVisibility(t *testing.T) {
-	t.Parallel()
 	env := v2CLIEnv(t, "/d0")
 	v2CLIImportRoot(t, env, "/d0")
 	v2CLISeedMutation(t, env, "/d0", "existing evidence", v2CLIFact("/d0", "existing", "ent:existing", "Existing", cliAdminPrincipal))
@@ -151,9 +169,7 @@ func TestCLIV2_QC004_MixedEntityScalarClaimUsesDefaultVisibility(t *testing.T) {
 	raw := v2CLIAdminHTTP(t, env, http.MethodPost, "/spaces/mutations", map[string]any{
 		"space_path": "/d0", "summary": "mixed entity scalar", "mutation": mutation,
 	}, http.StatusOK)
-	if elapsed := time.Since(start); elapsed > time.Second {
-		t.Fatalf("mixed entity/scalar claim stalled for %v", elapsed)
-	}
+	requireWithinVisibilityStallLimit(t, time.Since(start), "mixed entity/scalar claim")
 	resp := decodeCLIJSON[space.ApplyMutationResp](t, string(raw))
 	if !resp.Accepted || resp.Result.Outcome != domain.OutcomeCommitted {
 		t.Fatalf("mixed claim did not commit: %s", raw)
@@ -171,7 +187,6 @@ func TestCLIV2_QC004_MixedEntityScalarClaimUsesDefaultVisibility(t *testing.T) {
 }
 
 func TestCLIV2_QC005_QueuedAndRejectedWritesSkipPropagationAndApprovalAppliesDefault(t *testing.T) {
-	t.Parallel()
 	env := v2CLIEnv(t, "/d0")
 	v2CLIImportRoot(t, env, "/d0")
 	v2CLIOK(t, env, v2Admin, "", "space", "visibility", "/d0", "--package", "PUBLIC", "--default-object", "PUBLIC")
@@ -181,9 +196,7 @@ func TestCLIV2_QC005_QueuedAndRejectedWritesSkipPropagationAndApprovalAppliesDef
 	start := time.Now()
 	res := runCLIOnEnv(t, env, body, "--identity", "user:bob", "space", "mutate", "/d0",
 		"--summary", "submitted evidence", "--file", "-", "--json")
-	if elapsed := time.Since(start); elapsed > time.Second {
-		t.Fatalf("queued write stalled for %v", elapsed)
-	}
+	requireWithinVisibilityStallLimit(t, time.Since(start), "queued write")
 	requireCLIExit(t, res, ExitOK)
 	applied := decodeCLIJSON[space.ApplyMutationResp](t, res.stdout)
 	if !applied.Accepted || applied.Result.Outcome != domain.OutcomeQueuedForReview ||
@@ -216,7 +229,6 @@ func TestCLIV2_QC005_QueuedAndRejectedWritesSkipPropagationAndApprovalAppliesDef
 }
 
 func TestCLIV2_QC004_MentionlessMixedClaimUsesDefaultVisibility(t *testing.T) {
-	t.Parallel()
 	env := v2CLIEnv(t, "/d0")
 	v2CLIImportRoot(t, env, "/d0")
 	v2CLIOK(t, env, v2Admin, "", "space", "visibility", "/d0", "--package", "PUBLIC", "--default-object", "PUBLIC")
@@ -232,9 +244,7 @@ func TestCLIV2_QC004_MentionlessMixedClaimUsesDefaultVisibility(t *testing.T) {
 	raw := v2CLIAdminHTTP(t, env, http.MethodPost, "/spaces/mutations", map[string]any{
 		"space_path": "/d0", "summary": "mentionless mixed claim", "mutation": mutation,
 	}, http.StatusOK)
-	if elapsed := time.Since(start); elapsed > time.Second {
-		t.Fatalf("mentionless mixed claim stalled for %v", elapsed)
-	}
+	requireWithinVisibilityStallLimit(t, time.Since(start), "mentionless mixed claim")
 	resp := decodeCLIJSON[space.ApplyMutationResp](t, string(raw))
 	if !resp.Accepted || resp.Result.Outcome != domain.OutcomeCommitted {
 		t.Fatalf("mentionless claim did not commit: %s", raw)
@@ -250,7 +260,6 @@ func TestCLIV2_QC004_MentionlessMixedClaimUsesDefaultVisibility(t *testing.T) {
 }
 
 func TestCLIV2_QC005_MentionlessApprovalAppliesDefault(t *testing.T) {
-	t.Parallel()
 	env := v2CLIEnv(t, "/d0")
 	v2CLIImportRoot(t, env, "/d0")
 	v2CLIOK(t, env, v2Admin, "", "space", "visibility", "/d0", "--package", "PUBLIC", "--default-object", "PUBLIC")
@@ -268,9 +277,7 @@ func TestCLIV2_QC005_MentionlessApprovalAppliesDefault(t *testing.T) {
 	start := time.Now()
 	res := runCLIOnEnv(t, env, body, "--identity", "user:bob", "space", "mutate", "/d0",
 		"--summary", "mentionless review", "--file", "-", "--json")
-	if elapsed := time.Since(start); elapsed > time.Second {
-		t.Fatalf("mentionless queued write stalled for %v", elapsed)
-	}
+	requireWithinVisibilityStallLimit(t, time.Since(start), "mentionless queued write")
 	requireCLIExit(t, res, ExitOK)
 	applied := decodeCLIJSON[space.ApplyMutationResp](t, res.stdout)
 	if !applied.Accepted || applied.Result.Outcome != domain.OutcomeQueuedForReview || applied.Result.Pending == nil {
@@ -352,7 +359,6 @@ func TestCLIV2_QC013_UnrelatedCatalogUpdateDoesNotSatisfyVisibilityWait(t *testi
 }
 
 func TestCLIV2_QC004_IsolatedMentionDoesNotBlockClaimVisibility(t *testing.T) {
-	t.Parallel()
 	env := v2CLIEnv(t, "/d0")
 	v2CLIImportRoot(t, env, "/d0")
 	v2CLISeedMutation(t, env, "/d0", "existing evidence", v2CLIFact("/d0", "existing", "ent:existing", "Existing", cliAdminPrincipal))
@@ -373,9 +379,7 @@ func TestCLIV2_QC004_IsolatedMentionDoesNotBlockClaimVisibility(t *testing.T) {
 	raw := v2CLIAdminHTTP(t, env, http.MethodPost, "/spaces/mutations", map[string]any{
 		"space_path": "/d0", "summary": "isolated mention batch", "mutation": mutation,
 	}, http.StatusOK)
-	if elapsed := time.Since(start); elapsed > time.Second {
-		t.Fatalf("isolated mention batch stalled for %v", elapsed)
-	}
+	requireWithinVisibilityStallLimit(t, time.Since(start), "isolated mention batch")
 	resp := decodeCLIJSON[space.ApplyMutationResp](t, string(raw))
 	if !resp.Accepted || resp.Result.Outcome != domain.OutcomeCommitted {
 		t.Fatalf("isolated mention batch did not commit: %s", raw)
@@ -393,7 +397,6 @@ func TestCLIV2_QC004_IsolatedMentionDoesNotBlockClaimVisibility(t *testing.T) {
 }
 
 func TestCLIV2_QC005_IsolatedMentionApprovalDoesNotBlockClaimVisibility(t *testing.T) {
-	t.Parallel()
 	env := v2CLIEnv(t, "/d0")
 	v2CLIImportRoot(t, env, "/d0")
 	v2CLIOK(t, env, v2Admin, "", "space", "visibility", "/d0", "--package", "PUBLIC", "--default-object", "PUBLIC")
@@ -415,9 +418,7 @@ func TestCLIV2_QC005_IsolatedMentionApprovalDoesNotBlockClaimVisibility(t *testi
 	start := time.Now()
 	res := runCLIOnEnv(t, env, body, "--identity", "user:bob", "space", "mutate", "/d0",
 		"--summary", "isolated mention review", "--file", "-", "--json")
-	if elapsed := time.Since(start); elapsed > time.Second {
-		t.Fatalf("isolated mention queued write stalled for %v", elapsed)
-	}
+	requireWithinVisibilityStallLimit(t, time.Since(start), "isolated mention queued write")
 	requireCLIExit(t, res, ExitOK)
 	applied := decodeCLIJSON[space.ApplyMutationResp](t, res.stdout)
 	if !applied.Accepted || applied.Result.Outcome != domain.OutcomeQueuedForReview || applied.Result.Pending == nil {
@@ -429,9 +430,7 @@ func TestCLIV2_QC005_IsolatedMentionApprovalDoesNotBlockClaimVisibility(t *testi
 	approveStart := time.Now()
 	v2CLIOK(t, env, v2Admin, "", "space", "review", "/d0", applied.Result.Pending.ID,
 		"--approve", "--comment", "approved")
-	if elapsed := time.Since(approveStart); elapsed > time.Second {
-		t.Fatalf("isolated mention approval stalled for %v", elapsed)
-	}
+	requireWithinVisibilityStallLimit(t, time.Since(approveStart), "isolated mention approval")
 	cat := v2CLICatalog(t, env)
 	if meta := cat.EntityRegistry["ent:claimed-review"]; meta.Visibility != domain.VisibilityPublic {
 		t.Fatalf("approved claimed entity visibility = %q, want PUBLIC", meta.Visibility)
@@ -442,7 +441,6 @@ func TestCLIV2_QC005_IsolatedMentionApprovalDoesNotBlockClaimVisibility(t *testi
 }
 
 func TestCLIV2_QC015_SameAsRecanonicalizedClaimUsesDefaultVisibility(t *testing.T) {
-	t.Parallel()
 	env := v2CLIEnv(t, "/d0")
 	v2CLIImportRoot(t, env, "/d0")
 	v2CLISeedMutation(t, env, "/d0", "old claim", v2CLIFact("/d0", "old", "ent:z", "Zed", cliAdminPrincipal))
@@ -465,9 +463,7 @@ func TestCLIV2_QC015_SameAsRecanonicalizedClaimUsesDefaultVisibility(t *testing.
 	raw := v2CLIAdminHTTP(t, env, http.MethodPost, "/spaces/mutations", map[string]any{
 		"space_path": "/d0", "summary": "same as recanonicalization", "mutation": mutation,
 	}, http.StatusOK)
-	if elapsed := time.Since(start); elapsed > time.Second {
-		t.Fatalf("same-as recanonicalization stalled for %v", elapsed)
-	}
+	requireWithinVisibilityStallLimit(t, time.Since(start), "same-as recanonicalization")
 	resp := decodeCLIJSON[space.ApplyMutationResp](t, string(raw))
 	if !resp.Accepted || resp.Result.Outcome != domain.OutcomeCommitted {
 		t.Fatalf("same-as mutation did not commit: %s", raw)
@@ -491,5 +487,88 @@ func TestCLIV2_QC015_SameAsRecanonicalizedClaimUsesDefaultVisibility(t *testing.
 	}
 	if !found {
 		t.Fatalf("existing claim was not indexed under ent:a: %+v", cat.EntityFactIndex["ent:a"])
+	}
+}
+
+func TestCLIV2_QC001_VisibilityStallLimitRejectsSlowPropagation(t *testing.T) {
+	if qcVisibilityStallLimit != time.Second {
+		t.Fatalf("qcVisibilityStallLimit = %v, want %v", qcVisibilityStallLimit, time.Second)
+	}
+	affectedPaths := []string{
+		"mixed entity/scalar claim",
+		"queued write",
+		"mentionless mixed claim",
+		"mentionless queued write",
+		"isolated mention batch",
+		"isolated mention queued write",
+		"isolated mention approval",
+		"same-as recanonicalization",
+	}
+	for _, op := range affectedPaths {
+		if err := checkVisibilityStallLimit(1500*time.Millisecond, op); err == nil {
+			t.Fatalf("path %q accepted 1.5s propagation delay, want stall failure", op)
+		}
+		if err := checkVisibilityStallLimit(999*time.Millisecond, op); err != nil {
+			t.Fatalf("path %q rejected sub-1s latency: %v", op, err)
+		}
+	}
+
+	env := v2CLIEnv(t, "/d0")
+	v2CLIImportRoot(t, env, "/d0")
+	v2CLIOK(t, env, v2Admin, "", "space", "visibility", "/d0", "--package", "PUBLIC", "--default-object", "PUBLIC")
+
+	targetURL, err := url.Parse(env.baseURL())
+	if err != nil {
+		t.Fatalf("parse baseURL: %v", err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(targetURL)
+	delayed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if rawDelay := r.Header.Get("X-Test-Propagation-Delay"); rawDelay != "" {
+			if d, parseErr := time.ParseDuration(rawDelay); parseErr == nil && d > 0 {
+				time.Sleep(d)
+			}
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	defer delayed.Close()
+
+	sendMutation := func(id, delay string) time.Duration {
+		t.Helper()
+		payload := v2CLIJSON(t, map[string]any{
+			"space_path": "/d0",
+			"summary":    "stall gate probe " + id,
+			"mutation":   v2CLIFact("/d0", id, "ent:"+id, "Probe "+id, cliAdminPrincipal),
+		})
+		req, reqErr := http.NewRequest(http.MethodPost, delayed.URL+"/api/v1/spaces/mutations", strings.NewReader(payload))
+		if reqErr != nil {
+			t.Fatalf("new request: %v", reqErr)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		for k, v := range userHeaders(v2Admin) {
+			req.Header.Set(k, v)
+		}
+		if delay != "" {
+			req.Header.Set("X-Test-Propagation-Delay", delay)
+		}
+		start := time.Now()
+		resp, doErr := delayed.Client().Do(req)
+		elapsed := time.Since(start)
+		if doErr != nil {
+			t.Fatalf("mutation %s failed: %v", id, doErr)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("mutation %s status = %d, want 200", id, resp.StatusCode)
+		}
+		return elapsed
+	}
+
+	fastElapsed := sendMutation("fast", "")
+	if err := checkVisibilityStallLimit(fastElapsed, "normal sub-1s mutation"); err != nil {
+		t.Fatalf("normal sub-1s mutation unexpectedly failed stall gate: %v", err)
+	}
+	slowElapsed := sendMutation("slow", "1500ms")
+	if err := checkVisibilityStallLimit(slowElapsed, "injected 1.5s propagation delay"); err == nil {
+		t.Fatalf("1.5s delayed mutation (%v) unexpectedly passed <=1s stall gate", slowElapsed)
 	}
 }

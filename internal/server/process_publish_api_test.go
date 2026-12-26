@@ -977,19 +977,30 @@ func checkProcessPublishPublicRoleDelta(raw []byte) error {
 }
 
 func TestProcessPublishAPIRegressions(t *testing.T) {
-	t.Run("publish_saga_retry", testProcessPublishSagaRetry)
-	t.Run("dangling_bind", testProcessPublishDanglingBind)
-	t.Run("role_batch_cardinality", testProcessPublishRoleCardinality)
-	t.Run("missing_type_pin", testProcessPublishMissingTypePin)
-	t.Run("provider_collision", testProcessPublishProviderCollision)
-	t.Run("declared_initial_state", testProcessPublishDeclaredInitialState)
-	t.Run("replay_final_state", testProcessPublishReplayFinalState)
-	t.Run("match_roles_roundtrip", testProcessPublishMatchRolesRoundtrip)
-	t.Run("event_role_definition_type", testProcessPublishEventRoleType)
-	t.Run("live_type_membership_title_digest", testProcessPublishLiveTypeMembership)
-	t.Run("publish_error_redaction", testProcessPublishErrorRedaction)
-	t.Run("replay_visibility_provenance", testProcessPublishReplayVisibility)
-	t.Run("transition_diff_without_events", testProcessPublishTransitionDiff)
+	for _, tc := range []struct {
+		name string
+		run  func(*testing.T)
+	}{
+		{"publish_saga_retry", testProcessPublishSagaRetry},
+		{"dangling_bind", testProcessPublishDanglingBind},
+		{"role_batch_cardinality", testProcessPublishRoleCardinality},
+		{"missing_type_pin", testProcessPublishMissingTypePin},
+		{"provider_collision", testProcessPublishProviderCollision},
+		{"declared_initial_state", testProcessPublishDeclaredInitialState},
+		{"replay_final_state", testProcessPublishReplayFinalState},
+		{"match_roles_roundtrip", testProcessPublishMatchRolesRoundtrip},
+		{"event_role_definition_type", testProcessPublishEventRoleType},
+		{"live_type_membership_title_digest", testProcessPublishLiveTypeMembership},
+		{"publish_error_redaction", testProcessPublishErrorRedaction},
+		{"replay_visibility_provenance", testProcessPublishReplayVisibility},
+		{"transition_diff_without_events", testProcessPublishTransitionDiff},
+	} {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			tc.run(t)
+		})
+	}
 }
 
 func testProcessPublishTransitionDiff(t *testing.T) {

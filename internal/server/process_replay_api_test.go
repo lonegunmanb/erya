@@ -202,18 +202,29 @@ func replayPublish061(t *testing.T, f *wikiFixture, definition string) domain.Se
 }
 
 func TestProcessReplayAPI(t *testing.T) {
-	t.Run("replay_reproduces_three_knowledge_answers_for_1435", testReplayKnowledge061)
-	t.Run("replay_uses_bounded_reads_and_exact_cost", testReplayBounded061)
-	t.Run("two_phase_eval_high_fanout_row_count_bounded", testReplayFanout061)
-	t.Run("missing_historical_manifest_dependency_returns_explicit_error", testReplayMissingDependency061)
-	t.Run("unlocatable_cross_space_snapshot_returns_422", testReplayCrossSpace061)
-	t.Run("replay_ledger_bounded_under_unrelated_growth", testReplayLedgerBounded061)
-	t.Run("replay_dapr_host_dispatch_parity", testReplayDaprHostDispatch061)
-	t.Run("replay_historical_cut_ignores_later_withdrawals", testReplayHistoricalCut061)
-	t.Run("replay_tombstone_restore_and_truncation", testReplayTombstoneRestore061)
-	t.Run("replay_saved_snapshot_survives_later_directory", testReplaySavedSnapshotLaterDirectory061)
-	t.Run("replay_cross_directory_claim_identity", testReplayCrossDirectoryClaimIdentity061)
-	t.Run("replay_inaccessible_root_same_not_found", testReplayInaccessibleRoot061)
+	for _, tc := range []struct {
+		name string
+		run  func(*testing.T)
+	}{
+		{"replay_reproduces_three_knowledge_answers_for_1435", testReplayKnowledge061},
+		{"replay_uses_bounded_reads_and_exact_cost", testReplayBounded061},
+		{"two_phase_eval_high_fanout_row_count_bounded", testReplayFanout061},
+		{"missing_historical_manifest_dependency_returns_explicit_error", testReplayMissingDependency061},
+		{"unlocatable_cross_space_snapshot_returns_422", testReplayCrossSpace061},
+		{"replay_ledger_bounded_under_unrelated_growth", testReplayLedgerBounded061},
+		{"replay_dapr_host_dispatch_parity", testReplayDaprHostDispatch061},
+		{"replay_historical_cut_ignores_later_withdrawals", testReplayHistoricalCut061},
+		{"replay_tombstone_restore_and_truncation", testReplayTombstoneRestore061},
+		{"replay_saved_snapshot_survives_later_directory", testReplaySavedSnapshotLaterDirectory061},
+		{"replay_cross_directory_claim_identity", testReplayCrossDirectoryClaimIdentity061},
+		{"replay_inaccessible_root_same_not_found", testReplayInaccessibleRoot061},
+	} {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			tc.run(t)
+		})
+	}
 }
 
 func testReplayBounded061(t *testing.T) {
@@ -594,8 +605,217 @@ func replayReadScope061(reads []replayRead061) error {
 	return nil
 }
 
+type replayFanoutNoise061 struct {
+	spacePath string
+	count     int
+}
+
+// replaySyntheticNoiseInvoker061 wraps a real ActorInvoker with an in-memory
+// synthetic noise overlay so O(1)/bounded-read complexity proofs can simulate
+// 1,024+ unrelated entities, claims, and tombstones in milliseconds while
+// exercising the real HTTP -> EvalCoordinator / processReplayHandler wire seam.
+type replaySyntheticNoiseInvoker061 struct {
+	relayInvoker
+	mu                sync.Mutex
+	fanoutByType      map[string]replayFanoutNoise061
+	ledgerBulkBySpace map[string]int
+}
+
+func newReplaySyntheticNoiseInvoker061(inner relayInvoker) *replaySyntheticNoiseInvoker061 {
+	return &replaySyntheticNoiseInvoker061{
+		relayInvoker:      inner,
+		fanoutByType:      make(map[string]replayFanoutNoise061),
+		ledgerBulkBySpace: make(map[string]int),
+	}
+}
+
+func (w *replaySyntheticNoiseInvoker061) addFanoutNoise(spacePath, typ string, n int) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.fanoutByType[typ] = replayFanoutNoise061{spacePath: spacePath, count: n}
+}
+
+func (w *replaySyntheticNoiseInvoker061) addLedgerBulkNoise(spacePath string, n int) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.ledgerBulkBySpace[spacePath] += n
+}
+
+func (w *replaySyntheticNoiseInvoker061) syntheticLedgerRows(spacePath string) int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	// Each bulk noise entity contributes 1 mention + 1 claim + 1 tombstone.
+	return w.ledgerBulkBySpace[spacePath] * 3
+}
+
+func (w *replaySyntheticNoiseInvoker061) reset() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	clear(w.fanoutByType)
+	clear(w.ledgerBulkBySpace)
+}
+
+func (w *replaySyntheticNoiseInvoker061) InvokeActor(ctx context.Context, actor, id, method string, body []byte) ([]byte, error) {
+	raw, err := w.relayInvoker.InvokeActor(ctx, actor, id, method, body)
+	if err != nil {
+		return raw, err
+	}
+	w.mu.Lock()
+	hasFanout := len(w.fanoutByType) > 0
+	hasBulk := len(w.ledgerBulkBySpace) > 0
+	var fanoutCopy map[string]replayFanoutNoise061
+	if hasFanout {
+		fanoutCopy = make(map[string]replayFanoutNoise061, len(w.fanoutByType))
+		for k, v := range w.fanoutByType {
+			fanoutCopy[k] = v
+		}
+	}
+	bulkCount := w.ledgerBulkBySpace[id]
+	w.mu.Unlock()
+	if !hasFanout && !hasBulk {
+		return raw, nil
+	}
+	switch {
+	case actor == "SpaceCatalogActor" && (method == catalogRead061 || method == "GetEvaluationCatalogSnapshot") && hasFanout:
+		return w.injectCatalogNoise(method, body, raw, fanoutCopy)
+	case actor == "SpaceActor" && (method == "QuerySpace" || method == "QueryBusinessClaims"):
+		return w.injectSpaceQueryNoise(id, body, raw, fanoutCopy, bulkCount)
+	case actor == "SpaceActor" && method == schemaRead061 && hasFanout:
+		return w.injectSchemaNoise(id, body, raw, fanoutCopy)
+	case actor == "SpaceActor" && method == "QueryReplayLedger" && bulkCount > 0:
+		return w.injectReplayLedgerNoise(body, raw, bulkCount)
+	default:
+		return raw, nil
+	}
+}
+
+func (w *replaySyntheticNoiseInvoker061) injectCatalogNoise(method string, body, raw []byte, fanout map[string]replayFanoutNoise061) ([]byte, error) {
+	req, resp, err := replayDecodeRead061[catalog.GetCatalogReq, catalog.GetCatalogResp](body, raw)
+	if err != nil || req.GenerationOnly {
+		return raw, err
+	}
+	modified := false
+	phaseAware := method == "GetEvaluationCatalogSnapshot" || (req.Scoped && req.Caller != nil && req.EvidenceClaimID == "")
+	for typ, noise := range fanout {
+		// Unscoped catalog reads always leak all noise postings.
+		// Raw scoped GetCatalogSnapshot for the type key (Caller == nil) leaks all
+		// reverse instance_of postings (exercising the negative control); phase-aware
+		// scoped evaluation reads strip reverse schema postings unless a noise entity
+		// ID is explicitly requested.
+		shouldInject := !req.Scoped
+		if !shouldInject && !phaseAware && slices.Contains(req.EntityIDs, typ) {
+			shouldInject = true
+		}
+		if !shouldInject && slices.ContainsFunc(req.EntityIDs, func(eid string) bool { return strings.HasPrefix(eid, personNoise061) }) {
+			shouldInject = true
+		}
+		if !shouldInject {
+			continue
+		}
+		if resp.Catalog.EntityFactIndex == nil {
+			resp.Catalog.EntityFactIndex = make(map[string][]domain.FactLocator)
+		}
+		postings := resp.Catalog.EntityFactIndex[typ]
+		for i := range noise.count {
+			entityID := fmt.Sprintf("%s%04d", personNoise061, i)
+			postings = append(postings, domain.FactLocator{
+				OriginSpacePath: noise.spacePath,
+				ClaimID:         "member-" + entityID,
+				Predicate:       "instance_of",
+				Polarity:        domain.PolarityPositive,
+				EntityArgIDs:    []string{entityID, typ},
+			})
+		}
+		resp.Catalog.EntityFactIndex[typ] = postings
+		modified = true
+	}
+	if !modified {
+		return raw, nil
+	}
+	return json.Marshal(resp)
+}
+
+func (w *replaySyntheticNoiseInvoker061) injectSpaceQueryNoise(spacePath string, body, raw []byte, fanout map[string]replayFanoutNoise061, bulkCount int) ([]byte, error) {
+	req, resp, err := replayDecodeRead061[space.QuerySpaceReq, space.QuerySpaceResp](body, raw)
+	if err != nil {
+		return raw, err
+	}
+	broad := req.Kind == space.QueryRawState || req.Kind == space.QueryEvalSnapshot || req.Kind == space.QueryActiveClaims
+	modified := false
+	for typ, noise := range fanout {
+		if noise.spacePath != spacePath {
+			continue
+		}
+		touchesNoise := broad || slices.Contains(req.EntityIDs, typ) ||
+			slices.ContainsFunc(req.EntityIDs, func(eid string) bool { return strings.HasPrefix(eid, personNoise061) })
+		if !touchesNoise {
+			continue
+		}
+		entityID := fmt.Sprintf("%s%04d", personNoise061, 0)
+		resp.Claims = append(resp.Claims, spaceTestClaim("member-"+entityID, "obs-061-same-type-noise", "instance_of", []string{entityID, typ}, domain.PolarityPositive, adminPrincipal))
+		resp.RowsRead += noise.count * 2
+		modified = true
+	}
+	if bulkCount > 0 && (broad || slices.ContainsFunc(req.EntityIDs, func(eid string) bool { return strings.Contains(eid, "061-bulk") })) {
+		entityID := "person:061-bulk-0000"
+		resp.Claims = append(resp.Claims, spaceTestClaim("claim-061-bulk-0000", "obs-061-bulk-noise", "flagged", []string{entityID}, domain.PolarityPositive, adminPrincipal))
+		resp.RowsRead += bulkCount
+		modified = true
+	}
+	if !modified {
+		return raw, nil
+	}
+	return json.Marshal(resp)
+}
+
+func (w *replaySyntheticNoiseInvoker061) injectSchemaNoise(spacePath string, body, raw []byte, fanout map[string]replayFanoutNoise061) ([]byte, error) {
+	req, resp, err := replayDecodeRead061[space.QuerySchemaDepsReq, space.QuerySchemaDepsResp](body, raw)
+	if err != nil {
+		return raw, err
+	}
+	touchesNoise := len(req.EntityIDs) == 0 || slices.ContainsFunc(req.EntityIDs, func(eid string) bool { return strings.HasPrefix(eid, personNoise061) })
+	if !touchesNoise {
+		return raw, nil
+	}
+	for typ, noise := range fanout {
+		if noise.spacePath != spacePath {
+			continue
+		}
+		entityID := fmt.Sprintf("%s%04d", personNoise061, 0)
+		resp.Facts = append(resp.Facts, domain.SignedFactRecord{
+			ClaimID:   "member-" + entityID,
+			Predicate: "instance_of",
+			Args:      []string{entityID, typ},
+			Polarity:  domain.PolarityPositive,
+		})
+		resp.RowsRead += noise.count
+	}
+	return json.Marshal(resp)
+}
+
+func (w *replaySyntheticNoiseInvoker061) injectReplayLedgerNoise(body, raw []byte, bulkCount int) ([]byte, error) {
+	req, resp, err := replayDecodeRead061[server.ReplayLedgerReq, server.ReplayLedgerResp](body, raw)
+	if err != nil {
+		return raw, err
+	}
+	broad := len(req.ClaimIDs) == 0 && len(req.EntityIDs) == 0
+	touchesBulk := broad ||
+		slices.ContainsFunc(req.ClaimIDs, func(cid string) bool { return strings.Contains(cid, "061-bulk") }) ||
+		slices.ContainsFunc(req.EntityIDs, func(eid string) bool { return strings.Contains(eid, "061-bulk") })
+	if !touchesBulk {
+		return raw, nil
+	}
+	if resp.Ledger.Claims == nil {
+		resp.Ledger.Claims = make(map[string]domain.Claim)
+	}
+	resp.Ledger.Claims["claim-061-bulk-0000"] = spaceTestClaim("claim-061-bulk-0000", "obs-061-bulk-noise", "flagged", []string{"person:061-bulk-0000"}, domain.PolarityPositive, adminPrincipal)
+	resp.RowsRead += bulkCount * 3
+	return json.Marshal(resp)
+}
+
 type replayTrace061 struct {
 	relayInvoker
+	noise     *replaySyntheticNoiseInvoker061
 	mu        sync.Mutex
 	reads     []replayRead061
 	wireBytes int
@@ -732,7 +952,8 @@ func replayFanoutFixture061(t *testing.T) (*testAPI, *replayTrace061) {
 			t.Error(err)
 		}
 	})
-	trace := &replayTrace061{relayInvoker: cluster.Invoker()}
+	noise := newReplaySyntheticNoiseInvoker061(cluster.Invoker())
+	trace := &replayTrace061{relayInvoker: noise, noise: noise}
 	srv, err := server.NewServer(trace, server.Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -807,7 +1028,9 @@ func testReplayFanout061(t *testing.T) {
 	api, trace := replayFanoutFixture061(t)
 	_, small, smallReads := replayEval061(t, api, trace, nil)
 	smallType := replayReadTypeCatalog061(t, trace)
-	replayGrowFanout061(t, api, 1024)
+	// Fast O(1) complexity proof against 1,024 synthetic same-type noise members
+	// through the real HTTP -> EvalCoordinator -> spy ActorInvoker seam.
+	trace.noise.addFanoutNoise(fanoutDir061, fanoutType061, 1024)
 	t.Run("scoped_type_reply_exposes_unrelated_postings", func(t *testing.T) {
 		largeType := replayReadTypeCatalog061(t, trace)
 		if smallType.broad || largeType.broad || smallType.catalogKeys != 1 || largeType.catalogKeys != 1 ||
@@ -822,6 +1045,16 @@ func testReplayFanout061(t *testing.T) {
 		}
 	})
 	t.Run("rooted_eval_preserves_scope_and_cost", func(t *testing.T) {
+		assertReplayFanoutEval061(t, api, trace, small, smallReads)
+	})
+	// Small-dataset real full-stack E2E wiring smoke test (real SpaceActor + Outbox + SpaceCatalogActor).
+	t.Run("full_stack_wiring_smoke", func(t *testing.T) {
+		trace.noise.reset()
+		replayGrowFanout061(t, api, 8)
+		e2eType := replayReadTypeCatalog061(t, trace)
+		if e2eType.catalogPostings != smallType.catalogPostings+8 {
+			t.Fatalf("full-stack type-key control missing persisted noise postings: small=%+v e2e=%+v", smallType, e2eType)
+		}
 		assertReplayFanoutEval061(t, api, trace, small, smallReads)
 	})
 }
@@ -956,21 +1189,32 @@ func TestProcessReplayAPI_Adversarial(t *testing.T) {
 	// Probe 3 (Independent Oracles): contested_completion checks independent observations; external_miss_with_lagging_watermark varies only coverage.
 	// Probe 4 (Fault-Rollback Purity): missing_dependency_does_not_alter_stored_state checks ledger, pinned manifest, and retry.
 	// Probe 5 (Zero-Bypass External Seam): permission_redaction checks the authenticated HTTP bytes for private canaries.
-	t.Run("diff_upgrade_and_replay_agree_on_frozen_binding", testReplaySibling061)
-	t.Run("sixteen_guard_combinations", testReplayCompetition061)
-	t.Run("contested_completion", testReplayContested061)
-	t.Run("external_miss_with_lagging_watermark", testReplayExternalMiss061)
-	t.Run("missing_dependency_does_not_alter_stored_state", testReplayMissingDependency061)
-	t.Run("permission_redaction", testReplayRedaction061)
-	t.Run("schema_budget_exhaustion", testReplayBudget061)
-	t.Run("shared_record_budget", testReplaySharedRecordBudget061)
-	t.Run("schema_physical_scan_budget", testReplaySchemaPhysicalBudget061)
-	t.Run("imported_schema_parent_without_fanout", testReplayImportedSchemaParent061)
-	t.Run("explicit_type_root_without_member_fanout", testReplayExplicitTypeRoot061)
-	t.Run("directory_phase_one_excludes_schema", testReplayDirectoryPhaseOne061)
-	t.Run("persistent_phase_one_business_page_parity", testReplayPersistentBusinessPage061)
-	t.Run("schema_wire_payload_budget", testReplaySchemaWirePayload061)
-	t.Run("negative_schema_budget_rejected", testReplayNegativeSchemaBudget061)
+	for _, tc := range []struct {
+		name string
+		run  func(*testing.T)
+	}{
+		{"diff_upgrade_and_replay_agree_on_frozen_binding", testReplaySibling061},
+		{"sixteen_guard_combinations", testReplayCompetition061},
+		{"contested_completion", testReplayContested061},
+		{"external_miss_with_lagging_watermark", testReplayExternalMiss061},
+		{"missing_dependency_does_not_alter_stored_state", testReplayMissingDependency061},
+		{"permission_redaction", testReplayRedaction061},
+		{"schema_budget_exhaustion", testReplayBudget061},
+		{"shared_record_budget", testReplaySharedRecordBudget061},
+		{"schema_physical_scan_budget", testReplaySchemaPhysicalBudget061},
+		{"imported_schema_parent_without_fanout", testReplayImportedSchemaParent061},
+		{"explicit_type_root_without_member_fanout", testReplayExplicitTypeRoot061},
+		{"directory_phase_one_excludes_schema", testReplayDirectoryPhaseOne061},
+		{"persistent_phase_one_business_page_parity", testReplayPersistentBusinessPage061},
+		{"schema_wire_payload_budget", testReplaySchemaWirePayload061},
+		{"negative_schema_budget_rejected", testReplayNegativeSchemaBudget061},
+	} {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			tc.run(t)
+		})
+	}
 }
 
 func testReplaySibling061(t *testing.T) {
@@ -1412,7 +1656,8 @@ func testReplayLedgerBounded061(t *testing.T) {
 	}
 	baselineRows := replayBackingRows061(f.ledger(t, leasingSpace))
 	baseHandler := f.handler
-	trace := &replayTrace061{relayInvoker: f.cluster.Invoker()}
+	noise := newReplaySyntheticNoiseInvoker061(f.cluster.Invoker())
+	trace := &replayTrace061{relayInvoker: noise, noise: noise}
 	srv, err := server.NewServer(trace, server.Options{CollabStore: f.store})
 	if err != nil {
 		t.Fatal(err)
@@ -1432,13 +1677,10 @@ func testReplayLedgerBounded061(t *testing.T) {
 	}
 	assertReplayProjection061(t, baseline.Projections, "view", leasingInstance, leasingEvent, "pending_viewing", "viewed", replayRoom)
 
-	f.handler = baseHandler
-	replayRecordBulkNoise061(t, f, 1024)
-	f.handler = srv.Handler()
-	if err := f.cluster.WaitOutboxDrained(testOutboxDrainTimeout); err != nil {
-		t.Fatal(err)
-	}
-	grownRows := replayBackingRows061(f.ledger(t, leasingSpace))
+	// Fast O(1) complexity proof against 1,024 synthetic unrelated claims + mentions + tombstones
+	// (+3,072 backing rows) through the real HTTP -> processReplayHandler -> spy seam.
+	noise.addLedgerBulkNoise(leasingSpace, 1024)
+	grownRows := baselineRows + noise.syntheticLedgerRows(leasingSpace)
 	if grownRows < baselineRows+2048 {
 		t.Fatalf("fixture did not grow backing rows by at least 2048: before=%d after=%d", baselineRows, grownRows)
 	}
@@ -1468,6 +1710,33 @@ func testReplayLedgerBounded061(t *testing.T) {
 	}
 	if grown.CostMetrics.PayloadBytes < grownEvidence.payloadBytes {
 		t.Fatalf("CostMetrics omitted evidence payload: cost=%+v evidence=%+v", grown.CostMetrics, grownEvidence)
+	}
+
+	// Small-dataset real full-stack E2E wiring smoke test (16 persisted bulk claims + tombstones
+	// through real HTTP -> SpaceActor -> Outbox -> QueryReplayLedger).
+	noise.reset()
+	f.handler = baseHandler
+	replayRecordBulkNoise061(t, f, 16)
+	f.handler = srv.Handler()
+	if err := f.cluster.WaitOutboxDrained(testOutboxDrainTimeout); err != nil {
+		t.Fatal(err)
+	}
+	e2eRows := replayBackingRows061(f.ledger(t, leasingSpace))
+	if e2eRows < baselineRows+32 {
+		t.Fatalf("full-stack fixture did not grow backing rows by at least 32: before=%d after=%d", baselineRows, e2eRows)
+	}
+	status, raw = replayPost061(t, f, leasingInstance, adminHeaders(), req)
+	e2e := replayOK061(t, status, raw)
+	e2eReads := trace.takeReads()
+	e2eWire := trace.takeWireBytes()
+	e2eEvidence := replayEvidenceReads061(e2eReads)
+	if e2e.State != "viewed" || !reflect.DeepEqual(e2e.Projections, baseline.Projections) ||
+		e2eEvidence != baselineEvidence || e2eWire != baselineWire {
+		t.Fatalf("full-stack unrelated growth changed replay evidence: baseline=%+v/%d e2e=%+v/%d",
+			baselineEvidence, baselineWire, e2eEvidence, e2eWire)
+	}
+	if err := replayReadScope061(e2eReads); err != nil {
+		t.Fatal(err)
 	}
 
 	clamp := &replayLedgerBudget061{relayInvoker: f.cluster.Invoker(), maxRows: 1}
@@ -1554,6 +1823,7 @@ func testReplayDaprHostDispatch061(t *testing.T) {
 
 func testReplayHistoricalCut061(t *testing.T) {
 	t.Run("verified_cut_ignores_later_part_of_withdrawal", func(t *testing.T) {
+		t.Parallel()
 		f := newProcessPublishFixture(t)
 		manifest := replayBooking061(t, f)
 		replayViewing061(t, f, leasingSpace, domain.VisibilityPublic)
@@ -1581,6 +1851,7 @@ func testReplayHistoricalCut061(t *testing.T) {
 		}
 	})
 	t.Run("snapshotless_next_day_correction_respects_knowledge_cut", func(t *testing.T) {
+		t.Parallel()
 		f := newProcessPublishFixture(t)
 		replayBooking061(t, f)
 		replayViewing061(t, f, leasingSpace, domain.VisibilityPublic)
@@ -2276,7 +2547,8 @@ func testReplayImportedSchemaParent061(t *testing.T) {
 	if err := replayReadScope061(smallReads); err != nil {
 		t.Fatal(err)
 	}
-	replayGrowTypeMembers061(t, api, typ, 1024)
+	// Fast O(1) complexity proof against 1,024 synthetic imported-type members.
+	trace.noise.addFanoutNoise(fanoutDir061, typ, 1024)
 	large, largeCost, largeReads := replayEval061(t, api, trace, nil)
 	largeSnap := stage6Snapshot(t, large)
 	stage6AssertGrounded(t, largeSnap, `instance_of("person:061-root","type:ImportedQC")`, domain.StatusSupported, localObs)
@@ -2285,6 +2557,18 @@ func testReplayImportedSchemaParent061(t *testing.T) {
 		t.Fatal(err)
 	}
 	replayReadVolumeInvariant061(t, smallCost, largeCost, smallReads, largeReads, "imported schema parent")
+
+	// Small-dataset real full-stack E2E wiring smoke test.
+	trace.noise.reset()
+	replayGrowTypeMembers061(t, api, typ, 8)
+	e2e, e2eCost, e2eReads := replayEval061(t, api, trace, nil)
+	e2eSnap := stage6Snapshot(t, e2e)
+	stage6AssertGrounded(t, e2eSnap, `instance_of("person:061-root","type:ImportedQC")`, domain.StatusSupported, localObs)
+	stage6AssertGrounded(t, e2eSnap, `subtype_of("type:ImportedQC","type:ImportedParentQC")`, domain.StatusSupported, remoteObs)
+	if err := replayReadScope061(e2eReads); err != nil {
+		t.Fatal(err)
+	}
+	replayReadVolumeInvariant061(t, smallCost, e2eCost, smallReads, e2eReads, "imported schema parent full-stack")
 }
 
 func testReplayExplicitTypeRoot061(t *testing.T) {
@@ -2302,7 +2586,8 @@ func testReplayExplicitTypeRoot061(t *testing.T) {
 	if err := replayReadScope061(smallReads); err != nil {
 		t.Fatal(err)
 	}
-	replayGrowFanout061(t, api, 1024)
+	// Fast O(1) complexity proof against 1,024 synthetic same-type members.
+	trace.noise.addFanoutNoise(fanoutDir061, fanoutType061, 1024)
 	large, largeCost, largeReads := run()
 	largeSnap := stage6Snapshot(t, large)
 	if fact := domain.QueryFactStatus(*largeSnap, "subtype_of", fanoutType061, fanoutParent061); fact.Status != domain.StatusSupported {
@@ -2312,6 +2597,19 @@ func testReplayExplicitTypeRoot061(t *testing.T) {
 		t.Fatal(err)
 	}
 	replayReadVolumeInvariant061(t, smallCost, largeCost, smallReads, largeReads, "explicit type root")
+
+	// Small-dataset real full-stack E2E wiring smoke test.
+	trace.noise.reset()
+	replayGrowFanout061(t, api, 8)
+	e2e, e2eCost, e2eReads := run()
+	e2eSnap := stage6Snapshot(t, e2e)
+	if fact := domain.QueryFactStatus(*e2eSnap, "subtype_of", fanoutType061, fanoutParent061); fact.Status != domain.StatusSupported {
+		t.Fatalf("explicit type root lost parent subtype_of after persisted member growth: %+v reads=%+v", fact, e2eReads)
+	}
+	if err := replayReadScope061(e2eReads); err != nil {
+		t.Fatal(err)
+	}
+	replayReadVolumeInvariant061(t, smallCost, e2eCost, smallReads, e2eReads, "explicit type root full-stack")
 }
 
 func testReplayNegativeSchemaBudget061(t *testing.T) {

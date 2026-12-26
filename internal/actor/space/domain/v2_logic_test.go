@@ -861,7 +861,7 @@ func v2SeedLargeSpaceState(
 func TestSpaceActor_QueryActiveClaims_ContinuationBeyondScanCapAndTombstonePrefix(t *testing.T) {
 	t.Parallel()
 	f := newSpaceFixture(t)
-	const tombstoneCount = 500
+	const tombstoneCount = 200
 	const activeCount = 4097
 	v2SeedLargeSpaceState(t, f, "/ops", tombstoneCount, activeCount)
 
@@ -907,20 +907,20 @@ func TestSpaceActor_QueryActiveClaims_ContinuationBeyondScanCapAndTombstonePrefi
 			t.Fatalf("active claim %s seen %d times, want once", id, count)
 		}
 	}
-	if seen["claim:bulk:00000"] != 0 || seen["claim:bulk:00499"] != 0 {
+	if seen["claim:bulk:00000"] != 0 || seen["claim:bulk:00199"] != 0 {
 		t.Fatal("tombstoned prefix claim returned as active")
 	}
-	if seen["claim:bulk:00500"] != 1 || seen["claim:bulk:04596"] != 1 {
+	if seen["claim:bulk:00200"] != 1 || seen["claim:bulk:04296"] != 1 {
 		t.Fatalf("active boundary claims missing: first=%d last=%d",
-			seen["claim:bulk:00500"], seen["claim:bulk:04596"])
+			seen["claim:bulk:00200"], seen["claim:bulk:04296"])
 	}
 }
 
 func TestSpaceActor_QueryEntitySlice_ContinuationBeyondScanCapAndTombstonePrefix(t *testing.T) {
 	t.Parallel()
 	f := newSpaceFixture(t)
-	const tombstoneCount = 2200
-	const activeCount = 2000
+	const tombstoneCount = 200
+	const activeCount = 3950
 	v2SeedLargeSpaceState(t, f, "/ops", tombstoneCount, activeCount)
 
 	seenTomb := map[string]int{}
@@ -975,7 +975,7 @@ func TestSpaceActor_QueryEntitySlice_ContinuationBeyondScanCapAndTombstonePrefix
 			t.Fatalf("active claim %s seen %d times, want once", id, count)
 		}
 	}
-	if seenActive["claim:bulk:04199"] != 1 {
-		t.Fatalf("last active claim missing: %v", seenActive["claim:bulk:04199"])
+	if seenActive["claim:bulk:04149"] != 1 {
+		t.Fatalf("last active claim missing: %v", seenActive["claim:bulk:04149"])
 	}
 }

@@ -47,7 +47,10 @@ func composeRuntimeBin(t *testing.T) string {
 			return kind
 		}
 	}
-	t.Fatalf("compose TLC checks require docker or podman with image %s (set ERYA_TLC_RUNTIME to override)", tlcrunner.DefaultJavaImage)
+	if path, err := exec.LookPath("java"); err == nil && composeRuntimeProbe(path, "-version") {
+		return "java"
+	}
+	t.Fatalf("compose TLC checks require docker or podman with image %s, or local java (set ERYA_TLC_RUNTIME to override)", tlcrunner.DefaultJavaImage)
 	return ""
 }
 
