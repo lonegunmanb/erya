@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -24,8 +25,9 @@ import (
 )
 
 type verifyJob struct {
-	path      string
-	isCompose bool
+	path         string
+	isCompose    bool
+	isStandalone bool
 }
 
 func main() {
@@ -61,6 +63,13 @@ func run(force bool) error {
 	if err := specgen.PreflightModuleNames(specs, composes); err != nil {
 		return err
 	}
+	standalones, err := discoverStandaloneTLA(root)
+	if err != nil {
+		return err
+	}
+	if err := preflightStandaloneModuleNames(specs, composes, standalones); err != nil {
+		return err
+	}
 
 	jarPath := tla2tools.ResolveJarPath(filepath.Join(root, "tools", "tla", "tla2tools.jar"))
 	if err := tla2tools.Ensure(context.Background(), jarPath, os.Stdout); err != nil {
@@ -73,12 +82,15 @@ func run(force bool) error {
 	}
 	lockFile := filepath.Join(outDir, "proofs.lock.json")
 
-	jobs := make([]verifyJob, 0, len(specs)+len(composes))
+	jobs := make([]verifyJob, 0, len(specs)+len(composes)+len(standalones))
 	for _, s := range specs {
-		jobs = append(jobs, verifyJob{path: s, isCompose: false})
+		jobs = append(jobs, verifyJob{path: s})
 	}
 	for _, c := range composes {
 		jobs = append(jobs, verifyJob{path: c, isCompose: true})
+	}
+	for _, st := range standalones {
+		jobs = append(jobs, verifyJob{path: st, isStandalone: true})
 	}
 
 	logs := make([]string, len(jobs))
@@ -110,6 +122,28 @@ func run(force bool) error {
 
 func runVerifyJob(job verifyJob, outDir, lockFile, jarPath string, force bool) (string, error) {
 	var buf bytes.Buffer
+	workers := resolveTLCWorkers()
+
+	if job.isStandalone {
+		moduleName := strings.TrimSuffix(filepath.Base(job.path), ".tla")
+		specDir := filepath.Dir(job.path)
+		fmt.Fprintf(&buf, "standalone: verifying TLA+ for %s\n", job.path)
+		res, err := tlcrunner.Verify(context.Background(), tlcrunner.Options{
+			SpecName: moduleName,
+			SpecDir:  specDir,
+			JarPath:  jarPath,
+			LockFile: lockFile,
+			Force:    force,
+			Workers:  workers,
+		})
+		if err != nil {
+			return buf.String(), fmt.Errorf("verify standalone TLA %s: %w", moduleName, err)
+		}
+		fmt.Fprintf(&buf, "standalone: verified %s sha256=%s cacheHit=%t distinctStates=%d\n",
+			res.SpecName, res.SHA256, res.CacheHit, res.DistinctStates)
+		return buf.String(), nil
+	}
+
 	var moduleName string
 	var tlaBytes, cfgBytes []byte
 
@@ -151,7 +185,7 @@ func runVerifyJob(job verifyJob, outDir, lockFile, jarPath string, force bool) (
 		JarPath:  jarPath,
 		LockFile: lockFile,
 		Force:    force,
-		Workers:  1,
+		Workers:  workers,
 	})
 	if err != nil {
 		return buf.String(), fmt.Errorf("verify TLA %s: %w", moduleName, err)
@@ -159,6 +193,18 @@ func runVerifyJob(job verifyJob, outDir, lockFile, jarPath string, force bool) (
 	fmt.Fprintf(&buf, "specgen: verified %s sha256=%s cacheHit=%t distinctStates=%d\n",
 		res.SpecName, res.SHA256, res.CacheHit, res.DistinctStates)
 	return buf.String(), nil
+}
+
+func resolveTLCWorkers() int {
+	raw := strings.TrimSpace(os.Getenv("SOFA_TLC_WORKERS"))
+	if raw == "" {
+		return 1
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 {
+		return 1
+	}
+	return n
 }
 
 func syncAndCheckTLAFiles(dir string, files map[string][]byte) error {
@@ -229,6 +275,53 @@ func discoverComposes(root string) ([]string, error) {
 	}
 	sort.Strings(matches)
 	return matches, nil
+}
+
+func discoverStandaloneTLA(root string) ([]string, error) {
+	dir := filepath.Join(root, "verification", "tla", "draftsession")
+	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	} else if err != nil {
+		return nil, fmt.Errorf("stat standalone TLA directory %s: %w", dir, err)
+	}
+	matches, err := filepath.Glob(filepath.Join(dir, "*.tla"))
+	if err != nil {
+		return nil, fmt.Errorf("glob standalone TLA files in %s: %w", dir, err)
+	}
+	sort.Strings(matches)
+	return matches, nil
+}
+
+func preflightStandaloneModuleNames(specs, composes, standalones []string) error {
+	if len(standalones) == 0 {
+		return nil
+	}
+	seen := make(map[string]string, len(specs)+len(composes)+len(standalones))
+	for _, s := range specs {
+		ir, err := specgen.LoadAndValidate(s)
+		if err != nil {
+			return fmt.Errorf("preflight load spec %s: %w", s, err)
+		}
+		seen[ir.SpecName] = s
+	}
+	for _, c := range composes {
+		ir, err := specgen.LoadAndValidateCompose(c)
+		if err != nil {
+			return fmt.Errorf("preflight load compose %s: %w", c, err)
+		}
+		seen[ir.Name] = c
+	}
+	for _, st := range standalones {
+		name := strings.TrimSuffix(filepath.Base(st), ".tla")
+		if name == "" {
+			return fmt.Errorf("standalone TLA file %s has empty module name", st)
+		}
+		if prev, dup := seen[name]; dup {
+			return fmt.Errorf("duplicate TLA module name %q: standalone %s collides with %s", name, st, prev)
+		}
+		seen[name] = st
+	}
+	return nil
 }
 
 func findRepoRoot() (string, error) {

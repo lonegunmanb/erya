@@ -1,6 +1,13 @@
 {
   "version": 1,
   "proofs": {
+    "DraftSession": {
+      "spec_name": "DraftSession",
+      "sha256": "9ce84b52e245be6746d6e1fa486e552869fcd97d35f928dc7b81881bf62db9a7",
+      "states_generated": 1533437,
+      "distinct_states": 302776,
+      "verified_at_utc": "2026-12-26T08:21:51Z"
+    },
     "EryaCluster": {
       "spec_name": "EryaCluster",
       "sha256": "eb0f1ffbd25366bed95cab7a28fc9965fd1bc093982de0f80c60abce06fcb537",
