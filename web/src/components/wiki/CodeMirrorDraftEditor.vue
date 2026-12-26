@@ -52,6 +52,18 @@ import {
 import type { RetractLinkSpec, WikiPutResp } from '../../api/wiki'
 import type { WebSocketCtor } from '../../api/ws'
 import { diffLines } from './editor'
+import {
+  createMarkdownLivePreview,
+  createMarkdownViewModeController,
+  markdownLivePreviewTheme,
+  type EditorViewMode,
+} from './markdownLivePreview'
+import {
+  createPrimitiveCapsulesExtension,
+  primitiveCapsulesTheme,
+  type CapsuleFocusPayload,
+  type PrimitiveCapsuleRegistry,
+} from './primitiveCapsuleWidgets'
 
 type SyncState = 'idle' | 'synced' | 'dirty' | 'syncing' | 'recovery' | 'error'
 
@@ -87,6 +99,8 @@ const props = withDefaults(
     extraExtensions?: Extension[]
     showStatusBar?: boolean
     canPublish?: boolean
+    initialViewMode?: EditorViewMode
+    capsuleRegistry?: PrimitiveCapsuleRegistry
   }>(),
   {
     disabled: false,
@@ -103,6 +117,8 @@ const props = withDefaults(
     extraExtensions: () => [],
     showStatusBar: true,
     canPublish: false,
+    initialViewMode: 'rendered',
+    capsuleRegistry: undefined,
   },
 )
 
@@ -122,6 +138,8 @@ const emit = defineEmits<{
   (e: 'recovery-resolved', payload: { mode: 'merge' | 'local' | 'server' | 'receipt'; content: string; draftRev: number }): void
   (e: 'publish-conflict', conflict: StalePublishConflict): void
   (e: 'published', response: WikiPutResp): void
+  (e: 'capsule-focus', payload: CapsuleFocusPayload): void
+  (e: 'view-mode-change', mode: EditorViewMode): void
 }>()
 
 const cmHostRef = ref<HTMLElement | null>(null)
@@ -135,6 +153,7 @@ const copiedDraftId = ref(false)
 const publishing = ref(false)
 const canUndo = ref(false)
 const canRedo = ref(false)
+const viewMode = ref<EditorViewMode>(props.initialViewMode)
 const liveDocText = ref(normalizeLineEndings(props.modelValue))
 const recoveryOutcome = ref<
   Extract<HistoryPrunedRecoveryOutcome, { kind: 'three_way_merge_required' }> | null
@@ -167,6 +186,32 @@ const localClientId = `web_${Math.random().toString(36).slice(2, 10)}`
 const editableCompartment = new Compartment()
 const readOnlyCompartment = new Compartment()
 const extraExtensionsCompartment = new Compartment()
+const viewModeController = createMarkdownViewModeController()
+
+function buildRenderedExtensions(): Extension[] {
+  return [
+    createMarkdownLivePreview(),
+    createPrimitiveCapsulesExtension({
+      onCapsuleFocus: (payload) => emit('capsule-focus', payload),
+      registry: props.capsuleRegistry,
+    }),
+  ]
+}
+
+function setViewMode(nextMode: EditorViewMode): void {
+  if (viewMode.value === nextMode) {
+    return
+  }
+  viewMode.value = nextMode
+  if (editorView) {
+    viewModeController.reconfigure(editorView, nextMode, buildRenderedExtensions())
+  }
+  emit('view-mode-change', nextMode)
+}
+
+function toggleViewMode(): void {
+  setViewMode(viewMode.value === 'rendered' ? 'source' : 'rendered')
+}
 
 let syncedDocLength = normalizeLineEndings(props.modelValue).length
 let lastSyncedMarkdown = normalizeLineEndings(props.modelValue)
@@ -346,6 +391,9 @@ function buildExtensions(startVersion: number): Extension[] {
     editableCompartment.of(EditorView.editable.of(!props.disabled)),
     readOnlyCompartment.of(EditorState.readOnly.of(props.disabled)),
     extraExtensionsCompartment.of(props.extraExtensions),
+    markdownLivePreviewTheme,
+    primitiveCapsulesTheme,
+    viewModeController.initialExtension(viewMode.value, buildRenderedExtensions()),
     cm6Theme,
     EditorView.domEventHandlers({
       compositionstart: () => {
@@ -1611,6 +1659,16 @@ watch(
   },
 )
 
+watch(
+  () => props.capsuleRegistry,
+  () => {
+    if (!editorView || viewMode.value !== 'rendered') {
+      return
+    }
+    viewModeController.reconfigure(editorView, 'rendered', buildRenderedExtensions())
+  },
+)
+
 onMounted(() => {
   disposed = false
   const initialDoc = normalizeLineEndings(props.modelValue)
@@ -1656,6 +1714,9 @@ defineExpose({
   replaceRangeLocal,
   canUndo,
   canRedo,
+  viewMode,
+  setViewMode,
+  toggleViewMode,
   undoLocal,
   redoLocal,
   applyRemoteDelta: applySingleRemoteDelta,
@@ -1676,41 +1737,56 @@ defineExpose({
     data-testid="cm6-draft-editor"
   >
     <div
-      v-if="showStatusBar && activeDraftId"
+      v-if="showStatusBar"
       class="cm6-status-bar"
       data-testid="draft-collab-status-bar"
     >
       <div class="cm6-status-bar__identity">
-        <span class="cm6-draft-id" data-testid="draft-id-label">{{ activeDraftId }}</span>
-        <button
-          type="button"
-          class="cm6-copy-btn"
-          data-testid="copy-draft-id-button"
-          :aria-label="`复制草稿编号 ${activeDraftId}`"
-          @click="copyDraftId"
-        >
-          {{ copiedDraftId ? '已复制' : '复制 ID' }}
-        </button>
-        <span class="cm6-rev-badge" data-testid="draft-rev-badge">rev {{ syncedRev }}</span>
+        <template v-if="activeDraftId">
+          <span class="cm6-draft-id" data-testid="draft-id-label">{{ activeDraftId }}</span>
+          <button
+            type="button"
+            class="cm6-copy-btn"
+            data-testid="copy-draft-id-button"
+            :aria-label="`复制草稿编号 ${activeDraftId}`"
+            @click="copyDraftId"
+          >
+            {{ copiedDraftId ? '已复制' : '复制 ID' }}
+          </button>
+          <span class="cm6-rev-badge" data-testid="draft-rev-badge">rev {{ syncedRev }}</span>
+        </template>
       </div>
       <div class="cm6-status-bar__state">
-        <span
-          class="cm6-sync-pill"
-          :data-state="syncState"
-          data-testid="draft-sync-status"
-        >
-          {{ syncStatusLabel }}
-        </span>
         <button
-          v-if="canPublish && collabApi"
           type="button"
-          class="cm6-publish-btn"
-          data-testid="dual-cas-publish-button"
-          :disabled="publishButtonDisabled"
-          @click="publishDraftDualCAS()"
+          class="cm6-mode-toggle-btn"
+          :class="{ 'is-source': viewMode === 'source' }"
+          :aria-pressed="viewMode === 'source'"
+          data-testid="cm6-view-mode-toggle"
+          @mousedown.prevent
+          @click="toggleViewMode"
         >
-          {{ publishing ? '发布中…' : '发布草稿' }}
+          {{ viewMode === 'rendered' ? '渲染视图 · 切至源码' : '源码视图 · 切至渲染' }}
         </button>
+        <template v-if="activeDraftId">
+          <span
+            class="cm6-sync-pill"
+            :data-state="syncState"
+            data-testid="draft-sync-status"
+          >
+            {{ syncStatusLabel }}
+          </span>
+          <button
+            v-if="canPublish && collabApi"
+            type="button"
+            class="cm6-publish-btn"
+            data-testid="dual-cas-publish-button"
+            :disabled="publishButtonDisabled"
+            @click="publishDraftDualCAS()"
+          >
+            {{ publishing ? '发布中…' : '发布草稿' }}
+          </button>
+        </template>
       </div>
     </div>
 
@@ -1938,6 +2014,7 @@ defineExpose({
 }
 
 .cm6-copy-btn,
+.cm6-mode-toggle-btn,
 .cm6-publish-btn,
 .cm6-banner-btn {
   padding: 3px 8px;
@@ -1948,6 +2025,11 @@ defineExpose({
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
+}
+
+.cm6-mode-toggle-btn.is-source {
+  border-color: var(--erya-sig-tactical-ice, #4d7396);
+  background: rgba(77, 115, 150, 0.16);
 }
 
 .cm6-publish-btn:disabled,
