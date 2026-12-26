@@ -54,23 +54,26 @@ type Options struct {
 
 // Server hosts the L3 control-plane HTTP API.
 type Server struct {
-	handler     http.Handler
-	coordinator *EvalCoordinator
-	client      *ActorClient
-	draftAuthz  *draftAuthzHandlers
-	awareness   *AwarenessHub
-	mcpServer   *mcpserver.Server
+	handler        http.Handler
+	coordinator    *EvalCoordinator
+	client         *ActorClient
+	draftAuthz     *draftAuthzHandlers
+	awareness      *AwarenessHub
+	mcpServer      *mcpserver.Server
+	workspaceID    domain.WorkspaceID
+	uriResolver    *URIResolver
+	jsonldExporter *JSONLDExporter
 }
 
 // NewServer builds the HTTP control plane over relay.ActorInvoker.
 func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
+	wsID, err := InitOrLoadWorkspaceID(opts.StateDir, opts.WorkspaceID, opts.EphemeralBackend)
+	if err != nil {
+		return nil, err
+	}
+	opts.WorkspaceID = wsID
 	client, err := newActorClientWithOptions(
-		invoker,
-		opts.StateDir,
-		opts.BootstrapAdmin,
-		opts.BackendID,
-		opts.BackendGeneration,
-		opts.EphemeralBackend,
+		invoker, opts.StateDir, opts.BootstrapAdmin, opts.BackendID, opts.BackendGeneration, opts.EphemeralBackend,
 	)
 	if err != nil {
 		return nil, err
@@ -105,6 +108,10 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 	awarenessHub := NewAwarenessHub(opts.AwarenessTTL, opts.Now)
 	replay := newProcessReplayHandler(client, coordinator, wikiStore)
 	inbox := newInboxHandlers(client, wikiStore, wiki)
+	uriResolver, jsonldExporter, err := newServerURIHandlers(wsID, client, opts)
+	if err != nil {
+		return nil, err
+	}
 	apiAuth := mcpDelegationAwareAuthenticator(opts.Authenticator, delegationStore, opts.Now)
 	router := chi.NewRouter()
 	configureWebUI(router)
@@ -121,6 +128,7 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 			r.Use(DelegationMiddleware(delegationStore, opts.Now))
 			registerCoreAPIRoutes(r, handlers, spaces, archive, graph, events, searchHandlers, inbox)
 			registerV2AndCollabRoutes(r, v2, sessionHandlers, blobHandlers, wiki, draftAuthz, draftCollab, replay)
+			registerURIRoutes(r, uriResolver, jsonldExporter)
 		})
 	})
 	mcpSrv, err := mountMCPServer(router, client, opts, delegationStore, awarenessHub, draftCollab)
@@ -128,12 +136,15 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 		return nil, err
 	}
 	return &Server{
-		handler:     router,
-		coordinator: coordinator,
-		client:      client,
-		draftAuthz:  draftAuthz,
-		awareness:   awarenessHub,
-		mcpServer:   mcpSrv,
+		handler:        router,
+		coordinator:    coordinator,
+		client:         client,
+		draftAuthz:     draftAuthz,
+		awareness:      awarenessHub,
+		mcpServer:      mcpSrv,
+		workspaceID:    wsID,
+		uriResolver:    uriResolver,
+		jsonldExporter: jsonldExporter,
 	}, nil
 }
 
@@ -259,6 +270,32 @@ func registerProcessPublishRoutes(r chi.Router, wiki *wikiHandlers, replay *proc
 	r.Post("/processes/{entityID}/replay", replay.handleProcessReplay)
 }
 
+func registerURIRoutes(r chi.Router, resolver *URIResolver, exporter *JSONLDExporter) {
+	if resolver != nil {
+		r.Get("/resolve", resolver.handleResolve)
+	}
+	if exporter != nil {
+		r.Get("/entities/{entityID}/export.jsonld", exporter.handleExportJSONLD)
+	}
+}
+
+func newServerURIHandlers(
+	wsID domain.WorkspaceID,
+	client *ActorClient,
+	opts Options,
+) (*URIResolver, *JSONLDExporter, error) {
+	backend := newServerURIResolverBackend(client, opts.CollabStore, opts.BlobStore, opts.StateDir)
+	uriResolver, err := NewURIResolver(wsID, backend)
+	if err != nil {
+		return nil, nil, err
+	}
+	jsonldExporter, err := NewJSONLDExporter(uriResolver, newServerExportRelationsProvider(client))
+	if err != nil {
+		return nil, nil, err
+	}
+	return uriResolver, jsonldExporter, nil
+}
+
 func configureWebUI(router chi.Router) {
 	webHandler := webui.Handler()
 	router.NotFound(func(w http.ResponseWriter, r *http.Request) {
@@ -328,6 +365,30 @@ func (s *Server) MCPServer() *mcpserver.Server {
 // AwarenessHub returns the in-memory transient browser awareness hub.
 func (s *Server) AwarenessHub() *AwarenessHub {
 	return s.awareness
+}
+
+// WorkspaceID returns the immutable local WorkspaceID for this server.
+func (s *Server) WorkspaceID() domain.WorkspaceID {
+	if s == nil {
+		return ""
+	}
+	return s.workspaceID
+}
+
+// URIResolver returns the unified erya:// URI resolver for this server.
+func (s *Server) URIResolver() *URIResolver {
+	if s == nil {
+		return nil
+	}
+	return s.uriResolver
+}
+
+// JSONLDExporter returns the canonical JSON-LD 1.1 exporter for this server.
+func (s *Server) JSONLDExporter() *JSONLDExporter {
+	if s == nil {
+		return nil
+	}
+	return s.jsonldExporter
 }
 
 func mcpAuthMiddleware(
