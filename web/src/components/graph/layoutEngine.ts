@@ -806,21 +806,21 @@ export function buildNetworkLayout(resp: GraphPreviewResp): LayoutState {
     }
 
     const n = bfsOrder.length
-    const idealLen = Math.max(300, Math.min(420, 260 + n * 10))
-    const initR = Math.max(idealLen * 0.85, (n * 150) / (Math.PI * 2))
+    const idealLen = 200
+    const initR = Math.max(idealLen * 0.75, (n * 95) / (Math.PI * 2))
     bfsOrder.forEach((id, idx) => {
       const angle = -Math.PI / 2 + (idx * Math.PI * 2) / n
-      pos[id] = { x: Math.cos(angle) * initR, y: Math.sin(angle) * initR }
+      pos[id] = { x: Math.cos(angle) * initR * 1.25, y: Math.sin(angle) * initR * 0.85 }
     })
 
-    // Stage 1a: Deterministic Fruchterman-Reingold force-directed layout.
+    // Stage 1a: Compact deterministic Fruchterman-Reingold force-directed layout.
     const iterations = 160
     const k = idealLen
     for (let iter = 0; iter < iterations; iter += 1) {
       const disp: Record<string, { dx: number; dy: number }> = {}
       for (const id of bfsOrder) disp[id] = { dx: 0, dy: 0 }
 
-      // Pairwise repulsion between all connected entities.
+      // Pairwise repulsion between all connected entities (damped long-range, firm short-range).
       for (let i = 0; i < n; i += 1) {
         const u = bfsOrder[i]
         const pu = pos[u]
@@ -835,7 +835,7 @@ export function buildNetworkLayout(resp: GraphPreviewResp): LayoutState {
             dy = 1.5
             dist = Math.hypot(dx, dy)
           }
-          const force = (k * k) / dist + (dist < 220 ? ((220 - dist) * 6) : 0)
+          const force = (k * k * 0.5) / dist + (dist < 170 ? (170 - dist) * 5 : 0)
           const fx = (dx / dist) * force
           const fy = (dy / dist) * force
           disp[u].dx += fx
@@ -845,7 +845,7 @@ export function buildNetworkLayout(resp: GraphPreviewResp): LayoutState {
         }
       }
 
-      // Spring attraction along entity edges (extra length when parallel claims exist).
+      // Spring attraction along entity edges (compact length, slight allowance for parallel claims).
       for (const [u, v] of entityPairs) {
         const pu = pos[u]
         const pv = pos[v]
@@ -853,8 +853,8 @@ export function buildNetworkLayout(resp: GraphPreviewResp): LayoutState {
         const dy = pu.y - pv.y
         const dist = Math.max(Math.hypot(dx, dy), 1)
         const parallelCount = pairClaims.get(`${u}||${v}`)?.length ?? 1
-        const targetLen = k + Math.max(0, parallelCount - 1) * 45
-        const force = ((dist - targetLen) * dist) / (targetLen * 1.2)
+        const targetLen = k + Math.max(0, parallelCount - 1) * 28
+        const force = ((dist - targetLen) * dist) / (targetLen * 0.9)
         const fx = (dx / dist) * force
         const fy = (dy / dist) * force
         disp[u].dx -= fx
@@ -863,13 +863,13 @@ export function buildNetworkLayout(resp: GraphPreviewResp): LayoutState {
         disp[v].dy += fy
       }
 
-      // Mild centering gravity so disconnected components stay cohesive.
+      // Cohesive centering gravity (slightly stronger vertically for widescreen fit).
       for (const id of bfsOrder) {
-        disp[id].dx -= pos[id].x * 0.04
-        disp[id].dy -= pos[id].y * 0.04
+        disp[id].dx -= pos[id].x * 0.16
+        disp[id].dy -= pos[id].y * 0.24
       }
 
-      const temp = (1 - iter / iterations) * 90 + 4
+      const temp = (1 - iter / iterations) * 70 + 3
       for (const id of bfsOrder) {
         const d = disp[id]
         const mag = Math.hypot(d.dx, d.dy)
@@ -915,9 +915,9 @@ export function buildNetworkLayout(resp: GraphPreviewResp): LayoutState {
       if (!improved) break
     }
 
-    // Stage 1c: Push entities away from unrelated edges & enforce minimum entity separation.
-    const minEntityEdgeClearance = 100
-    const minEntityDist = 200
+    // Stage 1c: Push entities away from unrelated edges & enforce compact minimum separation.
+    const minEntityEdgeClearance = 74
+    const minEntityDist = 165
     for (let pass = 0; pass < 24; pass += 1) {
       let moved = false
       for (const id of bfsOrder) {
@@ -989,17 +989,23 @@ export function buildNetworkLayout(resp: GraphPreviewResp): LayoutState {
     }
   }
 
-  // Stage 2: Place isolated entities neatly in a left-side column clear of the network.
+  // Stage 2: Place isolated entities neatly in compact left-side column(s) clear of the network.
   if (isolatedEntities.length > 0) {
     let minX = 0
     for (const p of Object.values(pos)) {
       if (p.x < minX) minX = p.x
     }
-    const colX = connectedEntities.length > 0 ? minX - 240 : 0
-    const rowStep = 136
-    const startY = -((isolatedEntities.length - 1) * rowStep) / 2
+    const maxPerCol = 6
+    const cols = Math.ceil(isolatedEntities.length / maxPerCol)
+    const rowsPerCol = Math.ceil(isolatedEntities.length / cols)
+    const baseColX = connectedEntities.length > 0 ? minX - 165 : 0
+    const colStep = 148
+    const rowStep = 96
+    const startY = -((rowsPerCol - 1) * rowStep) / 2
     isolatedEntities.forEach((id, idx) => {
-      pos[id] = { x: colX, y: startY + idx * rowStep }
+      const col = Math.floor(idx / rowsPerCol)
+      const row = idx % rowsPerCol
+      pos[id] = { x: baseColX - col * colStep, y: startY + row * rowStep }
     })
   }
 
@@ -1017,7 +1023,7 @@ export function buildNetworkLayout(resp: GraphPreviewResp): LayoutState {
     const pu = nodes[u]
     const pv = nodes[v]
     if (!pu || !pv) continue
-    placeBetweenEndpoints(claims, pu, pv, 68)
+    placeBetweenEndpoints(claims, pu, pv, 52)
     for (const claim of claims) placedNodes.push(claim)
   }
 
@@ -1062,7 +1068,7 @@ export function buildNetworkLayout(resp: GraphPreviewResp): LayoutState {
   standaloneClaims.sort((a, b) => a.id.localeCompare(b.id))
   for (const claim of standaloneClaims) {
     const owner = nodes[claim.entityId ?? claim.fromEntity ?? raw.rootId] ?? { x: 0, y: 0 }
-    const spot = findClearestSpot(owner, claim.radius, [112, 160, 210])
+    const spot = findClearestSpot(owner, claim.radius, [84, 124, 164])
     claim.x = spot.x
     claim.y = spot.y
     placedNodes.push(claim)
@@ -1074,7 +1080,7 @@ export function buildNetworkLayout(resp: GraphPreviewResp): LayoutState {
     .sort((a, b) => a.id.localeCompare(b.id))
   for (const obs of obsNodes) {
     const parent = nodes[obs.parentId ?? raw.rootId] ?? { x: 0, y: 0 }
-    const spot = findClearestSpot(parent, obs.radius, [78, 122, 168, 214])
+    const spot = findClearestSpot(parent, obs.radius, [56, 88, 124, 160])
     obs.x = spot.x
     obs.y = spot.y
     placedNodes.push(obs)
@@ -1853,7 +1859,7 @@ export function dragNode(
         const [u, v] = key.split('||')
         const pu = nodes[u]
         const pv = nodes[v]
-        if (pu && pv) placeBetweenEndpoints(claims, pu, pv, 68)
+        if (pu && pv) placeBetweenEndpoints(claims, pu, pv, 52)
       }
     }
     return { ...base, nodes, branchAngles: { ...state.branchAngles } }
