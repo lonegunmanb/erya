@@ -23,6 +23,8 @@ import { renderWikiMarkdown, type WikiSelection } from './markdown'
 import InsertObjectPopover from './InsertObjectPopover.vue'
 import InlineCommentThread from './InlineCommentThread.vue'
 import MediaEvidencePlayer from './MediaEvidencePlayer.vue'
+import CodeMirrorDraftEditor from './CodeMirrorDraftEditor.vue'
+import { createDraftCollabApi, type DraftCollabApi } from '../../api/draftCollab'
 import {
   captureDraftSessionFence,
   chooseHydratedDraft,
@@ -90,6 +92,9 @@ const props = withDefaults(
     proposalBaseMarkdown?: string
     proposalBaseVersion?: number
     comments?: ReviewComment[]
+    collabApi?: DraftCollabApi | null
+    draftId?: string
+    draftRev?: number
   }>(),
   {
     canGovern: false,
@@ -100,6 +105,9 @@ const props = withDefaults(
     proposalBaseMarkdown: '',
     proposalBaseVersion: -1,
     comments: () => [],
+    collabApi: null,
+    draftId: '',
+    draftRev: 0,
   },
 )
 
@@ -114,6 +122,27 @@ const emit = defineEmits<{
 
 const paneRef = ref<HTMLElement | null>(null)
 const editorRef = ref<HTMLTextAreaElement | null>(null)
+const cmEditorRef = ref<InstanceType<typeof CodeMirrorDraftEditor> | null>(null)
+const cmCanUndo = ref(false)
+const cmCanRedo = ref(false)
+const hydratedDraftId = ref('')
+const hydratedDraftRev = ref(0)
+const defaultCollabApi = createDraftCollabApi()
+const effectiveCollabApi = computed<DraftCollabApi | null>(
+  () => props.collabApi ?? defaultCollabApi,
+)
+const effectiveDraftId = computed(() => props.draftId || hydratedDraftId.value)
+const effectiveDraftRev = computed(() =>
+  props.draftId ? props.draftRev : hydratedDraftRev.value,
+)
+const canCollabPublish = computed(
+  () =>
+    !partialLocked.value &&
+    !props.historical &&
+    permissionState.value !== 'unknown' &&
+    !conflictBlocking.value,
+)
+let lastFocusTarget: 'cm' | 'textarea' = 'cm'
 const editorMirrorRef = ref<HTMLElement | null>(null)
 const editorScrollTop = ref(0)
 const editorLineMetrics = ref<{ top: number; height: number }[]>([])
@@ -1054,6 +1083,14 @@ async function hydrateDraft(): Promise<void> {
         return
       }
       if (serverDraftPresent(draft)) {
+        const collabDraft = draft as { draft_id?: string; draft_rev?: number }
+        if (typeof collabDraft.draft_id === 'string' && collabDraft.draft_id.trim() !== '') {
+          hydratedDraftId.value = collabDraft.draft_id.trim()
+          hydratedDraftRev.value =
+            typeof collabDraft.draft_rev === 'number' && Number.isFinite(collabDraft.draft_rev)
+              ? collabDraft.draft_rev
+              : 1
+        }
         server = {
           source: 'server',
           content_markdown: draft.content_markdown ?? '',
@@ -1226,7 +1263,8 @@ async function hydrateDraft(): Promise<void> {
   const effectiveBufferVersion =
     typeof provenanceVersion === 'number'
       ? provenanceVersion
-      : chosen.content_markdown === baseMarkdown.value
+      : chosen.content_markdown === baseMarkdown.value ||
+          (chosen.source === 'server' && hydratedDraftId.value !== '')
         ? props.wiki.version
         : 0
   const effectiveBufferBase =
@@ -1378,6 +1416,16 @@ function applyContent(next: string, record = true): void {
 }
 
 function undo(): void {
+  if (partialLocked.value) {
+    return
+  }
+  if (cmEditorRef.value && cmCanUndo.value) {
+    if (cmEditorRef.value.undoLocal()) {
+      atTrigger.value = null
+      closePopover(false)
+      return
+    }
+  }
   if (undoStack.value.length === 0) {
     return
   }
@@ -1392,6 +1440,16 @@ function undo(): void {
 }
 
 function redo(): void {
+  if (partialLocked.value) {
+    return
+  }
+  if (cmEditorRef.value && cmCanRedo.value) {
+    if (cmEditorRef.value.redoLocal()) {
+      atTrigger.value = null
+      closePopover(false)
+      return
+    }
+  }
   if (redoStack.value.length === 0) {
     return
   }
@@ -1638,14 +1696,32 @@ function handleEditorScroll(event?: Event): void {
 }
 
 function handleCursorActivity(event: Event): void {
-  const element = event.target as HTMLTextAreaElement
-  captureSelection(element)
+  const isTextarea =
+    typeof HTMLTextAreaElement !== 'undefined' && event.target instanceof HTMLTextAreaElement
+  lastFocusTarget = isTextarea ? 'textarea' : 'cm'
+  if (isTextarea) {
+    const element = event.target as HTMLTextAreaElement
+    captureSelection(element)
+    if (partialLocked.value) {
+      atTrigger.value = null
+      hintAnchor.value = null
+      return
+    }
+    atTrigger.value = detectAtTrigger(content.value, cursorOf(element))
+    updateHintAnchor()
+    return
+  }
+  const sel = cmEditorRef.value?.getSelection()
+  if (sel) {
+    lastSelection.value = sel
+  }
   if (partialLocked.value) {
     atTrigger.value = null
     hintAnchor.value = null
     return
   }
-  atTrigger.value = detectAtTrigger(content.value, cursorOf(element))
+  const text = cmEditorRef.value?.getContent() ?? content.value
+  atTrigger.value = detectAtTrigger(text, sel?.end ?? text.length)
   updateHintAnchor()
 }
 
@@ -1737,10 +1813,16 @@ function handleEditorKeydown(event: KeyboardEvent): void {
     return
   }
   if (event.key === 'Tab' && !event.shiftKey && !mod && !event.altKey) {
-    const element = event.target as HTMLTextAreaElement
-    const trigger = partialLocked.value
-      ? null
-      : detectAtTrigger(element.value, cursorOf(element))
+    const isTextarea =
+      typeof HTMLTextAreaElement !== 'undefined' && event.target instanceof HTMLTextAreaElement
+    lastFocusTarget = isTextarea ? 'textarea' : 'cm'
+    const text = isTextarea
+      ? (event.target as HTMLTextAreaElement).value
+      : (cmEditorRef.value?.getContent() ?? content.value)
+    const cursor = isTextarea
+      ? cursorOf(event.target as HTMLTextAreaElement)
+      : (cmEditorRef.value?.getSelection().end ?? text.length)
+    const trigger = partialLocked.value ? null : detectAtTrigger(text, cursor)
     if (trigger) {
       event.preventDefault()
       captureReturnFocus()
@@ -1761,7 +1843,10 @@ function handleEditorKeydown(event: KeyboardEvent): void {
       relationEditLinkId.value = ''
       relationEditOriginalSignature.value = ''
       lastSelection.value = { start: trigger.end, end: trigger.end }
-      popoverAnchor.value = caretAnchor(element, trigger.end)
+      const cmAnchor = !isTextarea ? cmEditorRef.value?.getCaretCoords(trigger.end) : null
+      popoverAnchor.value = cmAnchor
+        ? clampAnchor(cmAnchor)
+        : caretAnchor(isTextarea ? (event.target as HTMLTextAreaElement) : editorRef.value, trigger.end)
       hintAnchor.value = null
       popoverOpen.value = true
       focusPopoverSearch()
@@ -1901,12 +1986,16 @@ function handleInsert(
     sourceMode.value = true
   }
   void nextTick(() => {
+    cmEditorRef.value?.setSelection(cursor, cursor)
     const element = editorRef.value
-    if (!element) {
-      return
+    if (element) {
+      element.setSelectionRange(cursor, cursor)
     }
-    element.focus()
-    element.setSelectionRange(cursor, cursor)
+    if (lastFocusTarget === 'cm' && cmEditorRef.value) {
+      cmEditorRef.value.focus()
+    } else {
+      element?.focus()
+    }
   })
 }
 
@@ -1927,8 +2016,13 @@ async function jumpToTarget(target: NavTarget): Promise<void> {
     const lineText = lines[lineIndex] ?? target.text
     const offset = offsetForLineCol(content.value, target.line, 1)
     const end = Math.min(content.value.length, offset + lineText.length)
-    element.focus()
+    cmEditorRef.value?.setSelection(offset, end)
     element.setSelectionRange(offset, end)
+    if (lastFocusTarget === 'cm' && cmEditorRef.value) {
+      cmEditorRef.value.focus()
+    } else {
+      element.focus()
+    }
     element.scrollTop = Math.max(0, lineIndex * 21 - 40)
     editorScrollTop.value = element.scrollTop
     return
@@ -2071,6 +2165,19 @@ async function saveDraft(): Promise<void> {
   const provenanceBase = bufferBaseMarkdown.value
   if (!isDraftSessionFenceCurrent(fence) || entityId.value !== entity) {
     savingDraft.value = false
+    return
+  }
+  if (effectiveDraftId.value !== '' && cmEditorRef.value) {
+    try {
+      await cmEditorRef.value.flushLocalDeltas()
+      if (!isDraftSessionFenceCurrent(fence) || entityId.value !== entity) {
+        return
+      }
+      setStatus('success', '草稿已同步到服务端。')
+      emit('saved-draft', { content_markdown: content.value, summary: draftSummary })
+    } finally {
+      savingDraft.value = false
+    }
     return
   }
   bumpDraftToken(principal, entity)
@@ -2413,6 +2520,26 @@ async function submitWiki(retractLinks: RetractLinkSpec[]): Promise<void> {
     permissionState.value === 'unknown' ||
     conflictBlocking.value
   ) {
+    return
+  }
+  if (effectiveDraftId.value !== '' && cmEditorRef.value) {
+    submitting.value = true
+    try {
+      const result = await cmEditorRef.value.publishDraftDualCAS({
+        summary: summary.value.trim() || '词条修订',
+        retractLinks: normalizeRetractSpecs(retractLinks),
+      })
+      if (result.ok) {
+        hydratedDraftId.value = ''
+        hydratedDraftRev.value = 0
+        clearLocalDraft(entityId.value, captureDraftSessionFence().principal)
+        setStatus('success', '已通过双版本 CAS 发布草稿。')
+      }
+    } catch (error) {
+      setStatus('error', error instanceof Error ? error.message : '发布草稿失败')
+    } finally {
+      submitting.value = false
+    }
     return
   }
   if (typeof props.api.putWiki !== 'function') {
@@ -3156,7 +3283,7 @@ function statusGlyph(kind: string): string {
         <button
           type="button"
           class="tool-button"
-          :disabled="undoStack.length === 0 || partialLocked"
+          :disabled="(!cmCanUndo && undoStack.length === 0) || partialLocked"
           title="撤销 (Ctrl+Z)"
           data-testid="editor-undo"
           @click="undo"
@@ -3166,7 +3293,7 @@ function statusGlyph(kind: string): string {
         <button
           type="button"
           class="tool-button"
-          :disabled="redoStack.length === 0 || partialLocked"
+          :disabled="(!cmCanRedo && redoStack.length === 0) || partialLocked"
           title="重做 (Ctrl+Y)"
           data-testid="editor-redo"
           @click="redo"
@@ -3595,20 +3722,29 @@ function statusGlyph(kind: string): string {
           <template v-else-if="sourceMode">
             <div class="context-source-wrap">
               <div class="textarea-shell">
-                <textarea
-                  ref="editorRef"
-                  class="wiki-editor-textarea"
-                  :class="{ 'has-syntax-errors': syntaxErrors.length > 0 }"
-                  :value="content"
+                <CodeMirrorDraftEditor
+                  ref="cmEditorRef"
+                  :model-value="content"
                   :disabled="partialLocked"
-                  spellcheck="false"
-                  aria-label="词条 Markdown 正文"
-                  data-testid="wiki-editor-textarea"
+                  :has-syntax-errors="syntaxErrors.length > 0"
+                  :entity-id="entityId"
+                  :document-version="bufferBaseVersion"
+                  :summary="summary"
+                  :collab-api="effectiveCollabApi"
+                  :draft-id="effectiveDraftId"
+                  :draft-rev="effectiveDraftRev"
+                  :auto-create-draft="true"
+                  :can-publish="canCollabPublish"
+                  @textarea-el="(el) => (editorRef = el)"
+                  @update:model-value="(val) => applyContent(val, false)"
+                  @history-change="({ canUndo: u, canRedo: r }) => { cmCanUndo = u; cmCanRedo = r }"
+                  @draft-created="({ draftId: id, draftRev: rev }) => { hydratedDraftId = id; hydratedDraftRev = rev }"
                   @input="handleInput"
                   @keydown="handleEditorKeydown"
                   @scroll="handleEditorScroll"
                   @click="handleCursorActivity"
                   @keyup="handleCursorActivity"
+                  @published="(resp) => emit('published', resp)"
                 />
                 <div
                   ref="editorMirrorRef"
