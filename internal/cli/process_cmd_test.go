@@ -70,14 +70,6 @@ func runSlice062(t *testing.T, endpoint, stdin string, args ...string) runResult
 	return runResult{err: err, code: ExitCode(err), stdout: stdout.String(), stderr: stderr.String()}
 }
 
-// Check availability by exact command path so a parent resolving unknown args
-// cannot turn a missing command into a passing negative test. Once a command
-// is registered, its failures are evaluated normally.
-func slice062CommandExists(group, name string) bool {
-	cmd, rest, err := NewRootCmd().Find([]string{group, name})
-	return err == nil && cmd != nil && cmd.CommandPath() == "erya "+group+" "+name && len(rest) == 0
-}
-
 func slice062Success(t *testing.T, result runResult) {
 	t.Helper()
 	if result.code != ExitOK || result.stderr != "" {
@@ -229,9 +221,6 @@ func testSlice062ProcessJSON(t *testing.T) {
 			wantBody := json.RawMessage(fmt.Sprintf(`{"effective_at":%q,"known_at":%q,%s}`, slice062Effective, slice062Known, strings.Join(test.body, ",")))
 			result := runSlice062(t, wire.url, "", append(args, test.flags...)...)
 			calls := wire.takeCalls()
-			if !slice062CommandExists("process", test.name) {
-				t.Skip("PENDING_IMPL: process command sends its flags to the Wave B route and emits one JSON object")
-			}
 			slice062Success(t, result)
 			if len(calls) != 1 {
 				t.Fatalf("process sent %d requests, want 1: %+v", len(calls), calls)
@@ -251,9 +240,6 @@ func testSlice062ProcessJSON(t *testing.T) {
 		result := runSlice062(t, wire.url, "", "process", "replay", slice062Instance, "--effective-at", slice062Effective,
 			"--known-at", slice062Known, "--snapshot", "snapshot:old/71", "--dimension", "process", "--json")
 		calls := wire.takeCalls()
-		if !slice062CommandExists("process", "replay") {
-			t.Skip("PENDING_IMPL: an unsupported replay dimension is rejected locally or by HTTP 400")
-		}
 		switch len(calls) {
 		case 0: // Local rejection is also valid.
 		case 1:
@@ -308,9 +294,6 @@ func testSlice062ReplayCoverage(t *testing.T) {
 		}
 		result := run(args)
 		calls := wire.takeCalls()
-		if !slice062CommandExists("process", "replay") {
-			t.Skip("PENDING_IMPL: replay exit reflects coverage independently of output format, with JSON and warnings on separate streams")
-		}
 		if len(calls) != 1 {
 			t.Fatalf("replay sent %d requests, want 1: %+v", len(calls), calls)
 		}
@@ -560,9 +543,6 @@ func testSlice062WikiRoundtrip(t *testing.T) {
 	validationCalls := wire.takeCalls()
 	imported := runSlice062(t, wire.url, "", "wiki", "import", slice062ProcessID, "--file", file)
 	importCalls := wire.takeCalls()
-	if !slice062CommandExists("wiki", "export") || !slice062CommandExists("wiki", "validate") || !slice062CommandExists("wiki", "import") {
-		t.Skip("PENDING_IMPL: YAML export binds the original wiki and its offline Japanese edit validates and imports at the exported revision")
-	}
 	slice062Success(t, exported)
 	if !slice062HasRead(exportCalls, slice062WikiPath(slice062ProcessID)) {
 		t.Fatalf("wiki export did not read the selected page: %+v", exportCalls)
@@ -647,9 +627,6 @@ func testSlice062ImportBinding(t *testing.T) {
 		slice062ReadPage(t, wire, sourceID, source)
 		slice062ReadPage(t, wire, siblingID, sibling)
 		slice062ReadMissingPage(t, wire, copyID)
-		if !slice062CommandExists("wiki", "import") {
-			t.Skip("PENDING_IMPL: rejected import exits nonzero with stderr and no stdout")
-		}
 		if result.code == ExitOK || result.stdout != "" || strings.TrimSpace(result.stderr) == "" {
 			t.Fatalf("CE-09: rejected import must fail with stderr and no stdout: %+v", result)
 		}
@@ -689,9 +666,6 @@ func testSlice062ImportBinding(t *testing.T) {
 		writes := slice062Writes(wire.takeCalls())
 		slice062ReadPage(t, wire, sourceID, source)
 		slice062ReadPage(t, wire, siblingID, sibling)
-		if !slice062CommandExists("wiki", "import") {
-			t.Skip("PENDING_IMPL: --as-new creates only the requested copy, with the file's kind and a fresh revision")
-		}
 		slice062Success(t, result)
 		if len(writes) < 1 || len(writes) > 2 {
 			t.Fatalf("--as-new should register a copy and write its Markdown once: %+v", writes)
@@ -706,9 +680,6 @@ func testSlice062ImportBinding(t *testing.T) {
 		wire.takeCalls()
 		result := runSlice062(t, wire.url, "", "wiki", "import", sourceID, "--file", file)
 		calls := wire.takeCalls()
-		if !slice062CommandExists("wiki", "import") {
-			t.Skip("PENDING_IMPL: the same file with all binding fields updates the original event page")
-		}
 		slice062Success(t, result)
 		slice062CheckWikiWrite(t, calls, sourceID, body, source.version)
 		slice062ReadPage(t, wire, sourceID, slice062Page{source.kind, body, source.version + 1})
@@ -735,9 +706,6 @@ func testSlice062ValidateSyntaxError(t *testing.T) {
 	})
 	result := runSlice062(t, wire.url, "", "wiki", "validate", slice062ProcessID, "--file", slice062File(t, markdown), "--json")
 	calls := wire.takeCalls()
-	if !slice062CommandExists("wiki", "validate") {
-		t.Skip("PENDING_IMPL: validation errors preserve the API diagnostic and its line/column on stderr and exit nonzero")
-	}
 	if len(calls) != 1 {
 		t.Fatalf("validate sent %d requests, want 1: %+v", len(calls), calls)
 	}
@@ -805,9 +773,6 @@ func testSlice062EntityCreateKind(t *testing.T) {
 			wire.takeCalls()
 			result := runSlice062(t, wire.url, "", "entity", "create", id, "--space", slice062Space, "--kind", kind)
 			writes := slice062Writes(wire.takeCalls())
-			if !slice062CommandExists("entity", "create") {
-				t.Skip("PENDING_IMPL: entity create forwards all five ObjectKinds and rejects unknown kinds before writing")
-			}
 			if kind == "invalid_kind" {
 				if result.code == ExitOK || len(writes) != 0 {
 					t.Fatalf("invalid --kind must fail without writing: %+v, writes: %+v", result, writes)
@@ -820,5 +785,142 @@ func testSlice062EntityCreateKind(t *testing.T) {
 			}
 			slice062CheckRegistration(t, writes[0], id, kind)
 		})
+	}
+}
+
+func TestProcessCLI_DiffOptionalCut(t *testing.T) {
+	t.Setenv("ERYA_JSON", "")
+	wire := newSlice062HTTP(t, func(w http.ResponseWriter, call slice062Request) {
+		var cut struct {
+			EffectiveAt string `json:"effective_at"`
+			KnownAt     string `json:"known_at"`
+		}
+		if err := json.Unmarshal([]byte(call.body), &cut); err != nil || cut.EffectiveAt == "" || cut.KnownAt == "" {
+			t.Errorf("diff must send resolved RFC3339 cut values: %s", call.body)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if _, err := time.Parse(time.RFC3339, cut.EffectiveAt); err != nil {
+			t.Errorf("effective_at %q is not RFC3339: %v", cut.EffectiveAt, err)
+		}
+		if _, err := time.Parse(time.RFC3339, cut.KnownAt); err != nil {
+			t.Errorf("known_at %q is not RFC3339: %v", cut.KnownAt, err)
+		}
+		server.WriteJSON(w, http.StatusOK, json.RawMessage(`{"changed_guards":[],"changed_roles":[],"changed_transitions":[],"replay":{"pinned":null,"target":null}}`))
+	})
+	before := time.Now().UTC().Add(-time.Second)
+	for _, test := range []struct {
+		name          string
+		flags         []string
+		wantEffective string
+		wantKnown     string
+		wantNow       bool
+	}{
+		{"neither_defaults_to_now", nil, "", "", true},
+		{"effective_only_known_defaults_to_effective", []string{"--effective-at", slice062Effective}, slice062Effective, slice062Effective, false},
+		{"known_only_effective_defaults_to_known", []string{"--known-at", slice062Known}, slice062Known, slice062Known, false},
+		{"both_preserved", []string{"--effective-at", slice062Effective, "--known-at", slice062Known}, slice062Effective, slice062Known, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			wire.takeCalls()
+			args := append([]string{"process", "diff", slice062Instance, "--target-version", "2", "--json"}, test.flags...)
+			result := runSlice062(t, wire.url, "", args...)
+			slice062Success(t, result)
+			slice062JSONObject(t, result.stdout)
+			calls := wire.takeCalls()
+			if len(calls) != 1 {
+				t.Fatalf("diff sent %d requests, want 1: %+v", len(calls), calls)
+			}
+			var cut struct {
+				TargetDefVersion uint64 `json:"target_def_version"`
+				EffectiveAt      string `json:"effective_at"`
+				KnownAt          string `json:"known_at"`
+			}
+			if err := json.Unmarshal([]byte(calls[0].body), &cut); err != nil {
+				t.Fatalf("decode diff request %s: %v", calls[0].body, err)
+			}
+			if cut.TargetDefVersion != 2 {
+				t.Fatalf("target_def_version = %d, want 2", cut.TargetDefVersion)
+			}
+			if test.wantNow {
+				after := time.Now().UTC().Add(time.Second)
+				for name, value := range map[string]string{"effective_at": cut.EffectiveAt, "known_at": cut.KnownAt} {
+					parsed, err := time.Parse(time.RFC3339, value)
+					if err != nil || parsed.Before(before) || parsed.After(after) {
+						t.Fatalf("%s default %q not within [%v, %v]: %v", name, value, before, after, err)
+					}
+				}
+				return
+			}
+			if cut.EffectiveAt != test.wantEffective || cut.KnownAt != test.wantKnown {
+				t.Fatalf("cut = (%q, %q), want (%q, %q)", cut.EffectiveAt, cut.KnownAt, test.wantEffective, test.wantKnown)
+			}
+		})
+	}
+	t.Run("replay_still_requires_both_time_flags", func(t *testing.T) {
+		for _, flags := range [][]string{nil, {"--effective-at", slice062Effective}, {"--known-at", slice062Known}} {
+			wire.takeCalls()
+			args := append([]string{"process", "replay", slice062Instance, "--json"}, flags...)
+			result := runSlice062(t, wire.url, "", args...)
+			if result.code == ExitOK || len(wire.takeCalls()) != 0 {
+				t.Fatalf("replay with flags %v must fail without a request: %+v", flags, result)
+			}
+		}
+	})
+}
+
+func TestProcessCLI_DiffExplicitBlankCutRejected(t *testing.T) {
+	t.Setenv("ERYA_JSON", "")
+	wire := newSlice062HTTP(t, func(w http.ResponseWriter, _ slice062Request) {
+		server.WriteJSON(w, http.StatusOK, json.RawMessage(`{"changed_guards":[],"changed_roles":[],"changed_transitions":[],"replay":{"pinned":null,"target":null}}`))
+	})
+	for _, test := range []struct {
+		name  string
+		flags []string
+		flag  string
+	}{
+		{"blank_effective_at", []string{"--effective-at", "", "--known-at", slice062Known}, "--effective-at"},
+		{"whitespace_known_at", []string{"--effective-at", slice062Effective, "--known-at", "  "}, "--known-at"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			wire.takeCalls()
+			args := append([]string{"process", "diff", slice062Instance, "--target-version", "2", "--json"}, test.flags...)
+			result := runSlice062(t, wire.url, "", args...)
+			calls := wire.takeCalls()
+			if result.code != ExitUsage || result.stdout != "" || !strings.Contains(result.stderr, test.flag) || len(calls) != 0 {
+				t.Fatalf("explicit blank %s must fail before HTTP: exit=%d stdout=%q stderr=%q calls=%+v",
+					test.flag, result.code, result.stdout, result.stderr, calls)
+			}
+		})
+	}
+}
+
+func TestProcessCLI_DiffTextDetails(t *testing.T) {
+	t.Setenv("ERYA_JSON", "")
+	const output = `{
+		"changed_guards":[{"id":"eligible_viewing","old_version":5,"new_version":7}],
+		"changed_roles":[{"name":"reviewer","old_type_id":"type:old_reviewer","new_type_id":"type:new_reviewer"}],
+		"changed_transitions":[{"id":"approve","old_id":"approve_old","change":"modified","old_from_state":"pending","old_to_state":"viewed","old_event_kind":"type:OldEvent","old_guard_rule_id":"guard:old","old_match_clause":"#match:customer","new_from_state":"approved","new_to_state":"archived","new_event_kind":"type:NewEvent","new_guard_rule_id":"guard:new","new_match_clause":"#match:property"}],
+		"replay":{"pinned":{"process_def_version":3,"state":"viewed","projections":[]},"target":{"process_def_version":19,"state":"pending","projections":[]}}
+	}`
+	wire := newSlice062HTTP(t, func(w http.ResponseWriter, _ slice062Request) {
+		server.WriteJSON(w, http.StatusOK, json.RawMessage(output))
+	})
+	result := runSlice062(
+		t, wire.url, "", "process", "diff", slice062Instance,
+		"--target-version", "19", "--effective-at", slice062Effective, "--known-at", slice062Known,
+	)
+	slice062Success(t, result)
+	for _, want := range []string{
+		"guard eligible_viewing", "old_version=5", "new_version=7",
+		"role reviewer", "old_type_id=type:old_reviewer", "new_type_id=type:new_reviewer",
+		"transition approve", "change=modified", "old_id=approve_old",
+		"old_from=pending", "old_to=viewed", "old_event=type:OldEvent", "old_guard=guard:old", "old_match=#match:customer",
+		"new_from=approved", "new_to=archived", "new_event=type:NewEvent", "new_guard=guard:new", "new_match=#match:property",
+		"pinned={", `"state":"viewed"`, "target={", `"state":"pending"`,
+	} {
+		if !strings.Contains(result.stdout, want) {
+			t.Fatalf("default diff text output missing %q: %q", want, result.stdout)
+		}
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/lonegunmanb/erya/internal/actor/catalog"
 	"github.com/lonegunmanb/erya/internal/domain"
 	"github.com/lonegunmanb/erya/internal/server"
 )
@@ -120,31 +121,142 @@ func (c *Client) do(
 	reqBody, respDst any,
 	includePrincipal bool,
 ) error {
-	target, err := c.resolveTargetURL(path, query)
+	status, raw, err := c.doRawWithPrincipal(ctx, method, path, query, reqBody, includePrincipal)
 	if err != nil {
 		return err
+	}
+	return handleResponse(status, raw, respDst, c.opts.Token)
+}
+
+func (c *Client) doRawWithPrincipal(
+	ctx context.Context,
+	method, path string,
+	query url.Values,
+	reqBody any,
+	includePrincipal bool,
+) (int, []byte, error) {
+	target, err := c.resolveTargetURL(path, query)
+	if err != nil {
+		return 0, nil, err
 	}
 	bodyReader, hasBody, err := encodeRequestBody(reqBody)
 	if err != nil {
-		return err
+		return 0, nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, method, target, bodyReader)
 	if err != nil {
-		return generalError(nil, "failed to build request")
+		return 0, nil, generalError(nil, "failed to build request")
 	}
 	if err := c.applyHeaders(req, hasBody, includePrincipal); err != nil {
-		return err
+		return 0, nil, err
 	}
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return generalError(nil, "request failed: %s", sanitizeErrorText(err.Error(), c.opts.Token))
+		return 0, nil, generalError(nil, "request failed: %s", sanitizeErrorText(err.Error(), c.opts.Token))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := readBoundedBody(resp.Body)
 	if err != nil {
-		return err
+		return 0, nil, err
 	}
-	return handleResponse(resp.StatusCode, raw, respDst, c.opts.Token)
+	return resp.StatusCode, raw, nil
+}
+
+// ValidateWiki posts Markdown to /api/v1/wiki/{id}/validate and returns the
+// raw validation payload. Invalid syntax preserves the complete structured
+// diagnostics JSON on the returned CLIError.
+func (c *Client) ValidateWiki(ctx context.Context, entityID, markdown string) (json.RawMessage, error) {
+	path := "/api/v1/wiki/" + url.PathEscape(entityID) + "/validate"
+	status, raw, err := c.doRawWithPrincipal(
+		ctx, http.MethodPost, path, nil, map[string]string{"content_markdown": markdown}, true,
+	)
+	if err != nil {
+		return nil, err
+	}
+	if status >= 200 && status < 300 {
+		trimmed := bytes.TrimSpace(raw)
+		if err := validateWikiValidationPayload(trimmed); err != nil {
+			return nil, generalError(nil, "validation response is not a JSON validation object: %s", err.Error())
+		}
+		return json.RawMessage(trimmed), nil
+	}
+	return nil, decodeWikiValidationError(status, raw, c.opts.Token)
+}
+
+func validateWikiValidationPayload(raw []byte) error {
+	if len(raw) == 0 || raw[0] != '{' {
+		return fmt.Errorf("expected one JSON object")
+	}
+	var payload struct {
+		Publishable *bool           `json:"publishable"`
+		Diagnostics json.RawMessage `json:"diagnostics"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return fmt.Errorf("invalid JSON: %w", err)
+	}
+	if payload.Publishable == nil {
+		return fmt.Errorf("missing publishable field")
+	}
+	diagnostics := bytes.TrimSpace(payload.Diagnostics)
+	if len(diagnostics) == 0 || diagnostics[0] != '[' {
+		return fmt.Errorf("missing diagnostics array")
+	}
+	return nil
+}
+
+// ReplayProcess calls POST /api/v1/processes/{id}/replay and returns the raw JSON response.
+func (c *Client) ReplayProcess(ctx context.Context, instanceID string, req processReplayRequest) (json.RawMessage, error) {
+	path := "/api/v1/processes/" + url.PathEscape(instanceID) + "/replay"
+	var raw json.RawMessage
+	if err := c.DoJSON(ctx, http.MethodPost, path, nil, req, &raw); err != nil {
+		return nil, err
+	}
+	return raw, nil
+}
+
+// DiffUpgradeProcess calls POST /api/v1/processes/{id}/diff-upgrade and returns the raw JSON response.
+func (c *Client) DiffUpgradeProcess(ctx context.Context, instanceID string, req processDiffUpgradeRequest) (json.RawMessage, error) {
+	path := "/api/v1/processes/" + url.PathEscape(instanceID) + "/diff-upgrade"
+	var raw json.RawMessage
+	if err := c.DoJSON(ctx, http.MethodPost, path, nil, req, &raw); err != nil {
+		return nil, err
+	}
+	return raw, nil
+}
+
+// RegisterEntity calls POST /api/v1/entities to register immutable entity metadata.
+func (c *Client) RegisterEntity(ctx context.Context, req catalog.RegisterEntityReq) (*catalog.RegisterEntityResp, error) {
+	var resp catalog.RegisterEntityResp
+	if err := c.DoJSON(ctx, http.MethodPost, entityRegisterPath, nil, req, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+func decodeWikiValidationError(status int, raw []byte, token string) error {
+	var envelope struct {
+		Code    string          `json:"code"`
+		Message string          `json:"message"`
+		Details json.RawMessage `json:"details"`
+	}
+	if err := json.Unmarshal(raw, &envelope); err == nil && envelope.Code == server.ErrCodeInvalidWikiSyntax {
+		details := bytes.TrimSpace(envelope.Details)
+		if len(details) > 0 && !bytes.Equal(details, []byte("null")) {
+			var compact bytes.Buffer
+			if err := json.Compact(&compact, details); err == nil {
+				message := envelope.Message
+				if message == "" {
+					message = "invalid wiki syntax"
+				}
+				return &CLIError{
+					Code:    exitCodeForHTTPStatus(status),
+					APICode: sanitizeAPICode(envelope.Code, token),
+					Message: sanitizeErrorText(message, token) + ": " + redactTokenText(compact.String(), token),
+				}
+			}
+		}
+	}
+	return decodeAPIError(status, raw, token)
 }
 
 func (c *Client) resolveTargetURL(path string, query url.Values) (string, error) {
