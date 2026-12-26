@@ -137,6 +137,7 @@ func buildRootCmd(rt *Runtime) *cobra.Command {
 		extendDraftCollabCmd(newDraftCmd(rt), rt),
 		newProcessCmd(rt),
 		newInboxCmd(rt),
+		newMCPCmd(rt),
 	)
 	root.SetHelpCommand(newHelpCmd(root))
 	return root

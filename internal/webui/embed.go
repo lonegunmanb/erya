@@ -39,8 +39,8 @@ func Handler() http.Handler {
 	return newSPAHandler(sub)
 }
 
-// IsReservedPath reports whether rawPath belongs to the control-plane API or
-// health endpoint and must never fall back to the SPA shell.
+// IsReservedPath reports whether rawPath belongs to the control-plane API,
+// MCP endpoint, or health endpoint and must never fall back to the SPA shell.
 func IsReservedPath(rawPath string) bool {
 	if rawPath == "" {
 		return false
@@ -51,6 +51,7 @@ func IsReservedPath(rawPath string) bool {
 	}
 	for _, candidate := range candidates {
 		if candidate == "/api" || strings.HasPrefix(candidate, "/api/") ||
+			candidate == "/mcp" || strings.HasPrefix(candidate, "/mcp/") ||
 			candidate == "/healthz" || strings.HasPrefix(candidate, "/healthz/") {
 			return true
 		}

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -11,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/lonegunmanb/erya/internal/actor/catalog"
 	"github.com/lonegunmanb/erya/internal/actor/journal"
 	"github.com/lonegunmanb/erya/internal/collab"
@@ -22,12 +24,17 @@ import (
 type StreamFrameKind string
 
 const (
-	FrameEvent        StreamFrameKind = "event"
-	FrameGap          StreamFrameKind = "gap"
-	FrameHeartbeat    StreamFrameKind = "heartbeat"
-	FrameDraftUpdated StreamFrameKind = "draft_updated"
-	FrameDraftDeleted StreamFrameKind = "draft_deleted"
+	FrameEvent           StreamFrameKind = "event"
+	FrameGap             StreamFrameKind = "gap"
+	FrameHeartbeat       StreamFrameKind = "heartbeat"
+	FrameDraftUpdated    StreamFrameKind = "draft_updated"
+	FrameDraftDeleted    StreamFrameKind = "draft_deleted"
+	FrameAwarenessUpdate StreamFrameKind = "awareness_update"
+	FrameAwarenessAck    StreamFrameKind = "awareness_ack"
+	FrameAwarenessError  StreamFrameKind = "awareness_error"
 )
+
+const maxAwarenessWSFrameBytes = 64 * 1024
 
 const (
 	defaultEventPollInterval = 50 * time.Millisecond
@@ -314,15 +321,29 @@ type draftCollabSub struct {
 	ch      chan DraftCollabFrame
 }
 
+// draftCollabObserver receives committed draft frames for external bridges
+// such as MCP resource update notifications.
+type draftCollabObserver func(ctx context.Context, cat domain.CatalogState, now time.Time, frame DraftCollabFrame)
+
 // draftCollabHub fans out committed transient draft_updated / draft_deleted
 // frames strictly to connections authorized for the target draft.
 type draftCollabHub struct {
-	mu   sync.RWMutex
-	subs map[*draftCollabSub]struct{}
+	mu        sync.RWMutex
+	subs      map[*draftCollabSub]struct{}
+	observers []draftCollabObserver
 }
 
 func newDraftCollabHub() *draftCollabHub {
 	return &draftCollabHub{subs: make(map[*draftCollabSub]struct{})}
+}
+
+func (h *draftCollabHub) addObserver(fn draftCollabObserver) {
+	if h == nil || fn == nil {
+		return
+	}
+	h.mu.Lock()
+	h.observers = append(h.observers, fn)
+	h.mu.Unlock()
 }
 
 func (h *draftCollabHub) subscribe(authCtx AuthContext, draftID string) *draftCollabSub {
@@ -358,6 +379,8 @@ func (h *draftCollabHub) publish(
 	for sub := range h.subs {
 		subs = append(subs, sub)
 	}
+	observers := make([]draftCollabObserver, len(h.observers))
+	copy(observers, h.observers)
 	h.mu.RUnlock()
 	targetDraft := collab.UserDraft{
 		DraftID:     frame.DraftID,
@@ -372,6 +395,9 @@ func (h *draftCollabHub) publish(
 		case sub.ch <- frame:
 		default:
 		}
+	}
+	for _, obs := range observers {
+		obs(ctx, cat, now, frame)
 	}
 }
 
@@ -399,4 +425,273 @@ func (h *draftCollabHub) subscriberAuthorized(
 		authCtx.Delegation = &latest
 	}
 	return AuthorizeDraftAccess(authCtx, cat, targetDraft, DraftActionRead) == nil
+}
+
+// awarenessWSResponse is sent back on /api/v1/ws only in reply to a client
+// awareness_update frame so server-push-only clients see zero extra frames.
+type awarenessWSResponse struct {
+	Kind            StreamFrameKind `json:"kind"`
+	EditorSessionID string          `json:"editor_session_id,omitempty"`
+	DraftID         string          `json:"draft_id,omitempty"`
+	Code            string          `json:"code,omitempty"`
+	Message         string          `json:"message,omitempty"`
+}
+
+func (h *draftCollabHandlers) wrapWebSocketWithAwareness(awareness *AwarenessHub, fallback http.HandlerFunc) http.HandlerFunc {
+	if awareness == nil {
+		return h.wrapWebSocket(fallback)
+	}
+	return func(w http.ResponseWriter, r *http.Request) {
+		if h == nil || h.authz == nil || h.collab == nil {
+			fallback(w, r)
+			return
+		}
+		channel := strings.TrimSpace(r.URL.Query().Get("channel"))
+		draftID := strings.TrimSpace(r.URL.Query().Get("draft_id"))
+		if channel != "drafts" && channel != "awareness" && draftID == "" {
+			fallback(w, r)
+			return
+		}
+		h.handleDraftWebSocketWithAwareness(w, r, draftID, awareness)
+	}
+}
+
+func (h *draftCollabHandlers) handleDraftWebSocketWithAwareness(
+	w http.ResponseWriter,
+	r *http.Request,
+	boundDraftID string,
+	awareness *AwarenessHub,
+) {
+	scheme, host, ok := resolveSameOriginWebSocket(r, h.authz.origins)
+	if !ok {
+		WriteError(w, http.StatusForbidden, "FORBIDDEN", "cross-origin websocket rejected")
+		return
+	}
+	authCtx, ok := h.authz.authorizeDraftWebSocket(w, r, boundDraftID)
+	if !ok {
+		return
+	}
+	acceptReq := websocketAcceptRequest(r, scheme, host)
+	conn, err := websocket.Accept(w, acceptReq, nil)
+	if err != nil {
+		return
+	}
+	defer func() { _ = conn.CloseNow() }()
+	conn.SetReadLimit(maxAwarenessWSFrameBytes)
+
+	wsCtx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+
+	var writeMu sync.Mutex
+	writeText := func(ctx context.Context, payload []byte) error {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		return conn.Write(ctx, websocket.MessageText, payload)
+	}
+
+	sub := h.hub.subscribe(authCtx, boundDraftID)
+	defer h.hub.unsubscribe(sub)
+
+	doneRead := make(chan struct{})
+	go func() {
+		defer close(doneRead)
+		defer cancel()
+		h.readAwarenessLoop(wsCtx, conn, authCtx, boundDraftID, awareness, writeText)
+	}()
+
+	h.deliverDraftCollabFrames(wsCtx, sub, writeText)
+	cancel()
+	<-doneRead
+}
+
+func (h *draftCollabHandlers) readAwarenessLoop(
+	ctx context.Context,
+	conn *websocket.Conn,
+	authCtx AuthContext,
+	boundDraftID string,
+	awareness *AwarenessHub,
+	writeText func(ctx context.Context, payload []byte) error,
+) {
+	activeSessions := make(map[string]uint64)
+	defer func() {
+		if awareness == nil {
+			return
+		}
+		for sid, gen := range activeSessions {
+			awareness.RemoveSessionGeneration(authCtx.OwnerUserID, sid, gen)
+		}
+	}()
+
+	for {
+		msgType, raw, err := conn.Read(ctx)
+		if err != nil {
+			return
+		}
+		if msgType != websocket.MessageText {
+			continue
+		}
+		resp, shouldReply := h.handleAwarenessFrame(ctx, authCtx, boundDraftID, awareness, raw, activeSessions)
+		if !shouldReply {
+			continue
+		}
+		payload, marshalErr := json.Marshal(resp)
+		if marshalErr != nil {
+			return
+		}
+		if writeErr := writeText(ctx, payload); writeErr != nil {
+			return
+		}
+	}
+}
+
+func (h *draftCollabHandlers) handleAwarenessFrame(
+	ctx context.Context,
+	authCtx AuthContext,
+	boundDraftID string,
+	awareness *AwarenessHub,
+	raw []byte,
+	activeSessions map[string]uint64,
+) (awarenessWSResponse, bool) {
+	var upd AwarenessUpdate
+	if err := json.Unmarshal(raw, &upd); err != nil {
+		return awarenessWSResponse{
+			Kind:    FrameAwarenessError,
+			Code:    "INVALID_INPUT",
+			Message: "invalid awareness frame JSON",
+		}, true
+	}
+	if !isAwarenessUpdateFrame(upd) {
+		return awarenessWSResponse{}, false
+	}
+	if authCtx.ActualPrincipal.Kind != protocol.PrincipalUser {
+		return awarenessWSResponse{
+			Kind:            FrameAwarenessError,
+			EditorSessionID: upd.EditorSessionID,
+			Code:            "FORBIDDEN",
+			Message:         "only human user sessions may publish awareness_update",
+		}, true
+	}
+	sid := strings.TrimSpace(upd.EditorSessionID)
+	if upd.Online != nil && !*upd.Online {
+		if awareness != nil {
+			awareness.RemoveSessionGeneration(authCtx.OwnerUserID, sid, activeSessions[sid])
+		}
+		delete(activeSessions, sid)
+		return awarenessWSResponse{
+			Kind:            FrameAwarenessAck,
+			EditorSessionID: sid,
+			DraftID:         strings.TrimSpace(upd.DraftID),
+		}, true
+	}
+	if boundDraftID != "" {
+		if strings.TrimSpace(upd.DraftID) == "" {
+			upd.DraftID = boundDraftID
+		} else if strings.TrimSpace(upd.DraftID) != boundDraftID {
+			return awarenessWSResponse{
+				Kind:            FrameAwarenessError,
+				EditorSessionID: upd.EditorSessionID,
+				DraftID:         upd.DraftID,
+				Code:            "FORBIDDEN",
+				Message:         "awareness_update draft_id does not match websocket subscription",
+			}, true
+		}
+	}
+	draft, errResp, ok := h.authorizeAwarenessDraft(ctx, authCtx, upd)
+	if !ok {
+		return errResp, true
+	}
+	fillMissingTargetFingerprint(&upd, draft)
+	if awareness != nil {
+		gen, err := awareness.UpdateOwned(authCtx.OwnerUserID, upd, activeSessions[sid])
+		if err != nil {
+			return awarenessWSResponse{
+				Kind:            FrameAwarenessError,
+				EditorSessionID: upd.EditorSessionID,
+				DraftID:         upd.DraftID,
+				Code:            "INVALID_INPUT",
+				Message:         err.Error(),
+			}, true
+		}
+		activeSessions[sid] = gen
+	}
+	return awarenessWSResponse{
+		Kind:            FrameAwarenessAck,
+		EditorSessionID: sid,
+		DraftID:         draft.DraftID,
+	}, true
+}
+
+func isAwarenessUpdateFrame(upd AwarenessUpdate) bool {
+	return strings.EqualFold(strings.TrimSpace(upd.Kind), string(FrameAwarenessUpdate)) ||
+		strings.EqualFold(strings.TrimSpace(upd.Type), string(FrameAwarenessUpdate))
+}
+
+func (h *draftCollabHandlers) authorizeAwarenessDraft(
+	ctx context.Context,
+	authCtx AuthContext,
+	upd AwarenessUpdate,
+) (collab.UserDraft, awarenessWSResponse, bool) {
+	draftID := strings.TrimSpace(upd.DraftID)
+	if draftID == "" {
+		return collab.UserDraft{}, awarenessWSResponse{
+			Kind:            FrameAwarenessError,
+			EditorSessionID: upd.EditorSessionID,
+			Code:            "INVALID_INPUT",
+			Message:         "draft_id is required",
+		}, false
+	}
+	draft, err := h.collab.GetUserDraftByID(ctx, draftID)
+	if err != nil {
+		return collab.UserDraft{}, awarenessWSResponse{
+			Kind:            FrameAwarenessError,
+			EditorSessionID: upd.EditorSessionID,
+			DraftID:         draftID,
+			Code:            "NOT_FOUND",
+			Message:         "draft not found",
+		}, false
+	}
+	cat, ok := h.authz.catalogSnapshot(ctx, authCtx)
+	if !ok {
+		return collab.UserDraft{}, awarenessWSResponse{
+			Kind:            FrameAwarenessError,
+			EditorSessionID: upd.EditorSessionID,
+			DraftID:         draftID,
+			Code:            "INTERNAL_ERROR",
+			Message:         "catalog unavailable",
+		}, false
+	}
+	authCtx.Now = h.authz.nowFn().UTC()
+	if err := AuthorizeDraftAccess(authCtx, cat, draft, DraftActionRead); err != nil {
+		return collab.UserDraft{}, awarenessWSResponse{
+			Kind:            FrameAwarenessError,
+			EditorSessionID: upd.EditorSessionID,
+			DraftID:         draftID,
+			Code:            "FORBIDDEN",
+			Message:         "draft not accessible",
+		}, false
+	}
+	return draft, awarenessWSResponse{}, true
+}
+
+func fillMissingTargetFingerprint(upd *AwarenessUpdate, draft collab.UserDraft) {
+	if upd == nil || upd.FocusedTarget == nil || strings.TrimSpace(upd.FocusedTarget.Fingerprint) != "" {
+		return
+	}
+	if upd.DraftRev == 0 || upd.DraftRev != draft.DraftRev {
+		return
+	}
+	outline := collab.ExtractPrimitiveOutline(draft.ContentMarkdown)
+	var matched *collab.PrimitiveOutlineEntry
+	for i := range outline {
+		entry := &outline[i]
+		if entry.Kind == upd.FocusedTarget.Kind && entry.ID == upd.FocusedTarget.ID {
+			if matched != nil {
+				return
+			}
+			matched = entry
+		}
+	}
+	if matched != nil {
+		upd.FocusedTarget.Fingerprint = matched.Fingerprint
+	}
 }
