@@ -147,9 +147,16 @@ type wikiStagedManifest struct {
 // an orphan manifest addressable in the catalog.
 type wikiManifestCommitStore struct {
 	collab.Store
-	client *ActorClient
-	mu     sync.Mutex
-	staged map[string]wikiStagedManifest
+	client    *ActorClient
+	spawnSaga *SpawnSagaCoordinator
+	mu        sync.Mutex
+	staged    map[string]wikiStagedManifest
+}
+
+func attachSpawnSaga(store collab.Store, saga *SpawnSagaCoordinator) {
+	if stager, ok := store.(*wikiManifestCommitStore); ok {
+		stager.spawnSaga = saga
+	}
 }
 
 func newWikiManifestCommitStore(store collab.Store, client *ActorClient) collab.Store {
@@ -253,6 +260,9 @@ func (s *wikiManifestCommitStore) PutWikiDocument(ctx context.Context, base uint
 			return collab.WikiDocument{}, finalizeErr
 		}
 	}
+	if s.spawnSaga != nil {
+		_, _ = s.spawnSaga.EvaluateAndSpawnForEvent(ctx, doc.AuthorPrincipal, doc.EntityID)
+	}
 	return stored, nil
 }
 
@@ -272,6 +282,9 @@ func (s *wikiManifestCommitStore) CommitProposalApproval(
 		if finalizeErr := s.finalizeCommitted(ctx, doc.EntityID, doc.Version); finalizeErr != nil {
 			return collab.WikiDocument{}, collab.WikiProposal{}, finalizeErr
 		}
+	}
+	if s.spawnSaga != nil {
+		_, _ = s.spawnSaga.EvaluateAndSpawnForEvent(ctx, doc.AuthorPrincipal, doc.EntityID)
 	}
 	return stored, proposal, nil
 }
@@ -824,8 +837,85 @@ func buildWikiPlan(
 	if err != nil {
 		return nil, wikiValidationError([]collab.ValidationError{{Line: 1, Col: 1, Code: ErrCodeInvalidWikiSyntax, Message: "unable to bind wiki markup"}})
 	}
+	if plan.ObjectKind == domain.ObjectKindProcessInstance {
+		preserved, provErr := enforceReadOnlySpawnProvenance(baseDoc, backfilled)
+		if provErr != nil {
+			return nil, provErr
+		}
+		backfilled = preserved
+	}
 	plan.BackfilledMarkdown = backfilled
 	return plan, nil
+}
+
+var spawnProvenanceKeys = []string{
+	"spawned_by_event_id",
+	"spawn_operation_id",
+	"spawn_rule_id",
+	"manifest_digest",
+}
+
+var spawnProvenanceLineRe = regexp.MustCompile(`(?m)^<!--\s*(spawned_by_event_id|spawn_operation_id|spawn_rule_id|manifest_digest)\s*:\s*([^\r\n]+?)\s*-->$`)
+
+func extractSpawnProvenance(markdown string) map[string]string {
+	matches := spawnProvenanceLineRe.FindAllStringSubmatch(markdown, -1)
+	if len(matches) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(matches))
+	for _, m := range matches {
+		if len(m) == 3 {
+			if _, exists := out[m[1]]; !exists {
+				out[m[1]] = strings.TrimSpace(m[2])
+			}
+		}
+	}
+	return out
+}
+
+func enforceReadOnlySpawnProvenance(baseDoc *collab.WikiDocument, incoming string) (string, *wikiError) {
+	if baseDoc == nil || strings.TrimSpace(baseDoc.ContentMarkdown) == "" {
+		return incoming, nil
+	}
+	baseProv := extractSpawnProvenance(baseDoc.ContentMarkdown)
+	if len(baseProv) == 0 {
+		return incoming, nil
+	}
+	incomingMatches := spawnProvenanceLineRe.FindAllStringSubmatch(incoming, -1)
+	incomingProv := make(map[string]string, len(incomingMatches))
+	for _, m := range incomingMatches {
+		if len(m) != 3 {
+			continue
+		}
+		key, val := m[1], strings.TrimSpace(m[2])
+		if authVal, ok := baseProv[key]; ok && val != authVal {
+			return "", wikiValidationError([]collab.ValidationError{{
+				Line:    1,
+				Col:     1,
+				Code:    "READ_ONLY_SPAWN_PROVENANCE",
+				Message: fmt.Sprintf("read-only spawn provenance %q cannot be modified", key),
+			}})
+		}
+		incomingProv[key] = val
+	}
+	missing := make([]string, 0, len(spawnProvenanceKeys))
+	for _, key := range spawnProvenanceKeys {
+		authVal, ok := baseProv[key]
+		if !ok {
+			continue
+		}
+		if _, present := incomingProv[key]; !present {
+			missing = append(missing, fmt.Sprintf("<!-- %s: %s -->", key, authVal))
+		}
+	}
+	if len(missing) == 0 {
+		return incoming, nil
+	}
+	trimmed := strings.TrimRight(incoming, "\n")
+	if trimmed == "" {
+		return strings.Join(missing, "\n") + "\n", nil
+	}
+	return trimmed + "\n\n" + strings.Join(missing, "\n") + "\n", nil
 }
 
 func normalizeWikiDiag(d collab.ValidationError) collab.ValidationError {
@@ -2212,6 +2302,16 @@ func wikiManifestRolesAndRefs(
 	for _, p := range parsed {
 		if p.Kind == collab.PrimitiveTypeMeta && p.EntityID != "" {
 			typeRefs = append(typeRefs, p.EntityID)
+		}
+		if p.Kind == collab.PrimitiveSpawn {
+			if fields, ok := p.SpawnFields(); ok {
+				if fields.EventTypeID != "" {
+					typeRefs = append(typeRefs, fields.EventTypeID)
+				}
+				if guard := strings.TrimSpace(fields.GuardPredicate); guard != "" {
+					guardSet[guard] = true
+				}
+			}
 		}
 	}
 	guardNames := make([]string, 0, len(guardSet))

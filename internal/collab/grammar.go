@@ -24,6 +24,7 @@ const (
 	PrimitiveRole        PrimitiveKind = "role"
 	PrimitiveState       PrimitiveKind = "state"
 	PrimitiveTransition  PrimitiveKind = "transition"
+	PrimitiveSpawn       PrimitiveKind = "spawn"
 )
 
 const (
@@ -33,6 +34,8 @@ const (
 	primitiveArgTo          PrimitiveArgKind = "TO"
 	primitiveArgMatchRole   PrimitiveArgKind = "MATCH_ROLE"
 	primitiveArgGuard       PrimitiveArgKind = "GUARD"
+	primitiveArgKeyRole     PrimitiveArgKind = "KEY_ROLE"
+	primitiveArgInitState   PrimitiveArgKind = "INIT_STATE"
 	primitiveArgWorkspaceID PrimitiveArgKind = "WORKSPACE_ID"
 	primitiveArgURIEntityID PrimitiveArgKind = "URI_ENTITY_ID"
 	primitiveArgURIVersion  PrimitiveArgKind = "URI_VERSION"
@@ -155,7 +158,7 @@ func BackfillWikiMarkdown(markdown string, primitives []ParsedPrimitive) (string
 func backfillPrimitive(raw string, p ParsedPrimitive) (string, error) {
 	switch p.Kind {
 	case PrimitiveEntity, PrimitiveObservation, PrimitiveTypeMeta, PrimitiveProp,
-		PrimitiveProcessMeta, PrimitiveProcessBind, PrimitiveRole, PrimitiveState, PrimitiveTransition:
+		PrimitiveProcessMeta, PrimitiveProcessBind, PrimitiveRole, PrimitiveState, PrimitiveTransition, PrimitiveSpawn:
 		return raw, nil
 	case PrimitiveRelation:
 		return backfillRelation(raw, p), nil
@@ -1020,6 +1023,8 @@ func readPrimitiveKind(markdown string, pos, limit int) (PrimitiveKind, int, str
 		return PrimitiveState, pos + 1, "", true
 	case string(PrimitiveTransition):
 		return PrimitiveTransition, pos + 1, "", true
+	case string(PrimitiveSpawn):
+		return PrimitiveSpawn, pos + 1, "", true
 	default:
 		return "", 0, "unknown or forged wiki primitive kind", false
 	}
@@ -1115,6 +1120,8 @@ func parsePrimitiveBody(kind PrimitiveKind, body string, arity func(string) (int
 		return parseStateBody(body)
 	case PrimitiveTransition:
 		return parseTransitionBody(body)
+	case PrimitiveSpawn:
+		return parseSpawnBody(body)
 	default:
 		return ParsedPrimitive{}, "unknown wiki primitive kind", false
 	}
@@ -1123,7 +1130,7 @@ func parsePrimitiveBody(kind PrimitiveKind, body string, arity func(string) (int
 func isStage7Kind(kind PrimitiveKind) bool {
 	switch kind {
 	case PrimitiveTypeMeta, PrimitiveProp, PrimitiveProcessMeta, PrimitiveProcessBind,
-		PrimitiveRole, PrimitiveState, PrimitiveTransition:
+		PrimitiveRole, PrimitiveState, PrimitiveTransition, PrimitiveSpawn:
 		return true
 	default:
 		return false
@@ -1433,6 +1440,392 @@ func decodeStage7Transition(p ParsedPrimitive) (stage7TransitionFields, bool) {
 		return stage7TransitionFields{}, false
 	}
 	return fields, true
+}
+
+// SpawnPrimitiveFields holds the decoded AST payload of a [[spawn:...]] primitive.
+type SpawnPrimitiveFields struct {
+	RuleID         string   `json:"rule_id"`
+	EventTypeID    string   `json:"event_type_id"`
+	KeyRoles       []string `json:"key_roles"`
+	GuardPredicate string   `json:"guard_predicate,omitempty"`
+	InitStateID    string   `json:"init_state_id,omitempty"`
+	Label          string   `json:"label,omitempty"`
+}
+
+// ToSpec converts decoded spawn primitive fields into a domain.SpawnRuleSpec.
+func (f SpawnPrimitiveFields) ToSpec(processDefID, definitionOriginSpace, instanceOwnerSpace string) domain.SpawnRuleSpec {
+	keyRoles := make([]string, len(f.KeyRoles))
+	copy(keyRoles, f.KeyRoles)
+	return domain.SpawnRuleSpec{
+		RuleID:                f.RuleID,
+		ProcessDefID:          processDefID,
+		EventTypeID:           f.EventTypeID,
+		KeyRoles:              keyRoles,
+		GuardPredicate:        f.GuardPredicate,
+		InitStateID:           f.InitStateID,
+		Label:                 f.Label,
+		DefinitionOriginSpace: definitionOriginSpace,
+		InstanceOwnerSpace:    instanceOwnerSpace,
+	}
+}
+
+// SpawnFields decodes a PrimitiveSpawn AST node into SpawnPrimitiveFields.
+func (p ParsedPrimitive) SpawnFields() (SpawnPrimitiveFields, bool) {
+	if p.Kind != PrimitiveSpawn || p.Predicate == "" || p.EntityID == "" {
+		return SpawnPrimitiveFields{}, false
+	}
+	fields := SpawnPrimitiveFields{
+		RuleID:      p.Predicate,
+		EventTypeID: p.EntityID,
+		Label:       p.Text,
+	}
+	for _, arg := range p.Args {
+		switch arg.Kind {
+		case primitiveArgKeyRole:
+			fields.KeyRoles = append(fields.KeyRoles, arg.Value)
+		case primitiveArgGuard:
+			fields.GuardPredicate = arg.Value
+		case primitiveArgInitState:
+			fields.InitStateID = arg.Value
+		}
+	}
+	if len(fields.KeyRoles) == 0 {
+		return SpawnPrimitiveFields{}, false
+	}
+	return fields, true
+}
+
+func parseSpawnBody(body string) (ParsedPrimitive, string, bool) {
+	head, labelRaw, ok := splitStage7RequiredLabel(body)
+	if !ok {
+		return ParsedPrimitive{}, "spawn declaration requires a label separator", false
+	}
+	onIdx := strings.Index(head, "@on:")
+	if onIdx <= 0 {
+		return ParsedPrimitive{}, "spawn declaration requires <rule_id>@on:<event_type_id>", false
+	}
+	ruleID := head[:onIdx]
+	if !validStage7ID(ruleID) {
+		return ParsedPrimitive{}, "invalid spawn rule identifier", false
+	}
+	rest := head[onIdx+len("@on:"):]
+	cut := strings.IndexByte(rest, '#')
+	if cut < 0 {
+		return ParsedPrimitive{}, "spawn declaration requires #key:<role1,role2>", false
+	}
+	eventID, markers := rest[:cut], rest[cut:]
+	if !validStage7RefID(eventID) {
+		return ParsedPrimitive{}, "invalid spawn event type", false
+	}
+	keyRoles, guard, initState, msg, ok := parseSpawnMarkers(markers)
+	if !ok {
+		return ParsedPrimitive{}, msg, false
+	}
+	args := make([]PrimitiveArg, 0, len(keyRoles)+2)
+	for _, role := range keyRoles {
+		args = append(args, PrimitiveArg{Kind: primitiveArgKeyRole, Value: role})
+	}
+	if guard != "" {
+		args = append(args, PrimitiveArg{Kind: primitiveArgGuard, Value: guard})
+	}
+	if initState != "" {
+		args = append(args, PrimitiveArg{Kind: primitiveArgInitState, Value: initState})
+	}
+	return ParsedPrimitive{
+		Predicate: ruleID,
+		EntityID:  eventID,
+		Args:      args,
+		Text:      unescapeText(labelRaw),
+	}, "", true
+}
+
+func parseSpawnMarkers(markers string) (keyRoles []string, guard, initState, msg string, ok bool) {
+	if !strings.HasPrefix(markers, "#key:") {
+		return nil, "", "", "spawn declaration requires #key:<role1,role2>", false
+	}
+	rawKey, rest := splitSpawnMarkerValue(markers[len("#key:"):])
+	roles, msg, ok := parseSpawnKeyRoles(rawKey)
+	if !ok {
+		return nil, "", "", msg, false
+	}
+	seenGuard, seenInit := false, false
+	for len(rest) > 0 {
+		switch {
+		case strings.HasPrefix(rest, "#guard:"):
+			if seenGuard || seenInit {
+				return nil, "", "", "duplicate or out-of-order spawn #guard marker", false
+			}
+			seenGuard = true
+			val, tail := splitSpawnMarkerValue(rest[len("#guard:"):])
+			if !validStage7ID(val) {
+				return nil, "", "", "invalid spawn #guard predicate", false
+			}
+			guard, rest = val, tail
+		case strings.HasPrefix(rest, "#init:"):
+			if seenInit {
+				return nil, "", "", "duplicate spawn #init marker", false
+			}
+			seenInit = true
+			val, tail := splitSpawnMarkerValue(rest[len("#init:"):])
+			if !validStage7ID(val) {
+				return nil, "", "", "invalid spawn #init state", false
+			}
+			initState, rest = val, tail
+		default:
+			return nil, "", "", "invalid spawn marker", false
+		}
+	}
+	return roles, guard, initState, "", true
+}
+
+func splitSpawnMarkerValue(input string) (string, string) {
+	if cut := strings.IndexByte(input, '#'); cut >= 0 {
+		return input[:cut], input[cut:]
+	}
+	return input, ""
+}
+
+func parseSpawnKeyRoles(raw string) ([]string, string, bool) {
+	if raw == "" {
+		return nil, "spawn #key requires at least one role", false
+	}
+	parts := strings.Split(raw, ",")
+	seen := make(map[string]struct{}, len(parts))
+	roles := make([]string, 0, len(parts))
+	for _, role := range parts {
+		if role == "" {
+			return nil, "spawn #key contains an empty role segment", false
+		}
+		if !validStage7ID(role) {
+			return nil, "invalid spawn #key role identifier", false
+		}
+		if _, dup := seen[role]; dup {
+			return nil, "duplicate role in spawn #key", false
+		}
+		seen[role] = struct{}{}
+		roles = append(roles, role)
+	}
+	return roles, "", true
+}
+
+// SpawnPokaYokeOptions extends PokaYokeOptions with spawn static validation context.
+type SpawnPokaYokeOptions struct {
+	PokaYokeOptions
+	ProcessDefID           string
+	DefinitionSpace        string
+	InstanceOwnerSpace     string
+	AllowCrossSpaceTrigger bool
+	ProcessRoles           []domain.RoleSpec
+	EventTypeRoles         map[string][]domain.RoleSpec
+	GuardRules             map[string]domain.SpawnGuardRule
+	TypeHierarchy          domain.TypeHierarchy
+}
+
+// AnalyzeWikiMarkdownWithSpawn runs the four-axis poka-yoke analysis and validates
+// all [[spawn:...]] rules against the trusted parsed process definition and spawn context.
+// Executable SpawnRuleSpec records are returned only on the trusted (opts.Redaction == nil) path.
+func AnalyzeWikiMarkdownWithSpawn(markdown string, opts SpawnPokaYokeOptions) (PokaYokeResult, []domain.SpawnRuleSpec) {
+	result := AnalyzeWikiMarkdown(markdown, opts.PokaYokeOptions)
+	parsed, syntax := scanPrimitivesWithPositions(markdown, nil, true)
+	if len(syntax) > 0 {
+		return result, nil
+	}
+	trustedIR := buildProcessModel(markdown, parsed).ir()
+	processDefID := trustedIR.ProcessDefID
+	if processDefID == "" {
+		processDefID = opts.ProcessDefID
+	}
+	specs, positions := extractSpawnSpecs(markdown, parsed, processDefID, opts)
+	if len(specs) == 0 {
+		return result, nil
+	}
+	if opts.Redaction != nil && spawnSpecsContainDeniedRef(specs, opts.Redaction) {
+		result.SemanticDigest = ""
+	}
+	if processDefID == "" || domain.ValidateEntityID(processDefID) != nil {
+		for i := range specs {
+			result.Diagnostics = append(result.Diagnostics, PokaYokeDiagnostic{
+				Axis:     2,
+				Code:     domain.SpawnIssueInvalidSpec,
+				Severity: pokaYokeSeverityError,
+				Message:  "spawn rule requires a resolved process definition identity",
+				Position: positions[i],
+			})
+		}
+	}
+	ctx := buildSpawnValidationContext(trustedIR, processDefID, opts)
+	issues := domain.CollectSpawnValidationIssues(specs, ctx)
+	firstByRuleID := firstSpawnRulePositions(specs, positions)
+	for _, issue := range issues {
+		diag := spawnIssueToPokaYokeDiagnostic(issue, specs, positions, firstByRuleID, opts.Redaction)
+		result.Diagnostics = append(result.Diagnostics, diag)
+	}
+	result.Publishable = !hasBlockingDiagnostic(result.Diagnostics)
+	if opts.Redaction != nil {
+		return result, nil
+	}
+	return result, specs
+}
+
+func spawnSpecsContainDeniedRef(specs []domain.SpawnRuleSpec, redaction *RedactionContext) bool {
+	for _, spec := range specs {
+		if spec.ProcessDefID != "" && !canReadEntity(*redaction, spec.ProcessDefID) {
+			return true
+		}
+		if spec.EventTypeID != "" && !canReadEntity(*redaction, spec.EventTypeID) {
+			return true
+		}
+		if spec.GuardPredicate != "" && !canReadRule(*redaction, spec.GuardPredicate) {
+			return true
+		}
+	}
+	return false
+}
+
+func extractSpawnSpecs(
+	markdown string,
+	parsed []ParsedPrimitive,
+	processDefID string,
+	opts SpawnPokaYokeOptions,
+) ([]domain.SpawnRuleSpec, []SourcePosition) {
+	ownerSpace := opts.InstanceOwnerSpace
+	if ownerSpace == "" {
+		ownerSpace = opts.DefinitionSpace
+	}
+	var specs []domain.SpawnRuleSpec
+	var positions []SourcePosition
+	for _, p := range parsed {
+		if p.Kind != PrimitiveSpawn {
+			continue
+		}
+		fields, ok := p.SpawnFields()
+		if !ok {
+			continue
+		}
+		specs = append(specs, fields.ToSpec(processDefID, opts.DefinitionSpace, ownerSpace))
+		positions = append(positions, primitivePosition(markdown, p))
+	}
+	return specs, positions
+}
+
+func buildSpawnValidationContext(ir StateMachineIR, processDefID string, opts SpawnPokaYokeOptions) domain.SpawnValidationContext {
+	rolesByName := make(map[string]domain.RoleSpec, len(ir.Roles)+len(opts.ProcessRoles))
+	orderedNames := make([]string, 0, len(ir.Roles)+len(opts.ProcessRoles))
+	for _, r := range ir.Roles {
+		rolesByName[r.Name] = domain.RoleSpec{Name: r.Name, TargetType: r.TypeID}
+		orderedNames = append(orderedNames, r.Name)
+	}
+	for _, r := range opts.ProcessRoles {
+		if _, exists := rolesByName[r.Name]; !exists {
+			orderedNames = append(orderedNames, r.Name)
+		}
+		rolesByName[r.Name] = r
+	}
+	processRoles := make([]domain.RoleSpec, 0, len(orderedNames))
+	for _, name := range orderedNames {
+		processRoles = append(processRoles, rolesByName[name])
+	}
+	var declaredStates, initialStates []string
+	for _, node := range ir.Nodes {
+		if node.Ghost {
+			continue
+		}
+		declaredStates = append(declaredStates, node.ID)
+		if node.Initial {
+			initialStates = append(initialStates, node.ID)
+		}
+	}
+	return domain.SpawnValidationContext{
+		ProcessDefID:           processDefID,
+		DefinitionSpace:        opts.DefinitionSpace,
+		AllowCrossSpaceTrigger: opts.AllowCrossSpaceTrigger,
+		ProcessRoles:           processRoles,
+		EventTypeRoles:         opts.EventTypeRoles,
+		DeclaredStates:         declaredStates,
+		InitialStates:          initialStates,
+		GuardRules:             opts.GuardRules,
+		TypeHierarchy:          opts.TypeHierarchy,
+	}
+}
+
+func firstSpawnRulePositions(specs []domain.SpawnRuleSpec, positions []SourcePosition) map[string]SourcePosition {
+	first := make(map[string]SourcePosition, len(specs))
+	for i, spec := range specs {
+		if spec.RuleID == "" {
+			continue
+		}
+		if _, exists := first[spec.RuleID]; !exists {
+			first[spec.RuleID] = positions[i]
+		}
+	}
+	return first
+}
+
+func spawnIssueToPokaYokeDiagnostic(
+	issue domain.SpawnValidationIssue,
+	specs []domain.SpawnRuleSpec,
+	positions []SourcePosition,
+	firstByRuleID map[string]SourcePosition,
+	redaction *RedactionContext,
+) PokaYokeDiagnostic {
+	var pos SourcePosition
+	if issue.RuleIndex >= 0 && issue.RuleIndex < len(positions) {
+		pos = positions[issue.RuleIndex]
+	}
+	var related []SourcePosition
+	if issue.Code == domain.SpawnIssueDuplicateRuleID {
+		if firstPos, ok := firstByRuleID[issue.RuleID]; ok && firstPos != pos {
+			related = []SourcePosition{firstPos}
+		}
+	}
+	msg := issue.Message
+	if redaction != nil {
+		msg = redactSpawnDiagnosticMessage(issue, specs, redaction)
+	}
+	return PokaYokeDiagnostic{
+		Axis:     spawnIssueAxis(issue.Code),
+		Code:     issue.Code,
+		Severity: pokaYokeSeverityError,
+		Message:  msg,
+		Position: pos,
+		Related:  related,
+	}
+}
+
+func redactSpawnDiagnosticMessage(
+	issue domain.SpawnValidationIssue,
+	specs []domain.SpawnRuleSpec,
+	redaction *RedactionContext,
+) string {
+	msg := issue.Message
+	if issue.RuleIndex < 0 || issue.RuleIndex >= len(specs) {
+		return msg
+	}
+	spec := specs[issue.RuleIndex]
+	if spec.ProcessDefID != "" && !canReadEntity(*redaction, spec.ProcessDefID) {
+		msg = strings.ReplaceAll(msg, spec.ProcessDefID, redactedReference)
+	}
+	if spec.EventTypeID != "" && !canReadEntity(*redaction, spec.EventTypeID) {
+		msg = strings.ReplaceAll(msg, spec.EventTypeID, redactedReference)
+	}
+	if spec.GuardPredicate != "" && !canReadRule(*redaction, spec.GuardPredicate) {
+		msg = strings.ReplaceAll(msg, spec.GuardPredicate, redactedReference)
+		if issue.Code == domain.SpawnIssueCircularDependency || issue.Code == domain.SpawnIssueInvalidGuard {
+			return "spawn rule guard failed static validation (" + redactedReference + ")"
+		}
+	}
+	return msg
+}
+
+func spawnIssueAxis(code string) int {
+	switch code {
+	case domain.SpawnIssueInvalidInitState:
+		return 3
+	case domain.SpawnIssueCircularDependency, domain.SpawnIssueInvalidGuard, domain.SpawnIssueCrossSpaceDenied:
+		return 4
+	default:
+		return 2
+	}
 }
 
 func parseEntityBody(body string) (ParsedPrimitive, string, bool) {

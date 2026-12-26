@@ -1198,3 +1198,347 @@ func finalizeSpaceEvaluationWithOptions(
 	state.Adjacency = RebuildSpaceAdjacency(onto, state)
 	return state, flagged, reopened, superseded, nil
 }
+
+// ErrAgentObservationRequired reports that an independent or delegated agent
+// attempted to record or trigger an event without an explicit active Observation.
+var ErrAgentObservationRequired = errors.New("domain: agent event requires explicit observation binding")
+
+// SpawnEffectKind classifies the projected effect of one [[spawn:...]] rule
+// during PR preview and pre-approval drift verification.
+type SpawnEffectKind string
+
+const (
+	SpawnEffectCreateInstance  SpawnEffectKind = "CREATE_INSTANCE"
+	SpawnEffectAdvanceExisting SpawnEffectKind = "ADVANCE_EXISTING"
+	SpawnEffectAmbiguous       SpawnEffectKind = "AMBIGUOUS"
+	SpawnEffectBlocked         SpawnEffectKind = "BLOCKED"
+	SpawnEffectNoOp            SpawnEffectKind = "NO_OP"
+)
+
+// SpawnPolicyInput carries the three conjunctive policy gates for auto-spawn.
+type SpawnPolicyInput struct {
+	SpaceAllowsAutoSpawn       bool `json:"space_allows_auto_spawn"`
+	ProcessDefAllowsAutoSpawn  bool `json:"process_def_allows_auto_spawn"`
+	StrictNoAutoSpawn          bool `json:"strict_no_auto_spawn"`
+	PersistedStrictNoAutoSpawn bool `json:"persisted_strict_no_auto_spawn,omitempty"`
+}
+
+// SpawnPolicyDecision reports whether the 3-way conjunctive auto-spawn gate passes.
+type SpawnPolicyDecision struct {
+	Allowed bool   `json:"allowed"`
+	Reason  string `json:"reason,omitempty"`
+}
+
+// EvaluateSpawnConjunctivePolicy enforces:
+//
+//	space_allows_auto_spawn ∧ process_def_allows_auto_spawn ∧ ¬strict_no_auto_spawn
+//
+// Request flags can only tighten policy and can never relax a persisted strict
+// decision or a disabled space/process-definition policy.
+func EvaluateSpawnConjunctivePolicy(in SpawnPolicyInput) SpawnPolicyDecision {
+	if in.PersistedStrictNoAutoSpawn || in.StrictNoAutoSpawn {
+		return SpawnPolicyDecision{Allowed: false, Reason: "STRICT_NO_AUTO_SPAWN"}
+	}
+	if !in.SpaceAllowsAutoSpawn {
+		return SpawnPolicyDecision{Allowed: false, Reason: "SPACE_AUTO_SPAWN_DISABLED"}
+	}
+	if !in.ProcessDefAllowsAutoSpawn {
+		return SpawnPolicyDecision{Allowed: false, Reason: "PROCESS_DEF_AUTO_SPAWN_DISABLED"}
+	}
+	return SpawnPolicyDecision{Allowed: true}
+}
+
+// SpawnProposalEffect summarizes the projected outcome of a single spawn rule
+// for an event proposal before approval.
+type SpawnProposalEffect struct {
+	ProcessDefID          string          `json:"process_def_id"`
+	ProcessDefVersion     uint64          `json:"process_def_version"`
+	ManifestDigest        string          `json:"manifest_digest,omitempty"`
+	RuleID                string          `json:"rule_id"`
+	TriggerEventID        string          `json:"trigger_event_id"`
+	NormalizedBusinessKey string          `json:"normalized_business_key,omitempty"`
+	EffectKind            SpawnEffectKind `json:"effect_kind"`
+	TargetInstanceID      string          `json:"target_instance_id,omitempty"`
+	InitStateID           string          `json:"init_state_id,omitempty"`
+	CandidateInstanceIDs  []string        `json:"candidate_instance_ids,omitempty"`
+	Reason                string          `json:"reason,omitempty"`
+}
+
+// SpawnProposalSummary captures the frozen spawn effect preview attached to a
+// pending PR proposal and re-evaluated before approval.
+type SpawnProposalSummary struct {
+	EventEntityID     string                `json:"event_entity_id"`
+	SpacePath         string                `json:"space_path"`
+	StrictNoAutoSpawn bool                  `json:"strict_no_auto_spawn,omitempty"`
+	PolicyAllowed     bool                  `json:"policy_allowed"`
+	PolicyReason      string                `json:"policy_reason,omitempty"`
+	Effects           []SpawnProposalEffect `json:"effects"`
+}
+
+// SpawnWriteGateDecision extends WriteGateDecision with an optional spawn
+// proposal effect summary for PR preview and pre-approval drift verification.
+type SpawnWriteGateDecision struct {
+	WriteGateDecision
+	SpawnSummary *SpawnProposalSummary `json:"spawn_summary,omitempty"`
+}
+
+// EvaluateV2WriteGateWithSpawn evaluates the standard V2 write gate and
+// attaches a canonicalized spawn effect summary when present.
+func EvaluateV2WriteGateWithSpawn(
+	cat CatalogState,
+	principal protocol.CallerPrincipal,
+	spacePath string,
+	summary *SpawnProposalSummary,
+) (SpawnWriteGateDecision, error) {
+	base, err := EvaluateV2WriteGate(cat, principal, spacePath)
+	if err != nil {
+		return SpawnWriteGateDecision{}, err
+	}
+	out := SpawnWriteGateDecision{WriteGateDecision: base}
+	if summary != nil {
+		canonical := CanonicalizeSpawnProposalSummary(*summary)
+		out.SpawnSummary = &canonical
+	}
+	return out, nil
+}
+
+// BuildSpawnProposalEffect projects a pure SpawnEvalResult into a deterministic
+// SpawnProposalEffect for PR preview and drift comparison.
+func BuildSpawnProposalEffect(
+	rule SpawnRuleSpec,
+	manifest SemanticManifest,
+	eventID string,
+	eval SpawnEvalResult,
+) SpawnProposalEffect {
+	effect := SpawnProposalEffect{
+		ProcessDefID:          rule.ProcessDefID,
+		ProcessDefVersion:     manifest.Version,
+		ManifestDigest:        manifest.SemanticDigest,
+		RuleID:                rule.RuleID,
+		TriggerEventID:        eventID,
+		NormalizedBusinessKey: eval.NormalizedBusinessKey,
+	}
+	switch eval.Outcome {
+	case SpawnOutcomeSpawn:
+		effect.EffectKind = SpawnEffectCreateInstance
+		if eval.Decision != nil {
+			effect.InitStateID = eval.Decision.InitStateID
+			if effect.NormalizedBusinessKey == "" {
+				effect.NormalizedBusinessKey = eval.Decision.NormalizedBusinessKey
+			}
+		}
+	case SpawnOutcomeReuseActive:
+		effect.EffectKind = SpawnEffectAdvanceExisting
+		effect.TargetInstanceID = eval.ReusedInstanceID
+	case SpawnOutcomeAmbiguousActiveInstances:
+		effect.EffectKind = SpawnEffectAmbiguous
+		effect.CandidateInstanceIDs = sortedNonEmptyCopy(eval.CandidateInstanceIDs)
+	case SpawnOutcomeNoMatch:
+		effect.EffectKind = SpawnEffectNoOp
+		effect.Reason = string(eval.Outcome)
+	default:
+		effect.EffectKind = SpawnEffectBlocked
+		effect.Reason = eval.DeferredReason
+		if effect.Reason == "" {
+			effect.Reason = string(eval.Outcome)
+		}
+	}
+	return effect
+}
+
+// CanonicalizeSpawnProposalSummary returns a deep copy with effects and
+// candidate IDs sorted deterministically.
+func CanonicalizeSpawnProposalSummary(summary SpawnProposalSummary) SpawnProposalSummary {
+	out := summary
+	out.Effects = make([]SpawnProposalEffect, len(summary.Effects))
+	for i, eff := range summary.Effects {
+		eff.CandidateInstanceIDs = sortedNonEmptyCopy(eff.CandidateInstanceIDs)
+		out.Effects[i] = eff
+	}
+	sort.Slice(out.Effects, func(i, j int) bool {
+		if out.Effects[i].ProcessDefID != out.Effects[j].ProcessDefID {
+			return out.Effects[i].ProcessDefID < out.Effects[j].ProcessDefID
+		}
+		if out.Effects[i].RuleID != out.Effects[j].RuleID {
+			return out.Effects[i].RuleID < out.Effects[j].RuleID
+		}
+		return out.Effects[i].NormalizedBusinessKey < out.Effects[j].NormalizedBusinessKey
+	})
+	return out
+}
+
+// SpawnEffectDrift describes a single rule whose projected effect drifted
+// between PR submission/re-preview and administrator approval.
+type SpawnEffectDrift struct {
+	ProcessDefID          string               `json:"process_def_id"`
+	RuleID                string               `json:"rule_id"`
+	NormalizedBusinessKey string               `json:"normalized_business_key,omitempty"`
+	Before                *SpawnProposalEffect `json:"before,omitempty"`
+	After                 *SpawnProposalEffect `json:"after,omitempty"`
+	Reason                string               `json:"reason"`
+}
+
+// SpawnProposalDriftResult captures the full comparison between the original
+// PR spawn preview and the freshly re-evaluated state at approval time.
+type SpawnProposalDriftResult struct {
+	Drifted bool                 `json:"drifted"`
+	Drifts  []SpawnEffectDrift   `json:"drifts,omitempty"`
+	Before  SpawnProposalSummary `json:"before"`
+	After   SpawnProposalSummary `json:"after"`
+}
+
+// CheckSpawnProposalDrift compares original and current SpawnProposalSummary
+// values and reports every semantic drift (target instance, effect kind,
+// definition version/digest, business key, policy, or rule set changes).
+func CheckSpawnProposalDrift(original, current SpawnProposalSummary) SpawnProposalDriftResult {
+	before := CanonicalizeSpawnProposalSummary(original)
+	after := CanonicalizeSpawnProposalSummary(current)
+	res := SpawnProposalDriftResult{Before: before, After: after}
+	if before.PolicyAllowed != after.PolicyAllowed || before.StrictNoAutoSpawn != after.StrictNoAutoSpawn {
+		res.Drifted = true
+		res.Drifts = append(res.Drifts, SpawnEffectDrift{
+			Reason: "POLICY_CHANGED",
+		})
+	}
+	beforeMap := indexSpawnProposalEffects(before.Effects)
+	afterMap := indexSpawnProposalEffects(after.Effects)
+	keys := mergedSpawnEffectKeys(beforeMap, afterMap)
+	for _, key := range keys {
+		bEff, hasBefore := beforeMap[key]
+		aEff, hasAfter := afterMap[key]
+		if drift, changed := diffSpawnProposalEffect(bEff, hasBefore, aEff, hasAfter); changed {
+			res.Drifted = true
+			res.Drifts = append(res.Drifts, drift)
+		}
+	}
+	return res
+}
+
+func indexSpawnProposalEffects(effects []SpawnProposalEffect) map[string]SpawnProposalEffect {
+	idx := make(map[string]SpawnProposalEffect, len(effects))
+	for _, eff := range effects {
+		idx[eff.ProcessDefID+"\x00"+eff.RuleID] = eff
+	}
+	return idx
+}
+
+func mergedSpawnEffectKeys(a, b map[string]SpawnProposalEffect) []string {
+	seen := make(map[string]bool, len(a)+len(b))
+	keys := make([]string, 0, len(a)+len(b))
+	for k := range a {
+		seen[k] = true
+		keys = append(keys, k)
+	}
+	for k := range b {
+		if !seen[k] {
+			keys = append(keys, k)
+		}
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+func diffSpawnProposalEffect(
+	before SpawnProposalEffect,
+	hasBefore bool,
+	after SpawnProposalEffect,
+	hasAfter bool,
+) (SpawnEffectDrift, bool) {
+	if !hasBefore && hasAfter {
+		aCopy := after
+		return SpawnEffectDrift{
+			ProcessDefID:          after.ProcessDefID,
+			RuleID:                after.RuleID,
+			NormalizedBusinessKey: after.NormalizedBusinessKey,
+			After:                 &aCopy,
+			Reason:                "RULE_ADDED",
+		}, true
+	}
+	if hasBefore && !hasAfter {
+		bCopy := before
+		return SpawnEffectDrift{
+			ProcessDefID:          before.ProcessDefID,
+			RuleID:                before.RuleID,
+			NormalizedBusinessKey: before.NormalizedBusinessKey,
+			Before:                &bCopy,
+			Reason:                "RULE_REMOVED",
+		}, true
+	}
+	reason := spawnEffectDriftReason(before, after)
+	if reason == "" {
+		return SpawnEffectDrift{}, false
+	}
+	bCopy, aCopy := before, after
+	return SpawnEffectDrift{
+		ProcessDefID:          after.ProcessDefID,
+		RuleID:                after.RuleID,
+		NormalizedBusinessKey: after.NormalizedBusinessKey,
+		Before:                &bCopy,
+		After:                 &aCopy,
+		Reason:                reason,
+	}, true
+}
+
+func spawnEffectDriftReason(before, after SpawnProposalEffect) string {
+	switch {
+	case before.EffectKind != after.EffectKind:
+		return "EFFECT_KIND_CHANGED"
+	case before.TargetInstanceID != after.TargetInstanceID:
+		return "TARGET_INSTANCE_CHANGED"
+	case before.ProcessDefVersion != after.ProcessDefVersion || before.ManifestDigest != after.ManifestDigest:
+		return "DEFINITION_VERSION_CHANGED"
+	case before.NormalizedBusinessKey != after.NormalizedBusinessKey:
+		return "BUSINESS_KEY_CHANGED"
+	case before.InitStateID != after.InitStateID:
+		return "INIT_STATE_CHANGED"
+	case !slices.Equal(before.CandidateInstanceIDs, after.CandidateInstanceIDs):
+		return "CANDIDATES_CHANGED"
+	default:
+		return ""
+	}
+}
+
+// EvaluateSpawnEvidenceOrigin enforces the CE-22 evidence red line:
+// human reporters may rely on self-attestation, whereas independent or
+// delegated agents MUST bind at least one explicit active Observation.
+func EvaluateSpawnEvidenceOrigin(
+	principal protocol.CallerPrincipal,
+	boundObsIDs []string,
+	delegationID string,
+) error {
+	if err := principal.Validate(); err != nil {
+		return err
+	}
+	if principal.Kind != protocol.PrincipalAgent {
+		return nil
+	}
+	for _, id := range boundObsIDs {
+		if strings.TrimSpace(id) != "" {
+			return nil
+		}
+	}
+	if strings.TrimSpace(delegationID) != "" {
+		return fmt.Errorf(
+			"%w: delegated agent %s (delegation %s) cannot fabricate human self-report without an explicit Observation",
+			ErrAgentObservationRequired, principal.IdentityID, delegationID,
+		)
+	}
+	return fmt.Errorf(
+		"%w: agent %s cannot fabricate human self-report without an explicit Observation",
+		ErrAgentObservationRequired, principal.IdentityID,
+	)
+}
+
+func sortedNonEmptyCopy(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(in))
+	for _, s := range in {
+		if trimmed := strings.TrimSpace(s); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}

@@ -63,6 +63,8 @@ type Server struct {
 	workspaceID    domain.WorkspaceID
 	uriResolver    *URIResolver
 	jsonldExporter *JSONLDExporter
+	spawnSaga      *SpawnSagaCoordinator
+	spawnGov       *SpawnGovernance
 }
 
 // NewServer builds the HTTP control plane over relay.ActorInvoker.
@@ -101,7 +103,7 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 	authzCollabStore := newDraftAuthzStore(opts.CollabStore, client, opts.Now)
 	wikiStore := newWikiManifestCommitStore(authzCollabStore, client)
 	registerWikiStoreForClient(client, wikiStore)
-	wiki := newWikiHandlers(client, wikiStore)
+	spawnSaga, spawnGov, wiki := initSpawnAndWiki(client, wikiStore, coordinator, opts)
 	draftAuthz := newDraftAuthzHandlers(client, opts.CollabStore, delegationStore, origins, opts.Now)
 	wiki.draftAuthz = draftAuthz
 	draftCollab := newDraftCollabHandlers(draftAuthz, opts.CollabStore)
@@ -126,8 +128,8 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 		r.Group(func(r chi.Router) {
 			r.Use(PrincipalMiddleware(apiAuth))
 			r.Use(DelegationMiddleware(delegationStore, opts.Now))
-			registerCoreAPIRoutes(r, handlers, spaces, archive, graph, events, searchHandlers, inbox)
-			registerV2AndCollabRoutes(r, v2, sessionHandlers, blobHandlers, wiki, draftAuthz, draftCollab, replay)
+			registerCoreAPIRoutes(r, handlers, spaces, archive, graph, events, searchHandlers, inbox, spawnSaga)
+			registerV2AndCollabRoutes(r, v2, sessionHandlers, blobHandlers, wiki, draftAuthz, draftCollab, replay, spawnSaga, spawnGov)
 			registerURIRoutes(r, uriResolver, jsonldExporter)
 		})
 	})
@@ -145,7 +147,26 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 		workspaceID:    wsID,
 		uriResolver:    uriResolver,
 		jsonldExporter: jsonldExporter,
+		spawnSaga:      spawnSaga,
+		spawnGov:       spawnGov,
 	}, nil
+}
+
+func initSpawnAndWiki(
+	client *ActorClient,
+	wikiStore collab.Store,
+	coordinator *EvalCoordinator,
+	opts Options,
+) (*SpawnSagaCoordinator, *SpawnGovernance, *wikiHandlers) {
+	durable := strings.TrimSpace(opts.StateDir) != "" && !opts.EphemeralBackend
+	spawnSaga := attachNewSpawnSaga(client, wikiStore, coordinator, durable)
+	// Route post-commit auto-spawns through SpawnGovernance instead of raw
+	// wikiManifestCommitStore so 3-way conjunctive policy & strict mode apply.
+	attachSpawnSaga(wikiStore, nil)
+	spawnGov := newSpawnGovernance(client, wikiStore, spawnSaga)
+	wiki := newWikiHandlers(client, wikiStore)
+	wiki.spawnGov = spawnGov
+	return spawnSaga, spawnGov, wiki
 }
 
 func registerCoreAPIRoutes(
@@ -157,8 +178,9 @@ func registerCoreAPIRoutes(
 	events *eventServer,
 	searchHandlers *searchServer,
 	inbox *inboxHandlers,
+	spawnSaga *SpawnSagaCoordinator,
 ) {
-	r.Get("/catalog", handlers.handleGetCatalog)
+	r.Get("/catalog", spawnSaga.wrapGetCatalog(handlers.handleGetCatalog))
 	r.Post("/spaces", handlers.handleCreateSpace)
 	r.Post("/spaces/archive", archive.handleArchiveSpace)
 	r.Post("/entities/archive", archive.handleArchiveEntities)
@@ -176,7 +198,7 @@ func registerCoreAPIRoutes(
 	r.Get("/inbox", inbox.handleInbox)
 	r.Post("/spaces/rollback-bot", spaces.handleRollbackBot)
 	r.Post("/spaces/query", spaces.handleQuerySpace)
-	r.Post("/entities/preview", graph.handlePreview)
+	r.Post("/entities/preview", spawnSaga.wrapPreview(graph.handlePreview))
 	r.Get("/events/poll", events.handlePoll)
 	r.Get("/events/stream", events.handleStream)
 	r.Get("/search", searchHandlers.handleSearch)
@@ -227,9 +249,14 @@ func registerV2AndCollabRoutes(
 	draftAuthz *draftAuthzHandlers,
 	draftCollab *draftCollabHandlers,
 	replay *processReplayHandler,
+	spawnSaga *SpawnSagaCoordinator,
+	spawnGov *SpawnGovernance,
 ) {
 	r.Put("/spaces/visibility", v2.handleSetVisibility)
 	r.Put("/spaces/imports", v2.handleSetImports)
+	r.Get("/spaces/spawn-policy", spawnGov.handleGetSpaceSpawnPolicy)
+	r.Put("/spaces/spawn-policy", spawnGov.handleSetSpaceSpawnPolicy)
+	r.Post("/events/{entityID}/recompute-spawns", spawnGov.handleRecomputeEventSpawns)
 	r.Post("/links", v2.handleProposePeerLink)
 	r.Post("/links/{linkID}/modify", v2.handleModifyPeerLink)
 	r.Post("/links/{linkID}/review", v2.handleReviewPeerLink)
@@ -248,10 +275,12 @@ func registerV2AndCollabRoutes(
 	r.Get("/blobs/{blobID}/meta", blobHandlers.handleMeta)
 	r.Get("/wiki/proposals", wiki.handleListProposals)
 	r.Post("/wiki/proposals/{proposalID}/review", wiki.handleReviewProposal)
-	r.Get("/wiki/{entityID}", draftAuthz.wrapGetWiki(wiki.handleGetWiki))
+	r.Get("/wiki/proposals/{proposalID}/spawn-preview", spawnGov.handleGetProposalSpawnPreview)
+	r.Post("/wiki/proposals/{proposalID}/repreview", spawnGov.handleRepreviewProposal)
+	r.Get("/wiki/{entityID}", spawnSaga.wrapEntityVisibility(draftAuthz.wrapGetWiki(wiki.handleGetWiki)))
 	r.Put("/wiki/{entityID}", draftAuthz.wrapPutWiki(wiki.handlePutWiki))
 	r.Post("/wiki/{entityID}/publish-draft", wiki.handlePublishDraft)
-	registerProcessPublishRoutes(r, wiki, replay)
+	registerProcessPublishRoutes(r, wiki, replay, spawnSaga)
 	r.Get("/drafts", draftCollab.wrapGetDrafts(draftAuthz.wrapGetDrafts(wiki.handleGetDrafts)))
 	r.Get("/drafts/{draftID}", draftCollab.wrapGetDrafts(draftAuthz.wrapGetDrafts(wiki.handleGetDrafts)))
 	r.Put("/drafts", draftCollab.wrapPutDraft(draftAuthz.wrapPutDraft(wiki.handlePutDraft)))
@@ -264,10 +293,10 @@ func registerV2AndCollabRoutes(
 	r.Post("/drafts/{draftID}/patch", draftCollab.handleSemanticPatch)
 }
 
-func registerProcessPublishRoutes(r chi.Router, wiki *wikiHandlers, replay *processReplayHandler) {
+func registerProcessPublishRoutes(r chi.Router, wiki *wikiHandlers, replay *processReplayHandler, spawnSaga *SpawnSagaCoordinator) {
 	r.Post("/wiki/{entityID}/validate", wiki.handleValidateWiki)
-	r.Post("/processes/{entityID}/diff-upgrade", wiki.handleDiffUpgrade)
-	r.Post("/processes/{entityID}/replay", replay.handleProcessReplay)
+	r.Post("/processes/{entityID}/diff-upgrade", spawnSaga.wrapEntityVisibility(wiki.handleDiffUpgrade))
+	r.Post("/processes/{entityID}/replay", spawnSaga.wrapEntityVisibility(replay.handleProcessReplay))
 }
 
 func registerURIRoutes(r chi.Router, resolver *URIResolver, exporter *JSONLDExporter) {
@@ -700,14 +729,42 @@ func cloneWithVerifiedAuthHeaders(r *http.Request, authCtx AuthContext) *http.Re
 	return clone
 }
 
-// Close stops background work owned by the server, such as the durable
-// observation projection catch-up loop and MCP formal event watchers.
+// SpawnSaga returns the server's cross-Actor process-spawn saga coordinator.
+func (s *Server) SpawnSaga() *SpawnSagaCoordinator {
+	if s == nil {
+		return nil
+	}
+	return s.spawnSaga
+}
+
+// SpawnGovernance returns the server's auto-spawn governance coordinator.
+func (s *Server) SpawnGovernance() *SpawnGovernance {
+	if s == nil {
+		return nil
+	}
+	return s.spawnGov
+}
+
+// RecoverPendingSpawns resumes any persisted PENDING_ACTIVATION process spawns
+// across the specified spaces (or all active spaces when spacePaths is empty).
+func (s *Server) RecoverPendingSpawns(ctx context.Context, spacePaths ...string) (SpawnRecoveryReport, error) {
+	if s == nil || s.spawnSaga == nil {
+		return SpawnRecoveryReport{}, nil
+	}
+	return s.spawnSaga.RecoverPendingSpawns(ctx, spacePaths...)
+}
+
+// Close stops background work owned by the server, such as pending-spawn
+// recovery, MCP formal event watchers, and the durable observation projection catch-up loop.
 func (s *Server) Close() {
 	if s == nil {
 		return
 	}
 	if s.mcpServer != nil {
 		s.mcpServer.Close()
+	}
+	if s.spawnSaga != nil {
+		s.spawnSaga.Close()
 	}
 	if s.client != nil {
 		s.client.Close()

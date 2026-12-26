@@ -31,6 +31,7 @@ type queryIndex struct {
 type Logic struct{}
 
 var _ space.SpaceDomainLogic = (*Logic)(nil)
+var _ space.SpaceSpawnReservationLogic = (*Logic)(nil)
 
 func (l *Logic) DecideApplyMutation(
 	ctrl space.SpaceCtrl,
@@ -1688,6 +1689,60 @@ func groundedSchemaFact(
 		OriginSpacePath:  origin,
 		ClaimID:          claim.ID,
 	}, true
+}
+
+func (l *Logic) ReserveProcessSpawn(
+	ctrl space.SpaceCtrl,
+	dom space.SpaceDomain,
+	req space.ReserveProcessSpawnReq,
+) (space.SpaceDomain, *space.ReserveProcessSpawnResp, error) {
+	_ = ctrl
+	return reserveProcessSpawnPure(dom, req)
+}
+
+func (l *Logic) MarkProcessSpawnActivated(
+	ctrl space.SpaceCtrl,
+	dom space.SpaceDomain,
+	req space.MarkProcessSpawnActivatedReq,
+) (space.SpaceDomain, *space.MarkProcessSpawnActivatedResp, error) {
+	_ = ctrl
+	return markProcessSpawnActivatedPure(dom, req)
+}
+
+func (l *Logic) ReleaseFailedSpawnReservation(
+	ctrl space.SpaceCtrl,
+	dom space.SpaceDomain,
+	req space.ReleaseFailedSpawnReservationReq,
+) (space.SpaceDomain, *space.ReleaseFailedSpawnReservationResp, error) {
+	_ = ctrl
+	return releaseFailedSpawnReservationPure(dom, req)
+}
+
+func (l *Logic) MarkProcessSpawnTerminated(
+	ctrl space.SpaceCtrl,
+	dom space.SpaceDomain,
+	req space.MarkProcessSpawnTerminatedReq,
+) (space.SpaceDomain, *space.MarkProcessSpawnTerminatedResp, error) {
+	_ = ctrl
+	return markProcessSpawnTerminatedPure(dom, req)
+}
+
+func (l *Logic) ListActiveProcessSpawns(
+	ctrl space.SpaceCtrl,
+	dom space.SpaceDomain,
+	req space.ListProcessSpawnsReq,
+) (*space.ListProcessSpawnsResp, error) {
+	_ = ctrl
+	return listProcessSpawnsByStatusPure(dom, req, space.SpawnStatusActive)
+}
+
+func (l *Logic) ListPendingProcessSpawns(
+	ctrl space.SpaceCtrl,
+	dom space.SpaceDomain,
+	req space.ListProcessSpawnsReq,
+) (*space.ListProcessSpawnsResp, error) {
+	_ = ctrl
+	return listProcessSpawnsByStatusPure(dom, req, space.SpawnStatusPendingActivation)
 }
 
 func mapDomainErrCode(err error) string {
