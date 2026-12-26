@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"time"
@@ -49,6 +50,7 @@ type Server struct {
 	coordinator *EvalCoordinator
 	client      *ActorClient
 	draftAuthz  *draftAuthzHandlers
+	spawnSaga   *SpawnSagaCoordinator
 }
 
 // NewServer builds the HTTP control plane over relay.ActorInvoker.
@@ -87,6 +89,7 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 	authzCollabStore := newDraftAuthzStore(opts.CollabStore, client, opts.Now)
 	wikiStore := newWikiManifestCommitStore(authzCollabStore, client)
 	registerWikiStoreForClient(client, wikiStore)
+	spawnSaga := attachNewSpawnSaga(client, wikiStore, coordinator, strings.TrimSpace(opts.StateDir) != "" && !opts.EphemeralBackend)
 	wiki := newWikiHandlers(client, wikiStore)
 	draftAuthz := newDraftAuthzHandlers(client, opts.CollabStore, delegationStore, origins, opts.Now)
 	wiki.draftAuthz = draftAuthz
@@ -106,7 +109,7 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 		r.Group(func(r chi.Router) {
 			r.Use(PrincipalMiddleware(opts.Authenticator))
 			r.Use(DelegationMiddleware(delegationStore, opts.Now))
-			r.Get("/catalog", handlers.handleGetCatalog)
+			r.Get("/catalog", spawnSaga.wrapGetCatalog(handlers.handleGetCatalog))
 			r.Post("/spaces", handlers.handleCreateSpace)
 			r.Post("/spaces/archive", archive.handleArchiveSpace)
 			r.Post("/entities/archive", archive.handleArchiveEntities)
@@ -124,14 +127,14 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 			r.Get("/inbox", inbox.handleInbox)
 			r.Post("/spaces/rollback-bot", spaces.handleRollbackBot)
 			r.Post("/spaces/query", spaces.handleQuerySpace)
-			r.Post("/entities/preview", graph.handlePreview)
+			r.Post("/entities/preview", spawnSaga.wrapPreview(graph.handlePreview))
 			r.Get("/events/poll", events.handlePoll)
 			r.Get("/events/stream", events.handleStream)
 			r.Get("/search", searchHandlers.handleSearch)
-			registerV2AndCollabRoutes(r, v2, sessionHandlers, blobHandlers, wiki, draftAuthz, draftCollab, replay)
+			registerV2AndCollabRoutes(r, v2, sessionHandlers, blobHandlers, wiki, draftAuthz, draftCollab, replay, spawnSaga)
 		})
 	})
-	return &Server{handler: router, coordinator: coordinator, client: client, draftAuthz: draftAuthz}, nil
+	return &Server{handler: router, coordinator: coordinator, client: client, draftAuthz: draftAuthz, spawnSaga: spawnSaga}, nil
 }
 
 func registerV2AndCollabRoutes(
@@ -143,6 +146,7 @@ func registerV2AndCollabRoutes(
 	draftAuthz *draftAuthzHandlers,
 	draftCollab *draftCollabHandlers,
 	replay *processReplayHandler,
+	spawnSaga *SpawnSagaCoordinator,
 ) {
 	r.Put("/spaces/visibility", v2.handleSetVisibility)
 	r.Put("/spaces/imports", v2.handleSetImports)
@@ -164,10 +168,10 @@ func registerV2AndCollabRoutes(
 	r.Get("/blobs/{blobID}/meta", blobHandlers.handleMeta)
 	r.Get("/wiki/proposals", wiki.handleListProposals)
 	r.Post("/wiki/proposals/{proposalID}/review", wiki.handleReviewProposal)
-	r.Get("/wiki/{entityID}", draftAuthz.wrapGetWiki(wiki.handleGetWiki))
+	r.Get("/wiki/{entityID}", spawnSaga.wrapEntityVisibility(draftAuthz.wrapGetWiki(wiki.handleGetWiki)))
 	r.Put("/wiki/{entityID}", draftAuthz.wrapPutWiki(wiki.handlePutWiki))
 	r.Post("/wiki/{entityID}/publish-draft", wiki.handlePublishDraft)
-	registerProcessPublishRoutes(r, wiki, replay)
+	registerProcessPublishRoutes(r, wiki, replay, spawnSaga)
 	r.Get("/drafts", draftCollab.wrapGetDrafts(draftAuthz.wrapGetDrafts(wiki.handleGetDrafts)))
 	r.Get("/drafts/{draftID}", draftCollab.wrapGetDrafts(draftAuthz.wrapGetDrafts(wiki.handleGetDrafts)))
 	r.Put("/drafts", draftCollab.wrapPutDraft(draftAuthz.wrapPutDraft(wiki.handlePutDraft)))
@@ -180,10 +184,10 @@ func registerV2AndCollabRoutes(
 	r.Post("/drafts/{draftID}/patch", draftCollab.handleSemanticPatch)
 }
 
-func registerProcessPublishRoutes(r chi.Router, wiki *wikiHandlers, replay *processReplayHandler) {
+func registerProcessPublishRoutes(r chi.Router, wiki *wikiHandlers, replay *processReplayHandler, spawnSaga *SpawnSagaCoordinator) {
 	r.Post("/wiki/{entityID}/validate", wiki.handleValidateWiki)
-	r.Post("/processes/{entityID}/diff-upgrade", wiki.handleDiffUpgrade)
-	r.Post("/processes/{entityID}/replay", replay.handleProcessReplay)
+	r.Post("/processes/{entityID}/diff-upgrade", spawnSaga.wrapEntityVisibility(wiki.handleDiffUpgrade))
+	r.Post("/processes/{entityID}/replay", spawnSaga.wrapEntityVisibility(replay.handleProcessReplay))
 }
 
 func configureWebUI(router chi.Router) {
@@ -247,13 +251,35 @@ func (s *Server) Handler() http.Handler {
 	return s.handler
 }
 
-// Close stops background work owned by the server, such as the durable
-// observation projection catch-up loop.
+// SpawnSaga returns the server's cross-Actor process-spawn saga coordinator.
+func (s *Server) SpawnSaga() *SpawnSagaCoordinator {
+	if s == nil {
+		return nil
+	}
+	return s.spawnSaga
+}
+
+// RecoverPendingSpawns resumes any persisted PENDING_ACTIVATION process spawns
+// across the specified spaces (or all active spaces when spacePaths is empty).
+func (s *Server) RecoverPendingSpawns(ctx context.Context, spacePaths ...string) (SpawnRecoveryReport, error) {
+	if s == nil || s.spawnSaga == nil {
+		return SpawnRecoveryReport{}, nil
+	}
+	return s.spawnSaga.RecoverPendingSpawns(ctx, spacePaths...)
+}
+
+// Close stops background work owned by the server, such as pending-spawn
+// recovery and the durable observation projection catch-up loop.
 func (s *Server) Close() {
-	if s == nil || s.client == nil {
+	if s == nil {
 		return
 	}
-	s.client.Close()
+	if s.spawnSaga != nil {
+		s.spawnSaga.Close()
+	}
+	if s.client != nil {
+		s.client.Close()
+	}
 }
 
 func handleHealthz(w http.ResponseWriter, _ *http.Request) {
