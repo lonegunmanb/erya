@@ -24,7 +24,39 @@ import InsertObjectPopover from './InsertObjectPopover.vue'
 import InlineCommentThread from './InlineCommentThread.vue'
 import MediaEvidencePlayer from './MediaEvidencePlayer.vue'
 import CodeMirrorDraftEditor from './CodeMirrorDraftEditor.vue'
-import { createDraftCollabApi, type DraftCollabApi } from '../../api/draftCollab'
+import ProcessStateMachineSvg, {
+  deriveStateMachineFromMarkdown,
+  type AgentPulseState,
+  type AwarenessFocusTarget,
+  type AwarenessUpdatePayload,
+  type PokaYokeDiagnostic,
+  type ProcessFocusSelection,
+  type StateMachineEdge,
+  type StateMachineIR,
+  type StateMachineNode,
+} from './ProcessStateMachineSvg.vue'
+import PokaYokeDiagnosticsBar, {
+  type DiagnosticJumpPayload,
+} from './PokaYokeDiagnosticsBar.vue'
+import ProcessInspectorPanel from './ProcessInspectorPanel.vue'
+import { sendableUpdates } from '@codemirror/collab'
+import { type Extension, type Range, StateEffect, StateField } from '@codemirror/state'
+import { Decoration, type DecorationSet, EditorView, gutter, GutterMarker } from '@codemirror/view'
+import { EryaApiClient } from '../../api/client'
+import {
+  scanPrimitivesInMarkdown,
+  setAgentPulseRangesEffect,
+  type CapsuleFocusPayload,
+} from './primitiveCapsuleWidgets'
+import {
+  buildDraftWebSocketUrl,
+  createDraftCollabApi,
+  normalizeLineEndings,
+  type DraftCollabApi,
+  type DraftCollabResp,
+  type DraftDelta,
+} from '../../api/draftCollab'
+import type { WebSocketCtor, WebSocketLike } from '../../api/ws'
 import {
   captureDraftSessionFence,
   chooseHydratedDraft,
@@ -62,7 +94,7 @@ import {
   type DraftSessionFence,
   type FoldedDiffRow,
 } from './editor'
-import { sessionState } from '../../api/session'
+import { activeCredentials, sessionState } from '../../api/session'
 
 type SourceId = 'editor' | 'proposal' | 'base'
 
@@ -95,6 +127,13 @@ const props = withDefaults(
     collabApi?: DraftCollabApi | null
     draftId?: string
     draftRev?: number
+    objectKind?: string
+    processDiagnostics?: PokaYokeDiagnostic[]
+    processStateMachine?: StateMachineIR | null
+    processPublishable?: boolean | null
+    awarenessWsFactory?: WebSocketCtor
+    enableAwareness?: boolean
+    awarenessDebounceMs?: number
   }>(),
   {
     canGovern: false,
@@ -108,6 +147,13 @@ const props = withDefaults(
     collabApi: null,
     draftId: '',
     draftRev: 0,
+    objectKind: '',
+    processDiagnostics: undefined,
+    processStateMachine: null,
+    processPublishable: undefined,
+    awarenessWsFactory: undefined,
+    enableAwareness: true,
+    awarenessDebounceMs: 120,
   },
 )
 
@@ -118,6 +164,7 @@ const emit = defineEmits<{
   (e: 'update:comments', comments: ReviewComment[]): void
   (e: 'open-entity', entityId: string): void
   (e: 'back-to-latest'): void
+  (e: 'awareness-update', payload: AwarenessUpdatePayload): void
 }>()
 
 const paneRef = ref<HTMLElement | null>(null)
@@ -142,6 +189,786 @@ const canCollabPublish = computed(
     permissionState.value !== 'unknown' &&
     !conflictBlocking.value,
 )
+const resolvedObjectKind = ref('')
+let objectKindRequestSeq = 0
+
+async function resolveObjectKind(): Promise<void> {
+  const explicit =
+    props.objectKind || (props.wiki as { object_kind?: string }).object_kind || ''
+  if (explicit) {
+    resolvedObjectKind.value = explicit
+    return
+  }
+  const entity = entityId.value
+  if (!entity) {
+    resolvedObjectKind.value = ''
+    return
+  }
+  const fence = captureDraftSessionFence()
+  const reqId = ++objectKindRequestSeq
+  try {
+    const client = new EryaApiClient({ getCredentials: () => activeCredentials() })
+    const doc = await client.request<Record<string, unknown>>(
+      'GET',
+      `/api/v1/entities/${encodeURIComponent(entity)}/export.jsonld`,
+    )
+    if (
+      reqId !== objectKindRequestSeq ||
+      !isDraftSessionFenceCurrent(fence) ||
+      entityId.value !== entity
+    ) {
+      return
+    }
+    const rawKind = doc?.['erya:objectKind'] ?? doc?.object_kind
+    if (typeof rawKind === 'string' && rawKind.trim() !== '') {
+      resolvedObjectKind.value = rawKind.trim()
+      return
+    }
+  } catch {
+    // Endpoint unavailable (e.g. offline/unmocked test); fall back cleanly below.
+  }
+}
+
+const effectiveObjectKind = computed(() => {
+  const explicit =
+    props.objectKind || (props.wiki as { object_kind?: string }).object_kind || ''
+  if (explicit) {
+    return explicit
+  }
+  if (resolvedObjectKind.value) {
+    return resolvedObjectKind.value
+  }
+  const derived = deriveStateMachineFromMarkdown(content.value)
+  if (derived.process_def_id && derived.process_def_id === entityId.value) {
+    return 'process_definition'
+  }
+  return ''
+})
+const isProcessDefinition = computed(
+  () => effectiveObjectKind.value === 'process_definition',
+)
+
+const serverDiagnostics = ref<PokaYokeDiagnostic[]>([])
+const serverPublishable = ref<boolean | null>(null)
+const serverStateMachine = ref<StateMachineIR | null>(null)
+const serverAnalysisDraftId = ref('')
+const serverAnalysisRev = ref(-1)
+let diagnosticsFetchSeq = 0
+
+function isStateMachineIR(val: unknown): val is StateMachineIR {
+  if (!val || typeof val !== 'object') {
+    return false
+  }
+  const obj = val as Partial<StateMachineIR>
+  return Array.isArray(obj.nodes) && Array.isArray(obj.edges)
+}
+
+function captureDraftAnalysis(
+  resp: Partial<DraftCollabResp> | null | undefined,
+  expectedEntity = entityId.value,
+  expectedEpoch = draftScopeEpoch,
+): void {
+  if (!resp || typeof resp !== 'object') {
+    return
+  }
+  if (expectedEntity !== entityId.value || expectedEpoch !== draftScopeEpoch) {
+    return
+  }
+  const respDraftId = typeof resp.draft_id === 'string' ? resp.draft_id.trim() : ''
+  const currentDraftId = effectiveDraftId.value.trim()
+  if (respDraftId && currentDraftId && respDraftId !== currentDraftId) {
+    return
+  }
+  const respRev = typeof resp.draft_rev === 'number' && Number.isFinite(resp.draft_rev) ? resp.draft_rev : -1
+  if (
+    respDraftId &&
+    respDraftId === serverAnalysisDraftId.value &&
+    respRev >= 0 &&
+    respRev < serverAnalysisRev.value
+  ) {
+    return
+  }
+  const hasAnalysis =
+    Array.isArray(resp.diagnostics) ||
+    typeof resp.publishable === 'boolean' ||
+    isStateMachineIR(resp.state_machine)
+  if (!hasAnalysis) {
+    return
+  }
+  if (respDraftId) {
+    serverAnalysisDraftId.value = respDraftId
+  }
+  if (respRev >= 0) {
+    serverAnalysisRev.value = respRev
+  }
+  if (Array.isArray(resp.diagnostics)) {
+    serverDiagnostics.value = resp.diagnostics as PokaYokeDiagnostic[]
+  }
+  if (typeof resp.publishable === 'boolean') {
+    serverPublishable.value = resp.publishable
+  }
+  if (isStateMachineIR(resp.state_machine)) {
+    serverStateMachine.value = resp.state_machine
+  }
+}
+
+async function refreshServerDiagnostics(draftId: string, minRev: number): Promise<void> {
+  const api = effectiveCollabApi.value
+  if (!api || !draftId || !isProcessDefinition.value) {
+    return
+  }
+  const entity = entityId.value
+  const epoch = draftScopeEpoch
+  const fence = captureDraftSessionFence()
+  const seq = ++diagnosticsFetchSeq
+  try {
+    const resp = await api.getDraftById(draftId)
+    if (
+      seq !== diagnosticsFetchSeq ||
+      epoch !== draftScopeEpoch ||
+      entity !== entityId.value ||
+      !isDraftSessionFenceCurrent(fence)
+    ) {
+      return
+    }
+    if (typeof resp.draft_rev === 'number' && resp.draft_rev < minRev) {
+      return
+    }
+    captureDraftAnalysis(resp, entity, epoch)
+  } catch {
+    // Keep existing/unknown state without fabricating a pass verdict.
+  }
+}
+
+const trackedCollabApi = computed<DraftCollabApi | null>(() => {
+  const base = effectiveCollabApi.value
+  if (!base) {
+    return null
+  }
+  return {
+    ...base,
+    async getDraftByEntity(id, options) {
+      const entity = entityId.value
+      const epoch = draftScopeEpoch
+      const resp = await base.getDraftByEntity(id, options)
+      captureDraftAnalysis(resp, entity, epoch)
+      return resp
+    },
+    async getDraftById(id, options) {
+      const entity = entityId.value
+      const epoch = draftScopeEpoch
+      const resp = await base.getDraftById(id, options)
+      captureDraftAnalysis(resp, entity, epoch)
+      return resp
+    },
+    async putDraftCAS(target, req, options) {
+      const entity = entityId.value
+      const epoch = draftScopeEpoch
+      const resp = await base.putDraftCAS(target, req, options)
+      captureDraftAnalysis(resp, entity, epoch)
+      return resp
+    },
+    async submitDelta(id, req, options) {
+      const entity = entityId.value
+      const epoch = draftScopeEpoch
+      const resp = await base.submitDelta(id, req, options)
+      captureDraftAnalysis(resp, entity, epoch)
+      return resp
+    },
+  }
+})
+
+const hasUnsyncedLocalEdits = ref(false)
+const lastSelectionHead = ref(0)
+let focusedCapsuleSpan: { from: number; to: number } | null = null
+let focusedFromSvg = false
+let draftScopeEpoch = 0
+
+const effectiveStateMachine = computed<StateMachineIR>(() => {
+  if (props.processStateMachine) {
+    return props.processStateMachine
+  }
+  if (!hasUnsyncedLocalEdits.value && serverStateMachine.value) {
+    return serverStateMachine.value
+  }
+  return deriveStateMachineFromMarkdown(content.value)
+})
+const effectiveDiagnostics = computed<PokaYokeDiagnostic[]>(() => {
+  if (props.processDiagnostics !== undefined) {
+    return props.processDiagnostics
+  }
+  return serverDiagnostics.value
+})
+const effectivePublishable = computed<boolean | null>(() => {
+  if (props.processPublishable !== undefined) {
+    if (props.processPublishable === false) {
+      return false
+    }
+    if (props.processPublishable === true) {
+      return !effectiveDiagnostics.value.some((d) => d.severity === 'error')
+    }
+    return null
+  }
+  if (effectiveDiagnostics.value.some((d) => d.severity === 'error')) {
+    return false
+  }
+  return serverPublishable.value
+})
+const selectedProcessTarget = ref<ProcessFocusSelection | null>(null)
+const activeDiagnosticIndex = ref<number | null>(null)
+const agentPulse = ref<AgentPulseState | null>(null)
+const focusedAwarenessTarget = ref<AwarenessFocusTarget | undefined>(undefined)
+const editorSessionId = `ed_${Math.random().toString(36).slice(2, 10)}`
+type AwarenessWebSocket = WebSocketLike & { send?: (data: string) => void }
+let awarenessSocket: AwarenessWebSocket | null = null
+let awarenessSocketDraftId = ''
+let pendingAwarenessFrame: string | null = null
+let awarenessTimer: ReturnType<typeof setTimeout> | null = null
+let agentPulseTimer: ReturnType<typeof setTimeout> | null = null
+
+interface AgentLineFeedback {
+  lines: number[]
+  principal: string
+  rev: number
+}
+
+const setAgentLineFeedbackEffect = StateEffect.define<AgentLineFeedback | null>()
+const setDiagnosticHighlightLineEffect = StateEffect.define<number | null>()
+
+class AgentLineBadgeMarker extends GutterMarker {
+  constructor(
+    private readonly principal: string,
+    private readonly rev: number,
+    private readonly lineNumber: number,
+  ) {
+    super()
+  }
+
+  eq(other: AgentLineBadgeMarker): boolean {
+    return (
+      this.principal === other.principal &&
+      this.rev === other.rev &&
+      this.lineNumber === other.lineNumber
+    )
+  }
+
+  toDOM(): HTMLElement {
+    const el = document.createElement('span')
+    el.className = 'cm-erya-agent-gutter-badge'
+    el.setAttribute('data-testid', 'agent-edit-line-badge')
+    el.setAttribute('data-line', String(this.lineNumber))
+    el.textContent = `${this.principal} · rev ${this.rev}`
+    return el
+  }
+}
+
+const editorFeedbackField = StateField.define<{
+  agentFeedback: AgentLineFeedback | null
+  diagLine: number | null
+  decorations: DecorationSet
+}>({
+  create() {
+    return {
+      agentFeedback: null,
+      diagLine: null,
+      decorations: Decoration.none,
+    }
+  },
+  update(value, tr) {
+    let agentFeedback = value.agentFeedback
+    let diagLine = value.diagLine
+    let changed = tr.docChanged
+    for (const effect of tr.effects) {
+      if (effect.is(setAgentLineFeedbackEffect)) {
+        agentFeedback = effect.value
+        changed = true
+      } else if (effect.is(setDiagnosticHighlightLineEffect)) {
+        diagLine = effect.value
+        changed = true
+      }
+    }
+    if (!changed) {
+      return value
+    }
+    const decos: Range<Decoration>[] = []
+    if (agentFeedback) {
+      for (const lineNo of agentFeedback.lines) {
+        if (lineNo >= 1 && lineNo <= tr.newDoc.lines) {
+          const line = tr.newDoc.line(lineNo)
+          decos.push(
+            Decoration.line({
+              class: 'cm-erya-agent-pulse-line',
+              attributes: {
+                'data-agent-pulse-line': 'true',
+                'data-line': String(lineNo),
+              },
+            }).range(line.from),
+          )
+        }
+      }
+    }
+    if (diagLine !== null && diagLine >= 1 && diagLine <= tr.newDoc.lines) {
+      const line = tr.newDoc.line(diagLine)
+      decos.push(
+        Decoration.line({
+          class: 'cm-erya-diag-jump-line',
+          attributes: {
+            'data-diag-highlight-line': 'true',
+            'data-line': String(diagLine),
+          },
+        }).range(line.from),
+      )
+    }
+    decos.sort((a, b) => a.from - b.from)
+    return {
+      agentFeedback,
+      diagLine,
+      decorations: Decoration.set(decos, true),
+    }
+  },
+  provide: (field) => EditorView.decorations.from(field, (s) => s.decorations),
+})
+
+const agentLineBadgeGutter = gutter({
+  class: 'cm-erya-agent-gutter',
+  lineMarker(view, line) {
+    const state = view.state.field(editorFeedbackField, false)
+    if (!state?.agentFeedback) {
+      return null
+    }
+    const lineNo = view.state.doc.lineAt(line.from).number
+    if (!state.agentFeedback.lines.includes(lineNo)) {
+      return null
+    }
+    return new AgentLineBadgeMarker(
+      state.agentFeedback.principal,
+      state.agentFeedback.rev,
+      lineNo,
+    )
+  },
+  lineMarkerChange(update) {
+    return update.transactions.some((tr) =>
+      tr.effects.some((e) => e.is(setAgentLineFeedbackEffect)),
+    )
+  },
+})
+
+const cmAwarenessUpdateListener = EditorView.updateListener.of((update) => {
+  const prevUnsynced = hasUnsyncedLocalEdits.value
+  const nextUnsynced = sendableUpdates(update.state).length > 0
+  hasUnsyncedLocalEdits.value = nextUnsynced
+
+  if (update.docChanged && focusedCapsuleSpan) {
+    const mappedFrom = update.changes.mapPos(focusedCapsuleSpan.from, 1)
+    const mappedTo = update.changes.mapPos(focusedCapsuleSpan.to, -1)
+    focusedCapsuleSpan = mappedTo > mappedFrom ? { from: mappedFrom, to: mappedTo } : null
+  }
+
+  if (update.selectionSet || update.docChanged) {
+    const sel = update.state.selection.main
+    lastSelectionHead.value = sel.head
+    lastSelection.value = { start: sel.from, end: sel.to }
+
+    if (update.selectionSet) {
+      const stillOnFocusedCapsule =
+        focusedCapsuleSpan !== null &&
+        sel.from === focusedCapsuleSpan.from &&
+        sel.to === focusedCapsuleSpan.to
+      if (!stillOnFocusedCapsule && (focusedCapsuleSpan !== null || focusedFromSvg)) {
+        focusedAwarenessTarget.value = undefined
+        focusedCapsuleSpan = null
+        focusedFromSvg = false
+      }
+    }
+    scheduleAwarenessUpdate()
+  } else if (prevUnsynced !== nextUnsynced) {
+    scheduleAwarenessUpdate()
+  }
+})
+
+const cmExtraExtensions: Extension[] = [
+  editorFeedbackField,
+  agentLineBadgeGutter,
+  cmAwarenessUpdateListener,
+]
+
+function teardownAwarenessSocket(sendOffline: boolean): void {
+  if (awarenessTimer !== null) {
+    globalThis.clearTimeout(awarenessTimer)
+    awarenessTimer = null
+  }
+  pendingAwarenessFrame = null
+  const sock = awarenessSocket
+  const prevDraftId = awarenessSocketDraftId
+  awarenessSocket = null
+  awarenessSocketDraftId = ''
+  if (!sock) {
+    return
+  }
+  if (sendOffline && prevDraftId && sock.readyState === 1 && typeof sock.send === 'function') {
+    try {
+      sock.send(
+        JSON.stringify({
+          kind: 'awareness_update',
+          type: 'awareness_update',
+          editor_session_id: editorSessionId,
+          draft_id: prevDraftId,
+          draft_rev: cmEditorRef.value?.getSyncedRev() ?? effectiveDraftRev.value,
+          cursor_utf16: 0,
+          has_unsynced_local_edits: false,
+          online: false,
+        } satisfies AwarenessUpdatePayload),
+      )
+    } catch {
+      // Ignore teardown send errors.
+    }
+  }
+  sock.onopen = null
+  sock.onmessage = null
+  sock.onerror = null
+  sock.onclose = null
+  try {
+    if (sock.readyState === 0 || sock.readyState === 1) {
+      sock.close()
+    }
+  } catch {
+    // Ignore already closed socket.
+  }
+}
+
+function clearAgentFeedback(): void {
+  if (agentPulseTimer !== null) {
+    globalThis.clearTimeout(agentPulseTimer)
+    agentPulseTimer = null
+  }
+  agentPulse.value = null
+  const cmView = cmEditorRef.value?.getView()
+  if (cmView) {
+    cmView.dispatch({
+      effects: [
+        setAgentPulseRangesEffect.of(null),
+        setAgentLineFeedbackEffect.of(null),
+      ],
+    })
+  }
+}
+
+function resetDraftScopedState(sendOffline: boolean, preserveAnalysisForDraftId = ''): void {
+  draftScopeEpoch += 1
+  diagnosticsFetchSeq += 1
+  teardownAwarenessSocket(sendOffline)
+  clearAgentFeedback()
+  focusedAwarenessTarget.value = undefined
+  focusedCapsuleSpan = null
+  focusedFromSvg = false
+  selectedProcessTarget.value = null
+  activeDiagnosticIndex.value = null
+  hasUnsyncedLocalEdits.value = false
+  if (!preserveAnalysisForDraftId || serverAnalysisDraftId.value !== preserveAnalysisForDraftId) {
+    serverDiagnostics.value = []
+    serverPublishable.value = null
+    serverStateMachine.value = null
+    serverAnalysisDraftId.value = ''
+    serverAnalysisRev.value = -1
+  }
+}
+
+function ensureAwarenessSocket(): void {
+  const draftId = effectiveDraftId.value.trim()
+  if (!props.enableAwareness || !draftId) {
+    teardownAwarenessSocket(true)
+    return
+  }
+  if (awarenessSocket && awarenessSocketDraftId === draftId) {
+    return
+  }
+  teardownAwarenessSocket(true)
+  const ctor =
+    props.awarenessWsFactory ??
+    (globalThis.WebSocket as unknown as WebSocketCtor | undefined)
+  if (!ctor) {
+    return
+  }
+  try {
+    const sock = new ctor(buildDraftWebSocketUrl(draftId)) as AwarenessWebSocket
+    const epochAtConnect = draftScopeEpoch
+    awarenessSocket = sock
+    awarenessSocketDraftId = draftId
+    sock.onopen = () => {
+      if (
+        epochAtConnect !== draftScopeEpoch ||
+        awarenessSocket !== sock ||
+        !pendingAwarenessFrame ||
+        typeof sock.send !== 'function'
+      ) {
+        return
+      }
+      try {
+        sock.send(pendingAwarenessFrame)
+        pendingAwarenessFrame = null
+      } catch {
+        // Ignore send error on reconnect.
+      }
+    }
+    sock.onclose = () => {
+      if (awarenessSocket === sock) {
+        awarenessSocket = null
+        awarenessSocketDraftId = ''
+      }
+    }
+  } catch {
+    awarenessSocket = null
+    awarenessSocketDraftId = ''
+  }
+}
+
+function flushAwarenessUpdate(expectedEpoch = draftScopeEpoch, expectedDraftId = effectiveDraftId.value): void {
+  if (expectedEpoch !== draftScopeEpoch || expectedDraftId !== effectiveDraftId.value) {
+    return
+  }
+  const cmView = cmEditorRef.value?.getView()
+  const selFrom = cmView
+    ? cmView.state.selection.main.from
+    : (lastSelection.value?.start ?? 0)
+  const selTo = cmView
+    ? cmView.state.selection.main.to
+    : (lastSelection.value?.end ?? selFrom)
+  const cursorHead = cmView
+    ? cmView.state.selection.main.head
+    : lastSelectionHead.value
+  const unsynced = cmView
+    ? sendableUpdates(cmView.state).length > 0
+    : hasUnsyncedLocalEdits.value
+  hasUnsyncedLocalEdits.value = unsynced
+
+  const payload: AwarenessUpdatePayload = {
+    kind: 'awareness_update',
+    type: 'awareness_update',
+    editor_session_id: editorSessionId,
+    draft_id: effectiveDraftId.value,
+    draft_rev: cmEditorRef.value?.getSyncedRev() ?? effectiveDraftRev.value,
+    cursor_utf16: cursorHead,
+    selection_utf16: { from: selFrom, to: selTo },
+    focused_target: focusedAwarenessTarget.value,
+    has_unsynced_local_edits: unsynced,
+  }
+  emit('awareness-update', payload)
+  if (!props.enableAwareness || !effectiveDraftId.value) {
+    return
+  }
+  ensureAwarenessSocket()
+  const serialized = JSON.stringify(payload)
+  if (awarenessSocket && awarenessSocket.readyState === 1 && typeof awarenessSocket.send === 'function') {
+    try {
+      awarenessSocket.send(serialized)
+    } catch {
+      pendingAwarenessFrame = serialized
+    }
+  } else if (awarenessSocket && awarenessSocket.readyState === 0) {
+    pendingAwarenessFrame = serialized
+  }
+}
+
+function scheduleAwarenessUpdate(): void {
+  if (awarenessTimer !== null) {
+    globalThis.clearTimeout(awarenessTimer)
+    awarenessTimer = null
+  }
+  const epochAtSchedule = draftScopeEpoch
+  const draftIdAtSchedule = effectiveDraftId.value
+  const delay = Math.max(0, props.awarenessDebounceMs)
+  if (delay === 0) {
+    flushAwarenessUpdate(epochAtSchedule, draftIdAtSchedule)
+    return
+  }
+  awarenessTimer = globalThis.setTimeout(() => {
+    awarenessTimer = null
+    flushAwarenessUpdate(epochAtSchedule, draftIdAtSchedule)
+  }, delay)
+}
+
+function handleSelectFsmNode(node: StateMachineNode): void {
+  selectedProcessTarget.value = { kind: 'state', id: node.id }
+  focusedAwarenessTarget.value = { kind: 'state', id: node.id }
+  focusedCapsuleSpan = null
+  focusedFromSvg = true
+  scheduleAwarenessUpdate()
+}
+
+function handleSelectFsmEdge(edge: StateMachineEdge): void {
+  selectedProcessTarget.value = { kind: 'transition', id: edge.id }
+  focusedAwarenessTarget.value = { kind: 'transition', id: edge.id }
+  focusedCapsuleSpan = null
+  focusedFromSvg = true
+  scheduleAwarenessUpdate()
+}
+
+function handleInspectorSelectTarget(target: ProcessFocusSelection): void {
+  selectedProcessTarget.value = { ...target }
+  focusedAwarenessTarget.value = { kind: target.kind, id: target.id }
+  focusedCapsuleSpan = null
+  focusedFromSvg = true
+  scheduleAwarenessUpdate()
+}
+
+function handleCapsuleFocus(payload: CapsuleFocusPayload): void {
+  focusedAwarenessTarget.value = { kind: payload.kind, id: payload.id }
+  focusedCapsuleSpan = { from: payload.span_utf16[0], to: payload.span_utf16[1] }
+  focusedFromSvg = false
+  lastSelection.value = { start: payload.span_utf16[0], end: payload.span_utf16[1] }
+  lastSelectionHead.value = payload.span_utf16[1]
+  if (payload.kind === 'state' || payload.kind === 'transition') {
+    const targetKind: 'state' | 'transition' =
+      payload.kind === 'state' ? 'state' : 'transition'
+    selectedProcessTarget.value = { kind: targetKind, id: payload.id }
+  }
+  scheduleAwarenessUpdate()
+}
+
+async function handleDiagnosticJump(payload: DiagnosticJumpPayload): Promise<void> {
+  const idx = effectiveDiagnostics.value.indexOf(payload.diagnostic)
+  activeDiagnosticIndex.value = idx >= 0 ? idx : null
+  await jumpToTarget({ source: 'editor', line: payload.line, text: '' })
+  const lines = content.value.split('\n')
+  const lineIdx = Math.max(0, payload.line - 1)
+  const lineText = lines[lineIdx] ?? ''
+  const lineStart = offsetForLineCol(content.value, payload.line, 1)
+  const lineEnd = Math.min(content.value.length, lineStart + lineText.length)
+  const colOffset =
+    typeof payload.utf16_offset === 'number' &&
+    payload.utf16_offset >= lineStart &&
+    payload.utf16_offset <= lineEnd
+      ? payload.utf16_offset
+      : Math.min(lineEnd, offsetForLineCol(content.value, payload.line, payload.col))
+  const selStart = colOffset < lineEnd ? colOffset : lineStart
+  const selEnd = lineEnd > selStart ? lineEnd : Math.min(content.value.length, selStart + 1)
+  cmEditorRef.value?.setSelection(selStart, selEnd)
+  const cmView = cmEditorRef.value?.getView()
+  if (cmView) {
+    cmView.dispatch({
+      effects: setDiagnosticHighlightLineEffect.of(payload.line),
+    })
+  }
+  cmEditorRef.value?.focus()
+  if (editorRef.value) {
+    editorRef.value.setSelectionRange(selStart, selEnd)
+  }
+}
+
+function lineNumberAtOffset(doc: string, offset: number): number {
+  const clamped = Math.max(0, Math.min(offset, doc.length))
+  let line = 1
+  for (let i = 0; i < clamped; i += 1) {
+    if (doc[i] === '\n') {
+      line += 1
+    }
+  }
+  return line
+}
+
+function handleDraftSynced(payload: { draftId: string; draftRev: number; content: string }): void {
+  if (payload.draftId && (!props.draftId || props.draftId === payload.draftId)) {
+    hydratedDraftId.value = payload.draftId
+    hydratedDraftRev.value = payload.draftRev
+  }
+  const cmView = cmEditorRef.value?.getView()
+  hasUnsyncedLocalEdits.value = cmView ? sendableUpdates(cmView.state).length > 0 : false
+  scheduleAwarenessUpdate()
+}
+
+function handleRemoteAgentDelta(delta: DraftDelta): void {
+  if (delta.draft_id && delta.rev > 0) {
+    void refreshServerDiagnostics(delta.draft_id, delta.rev)
+  }
+  const principal = (delta.editor_principal ?? '').trim()
+  const isAgent = /^agent:|^bot:/i.test(principal) || Boolean(delta.delegation_id)
+  if (!isAgent) {
+    return
+  }
+  const cmView = cmEditorRef.value?.getView()
+  const doc = cmView?.state.doc.toString() ?? cmEditorRef.value?.getContent() ?? content.value
+  const sortedChanges = [...(delta.changes ?? [])].sort(
+    (a, b) => a.from - b.from || a.to - b.to,
+  )
+  let shift = 0
+  let mappedSpans: Array<{ from: number; to: number }> = []
+  for (const ch of sortedChanges) {
+    const insertLen = normalizeLineEndings(ch.insert).length
+    const postFrom = ch.from + shift
+    const postTo = postFrom + Math.max(1, insertLen)
+    mappedSpans.push({ from: postFrom, to: postTo })
+    shift += insertLen - (ch.to - ch.from)
+  }
+
+  // Map post-remote spans through any unconfirmed local CM6 updates rebased on top.
+  if (cmView) {
+    const pendingLocal = sendableUpdates(cmView.state)
+    for (const upd of pendingLocal) {
+      mappedSpans = mappedSpans.map((span) => {
+        const nextFrom = upd.changes.mapPos(span.from, 1)
+        const nextTo = Math.max(nextFrom + 1, upd.changes.mapPos(span.to, -1))
+        return { from: nextFrom, to: nextTo }
+      })
+    }
+  }
+
+  const clampedSpans = mappedSpans.map((span) => {
+    const start = Math.max(0, Math.min(span.from, doc.length))
+    const end = Math.max(start, Math.min(span.to, doc.length))
+    return { from: start, to: Math.max(end, Math.min(doc.length, start + 1)) }
+  })
+
+  const lines = new Set<number>()
+  const states = new Set<string>()
+  const transitions = new Set<string>()
+  const scanned = scanPrimitivesInMarkdown(doc)
+
+  for (const span of clampedSpans) {
+    lines.add(lineNumberAtOffset(doc, span.from))
+    for (const prim of scanned.primitives) {
+      if (prim.from < span.to && prim.to > span.from) {
+        const stableId = prim.stableId || prim.id
+        if (prim.kind === 'state') {
+          states.add(stableId)
+        } else if (prim.kind === 'transition') {
+          transitions.add(stableId)
+        }
+      }
+    }
+  }
+
+  const sortedLines = Array.from(lines).sort((a, b) => a - b)
+  const resolvedPrincipal = principal || 'agent'
+  agentPulse.value = {
+    principal: resolvedPrincipal,
+    rev: delta.rev,
+    states: Array.from(states),
+    transitions: Array.from(transitions),
+    lines: sortedLines,
+  }
+  if (cmView) {
+    cmView.dispatch({
+      effects: [
+        setAgentPulseRangesEffect.of(clampedSpans),
+        setAgentLineFeedbackEffect.of({
+          lines: sortedLines,
+          principal: resolvedPrincipal,
+          rev: delta.rev,
+        }),
+      ],
+    })
+  }
+  if (agentPulseTimer !== null) {
+    globalThis.clearTimeout(agentPulseTimer)
+  }
+  const epochAtPulse = draftScopeEpoch
+  agentPulseTimer = globalThis.setTimeout(() => {
+    if (epochAtPulse !== draftScopeEpoch) {
+      return
+    }
+    clearAgentFeedback()
+  }, 2800)
+}
 let lastFocusTarget: 'cm' | 'textarea' = 'cm'
 const editorMirrorRef = ref<HTMLElement | null>(null)
 const editorScrollTop = ref(0)
@@ -1032,6 +1859,7 @@ onMounted(() => {
   window.addEventListener('keydown', onWindowKeydown)
   window.addEventListener('resize', measureEditorLines)
   void nextTick(() => measureEditorLines())
+  void resolveObjectKind()
   void hydrateDraft()
   void loadComments()
 })
@@ -1041,6 +1869,21 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', measureEditorLines)
   draftRequestSeq += 1
   commentsRequestSeq += 1
+  objectKindRequestSeq += 1
+  resetDraftScopedState(true)
+})
+
+watch(effectiveDraftId, (nextDraftId, prevDraftId) => {
+  if (nextDraftId !== prevDraftId) {
+    const keepInitialHydratedAnalysis = prevDraftId === '' ? nextDraftId.trim() : ''
+    resetDraftScopedState(true, keepInitialHydratedAnalysis)
+  }
+})
+
+watch(entityId, () => {
+  resolvedObjectKind.value = ''
+  resetDraftScopedState(true)
+  void resolveObjectKind()
 })
 
 watch([content, sourceMode, () => view.value, () => draftOverlayOverride.value], async () => {
@@ -1083,7 +1926,7 @@ async function hydrateDraft(): Promise<void> {
         return
       }
       if (serverDraftPresent(draft)) {
-        const collabDraft = draft as { draft_id?: string; draft_rev?: number }
+        const collabDraft = draft as Partial<DraftCollabResp>
         if (typeof collabDraft.draft_id === 'string' && collabDraft.draft_id.trim() !== '') {
           hydratedDraftId.value = collabDraft.draft_id.trim()
           hydratedDraftRev.value =
@@ -1091,6 +1934,7 @@ async function hydrateDraft(): Promise<void> {
               ? collabDraft.draft_rev
               : 1
         }
+        captureDraftAnalysis(collabDraft, entity, draftScopeEpoch)
         server = {
           source: 'server',
           content_markdown: draft.content_markdown ?? '',
@@ -1709,6 +2553,7 @@ function handleCursorActivity(event: Event): void {
     }
     atTrigger.value = detectAtTrigger(content.value, cursorOf(element))
     updateHintAnchor()
+    scheduleAwarenessUpdate()
     return
   }
   const sel = cmEditorRef.value?.getSelection()
@@ -1723,6 +2568,7 @@ function handleCursorActivity(event: Event): void {
   const text = cmEditorRef.value?.getContent() ?? content.value
   atTrigger.value = detectAtTrigger(text, sel?.end ?? text.length)
   updateHintAnchor()
+  scheduleAwarenessUpdate()
 }
 
 function handleInput(event: Event): void {
@@ -3720,6 +4566,23 @@ function statusGlyph(kind: string): string {
             </div>
           </div>
           <template v-else-if="sourceMode">
+            <div v-if="isProcessDefinition" class="process-visual-stack" data-testid="process-visual-stack">
+              <ProcessStateMachineSvg
+                :state-machine="effectiveStateMachine"
+                :diagnostics="effectiveDiagnostics"
+                :selected-target="selectedProcessTarget"
+                :agent-pulse="agentPulse"
+                :markdown="content"
+                @select-node="handleSelectFsmNode"
+                @select-edge="handleSelectFsmEdge"
+              />
+              <PokaYokeDiagnosticsBar
+                :diagnostics="effectiveDiagnostics"
+                :publishable="effectivePublishable"
+                :active-index="activeDiagnosticIndex"
+                @jump="handleDiagnosticJump"
+              />
+            </div>
             <div class="context-source-wrap">
               <div class="textarea-shell">
                 <CodeMirrorDraftEditor
@@ -3730,15 +4593,20 @@ function statusGlyph(kind: string): string {
                   :entity-id="entityId"
                   :document-version="bufferBaseVersion"
                   :summary="summary"
-                  :collab-api="effectiveCollabApi"
+                  :collab-api="trackedCollabApi"
                   :draft-id="effectiveDraftId"
                   :draft-rev="effectiveDraftRev"
+                  :ws-factory="awarenessWsFactory"
+                  :extra-extensions="cmExtraExtensions"
                   :auto-create-draft="true"
                   :can-publish="canCollabPublish"
                   @textarea-el="(el) => (editorRef = el)"
                   @update:model-value="(val) => applyContent(val, false)"
                   @history-change="({ canUndo: u, canRedo: r }) => { cmCanUndo = u; cmCanRedo = r }"
-                  @draft-created="({ draftId: id, draftRev: rev }) => { hydratedDraftId = id; hydratedDraftRev = rev }"
+                  @draft-created="handleDraftSynced"
+                  @synced="handleDraftSynced"
+                  @capsule-focus="handleCapsuleFocus"
+                  @remote-delta="handleRemoteAgentDelta"
                   @input="handleInput"
                   @keydown="handleEditorKeydown"
                   @scroll="handleEditorScroll"
@@ -4049,6 +4917,14 @@ function statusGlyph(kind: string): string {
       </main>
 
       <aside class="editor-side">
+        <ProcessInspectorPanel
+          v-if="isProcessDefinition"
+          :state-machine="effectiveStateMachine"
+          :selected-target="selectedProcessTarget"
+          :diagnostics="effectiveDiagnostics"
+          :agent-pulse="agentPulse"
+          @select-target="handleInspectorSelectTarget"
+        />
         <section class="side-section" data-testid="editor-change-nav">
           <h3 class="column-title">变更导航与依据核验</h3>
           <p class="muted-text">
@@ -4903,6 +5779,33 @@ function statusGlyph(kind: string): string {
   cursor: pointer;
   padding: 0 4px;
   font-size: 12px;
+}
+.process-visual-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+:deep(.cm-erya-agent-gutter) {
+  background: transparent;
+}
+:deep(.cm-erya-agent-gutter-badge) {
+  display: inline-block;
+  padding: 1px 6px;
+  margin-right: 4px;
+  border-left: 3px solid #38bdf8;
+  background: rgba(56, 189, 248, 0.14);
+  color: #7dd3fc;
+  font-family: var(--erya-font-mono, monospace);
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+:deep(.cm-erya-agent-pulse-line) {
+  background-color: rgba(56, 189, 248, 0.1);
+}
+:deep(.cm-erya-diag-jump-line) {
+  background-color: rgba(158, 62, 66, 0.16);
 }
 @media (max-width: 1024px) {
   .editor-grid {

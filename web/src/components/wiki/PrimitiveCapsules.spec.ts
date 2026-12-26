@@ -893,3 +893,105 @@ describe('QC Round 1 Regression Matrix (QC-001..QC-009)', () => {
     expect(scan.primitives[0].kind).toBe('spawn')
   })
 })
+
+describe('Built-in 12th [[spawn:...]] capsule (Slice 076 §1.4)', () => {
+  it('renders built-in [[spawn:...]] capsule with @on, #key, #guard, #init and supports click focus + dblclick expand', async () => {
+    const prefix = '自动建单规则：\n'
+    const rawSpawn =
+      '[[spawn:leasing_from_viewing@on:type:property_viewing#key:customer,property#guard:eligible_leasing_start#init:pending_viewing|带看触发签约跟进]]'
+    const markdown = `${prefix}${rawSpawn}\n后续正文`
+
+    const wrapper = mountDraftEditor({ modelValue: markdown })
+    await flushPromises()
+    const view = getEditorView(wrapper)
+
+    const cap = wrapper.find('[data-erya-capsule="true"][data-capsule-kind="spawn"]')
+    expect(cap.exists()).toBe(true)
+    expect(cap.attributes('data-capsule-id')).toBe('leasing_from_viewing')
+    expect(cap.text()).toContain('⚡')
+    expect(cap.text()).toContain('@on:type:property_viewing')
+    expect(cap.text()).toContain('#key:customer,property')
+    expect(cap.text()).toContain('#guard:eligible_leasing_start')
+    expect(cap.text()).toContain('#init:pending_viewing')
+    expect(cap.text()).toContain('带看触发签约跟进')
+
+    // Single click emits exact UTF-16 capsule-focus
+    await cap.trigger('click')
+    await flushPromises()
+    const emitted = wrapper.emitted('capsule-focus')
+    expect(emitted).toBeTruthy()
+    const payload = emitted![0][0] as CapsuleFocusPayload
+    expect(payload).toMatchObject({
+      kind: 'spawn',
+      id: 'leasing_from_viewing',
+      span_utf16: [prefix.length, prefix.length + rawSpawn.length],
+      redacted: false,
+    })
+
+    // Double click expands raw source in place and refolds when caret exits
+    await cap.trigger('dblclick')
+    await flushPromises()
+    expect(wrapper.find('[data-erya-capsule="true"][data-capsule-kind="spawn"]').exists()).toBe(
+      false,
+    )
+    expect(wrapper.find('.cm-erya-capsule-expanded').exists()).toBe(true)
+
+    view.dispatch({ selection: { anchor: 0, head: 0 } })
+    await flushPromises()
+    expect(wrapper.find('[data-erya-capsule="true"][data-capsule-kind="spawn"]').exists()).toBe(true)
+  })
+
+  it('exempts [[spawn:...]] inside fenced code blocks and inline code, and marks malformed spawn syntax', async () => {
+    const markdown = [
+      '```markdown',
+      '[[spawn:fenced@on:type:Viewing#key:customer|Fenced]]',
+      '```',
+      '行内：`[[spawn:inline@on:type:Viewing#key:customer|Inline]]`',
+      '缺键：[[spawn:missing_key@on:type:Viewing|No Key]]',
+      '空键段：[[spawn:trailing_comma@on:type:Viewing#key:customer,|Trailing Comma]]',
+      '重复键：[[spawn:dup_key@on:type:Viewing#key:customer,customer|Dup Key]]',
+      '缺少事件：[[spawn:no_on#key:customer|No On]]',
+      '合法：[[spawn:valid_rule@on:type:Viewing#key:customer|Valid]]',
+    ].join('\n')
+
+    const scan = scanPrimitivesInMarkdown(markdown)
+    expect(scan.primitives).toHaveLength(1)
+    expect(scan.primitives[0].kind).toBe('spawn')
+    expect(scan.primitives[0].id).toBe('valid_rule')
+    expect(scan.malformed).toHaveLength(4)
+
+    const wrapper = mountDraftEditor({ modelValue: markdown })
+    await flushPromises()
+    const capsules = wrapper.findAll('[data-erya-capsule="true"][data-capsule-kind="spawn"]')
+    expect(capsules).toHaveLength(1)
+    expect(capsules[0].attributes('data-capsule-id')).toBe('valid_rule')
+    expect(wrapper.findAll('.cm-erya-primitive-error').length).toBeGreaterThanOrEqual(4)
+  })
+
+  it('locks [REDACTED] spawn capsules and keeps XSS labels inert', async () => {
+    const xss = '<img src=x onerror="window.__spawnXss=1"><script>window.__spawnXss=2</script>'
+    const markdown = [
+      `[[spawn:xss_rule@on:type:Viewing#key:customer|${xss}]]`,
+      '[[spawn:secret_rule@on:[REDACTED]#key:customer#guard:[REDACTED]|Secret]]',
+      '[[spawn:opaque_rule@on:opaque:ev-1#key:customer|Opaque]]',
+    ].join('\n')
+
+    const wrapper = mountDraftEditor({ modelValue: markdown })
+    await flushPromises()
+
+    expect(wrapper.find('img:not(.cm-widgetBuffer)').exists()).toBe(false)
+    expect(wrapper.find('script').exists()).toBe(false)
+    expect((window as unknown as { __spawnXss?: unknown }).__spawnXss).toBeUndefined()
+
+    const redacted = wrapper.findAll('[data-capsule-kind="spawn"][data-capsule-redacted="true"]')
+    expect(redacted).toHaveLength(2)
+    for (const cap of redacted) {
+      expect(cap.text()).toContain('[REDACTED]')
+      expect(cap.text()).not.toContain('secret_rule')
+      expect(cap.text()).not.toContain('opaque:ev-1')
+      await cap.trigger('dblclick')
+      await flushPromises()
+      expect(wrapper.find('.cm-erya-capsule-expanded').exists()).toBe(false)
+    }
+  })
+})
