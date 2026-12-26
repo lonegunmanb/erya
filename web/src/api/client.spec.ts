@@ -11,6 +11,7 @@ import {
   activeCredentials,
   clearBrowserSession,
   establishBrowserSession,
+  hydrateBrowserSession,
   resetSessionState,
   sessionErrorMessage,
   sessionState,
@@ -554,7 +555,19 @@ describe('browser read-only session bridge', () => {
     expect(JSON.stringify(sessionState)).not.toContain('Bearer')
     expect(window.location.href).not.toContain(TOKEN)
     expect(window.localStorage.length).toBe(0)
-    expect(window.sessionStorage.length).toBe(0)
+    expect(window.sessionStorage.getItem('erya:session:v1')).not.toBeNull()
+
+    // Simulating a page reload restores unexpired credentials from tab-scoped sessionStorage.
+    const futureSnapshot = JSON.stringify({
+      credentials: activeCredentials(),
+      expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+    })
+    resetSessionState()
+    window.sessionStorage.setItem('erya:session:v1', futureSnapshot)
+    expect(hydrateBrowserSession()).toBe(true)
+    expect(sessionState.authenticated).toBe(true)
+    expect(sessionState.identityId).toBe('user:admin')
+    expect(activeCredentials()?.token).toBe(TOKEN)
   })
 
   it('accepts an empty session response body without failing', async () => {

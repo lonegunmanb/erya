@@ -28,9 +28,178 @@ export const sessionState = reactive<SessionState>({
   epoch: 0,
 })
 
-// Credentials stay in module memory only: never in localStorage, sessionStorage,
-// cookies, or URL query strings.
+// Credentials are kept in module memory + tab-scoped sessionStorage (cleared
+// when the tab closes) and synced across same-origin tabs via BroadcastChannel.
+// Never persisted to localStorage, non-HttpOnly cookies, or URL query strings.
+const SESSION_STORAGE_KEY = 'erya:session:v1'
+const AUTH_SYNC_CHANNEL = 'erya-auth-sync'
+
+interface PersistedSessionSnapshot {
+  credentials: AuthCredentials
+  expiresAt: string
+}
+
+type AuthSyncMessage =
+  | { type: 'REQUEST_SESSION'; senderId: string }
+  | {
+      type: 'SYNC_SESSION'
+      senderId: string
+      credentials: AuthCredentials
+      expiresAt: string
+    }
+  | { type: 'LOGOUT'; senderId: string }
+
+const tabInstanceId =
+  typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `tab-${Math.random().toString(36).slice(2)}`
+
 let activeSessionCredentials: AuthCredentials | undefined
+let authChannel: BroadcastChannel | null = null
+
+function persistSessionSnapshot(credentials: AuthCredentials, expiresAt: string): void {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) {
+      return
+    }
+    const payload: PersistedSessionSnapshot = { credentials, expiresAt }
+    window.sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(payload))
+  } catch {
+    // Ignore storage quota / privacy mode errors; in-memory session remains active.
+  }
+}
+
+function clearPersistedSessionSnapshot(): void {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) {
+      return
+    }
+    window.sessionStorage.removeItem(SESSION_STORAGE_KEY)
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+function broadcastAuthMessage(message: AuthSyncMessage): void {
+  if (!authChannel) {
+    return
+  }
+  try {
+    authChannel.postMessage(message)
+  } catch {
+    // Ignore closed channel errors.
+  }
+}
+
+function applySyncedSession(credentials: AuthCredentials, expiresAt: string): void {
+  const normalized = normalizeCredentials(credentials)
+  if (!normalized.token || !normalized.principalKind || !normalized.identityId) {
+    return
+  }
+  const unchanged =
+    sessionState.authenticated &&
+    activeSessionCredentials?.token === normalized.token &&
+    activeSessionCredentials?.identityId === normalized.identityId &&
+    activeSessionCredentials?.principalKind === normalized.principalKind &&
+    sessionState.expiresAt === expiresAt
+  if (unchanged) {
+    return
+  }
+  activeSessionCredentials = normalized
+  sessionState.authenticated = true
+  sessionState.signOutUnconfirmed = false
+  sessionState.suspended = false
+  sessionState.identityId = normalized.identityId
+  sessionState.principalKind = normalized.principalKind
+  sessionState.expiresAt = expiresAt
+  sessionState.error = ''
+  sessionState.generation += 1
+  sessionState.epoch += 1
+  persistSessionSnapshot(normalized, expiresAt)
+}
+
+export function hydrateBrowserSession(): boolean {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) {
+      return false
+    }
+    const raw = window.sessionStorage.getItem(SESSION_STORAGE_KEY)
+    if (!raw) {
+      return false
+    }
+    const parsed = JSON.parse(raw) as Partial<PersistedSessionSnapshot>
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      !parsed.credentials ||
+      typeof parsed.credentials.token !== 'string' ||
+      typeof parsed.credentials.principalKind !== 'string' ||
+      typeof parsed.credentials.identityId !== 'string'
+    ) {
+      clearPersistedSessionSnapshot()
+      return false
+    }
+    const expiresAt = typeof parsed.expiresAt === 'string' ? parsed.expiresAt : ''
+    if (expiresAt) {
+      const expiresMs = Date.parse(expiresAt)
+      if (Number.isFinite(expiresMs) && expiresMs <= Date.now()) {
+        clearPersistedSessionSnapshot()
+        return false
+      }
+    }
+    applySyncedSession(parsed.credentials, expiresAt)
+    return sessionState.authenticated
+  } catch {
+    clearPersistedSessionSnapshot()
+    return false
+  }
+}
+
+export function initSessionSync(): void {
+  if (authChannel || typeof BroadcastChannel === 'undefined') {
+    return
+  }
+  try {
+    const channel = new BroadcastChannel(AUTH_SYNC_CHANNEL)
+    channel.onmessage = (event: MessageEvent<AuthSyncMessage>) => {
+      const data = event.data
+      if (!data || typeof data !== 'object' || data.senderId === tabInstanceId) {
+        return
+      }
+      if (data.type === 'REQUEST_SESSION') {
+        const creds = activeCredentials()
+        if (creds) {
+          broadcastAuthMessage({
+            type: 'SYNC_SESSION',
+            senderId: tabInstanceId,
+            credentials: creds,
+            expiresAt: sessionState.expiresAt,
+          })
+        }
+        return
+      }
+      if (data.type === 'SYNC_SESSION') {
+        applySyncedSession(data.credentials, data.expiresAt || '')
+        return
+      }
+      if (data.type === 'LOGOUT') {
+        const wasActive = sessionState.authenticated || activeSessionCredentials !== undefined
+        clearLocalSession()
+        clearPersistedSessionSnapshot()
+        if (wasActive) {
+          sessionState.generation += 1
+          sessionState.epoch += 1
+        }
+      }
+    }
+    authChannel = channel
+    if (!sessionState.authenticated) {
+      broadcastAuthMessage({ type: 'REQUEST_SESSION', senderId: tabInstanceId })
+    }
+  } catch {
+    authChannel = null
+  }
+}
 
 export function activeCredentials(): AuthCredentials | undefined {
   if (!sessionState.authenticated || sessionState.signOutUnconfirmed || sessionState.suspended) {
@@ -41,6 +210,15 @@ export function activeCredentials(): AuthCredentials | undefined {
 
 export function resetSessionState(): void {
   activeSessionCredentials = undefined
+  clearPersistedSessionSnapshot()
+  if (authChannel) {
+    try {
+      authChannel.close()
+    } catch {
+      // Ignore close errors.
+    }
+    authChannel = null
+  }
   sessionState.authenticated = false
   sessionState.identityId = ''
   sessionState.principalKind = ''
@@ -205,6 +383,13 @@ export async function establishBrowserSession(
       // The cookie is already confirmed; a lost optional body must not undo rotation.
     }
     sessionState.expiresAt = expiresAt
+    persistSessionSnapshot(normalized, expiresAt)
+    broadcastAuthMessage({
+      type: 'SYNC_SESSION',
+      senderId: tabInstanceId,
+      credentials: normalized,
+      expiresAt,
+    })
     return { expires_at: expiresAt }
   } finally {
     sessionState.pending = false
@@ -241,6 +426,7 @@ export async function clearBrowserSession(
       }
     }
     activeSessionCredentials = undefined
+    clearPersistedSessionSnapshot()
     sessionState.authenticated = false
     sessionState.signOutUnconfirmed = false
     sessionState.suspended = false
@@ -251,8 +437,10 @@ export async function clearBrowserSession(
     if (hadExistingSession) {
       sessionState.generation += 1
       sessionState.epoch += 1
+      broadcastAuthMessage({ type: 'LOGOUT', senderId: tabInstanceId })
     }
   } catch (error) {
+    clearPersistedSessionSnapshot()
     if (auth) {
       activeSessionCredentials = activeSessionCredentials ?? auth
     }

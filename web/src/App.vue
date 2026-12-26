@@ -89,28 +89,12 @@ onBeforeUnmount(() => {
   <div class="erya-shell">
     <GlobalTopHud
       :ws-status="telemetryState.status"
+      :delegation-open="delegationDrawerOpen"
       @open-search="openSearch"
       @toggle-telemetry="toggleTelemetry"
+      @open-create="openCreateModal"
+      @toggle-delegation="toggleDelegationDrawer"
     />
-    <div class="erya-shell__utility-bar" aria-label="快捷入口">
-      <button
-        type="button"
-        class="erya-utility-btn erya-utility-btn--create"
-        data-testid="hud-create-object-btn"
-        @click="openCreateModal"
-      >
-        + 新建词条
-      </button>
-      <button
-        type="button"
-        class="erya-utility-btn"
-        :aria-expanded="delegationDrawerOpen"
-        data-testid="hud-delegation-btn"
-        @click="toggleDelegationDrawer"
-      >
-        🔑 委托凭据
-      </button>
-    </div>
     <div class="erya-shell__workspace">
       <RouterView />
     </div>
@@ -136,31 +120,3 @@ onBeforeUnmount(() => {
     />
   </div>
 </template>
-
-<style scoped>
-.erya-shell__utility-bar {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  padding: 4px 16px;
-  background: var(--erya-bg-inset);
-  border-bottom: 1px solid var(--erya-border-subtle);
-}
-
-.erya-utility-btn {
-  height: 24px;
-  padding: 0 10px;
-  border: 1px solid var(--erya-border-strong);
-  background: var(--erya-bg-elevated);
-  color: var(--erya-text-primary);
-  font-size: 11.5px;
-  font-weight: 600;
-}
-
-.erya-utility-btn--create {
-  border-color: var(--erya-signal-ice);
-  background: var(--erya-signal-ice-tint);
-  color: #8db4d6;
-}
-</style>

@@ -574,56 +574,74 @@ const statusCounts = computed(() => {
 .wiki-read :deep(.wiki-capsule) {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 5px;
   border: 1px solid var(--erya-border-strong);
-  background: var(--erya-bg-surface);
+  border-left: 3px solid var(--erya-sig-ice-hi);
+  border-radius: 0;
+  background: var(--erya-bg-elevated);
   color: var(--erya-text-primary);
   font-family: var(--erya-font-body);
   font-size: 0.9em;
-  line-height: 1.4;
-  padding: 1px 5px;
+  font-weight: 500;
+  line-height: 1.38;
+  padding: 1px 7px;
+  margin: 0 2px;
   cursor: pointer;
   vertical-align: baseline;
+  transition: border-color 120ms ease, background-color 120ms ease;
 }
 
 .wiki-read :deep(.wiki-capsule:hover) {
-  border-color: var(--erya-signal-ice);
+  border-color: var(--erya-sig-ice-hi);
+  background: rgba(77, 115, 150, 0.16);
 }
 
 .wiki-read :deep(.wiki-capsule.is-negative) {
   border-color: var(--erya-signal-crimson);
-  color: #e4b6b8;
+  border-left-color: var(--erya-sig-crimson-hi);
+  background: var(--erya-signal-crimson-tint);
+  color: var(--erya-sig-crimson-hi);
 }
 
 .wiki-read :deep(.wiki-capsule--redacted) {
   cursor: default;
   border-style: dashed;
-  color: var(--erya-text-secondary);
+  border-left: 3px dashed var(--erya-neutral-slate);
+  background: rgba(100, 116, 139, 0.12);
+  color: var(--erya-text-muted);
 }
 
 .wiki-read :deep(.wiki-capsule.is-supported) {
-  border-color: var(--erya-signal-sage);
+  border-color: #365e4f;
+  border-left-color: var(--erya-sig-sage-hi);
+  background: rgba(66, 117, 98, 0.14);
 }
 
 .wiki-read :deep(.wiki-capsule.is-contested) {
   border-color: var(--erya-signal-amber);
+  border-left-color: var(--erya-sig-amber-hi);
+  background: rgba(154, 120, 56, 0.14);
 }
 
 .wiki-read :deep(.wiki-capsule.is-refuted) {
   border-color: var(--erya-signal-crimson);
+  border-left-color: var(--erya-sig-crimson-hi);
+  background: var(--erya-signal-crimson-tint);
 }
 
 .wiki-read :deep(.wiki-capsule__status) {
+  font-family: var(--erya-font-mono);
   font-size: 0.82em;
   color: var(--erya-text-secondary);
 }
 
 .wiki-read :deep(.wiki-glyph) {
-  color: var(--erya-signal-ice);
+  color: var(--erya-sig-ice-hi);
+  font-weight: 700;
 }
 
 .wiki-read :deep(.wiki-capsule.is-negative .wiki-glyph) {
-  color: var(--erya-signal-crimson);
+  color: var(--erya-sig-crimson-hi);
 }
 
 .wiki-read :deep(.wiki-obs-ref) {

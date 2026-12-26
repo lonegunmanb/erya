@@ -5,18 +5,23 @@ import { isApiError } from '../api/wiki'
 import type {
   AsyncEvalResult,
   CatalogEntityMeta,
+  CatalogSpaceNode,
   DelegationCompletionSource,
   EvalResponse,
   ScopeRequest,
   WikiApi,
 } from '../api/wiki'
 import { sessionState } from '../api/session'
+import { setSharedCatalog, sharedCatalogState } from '../stores/catalog'
 import { onEryaBroadcast, type EryaBroadcast } from '../stores/telemetry'
+import DirectoryNavSidebar from '../components/common/DirectoryNavSidebar.vue'
 import GraphCanvas, {
   type GraphGlyphKind,
   type GraphNodeStage7Meta,
 } from '../components/graph/GraphCanvas.vue'
-import GraphInspectorPane from '../components/graph/GraphInspectorPane.vue'
+import GraphInspectorPane, {
+  type GraphPendingOverlayInfo,
+} from '../components/graph/GraphInspectorPane.vue'
 import GraphLegendBar from '../components/graph/GraphLegendBar.vue'
 import type {
   GraphApi,
@@ -69,12 +74,60 @@ const statusFilter = ref<GraphStatusFilter>('all')
 const hiddenKinds = ref<GraphGlyphKind[]>([])
 const hops = ref(3)
 const legendOpen = ref(true)
+const showPendingOverlay = ref(true)
+const pendingOverlaysByEntity = ref<Record<string, GraphPendingOverlayInfo>>({})
+const pendingOverlayCount = computed(() => Object.keys(pendingOverlaysByEntity.value).length)
 const loading = ref(false)
 const error = ref('')
 const expandBusyId = ref<string | null>(null)
 const entityInput = ref('')
 const entityMetaById = ref<Record<string, { name?: string; ownerSpacePath?: string }>>({})
 const catalogRegistry = ref<Record<string, CatalogEntityMeta>>({})
+const catalogSpaces = ref<Record<string, CatalogSpaceNode>>({})
+const selectedSpaceFilter = ref('')
+const navCatalogLoading = ref(false)
+
+const navSpaces = computed<Record<string, CatalogSpaceNode> | null>(() => {
+  if (Object.keys(catalogSpaces.value).length > 0) return catalogSpaces.value
+  return sharedCatalogState.catalog?.catalog?.spaces ?? null
+})
+
+const navEntityRegistry = computed<Record<string, CatalogEntityMeta> | null>(() => {
+  if (Object.keys(catalogRegistry.value).length > 0) return catalogRegistry.value
+  return sharedCatalogState.catalog?.catalog?.entity_registry ?? null
+})
+
+function handleSelectNavSpace(spacePath: string): void {
+  if (!spacePath || selectedSpaceFilter.value === spacePath) {
+    selectedSpaceFilter.value = ''
+    return
+  }
+  selectedSpaceFilter.value = spacePath
+}
+
+function handleSelectNavEntity(targetEntityId: string): void {
+  if (!targetEntityId) return
+  void router.push({ name: 'graph', params: { entityId: targetEntityId } })
+}
+
+async function refreshNavCatalog(): Promise<void> {
+  const client = apiClient.value
+  if (typeof client.getCatalog !== 'function' || navCatalogLoading.value) return
+  navCatalogLoading.value = true
+  try {
+    const resp = await client.getCatalog({})
+    if (resp) {
+      catalogRegistry.value = resp.catalog?.entity_registry ?? {}
+      catalogSpaces.value = resp.catalog?.spaces ?? {}
+      setSharedCatalog(resp)
+      catalogLoaded.value = true
+    }
+  } catch {
+    // Ignore manual refresh failure.
+  } finally {
+    navCatalogLoading.value = false
+  }
+}
 
 const operationBusy = ref(false)
 const reviewMessage = ref('')
@@ -262,12 +315,28 @@ const nodeMetaById = computed<Record<string, GraphNodeStage7Meta>>(() => {
     if (typeof propSummary === 'string' && propSummary.trim() !== '') {
       meta.propSummary = propSummary.trim()
     }
+    if (showPendingOverlay.value) {
+      const overlay = pendingOverlaysByEntity.value[key] ?? pendingOverlaysByEntity.value[node.id]
+      if (overlay) {
+        meta.pendingAction = overlay.action
+      }
+    }
     if (Object.keys(meta).length > 0) {
       result[node.id] = meta
       if (key !== node.id) result[key] = meta
     }
   }
   return result
+})
+
+const selectedPendingOverlay = computed<GraphPendingOverlayInfo | null>(() => {
+  if (!showPendingOverlay.value || !selectedNode.value) return null
+  const key = (selectedNode.value.entityId ?? selectedNode.value.id).trim()
+  return (
+    pendingOverlaysByEntity.value[key] ??
+    pendingOverlaysByEntity.value[selectedNode.value.id] ??
+    null
+  )
 })
 const evalStatus = computed(() => (evalResult.value?.status ?? '').toUpperCase())
 const isBudgetExceeded = computed(() => evalStatus.value === 'INCOMPLETE_BUDGET_EXCEEDED')
@@ -355,6 +424,8 @@ async function loadCatalogRegistry(
   if (typeof client.getCatalog !== 'function') return { ok: true, registry: {} }
   try {
     const resp = await client.getCatalog({ signal })
+    catalogSpaces.value = resp.catalog?.spaces ?? {}
+    setSharedCatalog(resp)
     return { ok: true, registry: resp.catalog?.entity_registry ?? {} }
   } catch (caught) {
     if (isAbortError(caught)) return { ok: false, registry: {} }
@@ -1004,7 +1075,55 @@ async function revalidateDelegated(eventTaskId: string): Promise<void> {
   }
 }
 
+function applyPendingBroadcast(message: EryaBroadcast): void {
+  const event = message.record?.event as unknown as Record<string, unknown> | undefined
+  if (!event) return
+  const rawType = typeof event.type === 'string' ? event.type.toLowerCase() : ''
+  const isArchive = rawType.includes('archive') || rawType.includes('delete')
+  const isPending =
+    rawType.includes('pending') ||
+    rawType.includes('proposal') ||
+    rawType.includes('proposed') ||
+    rawType.includes('review_requested') ||
+    (isArchive && rawType.includes('request'))
+  if (!isPending) return
+  const targetEntity =
+    (typeof event.entity_id === 'string' && event.entity_id.trim()) ||
+    (typeof event.target_id === 'string' && event.target_id.trim()) ||
+    ''
+  if (!targetEntity) return
+  const pendingId =
+    (typeof event.proposal_id === 'string' && event.proposal_id.trim()) ||
+    (typeof event.pending_id === 'string' && event.pending_id.trim()) ||
+    (typeof event.target_id === 'string' && event.target_id.trim()) ||
+    targetEntity
+  const actor = event.actor as Record<string, unknown> | undefined
+  const author =
+    typeof actor?.identity_id === 'string' && actor.identity_id.trim() !== ''
+      ? actor.identity_id.trim()
+      : undefined
+  const summary =
+    typeof event.summary === 'string' && event.summary.trim() !== ''
+      ? event.summary.trim()
+      : undefined
+  const spacePath =
+    typeof event.space_path === 'string' && event.space_path.trim() !== ''
+      ? event.space_path.trim()
+      : undefined
+  pendingOverlaysByEntity.value = {
+    ...pendingOverlaysByEntity.value,
+    [targetEntity]: {
+      pendingId,
+      action: isArchive ? 'archive' : 'create',
+      summary,
+      author,
+      spacePath,
+    },
+  }
+}
+
 function handleBroadcast(message: EryaBroadcast): void {
+  applyPendingBroadcast(message)
   if (!message.delegationCompleted) return
   void revalidateDelegated(delegationEventTaskId(message))
 }
@@ -1144,6 +1263,16 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="kg-view__tool-group">
+          <button
+            type="button"
+            class="kg-view__tool-btn"
+            :class="{ 'is-active': showPendingOverlay }"
+            data-testid="toggle-pending-overlay"
+            :aria-pressed="showPendingOverlay"
+            @click="showPendingOverlay = !showPendingOverlay"
+          >
+            {{ showPendingOverlay ? '✓' : '○' }} 叠加待审变更 ({{ pendingOverlayCount }})
+          </button>
           <span class="kg-view__budget" data-testid="budget-readout">预算：{{ budgetLabel }}</span>
           <span v-if="evalBusy" class="kg-view__eval-busy" data-testid="eval-busy">推演中…</span>
           <button
@@ -1159,10 +1288,24 @@ onBeforeUnmount(() => {
       </div>
     </header>
 
-    <div v-if="!entityId" class="kg-view__empty" data-testid="graph-empty-state">
+    <div v-if="!entityId" class="kg-view__empty-layout">
+      <DirectoryNavSidebar
+        mode="graph"
+        title="目录包足迹"
+        subtitle="PACKAGES"
+        :spaces="navSpaces"
+        :entity-registry="navEntityRegistry"
+        :active-entity-id="entityId"
+        :selected-space-filter="selectedSpaceFilter"
+        :loading="navCatalogLoading"
+        @select-space="handleSelectNavSpace"
+        @select-entity="handleSelectNavEntity"
+        @refresh-catalog="refreshNavCatalog"
+      />
+      <div class="kg-view__empty" data-testid="graph-empty-state">
       <p class="kg-view__empty-title">选择词条实体开始图谱探索</p>
       <p class="kg-view__empty-desc">
-        输入实体 ID，或从词条百科页面进入关联图谱。画布将按需增量展开，已有节点坐标保持冻结。
+        输入实体 ID，或从左侧目录树 / 词条百科页面进入关联图谱。画布将按需增量展开，已有节点坐标保持冻结。
       </p>
       <form class="kg-view__explore-form" @submit.prevent="startExplore">
         <input
@@ -1175,6 +1318,7 @@ onBeforeUnmount(() => {
         />
         <button type="submit" class="kg-view__tool-btn" data-testid="start-explore">开始探索</button>
       </form>
+      </div>
     </div>
 
     <template v-else>
@@ -1351,6 +1495,19 @@ onBeforeUnmount(() => {
       </section>
 
       <div class="kg-view__body">
+        <DirectoryNavSidebar
+          mode="graph"
+          title="目录包足迹"
+          subtitle="PACKAGES"
+          :spaces="navSpaces"
+          :entity-registry="navEntityRegistry"
+          :active-entity-id="entityId"
+          :selected-space-filter="selectedSpaceFilter"
+          :loading="navCatalogLoading"
+          @select-space="handleSelectNavSpace"
+          @select-entity="handleSelectNavEntity"
+          @refresh-catalog="refreshNavCatalog"
+        />
         <main class="kg-view__canvas">
           <div v-if="hasGraph" class="kg-view__preview-label" data-testid="preview-scope-label">
             探索预览（独立于上方推演结果）
@@ -1382,6 +1539,8 @@ onBeforeUnmount(() => {
             :related-nodes="relatedNodes"
             :incident-relations="incidentRelations"
             :entity-meta="selectedEntityMeta"
+            :pending-overlay="selectedPendingOverlay"
+            :root-entity-id="entityId"
             :api="apiClient"
             :media-api="props.mediaApi"
             :can-govern="props.canGovern"
@@ -1491,6 +1650,13 @@ onBeforeUnmount(() => {
 .kg-view__eval-busy {
   color: var(--erya-signal-amber, #d6a84b);
   font-size: 11px;
+}
+
+.kg-view__empty-layout {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .kg-view__empty {

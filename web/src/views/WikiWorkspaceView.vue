@@ -22,7 +22,9 @@ import type {
 import { HttpWikiApi, isApiError, visibilityLabel } from '../api/wiki'
 import { createDraftCollabApi } from '../api/draftCollab'
 import { sessionState } from '../api/session'
+import { setSharedCatalog, sharedCatalogState } from '../stores/catalog'
 import { onEryaBroadcast, type EryaBroadcast } from '../stores/telemetry'
+import DirectoryNavSidebar from '../components/common/DirectoryNavSidebar.vue'
 import WikiTocSidebar from '../components/wiki/WikiTocSidebar.vue'
 import WikiReadPane from '../components/wiki/WikiReadPane.vue'
 import WikiInspectorPane from '../components/wiki/WikiInspectorPane.vue'
@@ -53,7 +55,31 @@ const activeDraftRev = ref(0)
 
 const PERM_GOVERN = 4
 
+const pendingRouteId = computed(() => {
+  const raw = route.params.pendingId
+  if (Array.isArray(raw)) {
+    return (raw[0] ?? '').trim()
+  }
+  return typeof raw === 'string' ? raw.trim() : ''
+})
+
+const isPendingRoute = computed(() => pendingRouteId.value !== '')
+const pendingResolvedEntityId = ref('')
+const pendingRouteItem = ref<InboxItem | null>(null)
+const pendingRouteNotFound = ref(false)
+const pendingRouteLoading = ref(false)
+
+const backToGraphPath = computed(() => {
+  const from = typeof route.query.from === 'string' ? route.query.from : ''
+  if (from !== 'graph') return ''
+  const target = typeof route.query.entity === 'string' ? route.query.entity.trim() : ''
+  return target ? `/graph/${encodeURIComponent(target)}` : '/graph'
+})
+
 const entityId = computed(() => {
+  if (isPendingRoute.value) {
+    return pendingResolvedEntityId.value
+  }
   const raw = route.params.entityId
   if (Array.isArray(raw)) {
     return raw[0] ?? ''
@@ -85,6 +111,28 @@ const activeHeadingId = ref('')
 
 const catalog = ref<CatalogResp | null>(null)
 const catalogStatus = ref<'idle' | 'loading' | 'ready' | 'error' | 'unavailable'>('idle')
+const navCatalog = computed(() => catalog.value ?? sharedCatalogState.catalog)
+const navCatalogLoading = ref(false)
+
+async function refreshNavCatalog(): Promise<void> {
+  const fetcher = apiClient.value.getCatalog
+  if (!fetcher || navCatalogLoading.value) {
+    return
+  }
+  navCatalogLoading.value = true
+  try {
+    const response = await fetcher.call(apiClient.value, {})
+    if (response) {
+      catalog.value = response
+      setSharedCatalog(response)
+      catalogStatus.value = 'ready'
+    }
+  } catch {
+    // Ignore manual refresh failure; sidebar retains previous state.
+  } finally {
+    navCatalogLoading.value = false
+  }
+}
 const selection = ref<WikiSelection | null>(null)
 const autoAcceptLinks = ref(false)
 const savingSettings = ref(false)
@@ -1233,6 +1281,9 @@ async function loadCatalog(
       return
     }
     catalog.value = response ?? null
+    if (response) {
+      setSharedCatalog(response)
+    }
     catalogStatus.value = 'ready'
     const entry = entityRegistryEntry(response?.catalog?.entity_registry)
     autoAcceptLinks.value = entry?.auto_accept_links === true
@@ -1949,6 +2000,64 @@ function refreshInbox(): void {
   void loadInbox(id, activeLoad, sessionEpoch, signal)
 }
 
+async function resolvePendingRoute(id: string): Promise<void> {
+  if (!id) {
+    pendingResolvedEntityId.value = ''
+    pendingRouteItem.value = null
+    pendingRouteNotFound.value = false
+    pendingRouteLoading.value = false
+    return
+  }
+  pendingRouteLoading.value = true
+  pendingRouteNotFound.value = false
+  pendingRouteItem.value = null
+  pendingResolvedEntityId.value = ''
+  const fetcher = apiClient.value.getInbox
+  if (!fetcher) {
+    pendingRouteLoading.value = false
+    pendingRouteNotFound.value = true
+    return
+  }
+  try {
+    const response = await fetcher.call(apiClient.value, { limit: INBOX_PAGE_LIMIT }, {})
+    if (pendingRouteId.value !== id) return
+    const items = Array.isArray(response?.items) ? response.items : []
+    const matched = items.find(
+      (item) =>
+        item.proposal_id === id ||
+        item.item_id === id ||
+        item.link_id === id ||
+        item.entity_id === id,
+    )
+    if (!matched) {
+      pendingRouteNotFound.value = true
+      return
+    }
+    pendingRouteItem.value = matched
+    if (matched.entity_id && matched.entity_id.trim() !== '') {
+      pendingResolvedEntityId.value = matched.entity_id.trim()
+      activeTab.value = 'pending'
+    } else {
+      pendingRouteNotFound.value = true
+    }
+  } catch {
+    if (pendingRouteId.value !== id) return
+    pendingRouteNotFound.value = true
+  } finally {
+    if (pendingRouteId.value === id) {
+      pendingRouteLoading.value = false
+    }
+  }
+}
+
+watch(
+  pendingRouteId,
+  (id) => {
+    void resolvePendingRoute(id)
+  },
+  { immediate: true },
+)
+
 watch(
   entityId,
   () => {
@@ -1992,7 +2101,55 @@ onUnmounted(() => {
 </script>
 <template>
   <main class="wiki-workspace" data-testid="wiki-workspace">
-    <section v-if="!entityId" class="wiki-empty" data-testid="wiki-no-selection">
+    <DirectoryNavSidebar
+      mode="wiki"
+      title="目录导航"
+      subtitle="SPACES"
+      :spaces="navCatalog?.catalog?.spaces ?? null"
+      :entity-registry="navCatalog?.catalog?.entity_registry ?? null"
+      :active-entity-id="entityId"
+      :active-space-path="ownerSpacePath"
+      :loading="catalogStatus === 'loading' || navCatalogLoading"
+      @select-entity="openEntity"
+      @refresh-catalog="refreshNavCatalog"
+    />
+    <div class="wiki-workspace__content">
+    <div
+      v-if="isPendingRoute"
+      class="wiki-pending-route-banner"
+      data-testid="pending-wiki-banner"
+    >
+      <div class="wiki-pending-route-banner__left">
+        <span class="wiki-pending-route-banner__badge">待审变更全文</span>
+        <span class="wiki-pending-route-banner__id">#{{ pendingRouteId }}</span>
+        <span v-if="pendingRouteItem?.summary" class="wiki-pending-route-banner__summary">
+          {{ pendingRouteItem.summary }}
+        </span>
+      </div>
+      <RouterLink
+        v-if="backToGraphPath"
+        :to="backToGraphPath"
+        class="wiki-pending-route-banner__back"
+        data-testid="back-to-graph-btn"
+      >
+        ← 返回关联图谱
+      </RouterLink>
+    </div>
+
+    <section v-if="isPendingRoute && pendingRouteLoading" class="wiki-empty" data-testid="wiki-loading">
+      <p>正在加载待审词条全文…</p>
+    </section>
+
+    <section v-else-if="isPendingRoute && pendingRouteNotFound" class="wiki-empty" data-testid="wiki-not-found">
+      <div class="wiki-empty__glyph" aria-hidden="true">⬡</div>
+      <h1>词条不存在或无权查看</h1>
+      <p>该待审变更不存在、已处理，或你无权查看其内容。</p>
+      <RouterLink :to="backToGraphPath || '/wiki'" class="wiki-empty__link">
+        {{ backToGraphPath ? '← 返回关联图谱' : '返回词条首页' }}
+      </RouterLink>
+    </section>
+
+    <section v-else-if="!entityId" class="wiki-empty" data-testid="wiki-no-selection">
       <div class="wiki-empty__glyph" aria-hidden="true">⬡</div>
       <h1>选择词条开始阅读</h1>
       <p>从搜索或目录进入一个词条，查看正文、关系溯源与修订历史。</p>
@@ -2348,18 +2505,77 @@ onUnmounted(() => {
         />
       </div>
     </template>
+    </div>
   </main>
 </template>
 
 <style scoped>
 .wiki-workspace {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   flex: 1;
   min-height: 0;
   height: 100%;
   color: var(--erya-text-primary);
   background: var(--erya-bg-void);
+  overflow: hidden;
+}
+
+.wiki-workspace__content {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.wiki-pending-route-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--erya-signal-amber);
+  background: rgba(154, 120, 56, 0.16);
+  color: var(--erya-sig-amber-hi);
+  font-size: 12px;
+}
+
+.wiki-pending-route-banner__left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.wiki-pending-route-banner__badge {
+  border: 1px solid var(--erya-signal-amber);
+  padding: 1px 6px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.wiki-pending-route-banner__id {
+  font-family: var(--erya-font-mono);
+}
+
+.wiki-pending-route-banner__summary {
+  color: var(--erya-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wiki-pending-route-banner__back {
+  border: 1px solid var(--erya-signal-amber);
+  background: var(--erya-bg-elevated);
+  color: var(--erya-sig-amber-hi);
+  padding: 3px 10px;
+  font-size: 11.5px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
 }
 
 .wiki-empty {

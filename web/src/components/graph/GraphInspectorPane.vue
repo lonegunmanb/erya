@@ -8,12 +8,22 @@ import type { GraphApi, PeerReviewSide } from './graphApi'
 import { graphMediaApi } from './graphApi'
 import type { LayoutNode } from './layoutEngine'
 
+export interface GraphPendingOverlayInfo {
+  pendingId: string
+  action: 'create' | 'archive'
+  summary?: string
+  author?: string
+  spacePath?: string
+}
+
 const props = withDefaults(
   defineProps<{
     node: LayoutNode | null
     relatedNodes?: LayoutNode[]
     incidentRelations?: LayoutNode[]
     entityMeta?: { name?: string; ownerSpacePath?: string } | null
+    pendingOverlay?: GraphPendingOverlayInfo | null
+    rootEntityId?: string
     api?: GraphApi
     mediaApi?: WikiApi
     canGovern?: boolean
@@ -26,6 +36,8 @@ const props = withDefaults(
     relatedNodes: () => [],
     incidentRelations: () => [],
     entityMeta: null,
+    pendingOverlay: null,
+    rootEntityId: '',
     api: undefined,
     mediaApi: undefined,
     canGovern: true,
@@ -79,6 +91,15 @@ const opaqueRef = computed(() => {
 
 const entityId = computed(() => props.node?.entityId ?? props.node?.id ?? '')
 const wikiPath = computed(() => `/wiki/${encodeURIComponent(entityId.value)}`)
+const pendingWikiRoute = computed(() => {
+  if (!props.pendingOverlay?.pendingId) return ''
+  const base = `/wiki/pending/${encodeURIComponent(props.pendingOverlay.pendingId)}`
+  const params = new URLSearchParams({ from: 'graph' })
+  if (props.rootEntityId) {
+    params.set('entity', props.rootEntityId)
+  }
+  return `${base}?${params.toString()}`
+})
 const entityDisplayName = computed(() => {
   const node = props.node
   if (!node) return ''
@@ -327,6 +348,32 @@ function submitRevoke(): void {
             </span>
           </li>
         </ul>
+      </section>
+
+      <section
+        v-if="pendingOverlay"
+        class="graph-inspector__section graph-inspector__pending-card"
+        data-testid="inspector-pending-overlay"
+      >
+        <div class="graph-inspector__pending-head">
+          <span class="graph-inspector__pending-badge">
+            {{ pendingOverlay.action === 'archive' ? '待审归档' : '待审新增' }}
+          </span>
+          <span class="graph-inspector__mono">#{{ pendingOverlay.pendingId }}</span>
+        </div>
+        <p v-if="pendingOverlay.summary" class="graph-inspector__pending-summary">
+          {{ pendingOverlay.summary }}
+        </p>
+        <p v-if="pendingOverlay.author" class="graph-inspector__muted">
+          提交者：{{ pendingOverlay.author }}
+        </p>
+        <RouterLink
+          class="graph-inspector__link-btn graph-inspector__link-btn--pending"
+          data-testid="open-pending-wiki-link"
+          :to="pendingWikiRoute"
+        >
+          ↗ 打开待审词条全文
+        </RouterLink>
       </section>
 
       <section class="graph-inspector__section graph-inspector__actions">
@@ -820,5 +867,44 @@ function submitRevoke(): void {
   color: var(--erya-text-secondary, #aab2bc);
   font-family: var(--erya-font-display, sans-serif);
   font-size: 14px;
+}
+
+.graph-inspector__pending-card {
+  border-left: 3px solid var(--erya-sig-amber-hi, #dfb564);
+  background: rgba(154, 120, 56, 0.12);
+}
+
+.graph-inspector__pending-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.graph-inspector__pending-badge {
+  border: 1px solid var(--erya-signal-amber, #9a7838);
+  color: var(--erya-sig-amber-hi, #dfb564);
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 6px;
+}
+
+.graph-inspector__pending-summary {
+  margin: 0 0 6px;
+  color: var(--erya-text-primary, #c2ccd9);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.graph-inspector__link-btn--pending {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 8px;
+  border-color: var(--erya-signal-amber, #9a7838);
+  background: rgba(154, 120, 56, 0.18);
+  color: var(--erya-sig-amber-hi, #dfb564);
+  font-weight: 600;
 }
 </style>

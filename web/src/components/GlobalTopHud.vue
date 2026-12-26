@@ -12,13 +12,19 @@ import type { PrincipalKind } from '../api/types'
 import type { TelemetryStatus } from '../api/ws'
 import ShapeIcon from './ShapeIcon.vue'
 
-const props = withDefaults(defineProps<{ wsStatus?: TelemetryStatus }>(), {
-  wsStatus: 'idle',
-})
+const props = withDefaults(
+  defineProps<{ wsStatus?: TelemetryStatus; delegationOpen?: boolean }>(),
+  {
+    wsStatus: 'idle',
+    delegationOpen: false,
+  },
+)
 
 const emit = defineEmits<{
   (e: 'open-search'): void
   (e: 'toggle-telemetry'): void
+  (e: 'open-create'): void
+  (e: 'toggle-delegation'): void
 }>()
 
 const sessionPanelOpen = ref(false)
@@ -134,6 +140,26 @@ async function submitLogout(): Promise<void> {
     </nav>
 
     <div class="hud-right">
+      <button
+        type="button"
+        class="hud-action hud-action--create"
+        data-testid="hud-create-object-btn"
+        @click="emit('open-create')"
+      >
+        + 新建词条
+      </button>
+
+      <button
+        type="button"
+        class="hud-action"
+        :class="{ 'is-active': delegationOpen }"
+        :aria-expanded="delegationOpen"
+        data-testid="hud-delegation-btn"
+        @click="emit('toggle-delegation')"
+      >
+        🔑 委托凭据
+      </button>
+
       <button
         type="button"
         class="hud-status"
@@ -349,9 +375,41 @@ async function submitLogout(): Promise<void> {
 .hud-right {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   margin-left: auto;
   min-width: 0;
+}
+
+.hud-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--erya-border-strong);
+  background: var(--erya-bg-elevated);
+  color: var(--erya-text-primary);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.hud-action:hover,
+.hud-action.is-active {
+  border-color: var(--erya-signal-ice);
+  color: var(--erya-sig-ice-hi);
+}
+
+.hud-action--create {
+  border-color: var(--erya-signal-ice);
+  background: var(--erya-signal-ice-tint);
+  color: var(--erya-sig-ice-hi);
+}
+
+.hud-action--create:hover {
+  border-color: var(--erya-sig-ice-hi);
+  background: rgba(77, 115, 150, 0.2);
 }
 
 .hud-status,

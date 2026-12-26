@@ -216,7 +216,7 @@ describe('App read-only browser session login', () => {
     expect(wrapper.html()).not.toContain(TOKEN)
     expect(window.location.href).not.toContain(TOKEN)
     expect(window.localStorage.length).toBe(0)
-    expect(window.sessionStorage.length).toBe(0)
+    expect(window.sessionStorage.getItem('erya:session:v1')).not.toBeNull()
 
     expect(StubWebSocket.instances).toHaveLength(1)
     const ws = StubWebSocket.instances[0] as StubWebSocket
@@ -342,7 +342,7 @@ describe('App read-only browser session login', () => {
     expect(wrapper.html()).not.toContain(TOKEN)
     expect(wrapper.html()).not.toContain(tokenB)
     expect(window.localStorage.length).toBe(0)
-    expect(window.sessionStorage.length).toBe(0)
+    expect(window.sessionStorage.getItem('erya:session:v1')).not.toBeNull()
   })
 
   it('shows unconfirmed logout with retry after DELETE failure and clears only after server confirmation', async () => {

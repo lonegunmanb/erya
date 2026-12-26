@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { setSharedCatalog } from '../stores/catalog'
 import SpaceSettingsPanel from '../components/space/SpaceSettingsPanel.vue'
 import EntityExplorerTable from '../components/space/EntityExplorerTable.vue'
 import SpaceObjectKindFilter, {
@@ -454,6 +455,7 @@ async function loadCatalog(): Promise<void> {
     const res = await api().getCatalog({ signal: controller.signal })
     if (!isCurrentEpoch(epoch) || token !== catalogSeq) return
     catalog.value = res
+    setSharedCatalog(res)
     ensureActiveSpace()
     if (!archiveView.value && activeTab.value === 'claims') {
       await loadClaims(0)

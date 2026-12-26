@@ -25,6 +25,18 @@
   --erya-neutral-slate: #64748b;
   --erya-neutral-ash: #5c697a;
 
+  /* Stage 7 v3.0 semantic highlights & muted tactical agent cyan */
+  --erya-sig-ice-hi: #8db4d6;
+  --erya-sig-sage-hi: #7ec4a7;
+  --erya-sig-amber-hi: #dfb564;
+  --erya-sig-crimson-hi: #df7b7e;
+  --erya-sig-agent-cyan: #3b8ea5;
+  --erya-sig-agent-cyan-tint: rgba(59, 142, 165, 0.14);
+  --sig-ice-hi: var(--erya-sig-ice-hi);
+  --sig-sage-hi: var(--erya-sig-sage-hi);
+  --sig-amber-hi: var(--erya-sig-amber-hi);
+  --sig-crimson-hi: var(--erya-sig-crimson-hi);
+
   /* Typography */
   --erya-font-display: 'Chakra Petch', 'Space Grotesk', 'Noto Sans SC', system-ui, sans-serif;
   --erya-font-body: 'IBM Plex Sans', 'Noto Sans SC', system-ui, sans-serif;

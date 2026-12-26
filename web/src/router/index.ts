@@ -10,6 +10,16 @@ export const routes: RouteRecordRaw[] = [
     redirect: '/wiki',
   },
   {
+    path: '/wiki/pending/:pendingId',
+    name: 'wiki-pending',
+    component: WikiWorkspaceView,
+    meta: {
+      title: '待审词条全文',
+      description: '在完整词条百科工作区审阅待审变更全文与评论线程。',
+      shape: 'entity',
+    },
+  },
+  {
     path: '/wiki/:entityId?',
     name: 'wiki',
     component: WikiWorkspaceView,

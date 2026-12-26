@@ -180,8 +180,8 @@ function toggleKind(kind: GraphGlyphKind): void {
 .graph-legend {
   border: 1px solid var(--erya-border-subtle, #222f42);
   background: var(--erya-bg-surface, #151e2c);
-  padding: 8px 12px;
-  font-size: 12px;
+  padding: 5px 10px;
+  font-size: 11px;
   color: var(--erya-text-secondary, #8c9bae);
 }
 
@@ -189,12 +189,13 @@ function toggleKind(kind: GraphGlyphKind): void {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 6px;
+  margin-bottom: 4px;
 }
 
 .graph-legend__title {
   font-family: var(--erya-font-display, sans-serif);
   color: var(--erya-text-primary, #c2ccd9);
+  font-size: 11.5px;
   letter-spacing: 0.04em;
   font-weight: 600;
 }
@@ -204,27 +205,28 @@ function toggleKind(kind: GraphGlyphKind): void {
   background: transparent;
   color: var(--erya-text-muted, #8394a9);
   cursor: pointer;
-  font-size: 13px;
-  padding: 2px 6px;
+  font-size: 12px;
+  padding: 0 4px;
 }
 
 .graph-legend__grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
-  gap: 6px 10px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 6px;
 }
 
 .graph-legend__item {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 5px;
   text-align: left;
   border: 1px solid var(--erya-border-subtle, #222f42);
   background: var(--erya-bg-inset, #121a26);
   color: var(--erya-text-secondary, #8c9bae);
-  padding: 4px 8px;
+  padding: 2px 7px;
   cursor: pointer;
-  line-height: 1.3;
+  line-height: 1.25;
   font-family: var(--erya-font-body, sans-serif);
 }
 
@@ -240,30 +242,32 @@ function toggleKind(kind: GraphGlyphKind): void {
 
 .graph-legend__glyph {
   flex: none;
+  transform: scale(0.85);
 }
 
 .graph-legend__text {
-  display: flex;
-  flex-direction: column;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
   min-width: 0;
 }
 
 .graph-legend__text strong {
   color: var(--erya-text-primary, #c2ccd9);
   font-weight: 600;
-  font-size: 12px;
+  font-size: 11px;
 }
 
 .graph-legend__text small {
   color: var(--erya-text-muted, #8394a9);
-  font-size: 10.5px;
+  font-size: 10px;
 }
 
 .graph-legend__hint {
-  margin: 6px 0 0;
-  padding-top: 6px;
+  margin: 4px 0 0;
+  padding-top: 4px;
   border-top: 1px solid var(--erya-border-subtle, #222f42);
   color: var(--erya-text-muted, #8394a9);
-  font-size: 11px;
+  font-size: 10.5px;
 }
 </style>
