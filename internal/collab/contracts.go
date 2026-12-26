@@ -51,11 +51,14 @@ type WikiProposal struct {
 }
 
 type UserDraft struct {
-	OwnerUserID     string    `json:"owner_user_id"`
-	EntityID        string    `json:"entity_id"`
-	ContentMarkdown string    `json:"content_markdown"`
-	Summary         string    `json:"summary"`
-	UpdatedAt       time.Time `json:"updated_at"`
+	DraftID             string    `json:"draft_id,omitempty"`
+	OwnerUserID         string    `json:"owner_user_id"`
+	EntityID            string    `json:"entity_id"`
+	ContentMarkdown     string    `json:"content_markdown"`
+	Summary             string    `json:"summary"`
+	LastEditorPrincipal string    `json:"last_editor_principal,omitempty"`
+	DelegationID        string    `json:"delegation_id,omitempty"`
+	UpdatedAt           time.Time `json:"updated_at"`
 }
 
 type CommentTargetKind string

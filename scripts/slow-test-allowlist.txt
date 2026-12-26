@@ -5,3 +5,10 @@
 # Format: <pkg-rel-path> <TestName> # reason
 internal/actor/space/domain TestSpaceActor_QueryEntitySlice_ContinuationBeyondScanCapAndTombstonePrefix # heavy tombstone/scan-cap traversal under -race
 tools/specgen TestGenGo_Adversarial # multi-subtest codegen + go/packages AST compilation under -race
+tools/hookspurity TestHooksPurity_ValidInternalDomain # go/packages AST analysis across internal/domain under -race
+tools/hookspurity TestHooksPurity_SkipsNonDomainPackages # go/packages AST analysis under -race
+tools/hookspurity TestHooksPurity_OverlayRegressions_HP005TypeTraversal # go/packages overlay AST analysis under -race
+tools/hookspurity TestHooksPurity_OverlayRegressions_LoggerExemptionExact # go/packages overlay AST analysis under -race
+tools/hookspurity TestHooksPurity_OverlayRegressions_SkipsTestFilesAndSyntheticTestMain # go/packages overlay AST analysis under -race
+tools/hookspurity TestHooksPurity_OverlayRegressions_QC007 # go/packages overlay AST analysis under -race
+tools/hookspurity TestHooksPurity_OverlayRegressions_QC008 # go/packages overlay AST analysis under -race

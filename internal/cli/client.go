@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/lonegunmanb/erya/internal/actor/catalog"
+	"github.com/lonegunmanb/erya/internal/collab"
 	"github.com/lonegunmanb/erya/internal/domain"
 	"github.com/lonegunmanb/erya/internal/server"
 )
@@ -228,6 +229,34 @@ func (c *Client) DiffUpgradeProcess(ctx context.Context, instanceID string, req 
 func (c *Client) RegisterEntity(ctx context.Context, req catalog.RegisterEntityReq) (*catalog.RegisterEntityResp, error) {
 	var resp catalog.RegisterEntityResp
 	if err := c.DoJSON(ctx, http.MethodPost, entityRegisterPath, nil, req, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+// CreateDelegation calls POST /api/v1/auth/delegations to issue a personal delegation credential.
+func (c *Client) CreateDelegation(ctx context.Context, req server.DelegationCreateReq) (*collab.IssuedDelegation, error) {
+	var resp collab.IssuedDelegation
+	if err := c.DoJSON(ctx, http.MethodPost, "/api/v1/auth/delegations", nil, req, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+// ListDelegations calls GET /api/v1/auth/delegations to list the caller's delegations.
+func (c *Client) ListDelegations(ctx context.Context) (*server.DelegationsResp, error) {
+	var resp server.DelegationsResp
+	if err := c.DoJSON(ctx, http.MethodGet, "/api/v1/auth/delegations", nil, nil, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+// RevokeDelegation calls DELETE /api/v1/auth/delegations/{id} to revoke a delegation credential.
+func (c *Client) RevokeDelegation(ctx context.Context, delegationID string) (*collab.DelegationCredential, error) {
+	path := "/api/v1/auth/delegations/" + url.PathEscape(delegationID)
+	var resp collab.DelegationCredential
+	if err := c.DoJSON(ctx, http.MethodDelete, path, nil, nil, &resp); err != nil {
 		return nil, err
 	}
 	return &resp, nil

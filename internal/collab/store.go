@@ -62,11 +62,27 @@ var collabSchema = []string{
 	`CREATE TABLE IF NOT EXISTS user_drafts (
 		owner_user_id TEXT NOT NULL,
 		entity_id TEXT NOT NULL,
+		draft_id TEXT NOT NULL DEFAULT '',
 		content_markdown TEXT NOT NULL,
 		summary TEXT NOT NULL,
+		last_editor_principal TEXT NOT NULL DEFAULT '',
+		delegation_id TEXT NOT NULL DEFAULT '',
 		updated_at TEXT NOT NULL,
 		PRIMARY KEY (owner_user_id, entity_id)
 	)`,
+	`CREATE TABLE IF NOT EXISTS delegation_credentials (
+		delegation_id TEXT PRIMARY KEY,
+		owner_user_id TEXT NOT NULL,
+		agent_id TEXT NOT NULL,
+		token_hash TEXT NOT NULL UNIQUE,
+		scopes_json TEXT NOT NULL,
+		draft_id TEXT NOT NULL DEFAULT '',
+		space_prefix TEXT NOT NULL DEFAULT '',
+		created_at TEXT NOT NULL,
+		expires_at TEXT NOT NULL,
+		revoked_at TEXT NOT NULL DEFAULT ''
+	)`,
+	`CREATE INDEX IF NOT EXISTS idx_delegation_credentials_owner ON delegation_credentials(owner_user_id)`,
 	`CREATE TABLE IF NOT EXISTS review_comments (
 		comment_id TEXT PRIMARY KEY,
 		space_path TEXT NOT NULL,
@@ -151,6 +167,9 @@ func initCollabSchema(ctx context.Context, db *sql.DB) error {
 		}
 	}
 	if err := ensureProposalLeaseExpiryColumn(ctx, db); err != nil {
+		return err
+	}
+	if err := ensureUserDraftMetadataColumns(ctx, db); err != nil {
 		return err
 	}
 	return nil
@@ -852,9 +871,26 @@ func (s *sqliteStore) RejectWikiProposal(
 	return proposal, nil
 }
 
+const userDraftSelectColumns = `SELECT owner_user_id, entity_id, draft_id, content_markdown, summary,
+	last_editor_principal, delegation_id, updated_at FROM user_drafts`
+
 func (s *sqliteStore) GetUserDraft(ctx context.Context, ownerUserID, entityID string) (UserDraft, error) {
-	row := s.db.QueryRowContext(ctx, `SELECT owner_user_id, entity_id, content_markdown, summary, updated_at
-		FROM user_drafts WHERE owner_user_id = ? AND entity_id = ?`, ownerUserID, entityID)
+	row := s.db.QueryRowContext(ctx, userDraftSelectColumns+` WHERE owner_user_id = ? AND entity_id = ?`, ownerUserID, entityID)
+	draft, err := scanUserDraft(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return UserDraft{}, ErrNotFound
+	}
+	if err != nil {
+		return UserDraft{}, err
+	}
+	return draft, nil
+}
+
+func (s *sqliteStore) GetUserDraftByID(ctx context.Context, draftID string) (UserDraft, error) {
+	if strings.TrimSpace(draftID) == "" {
+		return UserDraft{}, ErrNotFound
+	}
+	row := s.db.QueryRowContext(ctx, userDraftSelectColumns+` WHERE draft_id = ?`, draftID)
 	draft, err := scanUserDraft(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return UserDraft{}, ErrNotFound
@@ -868,7 +904,16 @@ func (s *sqliteStore) GetUserDraft(ctx context.Context, ownerUserID, entityID st
 func scanUserDraft(row rowScanner) (UserDraft, error) {
 	var draft UserDraft
 	var updatedRaw string
-	if err := row.Scan(&draft.OwnerUserID, &draft.EntityID, &draft.ContentMarkdown, &draft.Summary, &updatedRaw); err != nil {
+	if err := row.Scan(
+		&draft.OwnerUserID,
+		&draft.EntityID,
+		&draft.DraftID,
+		&draft.ContentMarkdown,
+		&draft.Summary,
+		&draft.LastEditorPrincipal,
+		&draft.DelegationID,
+		&updatedRaw,
+	); err != nil {
 		return UserDraft{}, err
 	}
 	updated, err := parseTime(updatedRaw)
@@ -880,8 +925,7 @@ func scanUserDraft(row rowScanner) (UserDraft, error) {
 }
 
 func (s *sqliteStore) ListUserDrafts(ctx context.Context, ownerUserID string) ([]UserDraft, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT owner_user_id, entity_id, content_markdown, summary, updated_at
-		FROM user_drafts WHERE owner_user_id = ? ORDER BY entity_id ASC`, ownerUserID)
+	rows, err := s.db.QueryContext(ctx, userDraftSelectColumns+` WHERE owner_user_id = ? ORDER BY entity_id ASC`, ownerUserID)
 	if err != nil {
 		return nil, fmt.Errorf("collab: list user drafts: %w", err)
 	}
@@ -905,23 +949,122 @@ func (s *sqliteStore) PutUserDraft(ctx context.Context, draft UserDraft) (UserDr
 		return UserDraft{}, errors.New("collab: draft owner_user_id and entity_id are required")
 	}
 	draft.UpdatedAt = normalizeTime(draft.UpdatedAt)
-	_, err := s.db.ExecContext(ctx, `INSERT INTO user_drafts(owner_user_id, entity_id, content_markdown, summary, updated_at)
-		VALUES(?, ?, ?, ?, ?)
+	newDraftID, err := generateDraftID()
+	if err != nil {
+		return UserDraft{}, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return UserDraft{}, fmt.Errorf("collab: begin put user draft: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	_, err = tx.ExecContext(ctx, `INSERT INTO user_drafts(
+			owner_user_id, entity_id, draft_id, content_markdown, summary, last_editor_principal, delegation_id, updated_at
+		) VALUES(?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(owner_user_id, entity_id) DO UPDATE SET
+			draft_id = CASE WHEN user_drafts.draft_id = '' THEN excluded.draft_id ELSE user_drafts.draft_id END,
 			content_markdown = excluded.content_markdown,
 			summary = excluded.summary,
+			last_editor_principal = excluded.last_editor_principal,
+			delegation_id = excluded.delegation_id,
 			updated_at = excluded.updated_at`,
-		draft.OwnerUserID, draft.EntityID, draft.ContentMarkdown, draft.Summary, formatTime(draft.UpdatedAt))
+		draft.OwnerUserID,
+		draft.EntityID,
+		newDraftID,
+		draft.ContentMarkdown,
+		draft.Summary,
+		draft.LastEditorPrincipal,
+		draft.DelegationID,
+		formatTime(draft.UpdatedAt),
+	)
 	if err != nil {
 		return UserDraft{}, fmt.Errorf("collab: put user draft: %w", err)
 	}
-	return draft, nil
+	stored, err := scanUserDraft(tx.QueryRowContext(
+		ctx,
+		userDraftSelectColumns+` WHERE owner_user_id = ? AND entity_id = ?`,
+		draft.OwnerUserID,
+		draft.EntityID,
+	))
+	if err != nil {
+		return UserDraft{}, fmt.Errorf("collab: reload user draft: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return UserDraft{}, fmt.Errorf("collab: commit put user draft: %w", err)
+	}
+	return stored, nil
+}
+
+func (s *sqliteStore) UpdateUserDraftByID(ctx context.Context, expectedDraftID string, draft UserDraft) (UserDraft, error) {
+	if strings.TrimSpace(expectedDraftID) == "" || strings.TrimSpace(draft.OwnerUserID) == "" || strings.TrimSpace(draft.EntityID) == "" {
+		return UserDraft{}, ErrNotFound
+	}
+	draft.UpdatedAt = normalizeTime(draft.UpdatedAt)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return UserDraft{}, fmt.Errorf("collab: begin update user draft by id: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, `UPDATE user_drafts
+		SET content_markdown = ?, summary = ?, last_editor_principal = ?, delegation_id = ?, updated_at = ?
+		WHERE owner_user_id = ? AND entity_id = ? AND draft_id = ?`,
+		draft.ContentMarkdown,
+		draft.Summary,
+		draft.LastEditorPrincipal,
+		draft.DelegationID,
+		formatTime(draft.UpdatedAt),
+		draft.OwnerUserID,
+		draft.EntityID,
+		expectedDraftID,
+	)
+	if err != nil {
+		return UserDraft{}, fmt.Errorf("collab: update user draft by id: %w", err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return UserDraft{}, fmt.Errorf("collab: check update draft rows: %w", err)
+	}
+	if affected == 0 {
+		return UserDraft{}, ErrNotFound
+	}
+	stored, err := scanUserDraft(tx.QueryRowContext(
+		ctx,
+		userDraftSelectColumns+` WHERE owner_user_id = ? AND entity_id = ? AND draft_id = ?`,
+		draft.OwnerUserID,
+		draft.EntityID,
+		expectedDraftID,
+	))
+	if err != nil {
+		return UserDraft{}, fmt.Errorf("collab: reload updated user draft: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return UserDraft{}, fmt.Errorf("collab: commit update user draft by id: %w", err)
+	}
+	return stored, nil
 }
 
 func (s *sqliteStore) DeleteUserDraft(ctx context.Context, ownerUserID, entityID string) error {
 	res, err := s.db.ExecContext(ctx, `DELETE FROM user_drafts WHERE owner_user_id = ? AND entity_id = ?`, ownerUserID, entityID)
 	if err != nil {
 		return fmt.Errorf("collab: delete user draft: %w", err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("collab: check delete draft rows: %w", err)
+	}
+	if affected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *sqliteStore) DeleteUserDraftByID(ctx context.Context, ownerUserID, draftID string) error {
+	if strings.TrimSpace(draftID) == "" {
+		return ErrNotFound
+	}
+	res, err := s.db.ExecContext(ctx, `DELETE FROM user_drafts WHERE owner_user_id = ? AND draft_id = ?`, ownerUserID, draftID)
+	if err != nil {
+		return fmt.Errorf("collab: delete user draft by id: %w", err)
 	}
 	affected, err := res.RowsAffected()
 	if err != nil {

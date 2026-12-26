@@ -122,6 +122,7 @@ func buildRootCmd(rt *Runtime) *cobra.Command {
 		newHealthCmd(rt),
 		newVersionCmd(rt),
 		newServerCmd(rt),
+		newAuthCmd(rt),
 		newCatalogCmd(rt),
 		newSpaceCmd(rt),
 		newAgentCmd(rt),

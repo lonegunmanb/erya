@@ -464,7 +464,7 @@ func runTestMain(m *testing.M) int {
 		fmt.Fprintf(os.Stderr, "generate Go: %v\n", err)
 		return 1
 	}
-	dir, err := os.MkdirTemp(".", "tmpgen-")
+	dir, err := os.MkdirTemp(".", "_tmpgen-")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "mkdtemp: %v\n", err)
 		return 1
@@ -541,7 +541,7 @@ func assertAllGeneratedFormatted(t *testing.T, files map[string][]byte) {
 
 func compileGeneratedPackageCGO0(t *testing.T, files map[string][]byte) {
 	t.Helper()
-	dir, err := os.MkdirTemp(".", "tmpcompile-")
+	dir, err := os.MkdirTemp(".", "_tmpcompile-")
 	if err != nil {
 		t.Fatalf("mkdtemp compile dir: %v", err)
 	}
