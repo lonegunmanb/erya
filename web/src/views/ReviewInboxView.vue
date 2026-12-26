@@ -1,13 +1,21 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import type { CatalogResp, InboxItem, RollbackBotResult, WikiApi } from '../api/wiki'
-import { HttpWikiApi } from '../api/wiki'
+import type { CatalogResp, InboxItem, RollbackBotResult, WikiApi, WikiReviewReq } from '../api/wiki'
+import { HttpWikiApi, isApiError } from '../api/wiki'
+import {
+  parseSpawnDriftDetails,
+  type SemanticManifestSummary,
+  type SpawnProposalDriftDetails,
+  type SpawnProposalPreviewResp,
+  type SpawnProposalSummary,
+} from '../api/stage7'
 import { sessionState } from '../api/session'
 import ApprovalQueuePane from '../components/review/ApprovalQueuePane.vue'
 import DraftsPane from '../components/review/DraftsPane.vue'
 import RevokedLinksPane from '../components/review/RevokedLinksPane.vue'
 import BotRollbackPane from '../components/review/BotRollbackPane.vue'
 import SpaceSettingsPanel from '../components/space/SpaceSettingsPanel.vue'
+import SpawnDriftReviewCard from '../components/inbox/SpawnDriftReviewCard.vue'
 
 type InboxTab = 'pending' | 'drafts' | 'revoked' | 'rollback' | 'settings'
 
@@ -16,6 +24,9 @@ const props = defineProps<{
   spacePath?: string
   entityId?: string
   initialTab?: string
+  spawnProposalId?: string
+  spawnPreview?: SpawnProposalPreviewResp | null
+  manifestSummary?: SemanticManifestSummary | null
 }>()
 
 const fallbackApi = new HttpWikiApi()
@@ -40,6 +51,7 @@ function normalizeTab(raw?: string): InboxTab {
 }
 
 const activeTab = ref<InboxTab>(normalizeTab(props.initialTab))
+const approvalQueueRef = ref<InstanceType<typeof ApprovalQueuePane> | null>(null)
 const pendingCount = ref(0)
 const draftsCount = ref(0)
 const revokedCount = ref(0)
@@ -47,7 +59,177 @@ const eventsExpanded = ref(false)
 const catalog = ref<CatalogResp | null>(null)
 const lastDecision = ref('')
 const lastRollback = ref<RollbackBotResult | null>(null)
+const selectedInboxItem = ref<InboxItem | null>(null)
+const driftedProposals = ref<Record<string, SpawnProposalDriftDetails>>({})
+const driftProposalId = ref('')
+const driftComment = ref('')
+const driftBusy = ref(false)
+const driftError = ref('')
+const loadedSpawnPreview = ref<SpawnProposalPreviewResp | null>(null)
+const repreviewedDigest = ref('')
+const spawnCardDismissed = ref(false)
 let catalogToken = 0
+let accountEpoch = 0
+let previewToken = 0
+let repreviewToken = 0
+let lastPreviewFetchKey = ''
+
+const selectedProposalId = computed(() =>
+  selectedInboxItem.value?.kind === 'WIKI_PROPOSAL'
+    ? (selectedInboxItem.value.proposal_id ?? '').trim()
+    : '',
+)
+
+const activeSpawnProposalId = computed(
+  () => selectedProposalId.value || driftProposalId.value || props.spawnProposalId || '',
+)
+
+const activeDrift = computed<SpawnProposalDriftDetails | null>(() => {
+  const pid = activeSpawnProposalId.value
+  return pid ? (driftedProposals.value[pid] ?? null) : null
+})
+
+const driftedProposalIds = computed<string[]>(() => Object.keys(driftedProposals.value))
+
+const effectiveSpawnPreview = computed<SpawnProposalPreviewResp | null>(() => {
+  if (selectedInboxItem.value) {
+    return loadedSpawnPreview.value
+  }
+  return loadedSpawnPreview.value ?? props.spawnPreview ?? null
+})
+
+const showSpawnCard = computed(
+  () =>
+    !spawnCardDismissed.value &&
+    activeTab.value === 'pending' &&
+    Boolean(activeDrift.value || effectiveSpawnPreview.value || props.manifestSummary),
+)
+
+function isAccountCurrent(capturedSession: string, capturedEpoch: number): boolean {
+  return capturedSession === sessionKey.value && capturedEpoch === accountEpoch
+}
+
+function clearDriftForProposal(proposalId: string): void {
+  if (!proposalId || !(proposalId in driftedProposals.value)) return
+  const next = { ...driftedProposals.value }
+  delete next[proposalId]
+  driftedProposals.value = next
+  if (driftProposalId.value === proposalId) {
+    driftProposalId.value = ''
+    driftComment.value = ''
+    repreviewedDigest.value = ''
+    driftError.value = ''
+  }
+}
+
+function isEventProposal(item: InboxItem | null): boolean {
+  if (!item || item.kind !== 'WIKI_PROPOSAL') return false
+  const proposalId = (item.proposal_id ?? '').trim()
+  if (!proposalId) return false
+  const eid = (item.entity_id ?? '').trim()
+  const reg = eid ? catalog.value?.catalog?.entity_registry?.[eid] : undefined
+  if (reg && typeof reg.object_kind === 'string' && reg.object_kind.trim() !== '') {
+    return reg.object_kind.trim().toLowerCase() === 'event'
+  }
+  return eid.toLowerCase().startsWith('event:')
+}
+
+async function loadSelectedSpawnPreview(): Promise<void> {
+  const item = selectedInboxItem.value
+  if (!isEventProposal(item)) return
+  const proposalId = (item!.proposal_id ?? '').trim()
+  const getter = apiClient.value.getProposalSpawnPreview
+  if (!proposalId || !getter) return
+  const fetchKey = `${sessionKey.value}|${accountEpoch}|${proposalId}`
+  if (lastPreviewFetchKey === fetchKey) return
+  lastPreviewFetchKey = fetchKey
+  const token = ++previewToken
+  const capturedSession = sessionKey.value
+  const capturedEpoch = accountEpoch
+  try {
+    const resp = await getter.call(apiClient.value, proposalId)
+    if (
+      token !== previewToken ||
+      !isAccountCurrent(capturedSession, capturedEpoch) ||
+      selectedProposalId.value !== proposalId
+    ) {
+      return
+    }
+    loadedSpawnPreview.value = resp ?? null
+  } catch {
+    if (
+      token !== previewToken ||
+      !isAccountCurrent(capturedSession, capturedEpoch) ||
+      selectedProposalId.value !== proposalId
+    ) {
+      return
+    }
+    loadedSpawnPreview.value = null
+  }
+}
+
+function handleSelectedInboxItem(item: InboxItem | null): void {
+  const prevId = selectedProposalId.value
+  const nextId = item?.kind === 'WIKI_PROPOSAL' ? (item.proposal_id ?? '').trim() : ''
+  selectedInboxItem.value = item
+  if (prevId !== nextId) {
+    previewToken += 1
+    repreviewToken += 1
+    lastPreviewFetchKey = ''
+    loadedSpawnPreview.value = null
+    repreviewedDigest.value = ''
+    driftError.value = ''
+    spawnCardDismissed.value = false
+  }
+  void loadSelectedSpawnPreview()
+}
+
+const approvalApiClient = computed<WikiApi>(() => {
+  const base = apiClient.value
+  if (!base.reviewWikiProposal) return base
+  return new Proxy(base, {
+    get(target, prop, receiver) {
+      if (prop === 'reviewWikiProposal') {
+        return async (proposalId: string, req: WikiReviewReq) => {
+          const capturedSession = sessionKey.value
+          const capturedEpoch = accountEpoch
+          if (req.approve && !req.preview_digest && driftedProposals.value[proposalId]) {
+            throw new Error(
+              '该提案的建单目标已漂移，请先在上方漂移核验卡片中重新预览并确认后再批准。',
+            )
+          }
+          try {
+            const resp = await target.reviewWikiProposal!.call(target, proposalId, req)
+            if (!isAccountCurrent(capturedSession, capturedEpoch)) return resp
+            clearDriftForProposal(proposalId)
+            return resp
+          } catch (error) {
+            if (!isAccountCurrent(capturedSession, capturedEpoch)) {
+              throw error
+            }
+            if (isApiError(error, 409, 'SPAWN_PROPOSAL_DRIFTED')) {
+              const parsed = parseSpawnDriftDetails(error.details)
+              if (parsed) {
+                driftedProposals.value = {
+                  ...driftedProposals.value,
+                  [proposalId]: parsed,
+                }
+                driftProposalId.value = proposalId
+                driftComment.value = req.comment
+                repreviewedDigest.value = ''
+                driftError.value = ''
+                spawnCardDismissed.value = false
+              }
+            }
+            throw error
+          }
+        }
+      }
+      const value = Reflect.get(target, prop, receiver)
+      return typeof value === 'function' ? value.bind(target) : value
+    },
+  })
+})
 
 const sessionKey = computed(() =>
   [
@@ -121,6 +303,9 @@ function clearAllScope(): void {
 }
 
 function handleDecided(item: InboxItem): void {
+  if (item.kind === 'WIKI_PROPOSAL' && item.proposal_id) {
+    clearDriftForProposal(item.proposal_id)
+  }
   lastDecision.value =
     item.kind === 'WIKI_PROPOSAL'
       ? '已处理词条修改建议。'
@@ -133,14 +318,176 @@ function handleRollbackCommitted(result: RollbackBotResult): void {
   lastRollback.value = result
 }
 
+async function handleSpawnDirectApprove(payload: {
+  proposalId: string
+  previewDigest?: string
+}): Promise<void> {
+  const reviewer = apiClient.value.reviewWikiProposal
+  if (!reviewer || !payload.proposalId) return
+  if (driftedProposals.value[payload.proposalId]) return
+  const capturedSession = sessionKey.value
+  const capturedEpoch = accountEpoch
+  driftBusy.value = true
+  driftError.value = ''
+  try {
+    await reviewer.call(apiClient.value, payload.proposalId, {
+      approve: true,
+      comment: driftComment.value || '核对建单预览无误后批准',
+      preview_digest: payload.previewDigest,
+    })
+    if (!isAccountCurrent(capturedSession, capturedEpoch)) return
+    clearDriftForProposal(payload.proposalId)
+    loadedSpawnPreview.value = null
+    lastPreviewFetchKey = ''
+    lastDecision.value = '已按当前建单预览完成审批。'
+    await approvalQueueRef.value?.reload()
+  } catch (error) {
+    if (!isAccountCurrent(capturedSession, capturedEpoch)) return
+    if (isApiError(error, 409, 'SPAWN_PROPOSAL_DRIFTED')) {
+      const parsed = parseSpawnDriftDetails(error.details)
+      if (parsed) {
+        driftedProposals.value = {
+          ...driftedProposals.value,
+          [payload.proposalId]: parsed,
+        }
+        driftProposalId.value = payload.proposalId
+        repreviewedDigest.value = ''
+        spawnCardDismissed.value = false
+        return
+      }
+    }
+    driftError.value = error instanceof Error ? error.message : '审批提交失败，请稍后重试。'
+  } finally {
+    if (isAccountCurrent(capturedSession, capturedEpoch)) {
+      driftBusy.value = false
+    }
+  }
+}
+
+async function handleSpawnRepreview(proposalId: string): Promise<void> {
+  const repreview = apiClient.value.repreviewProposal
+  if (!repreview || !proposalId) return
+  const token = ++repreviewToken
+  const capturedSession = sessionKey.value
+  const capturedEpoch = accountEpoch
+  repreviewedDigest.value = ''
+  driftBusy.value = true
+  driftError.value = ''
+  try {
+    const fresh = await repreview.call(apiClient.value, proposalId)
+    if (
+      token !== repreviewToken ||
+      !isAccountCurrent(capturedSession, capturedEpoch) ||
+      activeSpawnProposalId.value !== proposalId
+    ) {
+      return
+    }
+    loadedSpawnPreview.value = fresh
+    const freshDigest = (fresh.preview_digest ?? '').trim()
+    const currentDrift = driftedProposals.value[proposalId]
+    if (currentDrift && freshDigest !== '') {
+      driftedProposals.value = {
+        ...driftedProposals.value,
+        [proposalId]: {
+          ...currentDrift,
+          after: fresh.live_summary ?? fresh.spawn_summary,
+          fresh_preview_digest: freshDigest,
+        },
+      }
+      repreviewedDigest.value = freshDigest
+    }
+  } catch (error) {
+    if (
+      token !== repreviewToken ||
+      !isAccountCurrent(capturedSession, capturedEpoch) ||
+      activeSpawnProposalId.value !== proposalId
+    ) {
+      return
+    }
+    repreviewedDigest.value = ''
+    driftError.value = error instanceof Error ? error.message : '重新预览失败，请稍后重试。'
+  } finally {
+    if (token === repreviewToken && isAccountCurrent(capturedSession, capturedEpoch)) {
+      driftBusy.value = false
+    }
+  }
+}
+
+async function handleSpawnConfirmDrifted(payload: {
+  proposalId: string
+  previewDigest: string
+  confirmedSummary: SpawnProposalSummary
+}): Promise<void> {
+  const reviewer = apiClient.value.reviewWikiProposal
+  if (!reviewer || !payload.proposalId) return
+  const expectedDigest = payload.previewDigest.trim()
+  if (expectedDigest === '' || repreviewedDigest.value !== expectedDigest) {
+    driftError.value = '请先成功重新预览最新建单效果后再确认批准。'
+    return
+  }
+  const capturedSession = sessionKey.value
+  const capturedEpoch = accountEpoch
+  driftBusy.value = true
+  driftError.value = ''
+  try {
+    await reviewer.call(apiClient.value, payload.proposalId, {
+      approve: true,
+      comment: driftComment.value || '已重新核对最新建单效果并确认批准',
+      preview_digest: payload.previewDigest,
+      confirmed_spawn_summary: payload.confirmedSummary,
+    })
+    if (!isAccountCurrent(capturedSession, capturedEpoch)) return
+    clearDriftForProposal(payload.proposalId)
+    loadedSpawnPreview.value = null
+    lastPreviewFetchKey = ''
+    repreviewedDigest.value = ''
+    driftProposalId.value = ''
+    driftComment.value = ''
+    lastDecision.value = '已按最新建单效果完成审批。'
+    await approvalQueueRef.value?.reload()
+  } catch (error) {
+    if (!isAccountCurrent(capturedSession, capturedEpoch)) return
+    if (isApiError(error, 409, 'SPAWN_PROPOSAL_DRIFTED')) {
+      const parsed = parseSpawnDriftDetails(error.details)
+      if (parsed) {
+        driftedProposals.value = {
+          ...driftedProposals.value,
+          [payload.proposalId]: parsed,
+        }
+        repreviewedDigest.value = ''
+        driftError.value = '建单目标再次发生变化，请重新核对并确认。'
+        return
+      }
+    }
+    driftError.value = error instanceof Error ? error.message : '确认审批失败，请稍后重试。'
+  } finally {
+    if (isAccountCurrent(capturedSession, capturedEpoch)) {
+      driftBusy.value = false
+    }
+  }
+}
+
 function resetAccountState(): void {
   catalogToken += 1
+  accountEpoch += 1
+  previewToken += 1
+  repreviewToken += 1
+  lastPreviewFetchKey = ''
   catalog.value = null
   pendingCount.value = 0
   draftsCount.value = 0
   revokedCount.value = 0
   lastDecision.value = ''
   lastRollback.value = null
+  selectedInboxItem.value = null
+  driftedProposals.value = {}
+  driftProposalId.value = ''
+  driftComment.value = ''
+  driftBusy.value = false
+  driftError.value = ''
+  loadedSpawnPreview.value = null
+  repreviewedDigest.value = ''
+  spawnCardDismissed.value = false
 }
 
 async function loadCatalog(): Promise<void> {
@@ -152,6 +499,7 @@ async function loadCatalog(): Promise<void> {
     const response = await getter.call(apiClient.value)
     if (token !== catalogToken || key !== sessionKey.value) return
     catalog.value = response ?? null
+    void loadSelectedSpawnPreview()
   } catch {
     if (token !== catalogToken || key !== sessionKey.value) return
     // Catalog is optional enrichment; panes degrade gracefully without it.
@@ -273,14 +621,32 @@ onMounted(() => void loadCatalog())
       已完成批量回退，共撤回 {{ lastRollback.tombstone_count }} 条账本记录（可能包含观察、声明与关联）。
     </p>
 
+    <SpawnDriftReviewCard
+      v-if="showSpawnCard"
+      :proposal-id="activeSpawnProposalId"
+      :preview="effectiveSpawnPreview"
+      :drift="activeDrift"
+      :manifest-summary="props.manifestSummary"
+      :busy="driftBusy"
+      :error="driftError"
+      :repreviewed-digest="repreviewedDigest"
+      @approve-direct="handleSpawnDirectApprove"
+      @repreview="handleSpawnRepreview"
+      @confirm-drifted="handleSpawnConfirmDrifted"
+      @dismiss="spawnCardDismissed = true"
+    />
+
     <div class="review-inbox__body">
       <ApprovalQueuePane
         v-if="activeTab === 'pending'"
+        ref="approvalQueueRef"
         :key="`pending-${sessionKey}`"
-        :api="apiClient"
+        :api="approvalApiClient"
         :space-path="scopeSpace"
         :entity-id="scopeEntity"
+        :drift-locked-proposal-ids="driftedProposalIds"
         @count="pendingCount = $event"
+        @select="handleSelectedInboxItem"
         @decided="handleDecided"
         @clear-scope="clearAllScope"
       />

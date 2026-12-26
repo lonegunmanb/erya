@@ -2,6 +2,9 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import SpaceSettingsPanel from '../components/space/SpaceSettingsPanel.vue'
 import EntityExplorerTable from '../components/space/EntityExplorerTable.vue'
+import SpaceObjectKindFilter, {
+  type ObjectKindFilterValue,
+} from '../components/space/SpaceObjectKindFilter.vue'
 import MovePreviewPane, { type MoveOutcome } from '../components/space/MovePreviewPane.vue'
 import MemberPermissionsPane from '../components/space/MemberPermissionsPane.vue'
 import ArchiveConfirmPane, {
@@ -49,6 +52,7 @@ const catalogLoading = ref(false)
 const catalogError = ref('')
 const activeSpacePath = ref(props.initialSpacePath || '/')
 const activeTab = ref<CenterTab>('entities')
+const selectedObjectKind = ref<ObjectKindFilterValue>('all')
 const notice = ref<InspectorNotice>('')
 
 const selectedIds = ref<string[]>([])
@@ -199,6 +203,7 @@ const entities = computed<ExplorerEntity[]>(() => {
     .map((raw) => ({
       entity_id: String(raw.entity_id ?? raw.entityId ?? ''),
       name: String(raw.name ?? raw.display_name ?? raw.title ?? raw.entity_id ?? raw.entityId ?? ''),
+      object_kind: String(raw.object_kind ?? raw.objectKind ?? 'entity'),
       visibility: String(raw.visibility ?? 'INTERNAL'),
       auto_accept_links: Boolean(raw.auto_accept_links ?? raw.autoAcceptLinks),
       owner_space_path: String(raw.owner_space_path ?? raw.ownerSpacePath ?? activeSpacePath.value),
@@ -206,6 +211,33 @@ const entities = computed<ExplorerEntity[]>(() => {
     .filter((entity) => !entity.entity_id?.startsWith('__') && !(registry[entity.entity_id]?.archived === true))
     .filter((entity) => entity.owner_space_path === activeSpacePath.value)
     .sort((a, b) => a.entity_id.localeCompare(b.entity_id))
+})
+
+const entityKindCounts = computed<Partial<Record<ObjectKindFilterValue, number>>>(() => {
+  const counts: Record<ObjectKindFilterValue, number> = {
+    all: entities.value.length,
+    entity: 0,
+    event: 0,
+    type: 0,
+    process_definition: 0,
+    process_instance: 0,
+  }
+  for (const entity of entities.value) {
+    const kind = (entity.object_kind || 'entity').toLowerCase() as ObjectKindFilterValue
+    if (kind in counts && kind !== 'all') {
+      counts[kind] += 1
+    } else {
+      counts.entity += 1
+    }
+  }
+  return counts
+})
+
+const filteredEntities = computed<ExplorerEntity[]>(() => {
+  if (selectedObjectKind.value === 'all') return entities.value
+  return entities.value.filter(
+    (entity) => (entity.object_kind || 'entity').toLowerCase() === selectedObjectKind.value,
+  )
 })
 
 const allEntities = computed<ExplorerEntity[]>(() => {
@@ -740,8 +772,9 @@ const agentRows = computed<AgentPermissionRow[]>(() => {
 })
 
 function applySelection(entityId: string, modifiers: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }): void {
-  const ids = entities.value.map((entity) => entity.entity_id)
+  const ids = filteredEntities.value.map((entity) => entity.entity_id)
   const index = ids.indexOf(entityId)
+  if (index < 0) return
   if (modifiers.shiftKey && lastSelectedIndex.value >= 0 && index >= 0) {
     const start = Math.min(lastSelectedIndex.value, index)
     const end = Math.max(lastSelectedIndex.value, index)
@@ -767,7 +800,7 @@ function toggleSelection(entityId: string): void {
   } else {
     selectedIds.value = [...selectedIds.value, entityId]
   }
-  lastSelectedIndex.value = entities.value.findIndex((entity) => entity.entity_id === entityId)
+  lastSelectedIndex.value = filteredEntities.value.findIndex((entity) => entity.entity_id === entityId)
 }
 
 function cutSelection(): void {
@@ -1688,6 +1721,13 @@ const settingsApi = computed<WikiApi>(() => {
     setSpaceImports: (req: any) => current.setSpaceImports(req),
     setAgentMode: (req: any) => current.setAgentMode(req),
     setVaultFence: (req: any) => current.setVaultFence(req),
+    getSpaceSpawnPolicy: current.getSpaceSpawnPolicy
+      ? (spacePath: string, options?: { signal?: AbortSignal }) =>
+          current.getSpaceSpawnPolicy!(spacePath, options)
+      : undefined,
+    setSpaceSpawnPolicy: current.setSpaceSpawnPolicy
+      ? (req: any) => current.setSpaceSpawnPolicy!(req)
+      : undefined,
   } as unknown as WikiApi
 })
 
@@ -1805,7 +1845,8 @@ function handleKeydown(event: KeyboardEvent): void {
       return
     }
     if (activeTab.value === 'entities') {
-      selectedIds.value = entities.value.map((entity) => entity.entity_id)
+      selectedIds.value = filteredEntities.value.map((entity) => entity.entity_id)
+      lastSelectedIndex.value = filteredEntities.value.length > 0 ? filteredEntities.value.length - 1 : -1
       event.preventDefault()
     }
     return
@@ -1833,6 +1874,7 @@ function resetViewForSession(): void {
   catalogError.value = ''
   activeSpacePath.value = props.initialSpacePath || '/'
   activeTab.value = 'entities'
+  selectedObjectKind.value = 'all'
   notice.value = ''
   selectedIds.value = []
   lastSelectedIndex.value = -1
@@ -1896,6 +1938,23 @@ watch(
   },
   { immediate: true },
 )
+
+watch(selectedObjectKind, () => {
+  const visibleSet = new Set(filteredEntities.value.map((entity) => entity.entity_id))
+  selectedIds.value = selectedIds.value.filter((id) => visibleSet.has(id))
+  lastSelectedIndex.value = -1
+})
+
+watch(filteredEntities, (visible) => {
+  const visibleSet = new Set(visible.map((entity) => entity.entity_id))
+  const pruned = selectedIds.value.filter((id) => visibleSet.has(id))
+  if (pruned.length !== selectedIds.value.length) {
+    selectedIds.value = pruned
+  }
+  if (lastSelectedIndex.value >= visible.length) {
+    lastSelectedIndex.value = visible.length - 1
+  }
+})
 
 watch(activeSpacePath, () => {
   selectedIds.value = []
@@ -2163,22 +2222,27 @@ onBeforeUnmount(() => {
             />
           </template>
           <template v-else>
-            <EntityExplorerTable
-              v-if="activeTab === 'entities'"
-              :entities="entities"
-              :selected-ids="selectedIds"
-              :clipboard-ids="clipboard?.ids ?? []"
-              :clipboard-from-space="clipboard?.fromSpacePath ?? ''"
-              :current-space-path="activeSpacePath"
-              :busy="moving || archiving"
-              @row-click="applySelection"
-              @toggle-select="toggleSelection"
-              @cut="cutSelection"
-              @paste="pasteClipboard"
-              @archive-selected="openArchiveEntitiesConfirm"
-              @drag-start="onDragStart"
-              @drag-end="onDragEnd"
-            />
+            <template v-if="activeTab === 'entities'">
+              <SpaceObjectKindFilter
+                v-model="selectedObjectKind"
+                :counts="entityKindCounts"
+              />
+              <EntityExplorerTable
+                :entities="filteredEntities"
+                :selected-ids="selectedIds"
+                :clipboard-ids="clipboard?.ids ?? []"
+                :clipboard-from-space="clipboard?.fromSpacePath ?? ''"
+                :current-space-path="activeSpacePath"
+                :busy="moving || archiving"
+                @row-click="applySelection"
+                @toggle-select="toggleSelection"
+                @cut="cutSelection"
+                @paste="pasteClipboard"
+                @archive-selected="openArchiveEntitiesConfirm"
+                @drag-start="onDragStart"
+                @drag-end="onDragEnd"
+              />
+            </template>
 
             <section v-else-if="activeTab === 'claims'" class="claims-pane" data-testid="claims-pane">
               <header class="claims-pane__header">

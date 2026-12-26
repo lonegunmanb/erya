@@ -12,7 +12,10 @@ import type {
 } from '../api/wiki'
 import { sessionState } from '../api/session'
 import { onEryaBroadcast, type EryaBroadcast } from '../stores/telemetry'
-import GraphCanvas from '../components/graph/GraphCanvas.vue'
+import GraphCanvas, {
+  type GraphGlyphKind,
+  type GraphNodeStage7Meta,
+} from '../components/graph/GraphCanvas.vue'
 import GraphInspectorPane from '../components/graph/GraphInspectorPane.vue'
 import GraphLegendBar from '../components/graph/GraphLegendBar.vue'
 import type {
@@ -63,6 +66,7 @@ const preview = ref<GraphPreviewResp | null>(null)
 const layout = ref<LayoutState | null>(null)
 const selectedId = ref<string | null>(null)
 const statusFilter = ref<GraphStatusFilter>('all')
+const hiddenKinds = ref<GraphGlyphKind[]>([])
 const hops = ref(3)
 const legendOpen = ref(true)
 const loading = ref(false)
@@ -190,6 +194,81 @@ const selectedEntityMeta = computed<{ name?: string; ownerSpacePath?: string } |
 })
 
 const hasGraph = computed(() => layout.value !== null && preview.value !== null)
+
+const previewNodesById = computed<Record<string, Record<string, unknown>>>(() => {
+  const map: Record<string, Record<string, unknown>> = {}
+  for (const raw of preview.value?.nodes ?? []) {
+    if (!raw || raw.opaque || !raw.entity_id || raw.entity_id.startsWith('opaque:')) continue
+    map[raw.entity_id] = raw as unknown as Record<string, unknown>
+  }
+  return map
+})
+
+const nodeMetaById = computed<Record<string, GraphNodeStage7Meta>>(() => {
+  const result: Record<string, GraphNodeStage7Meta> = {}
+  const nodes = layout.value?.nodes
+  if (!nodes) return result
+  const registry = catalogRegistry.value
+  const previewMap = previewNodesById.value
+  for (const node of Object.values(nodes)) {
+    if (node.kind !== 'entity' || node.opaque) continue
+    const key = (node.entityId ?? node.id).trim()
+    if (key === '' || key.startsWith('opaque:')) continue
+    const reg = registry[key] as Record<string, unknown> | undefined
+    const pnode = previewMap[key]
+    if (!reg && !pnode) continue
+    const meta: GraphNodeStage7Meta = {}
+    const objectKind =
+      reg?.object_kind ?? reg?.objectKind ?? pnode?.object_kind ?? pnode?.entity_kind
+    if (typeof objectKind === 'string' && objectKind.trim() !== '') {
+      meta.objectKind = objectKind.trim().toLowerCase()
+    }
+    const autoAccept =
+      reg?.auto_accept_links ??
+      reg?.autoAcceptLinks ??
+      pnode?.auto_accept_links ??
+      pnode?.autoAcceptLinks
+    if (typeof autoAccept === 'boolean') {
+      meta.autoAcceptLinks = autoAccept
+    }
+    const procVer =
+      reg?.process_def_version ??
+      reg?.processVersion ??
+      pnode?.process_def_version ??
+      pnode?.processVersion
+    if (typeof procVer === 'number' && Number.isFinite(procVer) && procVer > 0) {
+      meta.processVersion = Math.trunc(procVer)
+    }
+    const stateLabel =
+      reg?.current_state ??
+      reg?.state_label ??
+      reg?.stateLabel ??
+      pnode?.current_state ??
+      pnode?.state_label ??
+      pnode?.stateLabel
+    if (typeof stateLabel === 'string' && stateLabel.trim() !== '') {
+      meta.stateLabel = stateLabel.trim()
+    }
+    const spawnBasis =
+      reg?.spawn_basis_status ??
+      reg?.spawnBasisStatus ??
+      pnode?.spawn_basis_status ??
+      pnode?.spawnBasisStatus
+    if (typeof spawnBasis === 'string' && spawnBasis.trim() !== '') {
+      meta.spawnBasisStatus = spawnBasis.trim()
+    }
+    const propSummary =
+      reg?.prop_summary ?? reg?.propSummary ?? pnode?.prop_summary ?? pnode?.propSummary
+    if (typeof propSummary === 'string' && propSummary.trim() !== '') {
+      meta.propSummary = propSummary.trim()
+    }
+    if (Object.keys(meta).length > 0) {
+      result[node.id] = meta
+      if (key !== node.id) result[key] = meta
+    }
+  }
+  return result
+})
 const evalStatus = computed(() => (evalResult.value?.status ?? '').toUpperCase())
 const isBudgetExceeded = computed(() => evalStatus.value === 'INCOMPLETE_BUDGET_EXCEEDED')
 const isDelegated = computed(() => evalStatus.value === 'DELEGATED_TO_NIB')
@@ -256,6 +335,7 @@ function clearGraphContent(): void {
   catalogRegistry.value = {}
   catalogLoaded.value = false
   entityMetaById.value = {}
+  hiddenKinds.value = []
   graphStale.value = false
   staleMessage.value = ''
   ownerResolutionError.value = ''
@@ -541,6 +621,9 @@ async function handleExpand(nodeId: string): Promise<void> {
   if (!node || node.kind !== 'entity' || node.opaque) return
   const targetId = node.entityId ?? node.id
   if (targetId === '' || targetId.startsWith('opaque:')) return
+  const resolvedKind =
+    nodeMetaById.value[node.id]?.objectKind ?? nodeMetaById.value[targetId]?.objectKind
+  if (resolvedKind === 'type') return
   const client = apiClient.value
   if (typeof client.preview !== 'function') return
   expandBusyId.value = nodeId
@@ -1189,7 +1272,7 @@ onBeforeUnmount(() => {
       </div>
 
       <div v-if="legendOpen && hasGraph" class="kg-view__legend">
-        <GraphLegendBar @close="legendOpen = false" />
+        <GraphLegendBar v-model:hidden-kinds="hiddenKinds" @close="legendOpen = false" />
       </div>
 
       <section
@@ -1284,6 +1367,8 @@ onBeforeUnmount(() => {
             :layout="layout"
             :selected-id="selectedId"
             :status-filter="statusFilter"
+            :hidden-kinds="hiddenKinds"
+            :node-meta-by-id="nodeMetaById"
             @select="handleSelect"
             @expand="handleExpand"
             @collapse="handleCollapse"

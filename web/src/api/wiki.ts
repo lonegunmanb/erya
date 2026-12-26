@@ -1,6 +1,12 @@
 import { ApiError, EryaApiClient } from './client'
 import { activeCredentials } from './session'
 import type { SearchQuery, SearchResponse } from './types'
+import type {
+  SetSpaceSpawnPolicyReq,
+  SpaceSpawnPolicyResp,
+  SpawnProposalPreviewResp,
+  SpawnProposalSummary,
+} from './stage7'
 
 export interface WikiHeading {
   level: number
@@ -290,6 +296,7 @@ export interface CatalogSpaceNode {
   package_visibility?: string
   default_object_visibility?: string
   explicit_agent_mode?: string | null
+  allow_auto_spawn?: boolean
   imports?: PackageImport[]
   predicates?: string[] | PredicateDefinition[]
   terms?: unknown[] | Record<string, unknown>
@@ -556,6 +563,8 @@ export interface WikiPutReq {
 export interface WikiReviewReq {
   approve: boolean
   comment: string
+  preview_digest?: string
+  confirmed_spawn_summary?: SpawnProposalSummary
 }
 
 export type CommentTargetKind = 'SPACE_PENDING' | 'WIKI_PROPOSAL'
@@ -627,6 +636,16 @@ export interface WikiApi {
   setSpaceImports?(req: SetImportsReq): Promise<unknown>
   setAgentMode?(req: SetAgentModeReq): Promise<unknown>
   setVaultFence?(req: SetVaultFenceReq): Promise<unknown>
+  getSpaceSpawnPolicy?(
+    spacePath: string,
+    options?: { signal?: AbortSignal },
+  ): Promise<SpaceSpawnPolicyResp>
+  setSpaceSpawnPolicy?(req: SetSpaceSpawnPolicyReq): Promise<SpaceSpawnPolicyResp>
+  getProposalSpawnPreview?(
+    proposalId: string,
+    options?: { signal?: AbortSignal },
+  ): Promise<SpawnProposalPreviewResp>
+  repreviewProposal?(proposalId: string): Promise<SpawnProposalPreviewResp>
   putWiki?(entityId: string, req: WikiPutReq, options?: { signal?: AbortSignal }): Promise<WikiPutResp>
   listProposals?(
     query?: { entity_id?: string; space?: string; status?: string },
@@ -956,6 +975,42 @@ export class HttpWikiApi implements WikiApi {
       params: params.size > 0 ? params : undefined,
       signal: options.signal,
     })
+  }
+
+  getSpaceSpawnPolicy(
+    spacePath: string,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<SpaceSpawnPolicyResp> {
+    const params = new URLSearchParams()
+    params.set('space_path', spacePath)
+    return this.client.request<SpaceSpawnPolicyResp>('GET', '/api/v1/spaces/spawn-policy', {
+      params,
+      signal: options.signal,
+    })
+  }
+
+  setSpaceSpawnPolicy(req: SetSpaceSpawnPolicyReq): Promise<SpaceSpawnPolicyResp> {
+    return this.client.request<SpaceSpawnPolicyResp>('PUT', '/api/v1/spaces/spawn-policy', {
+      body: req,
+    })
+  }
+
+  getProposalSpawnPreview(
+    proposalId: string,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<SpawnProposalPreviewResp> {
+    return this.client.request<SpawnProposalPreviewResp>(
+      'GET',
+      `/api/v1/wiki/proposals/${encodeURIComponent(proposalId)}/spawn-preview`,
+      { signal: options.signal },
+    )
+  }
+
+  repreviewProposal(proposalId: string): Promise<SpawnProposalPreviewResp> {
+    return this.client.request<SpawnProposalPreviewResp>(
+      'POST',
+      `/api/v1/wiki/proposals/${encodeURIComponent(proposalId)}/repreview`,
+    )
   }
 }
 

@@ -1,6 +1,7 @@
 import { EryaApiClient } from './client'
 import { activeCredentials } from './session'
 import type { CatalogResp, PackageImport, QuerySpaceResp, SpaceQueryRequest } from './wiki'
+import type { SetSpaceSpawnPolicyReq, SpaceSpawnPolicyResp } from './stage7'
 
 export type ArchiveKind = 'ALL' | 'SPACE' | 'ENTITY' | 'CLAIM'
 
@@ -110,6 +111,7 @@ export interface SetVaultFenceReq {
 export interface ExplorerEntity {
   entity_id: string
   name?: string
+  object_kind?: string
   visibility: string
   auto_accept_links?: boolean
   owner_space_path?: string
@@ -130,6 +132,11 @@ export interface SpaceExplorerApi {
   setSpaceImports(req: SetImportsReq): Promise<unknown>
   setAgentMode(req: SetAgentModeReq): Promise<unknown>
   setVaultFence(req: SetVaultFenceReq): Promise<unknown>
+  getSpaceSpawnPolicy?(
+    spacePath: string,
+    options?: { signal?: AbortSignal },
+  ): Promise<SpaceSpawnPolicyResp>
+  setSpaceSpawnPolicy?(req: SetSpaceSpawnPolicyReq): Promise<SpaceSpawnPolicyResp>
   setGrant(req: GrantPermissionReq): Promise<unknown>
   setAgentCeiling(req: SetAgentCeilingReq): Promise<unknown>
 }
@@ -207,6 +214,24 @@ export class HttpSpaceApi implements SpaceExplorerApi {
 
   setVaultFence(req: SetVaultFenceReq): Promise<unknown> {
     return this.client.request<unknown>('PUT', '/api/v1/spaces/vault-fence', { body: req })
+  }
+
+  getSpaceSpawnPolicy(
+    spacePath: string,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<SpaceSpawnPolicyResp> {
+    const params = new URLSearchParams()
+    params.set('space_path', spacePath)
+    return this.client.request<SpaceSpawnPolicyResp>('GET', '/api/v1/spaces/spawn-policy', {
+      params,
+      signal: options.signal,
+    })
+  }
+
+  setSpaceSpawnPolicy(req: SetSpaceSpawnPolicyReq): Promise<SpaceSpawnPolicyResp> {
+    return this.client.request<SpaceSpawnPolicyResp>('PUT', '/api/v1/spaces/spawn-policy', {
+      body: req,
+    })
   }
 
   setGrant(req: GrantPermissionReq): Promise<unknown> {

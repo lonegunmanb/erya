@@ -296,6 +296,107 @@ export interface ProcessReplayApi {
   ): Promise<ProcessDiffUpgradeResp>
 }
 
+export type SpawnEffectKind =
+  | 'CREATE_INSTANCE'
+  | 'ADVANCE_EXISTING'
+  | 'AMBIGUOUS'
+  | 'BLOCKED'
+  | 'NO_OP'
+  | string
+
+export interface SpawnProposalEffect {
+  process_def_id: string
+  process_def_version: number
+  manifest_digest?: string
+  rule_id: string
+  trigger_event_id: string
+  normalized_business_key?: string
+  effect_kind: SpawnEffectKind
+  target_instance_id?: string
+  init_state_id?: string
+  candidate_instance_ids?: string[]
+  reason?: string
+}
+
+export interface SpawnProposalSummary {
+  event_entity_id: string
+  space_path: string
+  strict_no_auto_spawn?: boolean
+  policy_allowed: boolean
+  policy_reason?: string
+  effects: SpawnProposalEffect[]
+}
+
+export interface SpawnEffectDrift {
+  process_def_id: string
+  rule_id: string
+  normalized_business_key?: string
+  before?: SpawnProposalEffect | null
+  after?: SpawnProposalEffect | null
+  reason: string
+}
+
+export interface SpawnProposalDriftDetails {
+  proposal_id: string
+  before: SpawnProposalSummary
+  after: SpawnProposalSummary
+  drifts: SpawnEffectDrift[]
+  fresh_preview_digest: string
+}
+
+export interface SpawnProposalPreviewResp {
+  proposal_id: string
+  spawn_summary: SpawnProposalSummary
+  preview_digest: string
+  live_summary?: SpawnProposalSummary | null
+  drifted?: boolean
+  editor_principal?: string
+  delegation_id?: string
+  reviewer_principal?: string
+  bound_obs_ids?: string[]
+}
+
+export interface SpaceSpawnPolicyResp {
+  space_path: string
+  allow_auto_spawn: boolean
+}
+
+export interface SetSpaceSpawnPolicyReq {
+  space_path: string
+  allow_auto_spawn: boolean
+}
+
+export interface SemanticManifestSummary {
+  process_def_id: string
+  from_version?: number
+  to_version: number
+  manifest_digest?: string
+  changed_guards?: ProcessChangedGuard[]
+  changed_roles?: ProcessChangedRole[]
+  changed_transitions?: ProcessChangedTransition[]
+  affected_instance_count?: number
+  summary?: string
+}
+
+export interface SpawnGovernanceApi {
+  getSpaceSpawnPolicy(
+    spacePath: string,
+    options?: { signal?: AbortSignal },
+  ): Promise<SpaceSpawnPolicyResp>
+  setSpaceSpawnPolicy(
+    req: SetSpaceSpawnPolicyReq,
+    options?: { signal?: AbortSignal },
+  ): Promise<SpaceSpawnPolicyResp>
+  getProposalSpawnPreview(
+    proposalId: string,
+    options?: { signal?: AbortSignal },
+  ): Promise<SpawnProposalPreviewResp>
+  repreviewProposal(
+    proposalId: string,
+    options?: { signal?: AbortSignal },
+  ): Promise<SpawnProposalPreviewResp>
+}
+
 const CROCKFORD_LOWER = '0123456789abcdefghjkmnpqrstvwxyz'
 
 /**
@@ -561,7 +662,83 @@ export function delegationScopeLabel(scope: DelegationScope | string): string {
   }
 }
 
-export class HttpStage7Api implements CreateObjectApi, DelegationApi, ProcessReplayApi {
+export function spawnEffectKindLabel(kind?: SpawnEffectKind): string {
+  switch (kind) {
+    case 'CREATE_INSTANCE':
+      return '新建过程实例'
+    case 'ADVANCE_EXISTING':
+      return '推进已有实例'
+    case 'AMBIGUOUS':
+      return '多候选歧义挂起'
+    case 'BLOCKED':
+      return '策略或守卫拦截'
+    case 'NO_OP':
+      return '不触发建单'
+    default:
+      return '未知建单效果'
+  }
+}
+
+export function spawnDriftReasonLabel(reason?: string): string {
+  switch (reason) {
+    case 'POLICY_CHANGED':
+      return '自动建单策略已变更'
+    case 'EFFECT_KIND_CHANGED':
+      return '建单动作已变化'
+    case 'TARGET_INSTANCE_CHANGED':
+      return '目标过程实例已变化'
+    case 'DEFINITION_CHANGED':
+      return '过程定义版本或清单已变化'
+    case 'RULE_ADDED':
+      return '新增命中的建单规则'
+    case 'RULE_REMOVED':
+      return '原建单规则不再命中'
+    case 'CANDIDATES_CHANGED':
+      return '候选过程实例集合已变化'
+    default:
+      return reason ? `建单目标发生变化（${reason}）` : '建单预览已过时'
+  }
+}
+
+export function parseSpawnDriftDetails(details: unknown): SpawnProposalDriftDetails | null {
+  if (!details || typeof details !== 'object') return null
+  const record = details as Partial<SpawnProposalDriftDetails>
+  if (
+    typeof record.proposal_id !== 'string' ||
+    !record.before ||
+    typeof record.before !== 'object' ||
+    !record.after ||
+    typeof record.after !== 'object'
+  ) {
+    return null
+  }
+  return {
+    proposal_id: record.proposal_id,
+    before: {
+      event_entity_id: String(record.before.event_entity_id ?? ''),
+      space_path: String(record.before.space_path ?? ''),
+      strict_no_auto_spawn: Boolean(record.before.strict_no_auto_spawn),
+      policy_allowed: Boolean(record.before.policy_allowed),
+      policy_reason: record.before.policy_reason,
+      effects: Array.isArray(record.before.effects) ? record.before.effects : [],
+    },
+    after: {
+      event_entity_id: String(record.after.event_entity_id ?? ''),
+      space_path: String(record.after.space_path ?? ''),
+      strict_no_auto_spawn: Boolean(record.after.strict_no_auto_spawn),
+      policy_allowed: Boolean(record.after.policy_allowed),
+      policy_reason: record.after.policy_reason,
+      effects: Array.isArray(record.after.effects) ? record.after.effects : [],
+    },
+    drifts: Array.isArray(record.drifts) ? record.drifts : [],
+    fresh_preview_digest:
+      typeof record.fresh_preview_digest === 'string' ? record.fresh_preview_digest : '',
+  }
+}
+
+export class HttpStage7Api
+  implements CreateObjectApi, DelegationApi, ProcessReplayApi, SpawnGovernanceApi
+{
   private readonly client: EryaApiClient
 
   constructor(client?: EryaApiClient) {
@@ -671,6 +848,50 @@ export class HttpStage7Api implements CreateObjectApi, DelegationApi, ProcessRep
       'POST',
       `/api/v1/processes/${wikiEntityPath(entityId)}/diff-upgrade`,
       { body: req, signal: options.signal },
+    )
+  }
+
+  getSpaceSpawnPolicy(
+    spacePath: string,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<SpaceSpawnPolicyResp> {
+    const params = new URLSearchParams()
+    params.set('space_path', spacePath)
+    return this.client.request<SpaceSpawnPolicyResp>('GET', '/api/v1/spaces/spawn-policy', {
+      params,
+      signal: options.signal,
+    })
+  }
+
+  setSpaceSpawnPolicy(
+    req: SetSpaceSpawnPolicyReq,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<SpaceSpawnPolicyResp> {
+    return this.client.request<SpaceSpawnPolicyResp>('PUT', '/api/v1/spaces/spawn-policy', {
+      body: req,
+      signal: options.signal,
+    })
+  }
+
+  getProposalSpawnPreview(
+    proposalId: string,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<SpawnProposalPreviewResp> {
+    return this.client.request<SpawnProposalPreviewResp>(
+      'GET',
+      `/api/v1/wiki/proposals/${encodeURIComponent(proposalId)}/spawn-preview`,
+      { signal: options.signal },
+    )
+  }
+
+  repreviewProposal(
+    proposalId: string,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<SpawnProposalPreviewResp> {
+    return this.client.request<SpawnProposalPreviewResp>(
+      'POST',
+      `/api/v1/wiki/proposals/${encodeURIComponent(proposalId)}/repreview`,
+      { signal: options.signal },
     )
   }
 }

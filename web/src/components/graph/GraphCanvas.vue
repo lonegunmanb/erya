@@ -9,17 +9,40 @@ import {
   type GraphStatusFilter,
 } from './layoutEngine'
 
+export type GraphGlyphKind =
+  | 'entity'
+  | 'event'
+  | 'type'
+  | 'process_definition'
+  | 'process_instance'
+  | 'claim'
+  | 'observation'
+
+export interface GraphNodeStage7Meta {
+  objectKind?: string
+  autoAcceptLinks?: boolean
+  processVersion?: number
+  stateLabel?: string
+  spawnBasisStatus?: string
+  propSummary?: string
+  pendingAction?: 'create' | 'archive'
+}
+
 const props = withDefaults(
   defineProps<{
     layout: LayoutState
     selectedId?: string | null
     statusFilter?: GraphStatusFilter
+    hiddenKinds?: ReadonlyArray<GraphGlyphKind>
+    nodeMetaById?: Record<string, GraphNodeStage7Meta>
     width?: number
     height?: number
   }>(),
   {
     selectedId: null,
     statusFilter: 'all',
+    hiddenKinds: () => [],
+    nodeMetaById: () => ({}),
     width: 1000,
     height: 700,
   },
@@ -54,9 +77,130 @@ const panning = ref<{
   originY: number
 } | null>(null)
 
+const hiddenKindSet = computed(() => new Set<string>(props.hiddenKinds ?? []))
+
+function nodeStage7Record(node: LayoutNode): Record<string, unknown> {
+  return node as unknown as Record<string, unknown>
+}
+
+function nodeStage7Meta(node: LayoutNode): GraphNodeStage7Meta | undefined {
+  if (node.kind === 'opaque' || node.opaque) return undefined
+  const byId = props.nodeMetaById?.[node.id]
+  if (byId) return byId
+  if (node.entityId && !node.entityId.startsWith('opaque:')) return props.nodeMetaById?.[node.entityId]
+  return undefined
+}
+
+function resolveObjectKind(
+  node: LayoutNode,
+): 'entity' | 'event' | 'type' | 'process_definition' | 'process_instance' {
+  const meta = nodeStage7Meta(node)
+  const raw = nodeStage7Record(node)
+  const candidate = String(
+    meta?.objectKind ??
+      raw.objectKind ??
+      raw.object_kind ??
+      raw.entityKind ??
+      raw.entity_kind ??
+      'entity',
+  )
+    .trim()
+    .toLowerCase()
+  switch (candidate) {
+    case 'event':
+      return 'event'
+    case 'type':
+      return 'type'
+    case 'process_definition':
+      return 'process_definition'
+    case 'process_instance':
+      return 'process_instance'
+    default:
+      return 'entity'
+  }
+}
+
+function glyphKindOf(node: LayoutNode): GraphGlyphKind {
+  if (node.kind === 'claim') return 'claim'
+  if (node.kind === 'observation') return 'observation'
+  if (node.kind === 'opaque') return 'entity'
+  return resolveObjectKind(node)
+}
+
+function isAutoAcceptLinks(node: LayoutNode): boolean {
+  if (node.kind !== 'entity' || node.opaque || resolveObjectKind(node) !== 'entity') return false
+  const meta = nodeStage7Meta(node)
+  if (typeof meta?.autoAcceptLinks === 'boolean') return meta.autoAcceptLinks
+  const raw = nodeStage7Record(node)
+  return raw.autoAcceptLinks === true || raw.auto_accept_links === true
+}
+
+function processVersionTag(node: LayoutNode): string {
+  const meta = nodeStage7Meta(node)
+  const raw = nodeStage7Record(node)
+  const version = meta?.processVersion ?? raw.processVersion ?? raw.process_def_version
+  if (typeof version === 'number' && Number.isFinite(version) && version > 0) {
+    return `@v${Math.trunc(version)}`
+  }
+  return '@v1'
+}
+
+function processStateLabel(node: LayoutNode): string {
+  const meta = nodeStage7Meta(node)
+  const raw = nodeStage7Record(node)
+  const label = meta?.stateLabel ?? raw.stateLabel ?? raw.current_state
+  return typeof label === 'string' && label.trim() !== '' ? label.trim() : ''
+}
+
+function spawnBasisStatusOf(node: LayoutNode): string {
+  const meta = nodeStage7Meta(node)
+  const raw = nodeStage7Record(node)
+  const status = meta?.spawnBasisStatus ?? raw.spawnBasisStatus ?? raw.spawn_basis_status
+  return typeof status === 'string' ? status.trim().toUpperCase() : ''
+}
+
+function typePropSummary(node: LayoutNode): string {
+  const meta = nodeStage7Meta(node)
+  const raw = nodeStage7Record(node)
+  const summary = meta?.propSummary ?? raw.propSummary ?? raw.prop_summary
+  if (typeof summary === 'string' && summary.trim() !== '') {
+    return summary.trim().slice(0, 14)
+  }
+  return '同类隔离'
+}
+
+function pendingActionOf(node: LayoutNode): 'create' | 'archive' | null {
+  const meta = nodeStage7Meta(node)
+  const raw = nodeStage7Record(node)
+  const action = meta?.pendingAction ?? raw.pendingAction ?? raw.pending_action
+  if (action === 'create' || action === 'archive') return action
+  return null
+}
+
+function canExpandNode(node: LayoutNode): boolean {
+  if (node.kind !== 'entity' || node.opaque) return false
+  // Type nodes obey two-stage fanout isolation and never expose reverse-instance expansion.
+  if (resolveObjectKind(node) === 'type') return false
+  return true
+}
+
+function flagPolygonPoints(radius: number): string {
+  const w = Number((radius * 1.15).toFixed(2))
+  const h = Number((radius * 0.68).toFixed(2))
+  const notch = Number((w * 0.56).toFixed(2))
+  return `${-w},${-h} ${w},${-h} ${notch},0 ${w},${h} ${-w},${h}`
+}
+
+function boxPolygonPoints(halfW: number, halfH: number): string {
+  const w = Number(halfW.toFixed(2))
+  const h = Number(halfH.toFixed(2))
+  return `${-w},${-h} ${w},${-h} ${w},${h} ${-w},${h}`
+}
+
 const visibleNodes = computed<LayoutNode[]>(() => {
-  const nodes = Object.values(props.layout.nodes).filter((node) =>
-    matchesStatusFilter(node, props.statusFilter),
+  const nodes = Object.values(props.layout.nodes).filter(
+    (node) =>
+      matchesStatusFilter(node, props.statusFilter) && !hiddenKindSet.value.has(glyphKindOf(node)),
   )
   const priority: Record<string, number> = { claim: 0, observation: 1, entity: 2, opaque: 3 }
   return nodes.sort((a, b) => {
@@ -186,7 +330,7 @@ function onNodeClick(node: LayoutNode): void {
 }
 
 function onToggle(node: LayoutNode): void {
-  if (node.kind !== 'entity' || node.opaque) return
+  if (!canExpandNode(node)) return
   if (isExpanded(node)) {
     emit('collapse', node.id)
   } else {
@@ -452,7 +596,9 @@ defineExpose({
               :data-testid="`graph-node-${node.id}`"
               :data-node-id="node.id"
               :data-node-kind="node.kind"
+              :data-object-kind="node.kind === 'entity' ? resolveObjectKind(node) : undefined"
               :data-opaque="node.opaque ? 'true' : undefined"
+              :data-pending-action="pendingActionOf(node) ?? undefined"
               :data-status-bucket="node.statusBucket"
               :transform="nodeTransform(node)"
               role="button"
@@ -475,15 +621,234 @@ defineExpose({
                 stroke-dasharray="4 4"
               />
 
-              <template v-if="node.kind === 'entity' || node.kind === 'opaque'">
+              <template v-if="node.kind === 'entity' && resolveObjectKind(node) === 'event'">
+                <polygon
+                  class="graph-node__shape graph-node__shape--flag"
+                  data-testid="graph-shape-flag"
+                  :points="flagPolygonPoints(node.radius)"
+                  :fill="pendingActionOf(node) === 'create' ? 'rgba(214, 168, 75, 0.14)' : 'rgba(214, 168, 75, 0.12)'"
+                  :stroke="pendingActionOf(node) === 'archive' ? 'var(--erya-signal-crimson, #d05a5a)' : 'var(--erya-signal-amber, #d6a84b)'"
+                  stroke-width="1.8"
+                  :stroke-dasharray="pendingActionOf(node) ? '5 4' : undefined"
+                />
+                <text
+                  class="graph-node__event-bolt"
+                  data-testid="graph-event-bolt"
+                  x="-4"
+                  y="5"
+                  text-anchor="middle"
+                  font-size="14"
+                  fill="var(--erya-signal-amber, #d6a84b)"
+                >
+                  ⚡
+                </text>
+                <text
+                  class="graph-node__label"
+                  :y="node.radius * 0.68 + 16"
+                  text-anchor="middle"
+                  font-size="11"
+                  :text-decoration="pendingActionOf(node) === 'archive' ? 'line-through' : undefined"
+                  fill="var(--erya-text-secondary, #aab2bc)"
+                >
+                  {{ nodeLabel(node) }}
+                </text>
+              </template>
+
+              <template v-else-if="node.kind === 'entity' && resolveObjectKind(node) === 'type'">
+                <polygon
+                  class="graph-node__shape graph-node__shape--uml"
+                  data-testid="graph-shape-uml"
+                  :points="boxPolygonPoints(node.radius * 1.25, node.radius * 0.85)"
+                  fill="rgba(77, 115, 150, 0.14)"
+                  :stroke="pendingActionOf(node) === 'archive' ? 'var(--erya-signal-crimson, #d05a5a)' : 'var(--erya-signal-ice, #7aa7c7)'"
+                  stroke-width="1.8"
+                  :stroke-dasharray="pendingActionOf(node) ? '5 4' : undefined"
+                />
+                <line
+                  class="graph-node__uml-divider"
+                  :x1="(-node.radius * 1.25).toFixed(2)"
+                  :y1="(-node.radius * 0.12).toFixed(2)"
+                  :x2="(node.radius * 1.25).toFixed(2)"
+                  :y2="(-node.radius * 0.12).toFixed(2)"
+                  stroke="var(--erya-signal-ice, #7aa7c7)"
+                  stroke-width="1.2"
+                />
+                <text
+                  class="graph-node__uml-stereo"
+                  :y="(-node.radius * 0.34).toFixed(2)"
+                  text-anchor="middle"
+                  font-size="9"
+                  fill="var(--erya-signal-ice, #7aa7c7)"
+                >
+                  «type»
+                </text>
+                <text
+                  class="graph-node__uml-compartment"
+                  data-testid="graph-type-isolation-note"
+                  :y="(node.radius * 0.42).toFixed(2)"
+                  text-anchor="middle"
+                  font-size="9"
+                  fill="var(--erya-text-muted, #8394a9)"
+                >
+                  {{ typePropSummary(node) }}
+                </text>
+                <text
+                  class="graph-node__label"
+                  :y="node.radius * 0.85 + 16"
+                  text-anchor="middle"
+                  font-size="11"
+                  :text-decoration="pendingActionOf(node) === 'archive' ? 'line-through' : undefined"
+                  fill="var(--erya-text-secondary, #aab2bc)"
+                >
+                  {{ nodeLabel(node) }}
+                </text>
+              </template>
+
+              <template v-else-if="node.kind === 'entity' && resolveObjectKind(node) === 'process_definition'">
+                <polygon
+                  class="graph-node__shape graph-node__shape--pdef"
+                  data-testid="graph-shape-pdef"
+                  :points="boxPolygonPoints(node.radius * 1.25, node.radius * 0.82)"
+                  fill="rgba(77, 115, 150, 0.15)"
+                  :stroke="pendingActionOf(node) === 'archive' ? 'var(--erya-signal-crimson, #d05a5a)' : 'var(--erya-signal-ice, #7aa7c7)'"
+                  stroke-width="1.8"
+                  :stroke-dasharray="pendingActionOf(node) ? '5 4' : undefined"
+                />
+                <line
+                  class="graph-node__pdef-wall"
+                  :x1="(-node.radius * 1.25 + 6).toFixed(2)"
+                  :y1="(-node.radius * 0.82).toFixed(2)"
+                  :x2="(-node.radius * 1.25 + 6).toFixed(2)"
+                  :y2="(node.radius * 0.82).toFixed(2)"
+                  stroke="var(--erya-signal-ice, #7aa7c7)"
+                  stroke-width="1.2"
+                />
+                <line
+                  class="graph-node__pdef-wall"
+                  :x1="(node.radius * 1.25 - 6).toFixed(2)"
+                  :y1="(-node.radius * 0.82).toFixed(2)"
+                  :x2="(node.radius * 1.25 - 6).toFixed(2)"
+                  :y2="(node.radius * 0.82).toFixed(2)"
+                  stroke="var(--erya-signal-ice, #7aa7c7)"
+                  stroke-width="1.2"
+                />
+                <text
+                  class="graph-node__pdef-stereo"
+                  :y="(-node.radius * 0.24).toFixed(2)"
+                  text-anchor="middle"
+                  font-size="8.5"
+                  fill="var(--erya-signal-ice, #7aa7c7)"
+                >
+                  «process»
+                </text>
+                <text
+                  class="graph-node__pdef-flow"
+                  :y="(node.radius * 0.36).toFixed(2)"
+                  text-anchor="middle"
+                  font-size="10"
+                  fill="var(--erya-text-primary, #c2ccd9)"
+                >
+                  ○→◎
+                </text>
+                <text
+                  class="graph-node__label"
+                  :y="node.radius * 0.82 + 16"
+                  text-anchor="middle"
+                  font-size="11"
+                  :text-decoration="pendingActionOf(node) === 'archive' ? 'line-through' : undefined"
+                  fill="var(--erya-text-secondary, #aab2bc)"
+                >
+                  {{ nodeLabel(node) }}
+                </text>
+              </template>
+
+              <template v-else-if="node.kind === 'entity' && resolveObjectKind(node) === 'process_instance'">
+                <polygon
+                  class="graph-node__shape graph-node__shape--pinst"
+                  data-testid="graph-shape-pinst"
+                  :points="boxPolygonPoints(node.radius * 1.32, node.radius * 0.82)"
+                  fill="rgba(66, 117, 98, 0.14)"
+                  :stroke="
+                    spawnBasisStatusOf(node) === 'NEEDS_VERIFICATION'
+                      ? 'var(--erya-signal-amber, #d6a84b)'
+                      : 'var(--erya-signal-sage, #7fb08a)'
+                  "
+                  stroke-width="1.8"
+                  :stroke-dasharray="pendingActionOf(node) ? '5 4' : undefined"
+                />
+                <line
+                  class="graph-node__pinst-bar"
+                  :x1="(-node.radius * 1.32 + 2).toFixed(2)"
+                  :y1="(-node.radius * 0.82 + 1).toFixed(2)"
+                  :x2="(-node.radius * 1.32 + 2).toFixed(2)"
+                  :y2="(node.radius * 0.82 - 1).toFixed(2)"
+                  :stroke="
+                    spawnBasisStatusOf(node) === 'NEEDS_VERIFICATION'
+                      ? 'var(--erya-signal-amber, #d6a84b)'
+                      : 'var(--erya-signal-sage, #7fb08a)'
+                  "
+                  stroke-width="3.5"
+                />
+                <line
+                  v-if="spawnBasisStatusOf(node) === 'NEEDS_VERIFICATION'"
+                  data-testid="graph-pinst-needs-verification"
+                  :x1="(-node.radius * 1.32).toFixed(2)"
+                  :y1="(-node.radius * 0.82).toFixed(2)"
+                  :x2="(node.radius * 1.32).toFixed(2)"
+                  :y2="(-node.radius * 0.82).toFixed(2)"
+                  stroke="var(--erya-signal-amber, #d6a84b)"
+                  stroke-width="3"
+                />
+                <text
+                  class="graph-node__pinst-version"
+                  data-testid="graph-pinst-version"
+                  :x="(node.radius * 1.15).toFixed(2)"
+                  :y="(-node.radius * 0.34).toFixed(2)"
+                  text-anchor="end"
+                  font-size="8.5"
+                  fill="var(--erya-text-muted, #8394a9)"
+                >
+                  {{ processVersionTag(node) }}
+                </text>
+                <text
+                  class="graph-node__pinst-name"
+                  data-testid="graph-pinst-name"
+                  y="3"
+                  text-anchor="middle"
+                  font-size="10"
+                  text-decoration="underline"
+                  fill="var(--erya-text-primary, #c2ccd9)"
+                >
+                  {{ nodeLabel(node) }}
+                </text>
+                <text
+                  v-if="processStateLabel(node)"
+                  class="graph-node__pinst-state"
+                  data-testid="graph-pinst-state"
+                  :y="(node.radius * 0.54).toFixed(2)"
+                  text-anchor="middle"
+                  font-size="8.5"
+                  fill="var(--erya-signal-sage, #7fb08a)"
+                >
+                  {{ processStateLabel(node) }}
+                </text>
+              </template>
+
+              <template v-else-if="node.kind === 'entity' || node.kind === 'opaque'">
                 <polygon
                   class="graph-node__shape"
                   data-testid="graph-shape-hexagon"
                   :points="polygonPointsAttr(node.kind, node.radius)"
                   :fill="entityFill(node)"
-                  :stroke="entityStroke(node)"
+                  :stroke="
+                    pendingActionOf(node) === 'create'
+                      ? 'var(--erya-signal-amber, #d6a84b)'
+                      : pendingActionOf(node) === 'archive'
+                        ? 'var(--erya-signal-crimson, #d05a5a)'
+                        : entityStroke(node)
+                  "
                   :stroke-width="node.kind === 'opaque' ? 1.4 : 2"
-                  :stroke-dasharray="node.kind === 'opaque' ? '5 4' : undefined"
+                  :stroke-dasharray="node.kind === 'opaque' || pendingActionOf(node) ? '5 4' : undefined"
                 />
                 <polygon
                   v-if="node.foldedSuperNode && node.kind === 'entity'"
@@ -494,6 +859,19 @@ defineExpose({
                   :stroke="entityStroke(node)"
                   stroke-width="1.2"
                 />
+                <text
+                  v-if="isAutoAcceptLinks(node)"
+                  class="graph-node__auto-accept"
+                  data-testid="graph-auto-accept-badge"
+                  :x="(-node.radius * 0.72).toFixed(2)"
+                  :y="(-node.radius * 0.72).toFixed(2)"
+                  text-anchor="middle"
+                  font-size="11"
+                  font-weight="700"
+                  fill="var(--erya-signal-sage, #7fb08a)"
+                >
+                  ⇄
+                </text>
                 <text
                   v-if="node.kind === 'opaque'"
                   class="graph-node__opaque-mark"
@@ -520,6 +898,7 @@ defineExpose({
                   :y="node.radius + 17"
                   text-anchor="middle"
                   font-size="11"
+                  :text-decoration="pendingActionOf(node) === 'archive' ? 'line-through' : undefined"
                   :fill="
                     node.kind === 'opaque'
                       ? 'var(--erya-neutral-ash, #7d858f)'
@@ -576,8 +955,31 @@ defineExpose({
                 </text>
               </template>
 
+              <text
+                v-if="pendingActionOf(node) === 'create'"
+                class="graph-node__pending-badge"
+                data-testid="graph-pending-create-badge"
+                :y="-(node.radius + 9)"
+                text-anchor="middle"
+                font-size="9.5"
+                fill="var(--erya-signal-amber, #d6a84b)"
+              >
+                + 待审
+              </text>
+              <text
+                v-else-if="pendingActionOf(node) === 'archive'"
+                class="graph-node__pending-badge"
+                data-testid="graph-pending-archive-badge"
+                :y="-(node.radius + 9)"
+                text-anchor="middle"
+                font-size="9.5"
+                fill="var(--erya-signal-crimson, #d05a5a)"
+              >
+                ⊘ 待归档
+              </text>
+
               <g
-                v-if="node.kind === 'entity' && !node.opaque"
+                v-if="canExpandNode(node)"
                 class="graph-node__toggle"
                 :data-testid="`graph-toggle-${node.id}`"
                 :data-action="isExpanded(node) ? 'collapse' : 'expand'"

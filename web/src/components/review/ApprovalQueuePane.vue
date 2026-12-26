@@ -29,13 +29,15 @@ const props = withDefaults(
     currentPrincipalKind?: string
     currentIdentityId?: string
     observations?: Record<string, WikiObservation>
+    driftLockedProposalIds?: ReadonlyArray<string>
     limit?: number
   }>(),
-  { canGovern: true, limit: 50 },
+  { canGovern: true, limit: 50, driftLockedProposalIds: () => [] },
 )
 
 const emit = defineEmits<{
   (e: 'decided', item: InboxItem): void
+  (e: 'select', item: InboxItem | null): void
   (e: 'refresh'): void
   (e: 'count', count: number): void
   (e: 'clear-scope'): void
@@ -139,8 +141,16 @@ const guardMessage = computed(() => {
   return ''
 })
 const listReady = computed(() => effectiveStatus.value === 'known')
+const isSelectedDriftLocked = computed(() => {
+  const item = selectedItem.value
+  if (!item || item.kind !== 'WIKI_PROPOSAL') return false
+  const pid = (item.proposal_id ?? '').trim()
+  return pid !== '' && (props.driftLockedProposalIds ?? []).includes(pid)
+})
 const canAct = computed(() => guardMessage.value === '' && !busy.value && listReady.value)
-const canApprove = computed(() => canAct.value && comment.value.trim() !== '')
+const canApprove = computed(
+  () => canAct.value && comment.value.trim() !== '' && !isSelectedDriftLocked.value,
+)
 const canReject = computed(() => canAct.value && comment.value.trim() !== '')
 const canRevoke = computed(
   () =>
@@ -651,6 +661,15 @@ async function decide(item: InboxItem, approve: boolean): Promise<void> {
     alertMessage.value = guardMessage.value || '当前无法执行审批操作。'
     return
   }
+  if (approve && item.kind === 'WIKI_PROPOSAL') {
+    const pid = (item.proposal_id ?? '').trim()
+    if (pid !== '' && (props.driftLockedProposalIds ?? []).includes(pid)) {
+      alertKind.value = 'error'
+      alertMessage.value =
+        '该提案的建单目标已漂移，请先在上方漂移核验卡片中重新预览并确认后再批准。'
+      return
+    }
+  }
   const trimmed = comment.value.trim()
   if (trimmed === '') {
     alertKind.value = 'error'
@@ -759,6 +778,14 @@ watch(
 )
 
 if (!controlled.value) void reload()
+
+watch(
+  selectedItem,
+  (item) => {
+    emit('select', item ?? null)
+  },
+  { immediate: true },
+)
 
 watch(
   selectedReviewSignature,

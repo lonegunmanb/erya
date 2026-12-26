@@ -44,6 +44,12 @@ const packageVisibility = ref('INTERNAL')
 const defaultObjectVisibility = ref('INTERNAL')
 const agentMode = ref('')
 const vaultFence = ref(false)
+const allowAutoSpawn = ref(true)
+const savedAllowAutoSpawn = ref<boolean | null>(null)
+const spawnPolicyScope = ref('')
+const spawnPolicyStatus = ref<'idle' | 'loading' | 'loaded' | 'error'>('idle')
+const spawnPolicyError = ref('')
+const spawnPolicyLoading = ref(false)
 const importRows = ref<ImportRow[]>([])
 const savedPackageVisibility = ref('INTERNAL')
 
@@ -58,6 +64,7 @@ const pendingImportScope = ref('')
 const conflictBusy = ref(false)
 const conflictError = ref('')
 let importRequestToken = 0
+let spawnPolicyToken = 0
 
 const catalog = computed<CatalogResp | null>(() => props.catalog ?? loadedCatalog.value)
 const spaceNode = computed<CatalogSpaceNode | null>(() => {
@@ -79,6 +86,13 @@ const guardMessage = computed(() => {
   return ''
 })
 const canEdit = computed(() => guardMessage.value === '' && !busy.value)
+const canEditAutoSpawn = computed(
+  () =>
+    canEdit.value &&
+    !spawnPolicyLoading.value &&
+    spawnPolicyStatus.value === 'loaded' &&
+    spawnPolicyScope.value === (props.spacePath ?? '').trim(),
+)
 
 const privateSwitchPending = computed(
   () => packageVisibility.value === 'PRIVATE' && savedPackageVisibility.value !== 'PRIVATE',
@@ -116,6 +130,10 @@ function applySpaceNode(node: CatalogSpaceNode | null): void {
     defaultObjectVisibility.value = 'INTERNAL'
     agentMode.value = ''
     vaultFence.value = false
+    if (!apiClient.value.getSpaceSpawnPolicy) {
+      allowAutoSpawn.value = true
+      savedAllowAutoSpawn.value = true
+    }
     importRows.value = []
     savedPackageVisibility.value = 'INTERNAL'
     return
@@ -124,6 +142,10 @@ function applySpaceNode(node: CatalogSpaceNode | null): void {
   defaultObjectVisibility.value = node.default_object_visibility || 'INTERNAL'
   agentMode.value = typeof node.explicit_agent_mode === 'string' ? node.explicit_agent_mode : ''
   vaultFence.value = node.vault_fence === true
+  if (!apiClient.value.getSpaceSpawnPolicy && typeof node.allow_auto_spawn === 'boolean') {
+    allowAutoSpawn.value = node.allow_auto_spawn
+    savedAllowAutoSpawn.value = node.allow_auto_spawn
+  }
   savedPackageVisibility.value = packageVisibility.value
   importRows.value = (Array.isArray(node.imports) ? node.imports : []).map((imp) => ({
     space_path: (imp.space_path ?? '').trim(),
@@ -142,6 +164,7 @@ watch(
   () => (props.spacePath ?? '').trim(),
   () => {
     importRequestToken += 1
+    spawnPolicyToken += 1
     pendingImports.value = null
     pendingImportScope.value = ''
     conflictDialogOpen.value = false
@@ -150,9 +173,70 @@ watch(
     conflictBusy.value = false
     busy.value = false
     alertMessage.value = ''
+    savedAllowAutoSpawn.value = null
+    spawnPolicyScope.value = ''
+    spawnPolicyStatus.value = 'idle'
+    spawnPolicyError.value = ''
+    allowAutoSpawn.value = false
+    void loadSpawnPolicy()
   },
   { flush: 'sync' },
 )
+
+async function loadSpawnPolicy(): Promise<void> {
+  const path = (props.spacePath ?? '').trim()
+  if (!path) {
+    allowAutoSpawn.value = true
+    savedAllowAutoSpawn.value = null
+    spawnPolicyScope.value = ''
+    spawnPolicyStatus.value = 'idle'
+    spawnPolicyError.value = ''
+    return
+  }
+  const getter = apiClient.value.getSpaceSpawnPolicy
+  if (!getter) {
+    const fallback =
+      typeof spaceNode.value?.allow_auto_spawn === 'boolean'
+        ? spaceNode.value.allow_auto_spawn
+        : true
+    allowAutoSpawn.value = fallback
+    savedAllowAutoSpawn.value = fallback
+    spawnPolicyScope.value = path
+    spawnPolicyStatus.value = 'loaded'
+    spawnPolicyError.value = ''
+    return
+  }
+  const token = ++spawnPolicyToken
+  spawnPolicyLoading.value = true
+  spawnPolicyStatus.value = 'loading'
+  spawnPolicyError.value = ''
+  try {
+    const resp = await getter.call(apiClient.value, path)
+    if (token !== spawnPolicyToken || (props.spacePath ?? '').trim() !== path) return
+    if (resp && typeof resp.allow_auto_spawn === 'boolean') {
+      allowAutoSpawn.value = resp.allow_auto_spawn
+      savedAllowAutoSpawn.value = resp.allow_auto_spawn
+      spawnPolicyScope.value = path
+      spawnPolicyStatus.value = 'loaded'
+      spawnPolicyError.value = ''
+    } else {
+      savedAllowAutoSpawn.value = null
+      spawnPolicyScope.value = ''
+      spawnPolicyStatus.value = 'error'
+      spawnPolicyError.value = '自动建单策略响应无效，请稍后重试。'
+    }
+  } catch (error) {
+    if (token !== spawnPolicyToken || (props.spacePath ?? '').trim() !== path) return
+    savedAllowAutoSpawn.value = null
+    spawnPolicyScope.value = ''
+    spawnPolicyStatus.value = 'error'
+    spawnPolicyError.value = humanize(error, '加载自动建单策略失败，请稍后重试。')
+  } finally {
+    if (token === spawnPolicyToken) {
+      spawnPolicyLoading.value = false
+    }
+  }
+}
 
 async function loadCatalog(): Promise<void> {
   if (props.catalog) return
@@ -268,6 +352,53 @@ async function saveVaultFence(): Promise<void> {
     setAlert('error', humanize(error, '保存私有隔离墙设置失败，请稍后重试。'))
   } finally {
     busy.value = false
+  }
+}
+
+async function saveAutoSpawnPolicy(): Promise<void> {
+  if (!canEditAutoSpawn.value) {
+    setAlert('error', guardMessage.value || spawnPolicyError.value || '当前无法保存自动建单策略。')
+    return
+  }
+  const setter = apiClient.value.setSpaceSpawnPolicy
+  if (!setter) {
+    setAlert('error', '当前环境暂不支持修改自动建单策略。')
+    return
+  }
+  const originSpace = (props.spacePath ?? '').trim()
+  const previousPersisted = savedAllowAutoSpawn.value
+  const desired = allowAutoSpawn.value
+  const token = ++spawnPolicyToken
+  busy.value = true
+  alertMessage.value = ''
+  try {
+    const resp = await setter.call(apiClient.value, {
+      space_path: originSpace,
+      allow_auto_spawn: desired,
+    })
+    if (token !== spawnPolicyToken || (props.spacePath ?? '').trim() !== originSpace) return
+    const persisted =
+      resp && typeof resp.allow_auto_spawn === 'boolean' ? resp.allow_auto_spawn : desired
+    allowAutoSpawn.value = persisted
+    savedAllowAutoSpawn.value = persisted
+    spawnPolicyScope.value = originSpace
+    spawnPolicyStatus.value = 'loaded'
+    spawnPolicyError.value = ''
+    setAlert(
+      'info',
+      allowAutoSpawn.value ? '已允许本目录事件按规则自动建单。' : '已关闭本目录事件自动建单。',
+    )
+    emit('saved', 'spawn-policy')
+  } catch (error) {
+    if (token !== spawnPolicyToken || (props.spacePath ?? '').trim() !== originSpace) return
+    if (typeof previousPersisted === 'boolean') {
+      allowAutoSpawn.value = previousPersisted
+    }
+    setAlert('error', humanize(error, '保存自动建单策略失败，请稍后重试。'))
+  } finally {
+    if (token === spawnPolicyToken) {
+      busy.value = false
+    }
   }
 }
 
@@ -460,7 +591,10 @@ function humanize(error: unknown, fallback: string): string {
   return fallback
 }
 
-onMounted(() => void loadCatalog())
+onMounted(() => {
+  void loadCatalog()
+  void loadSpawnPolicy()
+})
 
 defineExpose({ reload: loadCatalog })
 </script>
@@ -568,6 +702,39 @@ defineExpose({ reload: loadCatalog })
           @click="saveVaultFence"
         >
           保存私有隔离墙设置
+        </button>
+      </section>
+
+      <section class="settings-block" data-testid="settings-auto-spawn-block">
+        <h4>⚡ 事件自动建单策略</h4>
+        <p class="settings-block__hint" data-testid="settings-auto-spawn-hint">
+          需同时满足「本目录允许自动建单」「目标过程定义允许自动建单」且「事件录入未开启严格模式」三项条件才会自动新建过程实例。
+        </p>
+        <p
+          v-if="spawnPolicyError"
+          class="space-settings__state space-settings__state--error"
+          data-testid="settings-auto-spawn-error"
+          role="alert"
+        >
+          {{ spawnPolicyError }}
+        </p>
+        <label class="settings-check">
+          <input
+            v-model="allowAutoSpawn"
+            data-testid="settings-allow-auto-spawn"
+            type="checkbox"
+            :disabled="!canEditAutoSpawn"
+          />
+          <span>允许本目录事件按规则自动建单</span>
+        </label>
+        <button
+          type="button"
+          class="settings-btn"
+          data-testid="settings-save-auto-spawn"
+          :disabled="!canEditAutoSpawn"
+          @click="saveAutoSpawnPolicy"
+        >
+          保存自动建单策略
         </button>
       </section>
 
