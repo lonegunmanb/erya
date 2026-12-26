@@ -235,10 +235,10 @@ func TestFourSurfaceURI_REST_CLI_MCP_IdenticalCanonicalAndDisplayURI(t *testing.
 		t.Fatalf("MCP ListResourceTemplates: %v", err)
 	}
 	wantTemplates := map[string]bool{
-		"erya://{ws_id}/objects/{entity_id}":        false,
-		"erya://{ws_id}/spaces/{space_path}":        false,
+		"erya://{ws_id}/objects/{entity_id}":         false,
+		"erya://{ws_id}/spaces/{space_path}":         false,
 		"erya://{ws_id}/manifests/{manifest_digest}": false,
-		"erya://{ws_id}/drafts/{draft_id}":          false,
+		"erya://{ws_id}/drafts/{draft_id}":           false,
 	}
 	for _, tpl := range tplRes.ResourceTemplates {
 		if _, ok := wantTemplates[tpl.URITemplate]; ok {

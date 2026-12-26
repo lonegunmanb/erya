@@ -270,6 +270,7 @@ func registerV2AndCollabRoutes(
 	r.Post("/links/{linkID}/modify", v2.handleModifyPeerLink)
 	r.Post("/links/{linkID}/review", v2.handleReviewPeerLink)
 	r.Post("/links/{linkID}/revoke", v2.handleRevokePeerLink)
+	r.Post("/entities", v2.handleRegisterEntity)
 	r.Post("/entities/move", v2.handleMoveEntity)
 	r.Put("/entities/{entityID}/settings", v2.handleUpdateEntitySettings)
 	r.Post("/eval", v2.handleEval)

@@ -20,13 +20,6 @@ type wikiReadURIResp struct {
 	DisplayURI   string             `json:"display_uri,omitempty"`
 }
 
-type wikiPutURIResp struct {
-	WikiPutResp
-	WorkspaceID  domain.WorkspaceID `json:"workspace_id,omitempty"`
-	CanonicalURI string             `json:"canonical_uri,omitempty"`
-	DisplayURI   string             `json:"display_uri,omitempty"`
-}
-
 func formatObjectURIs(wsID domain.WorkspaceID, entityID, title string, version uint64) (string, string) {
 	if wsID == "" || strings.TrimSpace(entityID) == "" {
 		return "", ""
@@ -91,29 +84,6 @@ func (h *wikiHandlers) writeWikiReadWithURIs(
 	canonical, display := formatObjectURIs(h.workspaceID, resp.EntityID, title, requestedVersion)
 	WriteJSON(w, http.StatusOK, wikiReadURIResp{
 		WikiReadResp: resp,
-		WorkspaceID:  h.workspaceID,
-		CanonicalURI: canonical,
-		DisplayURI:   display,
-	})
-}
-
-func (h *wikiHandlers) writeWikiPutWithURIs(
-	w http.ResponseWriter,
-	status int,
-	resp WikiPutResp,
-) {
-	var entityID, title string
-	switch {
-	case resp.Document != nil:
-		entityID = resp.Document.EntityID
-		title = extractMarkdownTitle(resp.Document.ContentMarkdown)
-	case resp.Proposal != nil:
-		entityID = resp.Proposal.EntityID
-		title = extractMarkdownTitle(resp.Proposal.ProposedMarkdown)
-	}
-	canonical, display := formatObjectURIs(h.workspaceID, entityID, title, 0)
-	WriteJSON(w, status, wikiPutURIResp{
-		WikiPutResp:  resp,
 		WorkspaceID:  h.workspaceID,
 		CanonicalURI: canonical,
 		DisplayURI:   display,

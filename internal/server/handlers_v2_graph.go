@@ -294,6 +294,70 @@ func (h *v2Handlers) resolveRevocableLinkSpace(
 	return "", false
 }
 
+func (h *v2Handlers) handleRegisterEntity(w http.ResponseWriter, r *http.Request) {
+	principal, ok := principalFromRequest(w, r)
+	if !ok {
+		return
+	}
+	var req catalog.RegisterEntityReq
+	if !decodeV2OrFail(w, r, &req, "entity_id", "owner_space_path") {
+		return
+	}
+	if strings.TrimSpace(req.EntityID) == "" {
+		WriteError(w, http.StatusBadRequest, "INVALID_INPUT", "entity_id is required")
+		return
+	}
+	ownerPath, err := domain.NormalizeSpacePath(req.OwnerSpacePath)
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "INVALID_SPACE_PATH", "invalid space path")
+		return
+	}
+	kind, err := domain.NormalizeObjectKind(req.ObjectKind)
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "INVALID_INPUT", "invalid object kind")
+		return
+	}
+	if req.Visibility != "" && !req.Visibility.Valid() {
+		WriteError(w, http.StatusBadRequest, "INVALID_INPUT", "invalid visibility")
+		return
+	}
+	snap, err := h.client.GetCatalogSnapshot(r.Context(), catalog.GetCatalogReq{Caller: &principal})
+	if err != nil {
+		writeInternalError(w)
+		return
+	}
+	if _, exists := snap.Catalog.Spaces[ownerPath]; !exists {
+		WriteError(w, http.StatusNotFound, "SPACE_NOT_FOUND", "space not found")
+		return
+	}
+	perm, permErr := domain.EffectivePermissions(snap.Catalog, principal, ownerPath)
+	if permErr != nil || !perm.Has(domain.PermWrite) {
+		WriteError(w, http.StatusForbidden, "PERMISSION_DENIED", "permission denied")
+		return
+	}
+	if existing, exists := snap.Catalog.EntityRegistry[req.EntityID]; exists {
+		if existingOwner := existing.OwnerSpacePath; existingOwner != "" && existingOwner != ownerPath {
+			ownerPerm, ownerPermErr := domain.EffectivePermissions(snap.Catalog, principal, existingOwner)
+			if ownerPermErr != nil || !ownerPerm.Has(domain.PermWrite) {
+				WriteError(w, http.StatusForbidden, "PERMISSION_DENIED", "permission denied")
+				return
+			}
+		}
+		if existing.EffectiveObjectKind() != kind {
+			WriteError(w, http.StatusConflict, "OBJECT_KIND_IMMUTABLE", "entity object_kind is immutable")
+			return
+		}
+	}
+	req.OwnerSpacePath = ownerPath
+	req.ObjectKind = kind
+	resp, err := h.client.RegisterEntity(r.Context(), req)
+	if err != nil {
+		writeV2DomainError(w, err)
+		return
+	}
+	WriteJSON(w, http.StatusCreated, resp)
+}
+
 func (h *v2Handlers) handleMoveEntity(w http.ResponseWriter, r *http.Request) {
 	principal, ok := principalFromRequest(w, r)
 	if !ok {
