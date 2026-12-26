@@ -172,18 +172,30 @@ describe('App HUD shell', () => {
 describe('App read-only browser session login', () => {
   it('establishes and clears a read-only session without exposing the token in DOM or URLs', async () => {
     vi.stubGlobal('WebSocket', StubWebSocket)
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce({
+    let authIndex = 0
+    const authResponses = [
+      {
         ok: true,
         status: 200,
         text: async () => JSON.stringify({ expires_at: '2026-11-01T00:00:00Z' }),
-      })
-      .mockResolvedValueOnce({
+      },
+      {
         ok: true,
         status: 204,
         text: async () => '',
-      })
+      },
+    ]
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/v1/catalog') {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ catalog: { spaces: {}, entity_registry: {} } }),
+        }
+      }
+      return authResponses[authIndex++]
+    })
     vi.stubGlobal('fetch', fetchMock)
 
     const { wrapper } = await mountApp('/wiki')
@@ -198,8 +210,9 @@ describe('App read-only browser session login', () => {
     await form.trigger('submit')
     await flushPromises()
 
-    expect(fetchMock).toHaveBeenCalledTimes(1)
-    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    const authCallsAfterLogin = fetchMock.mock.calls.filter(([u]) => String(u) === '/api/v1/auth/session')
+    expect(authCallsAfterLogin).toHaveLength(1)
+    const [url, init] = authCallsAfterLogin[0] as [string, RequestInit]
     expect(url).toBe('/api/v1/auth/session')
     expect(url).not.toContain(TOKEN)
     expect(init.method).toBe('POST')
@@ -231,8 +244,9 @@ describe('App read-only browser session login', () => {
     await logoutButton?.trigger('click')
     await flushPromises()
 
-    expect(fetchMock).toHaveBeenCalledTimes(2)
-    const [deleteUrl, deleteInit] = fetchMock.mock.calls[1] as [string, RequestInit]
+    const authCallsAfterLogout = fetchMock.mock.calls.filter(([u]) => String(u) === '/api/v1/auth/session')
+    expect(authCallsAfterLogout).toHaveLength(2)
+    const [deleteUrl, deleteInit] = authCallsAfterLogout[1] as [string, RequestInit]
     expect(deleteUrl).toBe('/api/v1/auth/session')
     expect(deleteInit.method).toBe('DELETE')
     expect(deleteInit.credentials).toBe('same-origin')
@@ -247,23 +261,34 @@ describe('App read-only browser session login', () => {
   it('preserves the active identity on a rejected replacement login and rotates telemetry only after success', async () => {
     vi.stubGlobal('WebSocket', StubWebSocket)
     const tokenB = ['slice046', 'identity', 'b'].join('-')
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce({
+    let authIndex = 0
+    const authResponses = [
+      {
         ok: true,
         status: 200,
         text: async () => JSON.stringify({ expires_at: '2026-11-01T00:00:00Z' }),
-      })
-      .mockResolvedValueOnce({
+      },
+      {
         ok: false,
         status: 401,
         text: async () => JSON.stringify({ code: 'UNAUTHENTICATED', message: 'denied' }),
-      })
-      .mockResolvedValueOnce({
+      },
+      {
         ok: true,
         status: 200,
         text: async () => '{}',
-      })
+      },
+    ]
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+      if (String(input) === '/api/v1/catalog') {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ catalog: { spaces: {}, entity_registry: {} } }),
+        }
+      }
+      return authResponses[authIndex++]
+    })
     vi.stubGlobal('fetch', fetchMock)
     const { wrapper } = await mountApp('/wiki')
 
@@ -304,7 +329,7 @@ describe('App read-only browser session login', () => {
     await form.trigger('submit')
     await flushPromises()
 
-    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(fetchMock.mock.calls.filter(([u]) => String(u) === '/api/v1/auth/session')).toHaveLength(2)
     expect(sessionState.authenticated).toBe(true)
     expect(sessionState.identityId).toBe('user:admin')
     expect(activeCredentials()?.identityId).toBe('user:admin')
@@ -321,8 +346,9 @@ describe('App read-only browser session login', () => {
     await form.trigger('submit')
     await flushPromises()
 
-    expect(fetchMock).toHaveBeenCalledTimes(3)
-    const thirdCall = fetchMock.mock.calls[2] as [string, RequestInit]
+    const authCalls3 = fetchMock.mock.calls.filter(([u]) => String(u) === '/api/v1/auth/session')
+    expect(authCalls3).toHaveLength(3)
+    const thirdCall = authCalls3[2] as [string, RequestInit]
     expect(thirdCall[0]).toBe('/api/v1/auth/session')
     expect(thirdCall[0]).not.toContain(tokenB)
     expect((thirdCall[1].headers as Record<string, string>)['X-Erya-Identity-ID']).toBe('agent:beta')
@@ -347,23 +373,34 @@ describe('App read-only browser session login', () => {
 
   it('shows unconfirmed logout with retry after DELETE failure and clears only after server confirmation', async () => {
     vi.stubGlobal('WebSocket', StubWebSocket)
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce({
+    let authIndex = 0
+    const authResponses = [
+      {
         ok: true,
         status: 200,
         text: async () => JSON.stringify({ expires_at: '2026-11-01T00:00:00Z' }),
-      })
-      .mockResolvedValueOnce({
+      },
+      {
         ok: false,
         status: 500,
         text: async () => JSON.stringify({ code: 'INTERNAL', message: '服务内部错误' }),
-      })
-      .mockResolvedValueOnce({
+      },
+      {
         ok: true,
         status: 204,
         text: async () => '',
-      })
+      },
+    ]
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+      if (String(input) === '/api/v1/catalog') {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ catalog: { spaces: {}, entity_registry: {} } }),
+        }
+      }
+      return authResponses[authIndex++]
+    })
     vi.stubGlobal('fetch', fetchMock)
     const { wrapper } = await mountApp('/wiki')
 
@@ -399,7 +436,7 @@ describe('App read-only browser session login', () => {
     await logoutButton?.trigger('click')
     await flushPromises()
 
-    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(fetchMock.mock.calls.filter(([u]) => String(u) === '/api/v1/auth/session')).toHaveLength(2)
     expect(sessionState.authenticated).toBe(false)
     expect(sessionState.signOutUnconfirmed).toBe(true)
     expect(sessionState.suspended).toBe(true)
@@ -420,8 +457,9 @@ describe('App read-only browser session login', () => {
     await retryButton?.trigger('click')
     await flushPromises()
 
-    expect(fetchMock).toHaveBeenCalledTimes(3)
-    const thirdCall = fetchMock.mock.calls[2] as [string, RequestInit]
+    const authCalls3 = fetchMock.mock.calls.filter(([u]) => String(u) === '/api/v1/auth/session')
+    expect(authCalls3).toHaveLength(3)
+    const thirdCall = authCalls3[2] as [string, RequestInit]
     expect(thirdCall[0]).toBe('/api/v1/auth/session')
     expect(thirdCall[1].method).toBe('DELETE')
     expect((thirdCall[1].headers as Record<string, string>).Authorization).toContain(TOKEN)

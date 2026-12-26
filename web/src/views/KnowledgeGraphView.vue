@@ -88,13 +88,19 @@ const selectedSpaceFilter = ref('')
 const navCatalogLoading = ref(false)
 
 const navSpaces = computed<Record<string, CatalogSpaceNode> | null>(() => {
+  if (sharedCatalogState.catalog?.catalog?.spaces) {
+    return sharedCatalogState.catalog.catalog.spaces
+  }
   if (Object.keys(catalogSpaces.value).length > 0) return catalogSpaces.value
-  return sharedCatalogState.catalog?.catalog?.spaces ?? null
+  return null
 })
 
 const navEntityRegistry = computed<Record<string, CatalogEntityMeta> | null>(() => {
+  if (sharedCatalogState.catalog?.catalog?.entity_registry) {
+    return sharedCatalogState.catalog.catalog.entity_registry
+  }
   if (Object.keys(catalogRegistry.value).length > 0) return catalogRegistry.value
-  return sharedCatalogState.catalog?.catalog?.entity_registry ?? null
+  return null
 })
 
 function handleSelectNavSpace(spacePath: string): void {
@@ -1193,7 +1199,19 @@ watch(hops, () => {
 
 onMounted(() => {
   unsubscribeBroadcast = onEryaBroadcast(handleBroadcast)
+  if (!entityId.value && sessionState.authenticated && !navSpaces.value) {
+    void refreshNavCatalog()
+  }
 })
+
+watch(
+  () => [sessionState.authenticated, sessionState.generation] as const,
+  ([authed]) => {
+    if (authed && !entityId.value && !navSpaces.value) {
+      void refreshNavCatalog()
+    }
+  },
+)
 
 onBeforeUnmount(() => {
   loadToken += 1

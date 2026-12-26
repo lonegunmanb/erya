@@ -56,6 +56,62 @@ const tabInstanceId =
 
 let activeSessionCredentials: AuthCredentials | undefined
 let authChannel: BroadcastChannel | null = null
+let cookieRefreshInFlight: Promise<boolean> | null = null
+let lastCookieRefreshAt = 0
+
+export async function refreshBrowserSessionCookie(
+  fetchImpl?: typeof fetch,
+): Promise<boolean> {
+  const creds = activeCredentials()
+  if (!creds) {
+    return false
+  }
+  const now = Date.now()
+  if (cookieRefreshInFlight) {
+    return cookieRefreshInFlight
+  }
+  if (now - lastCookieRefreshAt < 2000) {
+    return false
+  }
+  lastCookieRefreshAt = now
+  const doFetch = fetchImpl ?? globalThis.fetch?.bind(globalThis)
+  if (!doFetch) {
+    return false
+  }
+  cookieRefreshInFlight = (async () => {
+    try {
+      const response = await doFetch('/api/v1/auth/session', {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          ...buildAuthHeaders(creds),
+        },
+        credentials: 'same-origin',
+      })
+      if (!response.ok) {
+        return false
+      }
+      try {
+        const raw = await response.text()
+        if (raw.trim() !== '') {
+          const parsed = JSON.parse(raw) as Partial<SessionResponse>
+          if (typeof parsed.expires_at === 'string' && parsed.expires_at !== '') {
+            sessionState.expiresAt = parsed.expires_at
+            persistSessionSnapshot(creds, parsed.expires_at)
+          }
+        }
+      } catch {
+        // Ignore optional body parse errors.
+      }
+      return true
+    } catch {
+      return false
+    } finally {
+      cookieRefreshInFlight = null
+    }
+  })()
+  return cookieRefreshInFlight
+}
 
 function persistSessionSnapshot(credentials: AuthCredentials, expiresAt: string): void {
   try {
@@ -180,6 +236,7 @@ export function initSessionSync(): void {
       }
       if (data.type === 'SYNC_SESSION') {
         applySyncedSession(data.credentials, data.expiresAt || '')
+        void refreshBrowserSessionCookie()
         return
       }
       if (data.type === 'LOGOUT') {
@@ -210,6 +267,8 @@ export function activeCredentials(): AuthCredentials | undefined {
 
 export function resetSessionState(): void {
   activeSessionCredentials = undefined
+  cookieRefreshInFlight = null
+  lastCookieRefreshAt = 0
   clearPersistedSessionSnapshot()
   if (authChannel) {
     try {

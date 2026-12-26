@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { activeCredentials, refreshBrowserSessionCookie } from '../api/session'
 import { EryaEventSocket, type TelemetryStatus, type WebSocketCtor } from '../api/ws'
 import {
   applyStreamFrame,
@@ -44,7 +45,16 @@ function ensureSocket(): EryaEventSocket {
       maxDelayMs: props.maxDelayMs,
       onFrame: (frame) => applyStreamFrame(frame),
       onStatus: (status) => setTelemetryStatus(status),
-      onError: (error) => setTelemetryError(error.message),
+      onError: (error) => {
+        setTelemetryError(error.message)
+        if (activeCredentials()) {
+          void refreshBrowserSessionCookie().then((refreshed) => {
+            if (refreshed && socketClient) {
+              socketClient.reconnectNow()
+            }
+          })
+        }
+      },
     })
   }
   return socketClient

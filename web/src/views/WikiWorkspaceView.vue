@@ -111,7 +111,7 @@ const activeHeadingId = ref('')
 
 const catalog = ref<CatalogResp | null>(null)
 const catalogStatus = ref<'idle' | 'loading' | 'ready' | 'error' | 'unavailable'>('idle')
-const navCatalog = computed(() => catalog.value ?? sharedCatalogState.catalog)
+const navCatalog = computed(() => sharedCatalogState.catalog ?? catalog.value)
 const navCatalogLoading = ref(false)
 
 async function refreshNavCatalog(): Promise<void> {
@@ -2073,11 +2073,17 @@ watch(
       return
     }
     lastSessionKey = next
+    if (!entityId.value && sessionState.authenticated && !navCatalog.value) {
+      void refreshNavCatalog()
+    }
     void loadWiki()
   },
 )
 
 onMounted(() => {
+  if (!entityId.value && sessionState.authenticated && !navCatalog.value) {
+    void refreshNavCatalog()
+  }
   unsubscribeBroadcast = onEryaBroadcast((message) => {
     if (!message.delegationCompleted || historical.value) {
       return
