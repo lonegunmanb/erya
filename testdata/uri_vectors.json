@@ -1,0 +1,535 @@
+{
+  "schema_version": 1,
+  "local_workspace_id": "ws_01",
+  "valid": [
+    {
+      "name": "object_canonical_obj128",
+      "input": "erya://ws_01/objects/obj:01j9x7k2m9a1b2c3d4e5f6g7h8",
+      "expected": {
+        "workspace_id": "ws_01",
+        "kind": "objects",
+        "entity_id": "obj:01j9x7k2m9a1b2c3d4e5f6g7h8",
+        "canonical_uri": "erya://ws_01/objects/obj:01j9x7k2m9a1b2c3d4e5f6g7h8"
+      }
+    },
+    {
+      "name": "object_display_uri_original_slug",
+      "input": "erya://ws_01/objects/unit-301~obj:01j9x7k2m9a1b2c3d4e5f6g7h8",
+      "expected": {
+        "workspace_id": "ws_01",
+        "kind": "objects",
+        "entity_id": "obj:01j9x7k2m9a1b2c3d4e5f6g7h8",
+        "display_slug": "unit-301",
+        "canonical_uri": "erya://ws_01/objects/obj:01j9x7k2m9a1b2c3d4e5f6g7h8"
+      }
+    },
+    {
+      "name": "object_display_uri_renamed_slug",
+      "input": "erya://ws_01/objects/shop-a~obj:01j9x7k2m9a1b2c3d4e5f6g7h8",
+      "expected": {
+        "workspace_id": "ws_01",
+        "kind": "objects",
+        "entity_id": "obj:01j9x7k2m9a1b2c3d4e5f6g7h8",
+        "display_slug": "shop-a",
+        "canonical_uri": "erya://ws_01/objects/obj:01j9x7k2m9a1b2c3d4e5f6g7h8"
+      }
+    },
+    {
+      "name": "object_chinese_utf8_slug_with_version_and_fragment",
+      "input": "erya://ws_01/objects/%E5%95%86%E9%93%BA-301~obj:01j9x7k2m9a1b2c3d4e5f6g7h8?version=12#primitive:transition:0",
+      "expected": {
+        "workspace_id": "ws_01",
+        "kind": "objects",
+        "entity_id": "obj:01j9x7k2m9a1b2c3d4e5f6g7h8",
+        "display_slug": "商铺-301",
+        "version": "12",
+        "fragment": "primitive:transition:0",
+        "canonical_uri": "erya://ws_01/objects/obj:01j9x7k2m9a1b2c3d4e5f6g7h8?version=12#primitive:transition:0"
+      }
+    },
+    {
+      "name": "object_chinese_slug_multiple_tildes_uses_last_tilde",
+      "input": "erya://ws_01/objects/%E5%95%86%E9%93%BA~A~301~obj:01j9x7k2m9a1b2c3d4e5f6g7h8",
+      "expected": {
+        "workspace_id": "ws_01",
+        "kind": "objects",
+        "entity_id": "obj:01j9x7k2m9a1b2c3d4e5f6g7h8",
+        "display_slug": "商铺~A~301",
+        "canonical_uri": "erya://ws_01/objects/obj:01j9x7k2m9a1b2c3d4e5f6g7h8"
+      }
+    },
+    {
+      "name": "object_legacy_colon_id",
+      "input": "erya://ws_01/objects/wang~person:wang",
+      "expected": {
+        "workspace_id": "ws_01",
+        "kind": "objects",
+        "entity_id": "person:wang",
+        "display_slug": "wang",
+        "canonical_uri": "erya://ws_01/objects/person:wang"
+      }
+    },
+    {
+      "name": "object_legacy_slash_id_single_segment_encoded",
+      "input": "erya://ws_01/objects/org:mall%2Flease",
+      "expected": {
+        "workspace_id": "ws_01",
+        "kind": "objects",
+        "entity_id": "org:mall/lease",
+        "canonical_uri": "erya://ws_01/objects/org:mall%2Flease"
+      }
+    },
+    {
+      "name": "object_legacy_slash_id_with_chinese_slug",
+      "input": "erya://ws_01/objects/%E7%A7%9F%E8%B5%81%E9%83%A8~org:mall%2Flease?version=3",
+      "expected": {
+        "workspace_id": "ws_01",
+        "kind": "objects",
+        "entity_id": "org:mall/lease",
+        "display_slug": "租赁部",
+        "version": "3",
+        "canonical_uri": "erya://ws_01/objects/org:mall%2Flease?version=3"
+      }
+    },
+    {
+      "name": "space_root",
+      "input": "erya://ws_01/spaces/%2F",
+      "expected": {
+        "workspace_id": "ws_01",
+        "kind": "spaces",
+        "space_path": "/",
+        "canonical_uri": "erya://ws_01/spaces/%2F"
+      }
+    },
+    {
+      "name": "space_nested_encoded_path",
+      "input": "erya://ws_01/spaces/%2Fops%2Fleasing",
+      "expected": {
+        "workspace_id": "ws_01",
+        "kind": "spaces",
+        "space_path": "/ops/leasing",
+        "canonical_uri": "erya://ws_01/spaces/%2Fops%2Fleasing"
+      }
+    },
+    {
+      "name": "draft_by_id_with_version",
+      "input": "erya://ws_01/drafts/draft_01j9x7k2?version=5#primitive:state:booked",
+      "expected": {
+        "workspace_id": "ws_01",
+        "kind": "drafts",
+        "draft_id": "draft_01j9x7k2",
+        "version": "5",
+        "fragment": "primitive:state:booked",
+        "canonical_uri": "erya://ws_01/drafts/draft_01j9x7k2?version=5#primitive:state:booked"
+      }
+    },
+    {
+      "name": "draft_active_singleton",
+      "input": "erya://ws_01/drafts/active",
+      "expected": {
+        "workspace_id": "ws_01",
+        "kind": "drafts/active",
+        "canonical_uri": "erya://ws_01/drafts/active"
+      }
+    },
+    {
+      "name": "manifest_by_sha256_digest",
+      "input": "erya://ws_01/manifests/sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "expected": {
+        "workspace_id": "ws_01",
+        "kind": "manifests",
+        "manifest_digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "canonical_uri": "erya://ws_01/manifests/sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      }
+    },
+    {
+      "name": "object_legacy_bare_id",
+      "input": "erya://ws_01/objects/ent-B",
+      "expected": {
+        "workspace_id": "ws_01",
+        "kind": "objects",
+        "entity_id": "ent-B",
+        "canonical_uri": "erya://ws_01/objects/ent-B"
+      }
+    },
+    {
+      "name": "object_legacy_bare_id_with_multi_tilde_slug",
+      "input": "erya://ws_01/objects/profile~v2~ent-B",
+      "expected": {
+        "workspace_id": "ws_01",
+        "kind": "objects",
+        "entity_id": "ent-B",
+        "display_slug": "profile~v2",
+        "canonical_uri": "erya://ws_01/objects/ent-B"
+      }
+    },
+    {
+      "name": "object_fragment_literal_percent_without_hex",
+      "input": "erya://ws_01/objects/person:wang#primitive:50%25off",
+      "expected": {
+        "workspace_id": "ws_01",
+        "kind": "objects",
+        "entity_id": "person:wang",
+        "fragment": "primitive:50%off",
+        "canonical_uri": "erya://ws_01/objects/person:wang#primitive:50%25off"
+      }
+    },
+    {
+      "name": "observation_by_id",
+      "input": "erya://ws_01/observations/obs:01j9x7k2m9",
+      "expected": {
+        "workspace_id": "ws_01",
+        "kind": "observations",
+        "observation_id": "obs:01j9x7k2m9",
+        "canonical_uri": "erya://ws_01/observations/obs:01j9x7k2m9"
+      }
+    },
+    {
+      "name": "observation_namespaced_slash_id",
+      "input": "erya://ws_01/observations/obs:crm%2Flease-301",
+      "expected": {
+        "workspace_id": "ws_01",
+        "kind": "observations",
+        "observation_id": "obs:crm/lease-301",
+        "canonical_uri": "erya://ws_01/observations/obs:crm%2Flease-301"
+      }
+    },
+    {
+      "name": "blob_by_sha256",
+      "input": "erya://ws_01/blobs/abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+      "expected": {
+        "workspace_id": "ws_01",
+        "kind": "blobs",
+        "blob_sha256": "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+        "canonical_uri": "erya://ws_01/blobs/abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "empty_uri",
+      "input": "",
+      "error_code": "INVALID_SCHEME"
+    },
+    {
+      "name": "http_scheme_rejected",
+      "input": "https://ws_01/objects/obj:01j9x7k2m9a1b2c3d4e5f6g7h8",
+      "error_code": "INVALID_SCHEME"
+    },
+    {
+      "name": "uppercase_scheme_rejected",
+      "input": "ERYA://ws_01/objects/obj:01j9x7k2m9a1b2c3d4e5f6g7h8",
+      "error_code": "INVALID_SCHEME"
+    },
+    {
+      "name": "missing_authority",
+      "input": "erya:///objects/obj:01j9x7k2m9a1b2c3d4e5f6g7h8",
+      "error_code": "INVALID_WORKSPACE_ID"
+    },
+    {
+      "name": "uppercase_workspace_id",
+      "input": "erya://WS_01/objects/obj:01j9x7k2m9a1b2c3d4e5f6g7h8",
+      "error_code": "INVALID_WORKSPACE_ID"
+    },
+    {
+      "name": "authority_with_userinfo",
+      "input": "erya://admin@ws_01/objects/obj:01j9x7k2m9a1b2c3d4e5f6g7h8",
+      "error_code": "INVALID_WORKSPACE_ID"
+    },
+    {
+      "name": "authority_with_port",
+      "input": "erya://ws_01:8080/objects/obj:01j9x7k2m9a1b2c3d4e5f6g7h8",
+      "error_code": "INVALID_WORKSPACE_ID"
+    },
+    {
+      "name": "raw_dot_dot_traversal",
+      "input": "erya://ws_01/objects/../secret",
+      "error_code": "DOT_SEGMENT"
+    },
+    {
+      "name": "raw_single_dot_segment",
+      "input": "erya://ws_01/objects/./person:wang",
+      "error_code": "DOT_SEGMENT"
+    },
+    {
+      "name": "percent_encoded_dot_dot",
+      "input": "erya://ws_01/objects/%2e%2e",
+      "error_code": "DOT_SEGMENT"
+    },
+    {
+      "name": "mixed_encoded_dot_dot",
+      "input": "erya://ws_01/objects/.%2E/person:wang",
+      "error_code": "DOT_SEGMENT"
+    },
+    {
+      "name": "legacy_id_embedded_dot_dot",
+      "input": "erya://ws_01/objects/org:mall%2F..%2Fsecret",
+      "error_code": "DOT_SEGMENT"
+    },
+    {
+      "name": "space_path_encoded_dot_dot",
+      "input": "erya://ws_01/spaces/%2Fops%2F..%2Fsecret",
+      "error_code": "DOT_SEGMENT"
+    },
+    {
+      "name": "double_encoded_slash",
+      "input": "erya://ws_01/objects/org:mall%252flease",
+      "error_code": "DOUBLE_ENCODING"
+    },
+    {
+      "name": "double_encoded_dot_dot",
+      "input": "erya://ws_01/objects/%252e%252e",
+      "error_code": "DOUBLE_ENCODING"
+    },
+    {
+      "name": "double_encoded_in_slug",
+      "input": "erya://ws_01/objects/foo%252fbar~obj:01j9x7k2m9a1b2c3d4e5f6g7h8",
+      "error_code": "DOUBLE_ENCODING"
+    },
+    {
+      "name": "double_encoded_fragment_split_escapes",
+      "input": "erya://ws_01/objects/person:wang#primitive:discount%25%35%30",
+      "error_code": "DOUBLE_ENCODING"
+    },
+    {
+      "name": "observation_unescaped_slash_path",
+      "input": "erya://ws_01/observations/obs:crm/lease-301",
+      "error_code": "INVALID_PATH"
+    },
+    {
+      "name": "observation_encoded_dot_dot",
+      "input": "erya://ws_01/observations/obs:crm%2F..%2Flease-301",
+      "error_code": "DOT_SEGMENT"
+    },
+    {
+      "name": "raw_nul_control_char",
+      "input": "erya://ws_01/objects/person:wang\u0000",
+      "error_code": "CONTROL_CHAR"
+    },
+    {
+      "name": "encoded_nul_control_char",
+      "input": "erya://ws_01/objects/person:wang%00",
+      "error_code": "CONTROL_CHAR"
+    },
+    {
+      "name": "encoded_newline_control_char",
+      "input": "erya://ws_01/drafts/draft%0a1",
+      "error_code": "CONTROL_CHAR"
+    },
+    {
+      "name": "raw_backslash_rejected",
+      "input": "erya://ws_01/objects/org:mall\\lease",
+      "error_code": "ENCODED_SEPARATOR"
+    },
+    {
+      "name": "encoded_backslash_rejected",
+      "input": "erya://ws_01/objects/org:mall%5Clease",
+      "error_code": "ENCODED_SEPARATOR"
+    },
+    {
+      "name": "encoded_slash_in_draft_id",
+      "input": "erya://ws_01/drafts/a%2Fb",
+      "error_code": "ENCODED_SEPARATOR"
+    },
+    {
+      "name": "encoded_slash_in_slug",
+      "input": "erya://ws_01/objects/a%2Fb~obj:01j9x7k2m9a1b2c3d4e5f6g7h8",
+      "error_code": "ENCODED_SEPARATOR"
+    },
+    {
+      "name": "unencoded_slash_in_legacy_entity_id",
+      "input": "erya://ws_01/objects/org:mall/lease",
+      "error_code": "INVALID_PATH"
+    },
+    {
+      "name": "invalid_percent_escape",
+      "input": "erya://ws_01/objects/person:wang%2G",
+      "error_code": "INVALID_PERCENT_ENCODING"
+    },
+    {
+      "name": "truncated_percent_escape",
+      "input": "erya://ws_01/objects/person:wang%2",
+      "error_code": "INVALID_PERCENT_ENCODING"
+    },
+    {
+      "name": "invalid_utf8_percent_sequence",
+      "input": "erya://ws_01/objects/%FF%FE~obj:01j9x7k2m9a1b2c3d4e5f6g7h8",
+      "error_code": "INVALID_PERCENT_ENCODING"
+    },
+    {
+      "name": "unknown_collection",
+      "input": "erya://ws_01/secrets/obj:01j9x7k2m9a1b2c3d4e5f6g7h8",
+      "error_code": "INVALID_COLLECTION"
+    },
+    {
+      "name": "encoded_collection_name_spoof",
+      "input": "erya://ws_01/%6fbjects/obj:01j9x7k2m9a1b2c3d4e5f6g7h8",
+      "error_code": "INVALID_COLLECTION"
+    },
+    {
+      "name": "encoded_active_draft_spoof",
+      "input": "erya://ws_01/drafts/%61ctive",
+      "error_code": "INVALID_PATH"
+    },
+    {
+      "name": "invalid_obj128_too_short",
+      "input": "erya://ws_01/objects/obj:01j9x",
+      "error_code": "INVALID_OBJECT_ID"
+    },
+    {
+      "name": "invalid_obj128_forbidden_letter_i",
+      "input": "erya://ws_01/objects/obj:01i9x7k2m9a1b2c3d4e5f6g7h8",
+      "error_code": "INVALID_OBJECT_ID"
+    },
+    {
+      "name": "invalid_obj128_overflow_128bit",
+      "input": "erya://ws_01/objects/obj:81j9x7k2m9a1b2c3d4e5f6g7h8",
+      "error_code": "INVALID_OBJECT_ID"
+    },
+    {
+      "name": "empty_slug_before_tilde",
+      "input": "erya://ws_01/objects/~obj:01j9x7k2m9a1b2c3d4e5f6g7h8",
+      "error_code": "INVALID_PATH"
+    },
+    {
+      "name": "trailing_tilde_empty_entity_id",
+      "input": "erya://ws_01/objects/unit-301~",
+      "error_code": "INVALID_PATH"
+    },
+    {
+      "name": "encoded_tilde_in_entity_id_rejected",
+      "input": "erya://ws_01/objects/person:wang%7Eent-B",
+      "error_code": "INVALID_PATH"
+    },
+    {
+      "name": "encoded_tilde_after_slug_in_entity_id_rejected",
+      "input": "erya://ws_01/objects/profile~person:wang%7eent-B",
+      "error_code": "INVALID_PATH"
+    },
+    {
+      "name": "invalid_query_param",
+      "input": "erya://ws_01/objects/obj:01j9x7k2m9a1b2c3d4e5f6g7h8?foo=bar",
+      "error_code": "INVALID_QUERY"
+    },
+    {
+      "name": "invalid_zero_version_query",
+      "input": "erya://ws_01/objects/obj:01j9x7k2m9a1b2c3d4e5f6g7h8?version=0",
+      "error_code": "INVALID_QUERY"
+    },
+    {
+      "name": "invalid_overflow_uint64_version_query",
+      "input": "erya://ws_01/objects/person:wang?version=18446744073709551616",
+      "error_code": "INVALID_QUERY"
+    },
+    {
+      "name": "empty_fragment",
+      "input": "erya://ws_01/objects/obj:01j9x7k2m9a1b2c3d4e5f6g7h8#",
+      "error_code": "INVALID_FRAGMENT"
+    },
+    {
+      "name": "invalid_blob_sha256_length",
+      "input": "erya://ws_01/blobs/deadbeef",
+      "error_code": "INVALID_PATH"
+    },
+    {
+      "name": "invalid_manifest_digest_missing_prefix",
+      "input": "erya://ws_01/manifests/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "error_code": "INVALID_PATH"
+    }
+  ],
+  "cross_workspace": [
+    {
+      "name": "foreign_workspace_same_obj128_id",
+      "local_workspace_id": "ws_01",
+      "input": "erya://ws_other/objects/obj:01j9x7k2m9a1b2c3d4e5f6g7h8",
+      "expected_workspace_id": "ws_other",
+      "expected_entity_id": "obj:01j9x7k2m9a1b2c3d4e5f6g7h8",
+      "error_code": "WORKSPACE_MISMATCH"
+    },
+    {
+      "name": "foreign_workspace_same_legacy_id_with_slug",
+      "local_workspace_id": "ws_01",
+      "input": "erya://ws_foreign/objects/wang~person:wang",
+      "expected_workspace_id": "ws_foreign",
+      "expected_entity_id": "person:wang",
+      "error_code": "WORKSPACE_MISMATCH"
+    }
+  ],
+  "object_id_validation": [
+    {
+      "name": "valid_obj128_lowercase_crockford",
+      "id": "obj:01j9x7k2m9a1b2c3d4e5f6g7h8",
+      "valid": true
+    },
+    {
+      "name": "valid_obj128_max_128bit",
+      "id": "obj:7zzzzzzzzzzzzzzzzzzzzzzzzz",
+      "valid": true
+    },
+    {
+      "name": "valid_obj128_all_zeros",
+      "id": "obj:00000000000000000000000000",
+      "valid": true
+    },
+    {
+      "name": "invalid_missing_prefix",
+      "id": "01j9x7k2m9a1b2c3d4e5f6g7h8",
+      "valid": false
+    },
+    {
+      "name": "invalid_wrong_prefix",
+      "id": "ent:01j9x7k2m9a1b2c3d4e5f6g7h8",
+      "valid": false
+    },
+    {
+      "name": "invalid_uppercase",
+      "id": "obj:01J9X7K2M9A1B2C3D4E5F6G7H8",
+      "valid": false
+    },
+    {
+      "name": "invalid_contains_tilde",
+      "id": "obj:01j9x7k2m9a1b2c3d4e5f6g7~8",
+      "valid": false
+    },
+    {
+      "name": "invalid_contains_slash",
+      "id": "obj:01j9x7k2m9a1b2c3d4e5f6g7/8",
+      "valid": false
+    },
+    {
+      "name": "invalid_contains_dot_dot",
+      "id": "obj:01j9x7k2m9a1b2c3d4e5f6..h8",
+      "valid": false
+    },
+    {
+      "name": "invalid_crockford_excluded_l",
+      "id": "obj:01l9x7k2m9a1b2c3d4e5f6g7h8",
+      "valid": false
+    },
+    {
+      "name": "invalid_crockford_excluded_o",
+      "id": "obj:01o9x7k2m9a1b2c3d4e5f6g7h8",
+      "valid": false
+    },
+    {
+      "name": "invalid_crockford_excluded_u",
+      "id": "obj:01u9x7k2m9a1b2c3d4e5f6g7h8",
+      "valid": false
+    },
+    {
+      "name": "invalid_overflow_top_bits",
+      "id": "obj:80000000000000000000000000",
+      "valid": false
+    },
+    {
+      "name": "invalid_length_25",
+      "id": "obj:01j9x7k2m9a1b2c3d4e5f6g7h",
+      "valid": false
+    },
+    {
+      "name": "invalid_length_27",
+      "id": "obj:01j9x7k2m9a1b2c3d4e5f6g7h80",
+      "valid": false
+    }
+  ]
+}
