@@ -410,7 +410,7 @@ func syncCatalogEntityIndex(next *CatalogState, state SpaceState, counts map[str
 		}
 	}
 	for _, entityID := range slices.Sorted(maps.Keys(counts)) {
-		if counts[entityID][FootprintNative] == 0 {
+		if _, ok := counts[entityID][FootprintNative]; !ok {
 			continue
 		}
 		ensureEntityRegistry(next, entityID, state.SpacePath)
@@ -468,10 +468,14 @@ func ensureEntityRegistry(next *CatalogState, entityID, spacePath string) {
 	if _, ok := next.EntityRegistry[entityID]; ok {
 		return
 	}
+	visibility := VisibilityInternal
+	if node, ok := next.Spaces[spacePath]; ok && node.DefaultObjectVisibility != "" {
+		visibility = node.DefaultObjectVisibility
+	}
 	meta := EntityMeta{
 		EntityID:       entityID,
 		OwnerSpacePath: spacePath,
-		Visibility:     VisibilityInternal,
+		Visibility:     visibility,
 	}
 	if node, ok := next.Spaces[spacePath]; ok && node.Archived {
 		meta.Archived = true

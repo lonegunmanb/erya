@@ -1852,6 +1852,7 @@ describe('Wiki workspace error and empty states', () => {
   ])('404/403 on unauthorized direct URL renders generic empty state ($status)', async ({ status, code }) => {
     const api = new FakeWikiApi({
       getWiki: () => Promise.reject(new ApiError(status, code, 'secret detail ent:missing')),
+      getCatalog: () => Promise.resolve({ catalog: { spaces: {}, entity_registry: {} } }),
     })
     const { wrapper } = await mountWiki(api)
     const empty = wrapper.find('[data-testid="wiki-not-found"]')
@@ -1860,6 +1861,38 @@ describe('Wiki workspace error and empty states', () => {
     expect(wrapper.text()).not.toContain('secret detail')
     expect(wrapper.text()).not.toContain('ent:missing')
     expect(wrapper.find('.wiki-header').exists()).toBe(false)
+  })
+
+  it('opens an editable v0 shell on 404 when entity exists in fresh catalog, but rejects stale cache on revocation', async () => {
+    const readableApi = new FakeWikiApi({
+      getWiki: () => Promise.reject(new ApiError(404, 'NOT_FOUND', 'wiki not found')),
+      getCatalog: () =>
+        Promise.resolve({
+          catalog: {
+            spaces: { '/poi/s1e04': { path: '/poi/s1e04' } },
+            entity_registry: {
+              [ENTITY_ID]: {
+                owner_space_path: '/poi/s1e04',
+                visibility: 'INTERNAL',
+              },
+            },
+          },
+        }),
+    })
+    const { wrapper: okWrapper } = await mountWiki(readableApi)
+    expect(okWrapper.find('[data-testid="wiki-not-found"]').exists()).toBe(false)
+    expect(okWrapper.find('.wiki-header').exists()).toBe(true)
+    expect(okWrapper.find('.wiki-header__breadcrumb').text()).toContain('/poi/s1e04')
+
+    // Now simulate permission revocation: sharedCatalogState still has the entity cached,
+    // but fresh getCatalog() omits it -> MUST render generic wiki-not-found (zero stale leak).
+    const revokedApi = new FakeWikiApi({
+      getWiki: () => Promise.reject(new ApiError(404, 'NOT_FOUND', 'wiki not found')),
+      getCatalog: () => Promise.resolve({ catalog: { spaces: {}, entity_registry: {} } }),
+    })
+    const { wrapper: revokedWrapper } = await mountWiki(revokedApi)
+    expect(revokedWrapper.find('[data-testid="wiki-not-found"]').exists()).toBe(true)
+    expect(revokedWrapper.find('.wiki-header').exists()).toBe(false)
   })
 
   it('shows a retryable Chinese error for server failures', async () => {

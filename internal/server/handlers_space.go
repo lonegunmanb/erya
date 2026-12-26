@@ -197,12 +197,9 @@ func expectedNewEntities(
 		mentionIDs = append(mentionIDs, canonicalMentionID(canon, mention.ID))
 	}
 	if len(mentionIDs) > 0 {
-		adj := domain.RebuildSpaceAdjacency(onto, *state)
 		claimRefs := activeClaimReferences(state, onto, canon)
 		for _, id := range mentionIDs {
-			if nativeFootprintDegree(adj, id) > 0 {
-				add(id, "")
-			}
+			add(id, "")
 			for _, claimID := range claimRefs[id] {
 				add(id, claimID)
 			}
@@ -231,21 +228,6 @@ func activeClaimReferences(
 		}
 	}
 	return refs
-}
-
-func nativeFootprintDegree(adj domain.AdjacencyIndex, entityID string) int {
-	edges := adj.NeighborsByEntity[entityID]
-	if len(edges) > 0 {
-		confirmed := 0
-		for _, edge := range edges {
-			if edge.IsCandidate || edge.Predicate == "$possibly_same" {
-				continue
-			}
-			confirmed++
-		}
-		return confirmed
-	}
-	return adj.DegreeByEntity[entityID]
 }
 
 func serverFootprintOntology(state *domain.SpaceState) domain.EffectiveOntology {

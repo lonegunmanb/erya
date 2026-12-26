@@ -145,6 +145,14 @@ type entityBodyInput struct {
 	Body     map[string]any `json:"body,omitempty" jsonschema:"Optional JSON request body"`
 }
 
+type entityRegisterInput struct {
+	EntityID        string `json:"entity_id" jsonschema:"Target entity ID to register (e.g. type:Person, event:e1, process_def:p1, process:inst1, person:alice)"`
+	OwnerSpacePath  string `json:"owner_space_path" jsonschema:"Canonical owning space path (e.g. /poi/s1e04) or erya://<ws>/spaces/... URI"`
+	ObjectKind      string `json:"object_kind,omitempty" jsonschema:"Immutable object kind: entity, type, event, process_definition, or process_instance (defaults to entity)"`
+	Visibility      string `json:"visibility,omitempty" jsonschema:"Optional visibility: PUBLIC, INTERNAL, or PRIVATE (defaults to space default_object_visibility)"`
+	AutoAcceptLinks *bool  `json:"auto_accept_links,omitempty" jsonschema:"Optional flag to auto-accept incoming peer links"`
+}
+
 type wikiGetInput struct {
 	EntityID string  `json:"entity_id" jsonschema:"Target entity ID"`
 	Version  *uint64 `json:"version,omitempty" jsonschema:"Optional specific revision version number"`
@@ -312,6 +320,12 @@ func registerGraphAndEvalTools(s *mcp.Server, api *restPassthrough) {
 		setQueryIfNonEmpty(q, "kind", in.Kind)
 		setQueryIntPtr(q, "limit", in.Limit)
 		return api.callTool(ctx, req.Extra, http.MethodGet, "/api/v1/search", q, nil)
+	})
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "entity_register",
+		Description: "Register an entity with an immutable Stage 7 object_kind (entity, type, event, process_definition, process_instance) (POST /api/v1/entities)",
+	}, func(ctx context.Context, req *mcp.CallToolRequest, in entityRegisterInput) (*mcp.CallToolResult, any, error) {
+		return api.callTool(ctx, req.Extra, http.MethodPost, "/api/v1/entities", nil, in)
 	})
 	registerBodyTool(s, api, "entity_preview", "Preview entity graph neighborhood (POST /api/v1/entities/preview)", http.MethodPost, "/api/v1/entities/preview")
 	registerBodyTool(s, api, "entity_move", "Move entity to another space (POST /api/v1/entities/move)", http.MethodPost, "/api/v1/entities/move")

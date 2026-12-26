@@ -1248,6 +1248,59 @@ async function loadWiki(): Promise<void> {
         }
       }
     }
+    const isHistoricalVersionReq =
+      typeof route.query.version === 'string' && route.query.version.trim() !== ''
+    const hasDraftQuery =
+      typeof route.query.draft_id === 'string' && route.query.draft_id.trim() !== ''
+    if (
+      isApiError(error, 404) &&
+      !isHistoricalVersionReq &&
+      !hasDraftQuery &&
+      typeof apiClient.value.getCatalog === 'function'
+    ) {
+      try {
+        const freshCatalog = await apiClient.value.getCatalog({ signal })
+        if (!isCurrentLoad(token, sess, id)) {
+          return
+        }
+        catalog.value = freshCatalog ?? null
+        if (freshCatalog) {
+          setSharedCatalog(freshCatalog)
+        }
+        catalogStatus.value = 'ready'
+        const meta = freshCatalog?.catalog?.entity_registry?.[id]
+        if (meta && !meta.archived) {
+          autoAcceptLinks.value = meta.auto_accept_links === true
+          notFound.value = false
+          errorMessage.value = ''
+          wiki.value = {
+            entity_id: id,
+            owner_space_path: meta.owner_space_path || '',
+            version: 0,
+            content_markdown: '',
+            headings: [],
+            has_redacted_content: false,
+            has_user_draft: false,
+            entities: {
+              [id]: {
+                name: id,
+                visibility: meta.visibility || 'INTERNAL',
+                space_path: meta.owner_space_path || '',
+              },
+            },
+            claims: {},
+            links: {},
+            observations: {},
+          }
+          void loadInbox(id, token, sess, signal)
+          return
+        }
+      } catch (catError) {
+        if (!isCurrentLoad(token, sess, id) || isAbortError(catError)) {
+          return
+        }
+      }
+    }
     wiki.value = null
     if (isApiError(error, 404) || isApiError(error, 403)) {
       notFound.value = true

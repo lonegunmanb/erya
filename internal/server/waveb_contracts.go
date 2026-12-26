@@ -34,9 +34,10 @@ type WikiReadResp struct {
 }
 
 type WikiEntity struct {
-	Name       string            `json:"name"`
-	Visibility domain.Visibility `json:"visibility"`
-	SpacePath  string            `json:"space_path"`
+	Name              string            `json:"name"`
+	Visibility        domain.Visibility `json:"visibility"`
+	SpacePath         string            `json:"space_path"`
+	CanonicalEntityID string            `json:"canonical_entity_id,omitempty"`
 }
 
 type WikiClaim struct {

@@ -33,6 +33,7 @@ import { HttpGraphApi } from '../components/graph/graphApi'
 import type { GraphStatusFilter, LayoutNode, LayoutState } from '../components/graph/layoutEngine'
 import {
   buildInitialLayout,
+  buildNetworkLayout,
   collapseNode,
   dragNode,
   expandNode,
@@ -86,6 +87,14 @@ const catalogRegistry = ref<Record<string, CatalogEntityMeta>>({})
 const catalogSpaces = ref<Record<string, CatalogSpaceNode>>({})
 const selectedSpaceFilter = ref('')
 const navCatalogLoading = ref(false)
+const spaceSyncCount = ref(0)
+
+const activeSpacePath = computed(() => {
+  if (entityId.value !== '') return ''
+  const rawQuery = route.query?.space
+  const fromQuery = typeof rawQuery === 'string' ? rawQuery.trim() : ''
+  return fromQuery || selectedSpaceFilter.value.trim()
+})
 
 const navSpaces = computed<Record<string, CatalogSpaceNode> | null>(() => {
   if (sharedCatalogState.catalog?.catalog?.spaces) {
@@ -104,11 +113,18 @@ const navEntityRegistry = computed<Record<string, CatalogEntityMeta> | null>(() 
 })
 
 function handleSelectNavSpace(spacePath: string): void {
-  if (!spacePath || selectedSpaceFilter.value === spacePath) {
+  const normalized = spacePath.trim()
+  if (!normalized) {
     selectedSpaceFilter.value = ''
+    if (route.query?.space) {
+      void router.push({ name: 'graph' })
+    }
     return
   }
-  selectedSpaceFilter.value = spacePath
+  selectedSpaceFilter.value = normalized
+  if (entityId.value !== '' || route.query?.space !== normalized) {
+    void router.push({ name: 'graph', query: { space: normalized } })
+  }
 }
 
 function handleSelectNavEntity(targetEntityId: string): void {
@@ -170,6 +186,7 @@ let revalidateController: AbortController | null = null
 let metadataController: AbortController | null = null
 let expandController: AbortController | null = null
 let mutationController: AbortController | null = null
+let spaceSyncTimer: ReturnType<typeof setTimeout> | null = null
 const metadataPending = new Set<string>()
 let delegationOrigin: {
   epoch: number
@@ -745,10 +762,87 @@ function handleCollapse(nodeId: string): void {
   }
 }
 
+let preDragLayout: LayoutState | null = null
+let settleRafId: number | null = null
+
+function cancelSettleAnimation(): void {
+  if (settleRafId !== null && typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(settleRafId)
+  }
+  settleRafId = null
+}
+
+function animateLayoutToTarget(target: LayoutState, durationMs = 420): void {
+  cancelSettleAnimation()
+  const current = layout.value
+  const reducedMotion =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  if (!current || reducedMotion || typeof requestAnimationFrame !== 'function' || durationMs <= 0) {
+    layout.value = target
+    return
+  }
+  const starts: Record<string, { x: number; y: number }> = {}
+  for (const [id, node] of Object.entries(target.nodes)) {
+    const existing = current.nodes[id]
+    starts[id] = existing ? { x: existing.x, y: existing.y } : { x: node.x, y: node.y }
+  }
+  const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now()
+  const step = (now: number): void => {
+    const t = Math.min(1, Math.max(0, (now - startedAt) / durationMs))
+    const ease = 1 - Math.pow(1 - t, 3)
+    if (t >= 1) {
+      settleRafId = null
+      layout.value = target
+      return
+    }
+    const interpolated: Record<string, LayoutNode> = {}
+    for (const [id, goal] of Object.entries(target.nodes)) {
+      const start = starts[id] ?? goal
+      interpolated[id] = {
+        ...goal,
+        x: start.x + (goal.x - start.x) * ease,
+        y: start.y + (goal.y - start.y) * ease,
+      }
+    }
+    layout.value = {
+      ...target,
+      nodes: interpolated,
+    }
+    settleRafId = requestAnimationFrame(step)
+  }
+  settleRafId = requestAnimationFrame(step)
+}
+
 function handleDragNode(payload: { nodeId: string; x: number; y: number }): void {
   if (!layout.value) return
+  const target = layout.value.nodes[payload.nodeId]
+  if (!target) return
+  cancelSettleAnimation()
+  if (!preDragLayout) {
+    preDragLayout = layout.value
+  }
+  layout.value = {
+    ...layout.value,
+    nodes: {
+      ...layout.value.nodes,
+      [payload.nodeId]: {
+        ...target,
+        x: payload.x,
+        y: payload.y,
+      },
+    },
+  }
+}
+
+function handleDragEnd(payload: { nodeId: string; x: number; y: number; moved: boolean }): void {
+  const base = preDragLayout ?? layout.value
+  preDragLayout = null
+  if (!base || !payload.moved) return
   const bounds = canvasRef.value?.worldBounds?.() ?? { width: 1000, height: 700 }
-  layout.value = dragNode(layout.value, payload.nodeId, payload.x, payload.y, { bounds })
+  const settled = dragNode(base, payload.nodeId, payload.x, payload.y, { bounds, damping: 1 })
+  animateLayoutToTarget(settled, 420)
 }
 
 function handleSelect(nodeId: string): void {
@@ -760,10 +854,15 @@ function handleSelect(nodeId: string): void {
 
 function resetLayout(): void {
   if (!preview.value || graphStale.value || operationBusy.value) return
+  cancelSettleAnimation()
+  preDragLayout = null
   expandController?.abort()
   expandController = null
   expandBusyId.value = null
-  layout.value = buildInitialLayout(preview.value)
+  layout.value =
+    entityId.value === '' && activeSpacePath.value !== ''
+      ? buildNetworkLayout(preview.value)
+      : buildInitialLayout(preview.value)
   selectedId.value = preview.value.root_entity_id ?? layout.value.rootId
   canvasRef.value?.resetView()
 }
@@ -1128,8 +1227,180 @@ function applyPendingBroadcast(message: EryaBroadcast): void {
   }
 }
 
+function mergePreservingNodePositions(prev: LayoutState, next: LayoutState): LayoutState {
+  const mergedNodes: Record<string, LayoutNode> = {}
+  const occupied: LayoutNode[] = []
+  const newNodes: LayoutNode[] = []
+  for (const [id, node] of Object.entries(next.nodes)) {
+    const existing = prev.nodes[id]
+    if (existing) {
+      const preserved = { ...node, x: existing.x, y: existing.y }
+      mergedNodes[id] = preserved
+      occupied.push(preserved)
+    } else {
+      const fresh = { ...node }
+      mergedNodes[id] = fresh
+      newNodes.push(fresh)
+    }
+  }
+  const root = mergedNodes[next.rootId] ?? { x: 0, y: 0, radius: 30 }
+  const margin = 18
+  for (const fresh of newNodes) {
+    let dx = fresh.x - root.x
+    let dy = fresh.y - root.y
+    let dist = Math.hypot(dx, dy)
+    let angle = dist > 1e-3 ? Math.atan2(dy, dx) : 0
+    if (dist < 1e-3) {
+      dist = Math.max(140, root.radius + fresh.radius + margin + 60)
+      fresh.x = root.x + Math.cos(angle) * dist
+      fresh.y = root.y + Math.sin(angle) * dist
+    }
+    for (let attempt = 0; attempt < 48; attempt += 1) {
+      let collided = false
+      for (const other of occupied) {
+        const minDist = fresh.radius + other.radius + margin
+        if (Math.hypot(fresh.x - other.x, fresh.y - other.y) < minDist - 0.5) {
+          collided = true
+          break
+        }
+      }
+      if (!collided) break
+      dist += Math.max(fresh.radius * 2 + margin, 52)
+      angle += 0.18
+      fresh.x = root.x + Math.cos(angle) * dist
+      fresh.y = root.y + Math.sin(angle) * dist
+    }
+    occupied.push(fresh)
+  }
+  return {
+    ...next,
+    nodes: mergedNodes,
+  }
+}
+
+let silentSyncInFlight = false
+let silentSyncQueuedSpace: string | null = null
+
+async function loadSpaceGraph(
+  spacePath: string,
+  options: { silent?: boolean } = {},
+): Promise<void> {
+  const client = apiClient.value
+  if (typeof client.previewSpace !== 'function') {
+    error.value = '当前环境暂不支持目录全图加载'
+    loading.value = false
+    return
+  }
+  const silent = options.silent === true
+  if (silent && silentSyncInFlight) {
+    silentSyncQueuedSpace = spacePath
+    return
+  }
+  const token = ++loadToken
+  const sessionKey = currentSessionKey.value
+  let controller: AbortController
+  if (silent) {
+    silentSyncInFlight = true
+    controller = new AbortController()
+  } else {
+    silentSyncQueuedSpace = null
+    loadController?.abort()
+    controller = new AbortController()
+    loadController = controller
+    cancelSettleAnimation()
+    preDragLayout = null
+    loading.value = true
+    error.value = ''
+    conflict.value = false
+    graphStale.value = false
+    staleMessage.value = ''
+    ownerResolutionError.value = ''
+    evalResult.value = null
+    evalError.value = ''
+  }
+  try {
+    if ((!navEntityRegistry.value || silent) && typeof client.getCatalog === 'function') {
+      await refreshNavCatalog()
+    }
+    const resp = await client.previewSpace(spacePath, {
+      signal: controller.signal,
+      catalogRegistry: navEntityRegistry.value,
+    })
+    if (token !== loadToken || sessionKey !== currentSessionKey.value) return
+    preview.value = resp
+    if (resp.nodes.length === 0) {
+      layout.value = null
+      selectedId.value = null
+    } else {
+      const built = buildNetworkLayout(resp)
+      const prev = layout.value
+      layout.value = silent && prev ? mergePreservingNodePositions(prev, built) : built
+      if (!selectedId.value || !layout.value.nodes[selectedId.value]) {
+        selectedId.value = resp.root_entity_id || layout.value.rootId
+      }
+    }
+    if (silent) {
+      spaceSyncCount.value += 1
+    }
+  } catch (caught) {
+    if (isAbortError(caught)) return
+    if (token !== loadToken || sessionKey !== currentSessionKey.value) return
+    if (!silent) {
+      preview.value = null
+      layout.value = null
+      selectedId.value = null
+      error.value = `加载目录 ${spacePath} 图谱失败，请稍后重试`
+    }
+  } finally {
+    if (silent) {
+      silentSyncInFlight = false
+      const queued = silentSyncQueuedSpace
+      silentSyncQueuedSpace = null
+      if (queued && entityId.value === '' && activeSpacePath.value === queued) {
+        void loadSpaceGraph(queued, { silent: true })
+      }
+    } else if (token === loadToken) {
+      loading.value = false
+    }
+  }
+}
+
+function scheduleSpaceLiveSync(spacePath: string): void {
+  if (silentSyncInFlight) {
+    silentSyncQueuedSpace = spacePath
+    return
+  }
+  if (spaceSyncTimer !== null) {
+    // Throttle instead of trailing-debounce: keep the pending timer so rapid
+    // MCP mutations stream progressively onto the canvas instead of waiting
+    // until the entire burst finishes.
+    return
+  }
+  spaceSyncTimer = setTimeout(() => {
+    spaceSyncTimer = null
+    if (entityId.value !== '' || activeSpacePath.value !== spacePath) return
+    void loadSpaceGraph(spacePath, { silent: true })
+  }, 120)
+}
+
+function eventAffectsSpace(event: Record<string, unknown>, spacePath: string): boolean {
+  const evSpace = typeof event.space_path === 'string' ? event.space_path.trim() : ''
+  if (evSpace === spacePath) return true
+  if (spacePath === '/' && evSpace.startsWith('/')) return true
+  if (evSpace !== '' && evSpace.startsWith(`${spacePath}/`)) return true
+  const rawType = typeof event.type === 'string' ? event.type.toLowerCase() : ''
+  return evSpace === '' && (rawType.includes('entity') || rawType.includes('space') || rawType.includes('link'))
+}
+
 function handleBroadcast(message: EryaBroadcast): void {
   applyPendingBroadcast(message)
+  const spacePath = activeSpacePath.value
+  if (spacePath && entityId.value === '') {
+    const event = message.record?.event as unknown as Record<string, unknown> | undefined
+    if (event && eventAffectsSpace(event, spacePath)) {
+      scheduleSpaceLiveSync(spacePath)
+    }
+  }
   if (!message.delegationCompleted) return
   void revalidateDelegated(delegationEventTaskId(message))
 }
@@ -1153,14 +1424,19 @@ function fitToGraph(): void {
 }
 
 watch(
-  entityId,
-  (id) => {
-    if (id === '') {
-      resetTransientState()
-      loading.value = false
+  [entityId, activeSpacePath],
+  ([id, spacePath]) => {
+    if (id !== '') {
+      void loadGraph(id)
       return
     }
-    void loadGraph(id)
+    if (spacePath !== '') {
+      selectedSpaceFilter.value = spacePath
+      void loadSpaceGraph(spacePath)
+      return
+    }
+    resetTransientState()
+    loading.value = false
   },
   { immediate: true },
 )
@@ -1169,7 +1445,11 @@ watch(currentSessionKey, (key) => {
   if (key === lastSessionKey) return
   lastSessionKey = key
   resetTransientState()
-  if (entityId.value !== '') void loadGraph(entityId.value)
+  if (entityId.value !== '') {
+    void loadGraph(entityId.value)
+  } else if (activeSpacePath.value !== '') {
+    void loadSpaceGraph(activeSpacePath.value)
+  }
 })
 
 watch(selectedId, (id) => {
@@ -1214,6 +1494,12 @@ watch(
 )
 
 onBeforeUnmount(() => {
+  cancelSettleAnimation()
+  if (spaceSyncTimer !== null) {
+    clearTimeout(spaceSyncTimer)
+    spaceSyncTimer = null
+  }
+  preDragLayout = null
   loadToken += 1
   evalRun += 1
   revalidateRun += 1
@@ -1306,7 +1592,7 @@ onBeforeUnmount(() => {
       </div>
     </header>
 
-    <div v-if="!entityId" class="kg-view__empty-layout">
+    <div v-if="!entityId && !activeSpacePath" class="kg-view__empty-layout">
       <DirectoryNavSidebar
         mode="graph"
         title="目录包足迹"
@@ -1527,7 +1813,10 @@ onBeforeUnmount(() => {
           @refresh-catalog="refreshNavCatalog"
         />
         <main class="kg-view__canvas">
-          <div v-if="hasGraph" class="kg-view__preview-label" data-testid="preview-scope-label">
+          <div v-if="activeSpacePath && !entityId" class="kg-view__preview-label" data-testid="space-graph-scope-label">
+            目录全图：{{ activeSpacePath }}（{{ preview?.nodes.length ?? 0 }} 实体 · {{ preview?.edges.length ?? 0 }} 关系 · 实时同步）
+          </div>
+          <div v-else-if="hasGraph" class="kg-view__preview-label" data-testid="preview-scope-label">
             探索预览（独立于上方推演结果）
           </div>
           <div v-if="loading && !layout" class="kg-view__state" data-testid="graph-loading">
@@ -1535,6 +1824,13 @@ onBeforeUnmount(() => {
           </div>
           <div v-else-if="!layout && error" class="kg-view__state">
             图谱加载失败
+          </div>
+          <div
+            v-else-if="activeSpacePath && !entityId && !layout"
+            class="kg-view__state"
+            data-testid="space-graph-empty"
+          >
+            目录 {{ activeSpacePath }} 暂无实体，新录入的实体与关系将自动实时显示
           </div>
           <GraphCanvas
             v-else-if="layout"
@@ -1548,6 +1844,7 @@ onBeforeUnmount(() => {
             @expand="handleExpand"
             @collapse="handleCollapse"
             @drag-node="handleDragNode"
+            @drag-end="handleDragEnd"
           />
         </main>
 

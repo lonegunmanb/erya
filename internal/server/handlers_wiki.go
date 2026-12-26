@@ -91,13 +91,14 @@ const (
 )
 
 type wikiReadView struct {
-	cat         domain.CatalogState
-	principal   protocol.CallerPrincipal
-	obs         map[string]domain.Observation
-	claims      map[string]domain.Claim
-	claimSpaces map[string]string
-	mentions    map[string]domain.ScopedMention
-	ledgers     map[string]domain.SpaceLedger
+	cat              domain.CatalogState
+	principal        protocol.CallerPrincipal
+	obs              map[string]domain.Observation
+	claims           map[string]domain.Claim
+	claimSpaces      map[string]string
+	mentions         map[string]domain.ScopedMention
+	ledgers          map[string]domain.SpaceLedger
+	aliasToCanonical map[string]string
 }
 
 type wikiViewRefs struct {
@@ -140,13 +141,14 @@ func (r wikiViewRefs) addMarkdown(cat domain.CatalogState, markdown string) {
 
 func newWikiReadView(cat domain.CatalogState, principal protocol.CallerPrincipal) *wikiReadView {
 	return &wikiReadView{
-		cat:         cat,
-		principal:   principal,
-		obs:         map[string]domain.Observation{},
-		claims:      map[string]domain.Claim{},
-		claimSpaces: map[string]string{},
-		mentions:    map[string]domain.ScopedMention{},
-		ledgers:     map[string]domain.SpaceLedger{},
+		cat:              cat,
+		principal:        principal,
+		obs:              map[string]domain.Observation{},
+		claims:           map[string]domain.Claim{},
+		claimSpaces:      map[string]string{},
+		mentions:         map[string]domain.ScopedMention{},
+		ledgers:          map[string]domain.SpaceLedger{},
+		aliasToCanonical: map[string]string{},
 	}
 }
 
@@ -166,6 +168,15 @@ func (v *wikiReadView) addLedger(path string, ledger domain.SpaceLedger) {
 	for id, mention := range ledger.Mentions {
 		if _, exists := v.mentions[id]; !exists {
 			v.mentions[id] = mention
+		}
+	}
+	canon := domain.ResolveCanonicalMentions(ledger, 0)
+	for mentionID, canonID := range canon.CanonicalByMention {
+		if canonID == "" || canonID == mentionID {
+			continue
+		}
+		if _, exists := v.aliasToCanonical[mentionID]; !exists {
+			v.aliasToCanonical[mentionID] = canonID
 		}
 	}
 }
@@ -238,8 +249,22 @@ func (h *wikiHandlers) loadView(
 	return view, nil
 }
 
+func (v *wikiReadView) canonicalEntityID(entityID string) string {
+	if _, registered := wikiLiveMeta(v.cat, entityID); registered {
+		return entityID
+	}
+	if canonID, ok := v.aliasToCanonical[entityID]; ok && canonID != "" {
+		return canonID
+	}
+	return entityID
+}
+
 func (v *wikiReadView) CanReadEntity(entityID string) bool {
-	return wikiCanReadEntity(v.cat, v.principal, entityID)
+	if _, registered := wikiLiveMeta(v.cat, entityID); registered {
+		return wikiCanReadEntity(v.cat, v.principal, entityID)
+	}
+	canonID, ok := v.aliasToCanonical[entityID]
+	return ok && wikiCanReadEntity(v.cat, v.principal, canonID)
 }
 
 func (v *wikiReadView) CanReadObservation(observationID string) bool {
@@ -327,11 +352,21 @@ func hydrateWikiRead(view *wikiReadView, doc collab.WikiDocument, redacted strin
 		if _, exists := resp.Entities[id]; exists {
 			return
 		}
-		m, ok := wikiLiveMeta(view.cat, id)
+		canonID := view.canonicalEntityID(id)
+		m, ok := wikiLiveMeta(view.cat, canonID)
 		if !ok {
 			return
 		}
-		resp.Entities[id] = WikiEntity{Name: view.entityName(id), Visibility: m.Visibility, SpacePath: m.OwnerSpacePath}
+		canonicalRef := ""
+		if canonID != id {
+			canonicalRef = canonID
+		}
+		resp.Entities[id] = WikiEntity{
+			Name:              view.entityName(id),
+			Visibility:        m.Visibility,
+			SpacePath:         m.OwnerSpacePath,
+			CanonicalEntityID: canonicalRef,
+		}
 	}
 	addObs := func(obsID string) {
 		if obsID == "" || !view.CanReadObservation(obsID) {

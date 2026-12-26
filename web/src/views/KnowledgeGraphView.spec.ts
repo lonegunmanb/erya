@@ -267,6 +267,8 @@ class FakeGraphApi implements GraphApi {
 
   private readonly linkStatuses: Record<string, string> = {}
 
+  previewSpace?: GraphApi['previewSpace']
+
   constructor(private readonly handlers: Handlers = {}) {}
 
   preview(
@@ -1712,6 +1714,98 @@ describe('KnowledgeGraphView QC regression guards', () => {
     expect(expansionCalls).toBe(2)
     expect(wrapper.find('[data-testid="graph-node-ent:new"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="graph-node-edge:lnk-new"]').exists()).toBe(true)
+  })
+
+  it('renders full space graph when selecting a directory and live-syncs mutations in that space', async () => {
+    vi.useFakeTimers()
+    try {
+      let spaceCalls = 0
+      const api = new FakeGraphApi()
+      const spacePreviewV1: GraphPreviewResp = {
+        root_entity_id: 'person:megan',
+        nodes: [
+          { entity_id: 'person:megan', label: 'Dr. Megan Tillman', visible_spaces: ['/poi/s1e04'], total_degree: 1 },
+          { entity_id: 'person:benton', label: 'Andrew Benton', visible_spaces: ['/poi/s1e04'], total_degree: 1 },
+        ],
+        edges: [
+          {
+            space_path: '/poi/s1e04',
+            from_entity: 'person:megan',
+            to_entity: 'person:benton',
+            predicate: 'plans_revenge_on',
+            link_status: 'ACTIVE',
+            epistemic_status: 'SUPPORTED',
+          },
+        ],
+        standalone_claims: [],
+        observations: [],
+      }
+      const spacePreviewV2: GraphPreviewResp = {
+        ...spacePreviewV1,
+        nodes: [
+          ...spacePreviewV1.nodes,
+          { entity_id: 'person:reese', label: 'John Reese', visible_spaces: ['/poi/s1e04'], total_degree: 1 },
+        ],
+        edges: [
+          ...spacePreviewV1.edges,
+          {
+            space_path: '/poi/s1e04',
+            from_entity: 'person:reese',
+            to_entity: 'person:megan',
+            predicate: 'intervened_to_stop',
+            link_status: 'ACTIVE',
+            epistemic_status: 'SUPPORTED',
+          },
+        ],
+      }
+      api.previewSpace = vi.fn(async () => {
+        spaceCalls += 1
+        return spaceCalls === 1 ? spacePreviewV1 : spacePreviewV2
+      })
+
+      const router = createEryaRouter(createMemoryHistory())
+      await router.push({ name: 'graph', query: { space: '/poi/s1e04' } })
+      await router.isReady()
+
+      const wrapper = mount(KnowledgeGraphView, {
+        props: { api },
+        global: { plugins: [router] },
+        attachTo: document.body,
+      })
+      mounted.push(wrapper)
+      await flushPromises()
+      await flushPromises()
+
+      expect(spaceCalls).toBe(1)
+      expect(wrapper.find('[data-testid="space-graph-scope-label"]').text()).toContain('/poi/s1e04')
+      expect(wrapper.find('[data-testid="graph-node-person:megan"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="graph-node-person:benton"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="graph-node-person:reese"]').exists()).toBe(false)
+
+      // Live broadcast in /poi/s1e04 triggers silent space re-sync
+      applyStreamFrame({
+        kind: 'event',
+        journal_epoch: 1,
+        next_cursor: 101,
+        record: {
+          cursor: 101,
+          journal_epoch: 1,
+          event: {
+            type: 'erya.space.mutation_committed',
+            space_path: '/poi/s1e04',
+            summary: 'add John Reese intervention',
+          },
+        },
+      })
+      vi.advanceTimersByTime(250)
+      await flushPromises()
+      await flushPromises()
+
+      expect(spaceCalls).toBe(2)
+      expect(wrapper.find('[data-testid="graph-node-person:reese"]').exists()).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
 })

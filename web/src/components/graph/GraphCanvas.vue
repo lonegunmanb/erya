@@ -53,26 +53,31 @@ const emit = defineEmits<{
   expand: [nodeId: string]
   collapse: [nodeId: string]
   'drag-node': [payload: { nodeId: string; x: number; y: number }]
-  'drag-end': []
+  'drag-end': [payload: { nodeId: string; x: number; y: number; moved: boolean }]
 }>()
 
 const svgEl = ref<SVGSVGElement | null>(null)
 const transform = ref<ViewportTransform>({ scale: 1, x: 0, y: 0 })
 const canvasWidth = ref(props.width)
 const canvasHeight = ref(props.height)
+let resizeObserver: ResizeObserver | null = null
 
 const dragging = ref<{
   nodeId: string
-  startX: number
-  startY: number
-  originX: number
-  originY: number
+  pointerId: number
+  startClientX: number
+  startClientY: number
+  grabOffsetX: number
+  grabOffsetY: number
+  lastX: number
+  lastY: number
 } | null>(null)
 let didDrag = false
 
 const panning = ref<{
-  startX: number
-  startY: number
+  pointerId: number
+  startClientX: number
+  startClientY: number
   originX: number
   originY: number
 } | null>(null)
@@ -321,9 +326,15 @@ function nodeTransform(node: LayoutNode): string {
 }
 
 
+let skipNextClickNodeId: string | null = null
+
 function onNodeClick(node: LayoutNode): void {
   if (didDrag) {
     didDrag = false
+    return
+  }
+  if (skipNextClickNodeId === node.id) {
+    skipNextClickNodeId = null
     return
   }
   emit('select', node.id)
@@ -381,55 +392,110 @@ function worldBounds(): {
   return { minX, minY, maxX, maxY, width: maxX - minX, height: maxY - minY }
 }
 
+function capturePointer(pointerId: number | undefined): void {
+  if (typeof pointerId !== 'number') return
+  try {
+    svgEl.value?.setPointerCapture?.(pointerId)
+  } catch {
+    // Synthetic or JSDOM pointer events may not have an active pointerId.
+  }
+}
+
+function releasePointer(pointerId: number | undefined): void {
+  if (typeof pointerId !== 'number') return
+  try {
+    if (svgEl.value?.hasPointerCapture?.(pointerId)) {
+      svgEl.value.releasePointerCapture(pointerId)
+    }
+  } catch {
+    // Ignore release errors on detached or synthetic pointers.
+  }
+}
+
 function beginNodeDrag(event: PointerEvent, node: LayoutNode): void {
   if (event.button !== undefined && event.button !== 0) return
   didDrag = false
+  skipNextClickNodeId = null
+  const world = clientToWorld(event.clientX, event.clientY)
   dragging.value = {
     nodeId: node.id,
-    startX: event.clientX,
-    startY: event.clientY,
-    originX: node.x,
-    originY: node.y,
+    pointerId: event.pointerId,
+    startClientX: event.clientX,
+    startClientY: event.clientY,
+    grabOffsetX: node.x - world.x,
+    grabOffsetY: node.y - world.y,
+    lastX: node.x,
+    lastY: node.y,
   }
 }
 
 function beginPan(event: PointerEvent): void {
   if (event.button !== undefined && event.button !== 0) return
   panning.value = {
-    startX: event.clientX,
-    startY: event.clientY,
+    pointerId: event.pointerId,
+    startClientX: event.clientX,
+    startClientY: event.clientY,
     originX: transform.value.x,
     originY: transform.value.y,
   }
+  capturePointer(event.pointerId)
 }
 
 function handlePointerMove(event: PointerEvent): void {
   if (dragging.value) {
-    const dx = event.clientX - dragging.value.startX
-    const dy = event.clientY - dragging.value.startY
-    if (Math.hypot(dx, dy) > 3) didDrag = true
+    const dxScreen = event.clientX - dragging.value.startClientX
+    const dyScreen = event.clientY - dragging.value.startClientY
+    if (!didDrag && Math.hypot(dxScreen, dyScreen) > 3) {
+      didDrag = true
+      capturePointer(dragging.value.pointerId)
+    }
+    if (!didDrag) return
+    const world = clientToWorld(event.clientX, event.clientY)
+    const nextX = world.x + dragging.value.grabOffsetX
+    const nextY = world.y + dragging.value.grabOffsetY
+    dragging.value.lastX = nextX
+    dragging.value.lastY = nextY
     emit('drag-node', {
       nodeId: dragging.value.nodeId,
-      x: dragging.value.originX + dx / transform.value.scale,
-      y: dragging.value.originY + dy / transform.value.scale,
+      x: nextX,
+      y: nextY,
     })
     return
   }
   if (panning.value) {
+    const startCanvas = clientToCanvas(panning.value.startClientX, panning.value.startClientY)
+    const curCanvas = clientToCanvas(event.clientX, event.clientY)
     transform.value = {
       ...transform.value,
-      x: panning.value.originX + (event.clientX - panning.value.startX),
-      y: panning.value.originY + (event.clientY - panning.value.startY),
+      x: panning.value.originX + (curCanvas.x - startCanvas.x),
+      y: panning.value.originY + (curCanvas.y - startCanvas.y),
     }
   }
 }
 
 function handlePointerUp(): void {
   if (dragging.value) {
-    emit('drag-end')
+    const finished = dragging.value
+    const moved = didDrag
+    dragging.value = null
+    releasePointer(finished.pointerId)
+    if (!moved) {
+      skipNextClickNodeId = finished.nodeId
+      emit('select', finished.nodeId)
+    }
+    emit('drag-end', {
+      nodeId: finished.nodeId,
+      x: finished.lastX,
+      y: finished.lastY,
+      moved,
+    })
+    return
   }
-  dragging.value = null
-  panning.value = null
+  if (panning.value) {
+    const finished = panning.value
+    panning.value = null
+    releasePointer(finished.pointerId)
+  }
 }
 
 function onWheel(event: WheelEvent): void {
@@ -484,13 +550,23 @@ watch(
 onMounted(() => {
   measure()
   fitToGraph()
+  if (typeof ResizeObserver !== 'undefined' && svgEl.value) {
+    resizeObserver = new ResizeObserver(() => {
+      measure()
+    })
+    resizeObserver.observe(svgEl.value)
+  }
   window.addEventListener('pointermove', handlePointerMove)
   window.addEventListener('pointerup', handlePointerUp)
+  window.addEventListener('pointercancel', handlePointerUp)
 })
 
 onBeforeUnmount(() => {
+  resizeObserver?.disconnect()
+  resizeObserver = null
   window.removeEventListener('pointermove', handlePointerMove)
   window.removeEventListener('pointerup', handlePointerUp)
+  window.removeEventListener('pointercancel', handlePointerUp)
 })
 
 defineExpose({
@@ -507,6 +583,7 @@ defineExpose({
     <svg
       ref="svgEl"
       class="graph-canvas"
+      :class="{ 'is-dragging': dragging !== null || panning !== null }"
       data-testid="graph-canvas"
       :viewBox="`0 0 ${canvasWidth} ${canvasHeight}`"
       role="application"
@@ -1035,14 +1112,20 @@ defineExpose({
   min-height: 420px;
   cursor: grab;
   user-select: none;
+  touch-action: none;
 }
 
-.graph-canvas:active {
+.graph-canvas:active,
+.graph-canvas.is-dragging {
   cursor: grabbing;
 }
 
 .graph-node {
-  cursor: pointer;
+  cursor: grab;
+}
+
+.graph-canvas.is-dragging .graph-node {
+  cursor: grabbing;
 }
 
 .graph-node__toggle {

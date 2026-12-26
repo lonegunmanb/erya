@@ -1944,10 +1944,11 @@ function renderEntityPrimitive(state: RenderState, prim: ParsedPrimitive): VNode
     return renderRedactedEntity()
   }
   const hydrated = state.context.hydration?.entities?.[id]
+  const resolvedId = hydrated?.canonical_entity_id || id
   const name = prim.text && !hydrated ? prim.text : entityDisplayName(state, id)
   const selection: WikiSelection = {
     kind: 'entity',
-    entityId: id,
+    entityId: resolvedId,
     targetName: name,
     sourceStart: prim.jsStart,
     sourceEnd: prim.jsEnd,

@@ -18,6 +18,7 @@ export interface WikiEntity {
   name: string
   visibility: string
   space_path: string
+  canonical_entity_id?: string
 }
 
 export interface WikiClaim {

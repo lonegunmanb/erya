@@ -69,6 +69,7 @@ export interface LayoutState {
   nodes: Record<string, LayoutNode>
   edges: LayoutEdge[]
   rootId: string
+  layoutMode?: 'radial' | 'network'
   expanded: Record<string, boolean>
   childrenByParent: Record<string, string[]>
   branchAngles: Record<string, number>
@@ -352,8 +353,24 @@ function extractElements(resp: GraphPreviewResp): RawElement {
   }
 
   for (const [id, node] of Object.entries(nodes)) {
-    node.ring = (entityDepth[id] ?? 0) * 2
-    if (id !== rootId) node.branchId = branchOf[id]
+    if (id === rootId) {
+      node.ring = 0
+      continue
+    }
+    const depth = entityDepth[id]
+    if (depth === undefined) {
+      // Unreached / disconnected entities must NEVER fall back to ring 0 (0, 0),
+      // which stacks them directly on top of the root node. Give each its own spoke on ring 2.
+      entityDepth[id] = 1
+      branchOf[id] = id
+      if (!branchOrder.includes(id)) branchOrder.push(id)
+      node.ring = 2
+      node.branchId = id
+    } else {
+      node.ring = depth * 2
+      node.branchId = branchOf[id] ?? id
+      if (!branchOrder.includes(node.branchId)) branchOrder.push(node.branchId)
+    }
   }
 
   const claimNodes: Record<string, LayoutNode> = {}
@@ -582,6 +599,43 @@ function initialPositionElements(raw: RawElement): LayoutState {
     }
   }
 
+  // Deterministic radial collision resolution: if dense branches or many siblings
+  // overlap on the same ring, push colliding non-root nodes radially outward along
+  // their own spoke angle so zero nodes stack on top of each other and zero edge
+  // crossings are introduced.
+  const nonRoot = Object.values(nodes)
+    .filter((node) => node.id !== raw.rootId)
+    .sort((a, b) => a.ring - b.ring || a.id.localeCompare(b.id))
+  const placed: LayoutNode[] = root ? [root] : []
+  for (const node of nonRoot) {
+    let angle = Math.atan2(node.y, node.x)
+    let dist = Math.hypot(node.x, node.y)
+    if (dist < 1e-3) {
+      angle =
+        node.branchId && raw.branchAngles[node.branchId] !== undefined
+          ? raw.branchAngles[node.branchId]
+          : 0
+      dist = ringRadius(Math.max(node.ring, 1))
+      node.x = Math.cos(angle) * dist
+      node.y = Math.sin(angle) * dist
+    }
+    for (let attempt = 0; attempt < 48; attempt += 1) {
+      let collided = false
+      for (const other of placed) {
+        const minDist = node.radius + other.radius + COLLISION_MARGIN
+        if (Math.hypot(node.x - other.x, node.y - other.y) < minDist - 0.5) {
+          collided = true
+          break
+        }
+      }
+      if (!collided) break
+      dist += Math.max(node.radius * 2 + COLLISION_MARGIN, 48)
+      node.x = Math.cos(angle) * dist
+      node.y = Math.sin(angle) * dist
+    }
+    placed.push(node)
+  }
+
   return {
     nodes,
     edges: raw.edges.map((edge) => ({ ...edge })),
@@ -602,6 +656,444 @@ export function buildInitialLayout(resp: GraphPreviewResp): LayoutState {
   for (const edge of state.edges) baselineEdgeIds[edge.id] = true
   return {
     ...state,
+    layoutMode: 'radial',
+    baselineNodeIds,
+    baselineEdgeIds,
+    expansionLedger: {},
+  }
+}
+
+function pointToSegmentDistance(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+): number {
+  const dx = bx - ax
+  const dy = by - ay
+  const lenSq = dx * dx + dy * dy
+  if (lenSq <= 1e-9) return Math.hypot(px - ax, py - ay)
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq))
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy))
+}
+
+function countEntityEdgeCrossings(
+  pos: Record<string, { x: number; y: number }>,
+  pairs: Array<[string, string]>,
+): number {
+  let crossings = 0
+  for (let i = 0; i < pairs.length; i += 1) {
+    const [a1, b1] = pairs[i]
+    const p1 = pos[a1]
+    const q1 = pos[b1]
+    if (!p1 || !q1) continue
+    for (let j = i + 1; j < pairs.length; j += 1) {
+      const [a2, b2] = pairs[j]
+      if (a1 === a2 || a1 === b2 || b1 === a2 || b1 === b2) continue
+      const p2 = pos[a2]
+      const q2 = pos[b2]
+      if (!p2 || !q2) continue
+      if (segmentsIntersect(p1, q1, p2, q2)) crossings += 1
+    }
+  }
+  return crossings
+}
+
+function placeBetweenEndpoints(
+  claims: LayoutNode[],
+  fromPos: { x: number; y: number },
+  toPos: { x: number; y: number },
+  spacing = 68,
+): void {
+  const midX = (fromPos.x + toPos.x) / 2
+  const midY = (fromPos.y + toPos.y) / 2
+  const dx = toPos.x - fromPos.x
+  const dy = toPos.y - fromPos.y
+  const len = Math.hypot(dx, dy)
+  const nx = len > 1e-6 ? -dy / len : 0
+  const ny = len > 1e-6 ? dx / len : 1
+  const ordered = [...claims].sort((a, b) => a.id.localeCompare(b.id))
+  const count = ordered.length
+  for (let i = 0; i < count; i += 1) {
+    const offset = (i - (count - 1) / 2) * spacing
+    ordered[i].x = midX + nx * offset
+    ordered[i].y = midY + ny * offset
+  }
+}
+
+/**
+ * Entity-first network layout for multi-entity space graphs:
+ * 1. Lays out connected entities with deterministic force-directed spacing +
+ *    crossing-reduction swaps + node-to-edge clearance pushing.
+ * 2. Places isolated entities (degree 0) in a clean outer column.
+ * 3. Places every 2-entity relation diamond directly at the midpoint between
+ *    its two entities (fanning parallel relations perpendicularly).
+ * 4. Places standalone claims and observations in the clearest open direction
+ *    away from all entities, diamonds, and relation segments.
+ */
+export function buildNetworkLayout(resp: GraphPreviewResp): LayoutState {
+  const raw = extractElements(resp)
+  const nodes: Record<string, LayoutNode> = {}
+  for (const [id, node] of Object.entries(raw.nodes)) {
+    nodes[id] = { ...node }
+  }
+
+  const entityIds = Object.values(nodes)
+    .filter((n) => n.kind === 'entity' || n.kind === 'opaque')
+    .map((n) => n.id)
+    .sort()
+
+  // Collect unique unordered entity-entity edges from 2-entity claims.
+  const pairSet = new Set<string>()
+  const entityPairs: Array<[string, string]> = []
+  const adj = new Map<string, Set<string>>()
+  for (const id of entityIds) adj.set(id, new Set())
+
+  const pairClaims = new Map<string, LayoutNode[]>()
+  const standaloneClaims: LayoutNode[] = []
+  for (const node of Object.values(nodes)) {
+    if (node.kind !== 'claim') continue
+    const a = node.fromEntity
+    const b = node.toEntity
+    if (!node.standalone && a && b && a !== b && nodes[a] && nodes[b]) {
+      const [lo, hi] = a < b ? [a, b] : [b, a]
+      const key = `${lo}||${hi}`
+      const list = pairClaims.get(key) ?? []
+      list.push(node)
+      pairClaims.set(key, list)
+      if (!pairSet.has(key)) {
+        pairSet.add(key)
+        entityPairs.push([lo, hi])
+        adj.get(lo)?.add(hi)
+        adj.get(hi)?.add(lo)
+      }
+    } else {
+      standaloneClaims.push(node)
+    }
+  }
+
+  const connectedEntities = entityIds.filter((id) => (adj.get(id)?.size ?? 0) > 0)
+  const isolatedEntities = entityIds.filter((id) => (adj.get(id)?.size ?? 0) === 0)
+
+  const pos: Record<string, { x: number; y: number }> = {}
+
+  if (connectedEntities.length === 1) {
+    pos[connectedEntities[0]] = { x: 0, y: 0 }
+  } else if (connectedEntities.length > 1) {
+    // Deterministic BFS ordering on an initial circle reduces initial crossings.
+    const bfsOrder: string[] = []
+    const seen = new Set<string>()
+    const seeds = [...connectedEntities].sort(
+      (a, b) => (adj.get(b)?.size ?? 0) - (adj.get(a)?.size ?? 0) || a.localeCompare(b),
+    )
+    for (const seed of seeds) {
+      if (seen.has(seed)) continue
+      seen.add(seed)
+      const q = [seed]
+      while (q.length > 0) {
+        const cur = q.shift() as string
+        bfsOrder.push(cur)
+        const nbrs = [...(adj.get(cur) ?? [])].sort()
+        for (const nbr of nbrs) {
+          if (!seen.has(nbr)) {
+            seen.add(nbr)
+            q.push(nbr)
+          }
+        }
+      }
+    }
+
+    const n = bfsOrder.length
+    const idealLen = Math.max(300, Math.min(420, 260 + n * 10))
+    const initR = Math.max(idealLen * 0.85, (n * 150) / (Math.PI * 2))
+    bfsOrder.forEach((id, idx) => {
+      const angle = -Math.PI / 2 + (idx * Math.PI * 2) / n
+      pos[id] = { x: Math.cos(angle) * initR, y: Math.sin(angle) * initR }
+    })
+
+    // Stage 1a: Deterministic Fruchterman-Reingold force-directed layout.
+    const iterations = 160
+    const k = idealLen
+    for (let iter = 0; iter < iterations; iter += 1) {
+      const disp: Record<string, { dx: number; dy: number }> = {}
+      for (const id of bfsOrder) disp[id] = { dx: 0, dy: 0 }
+
+      // Pairwise repulsion between all connected entities.
+      for (let i = 0; i < n; i += 1) {
+        const u = bfsOrder[i]
+        const pu = pos[u]
+        for (let j = i + 1; j < n; j += 1) {
+          const v = bfsOrder[j]
+          const pv = pos[v]
+          let dx = pu.x - pv.x
+          let dy = pu.y - pv.y
+          let dist = Math.hypot(dx, dy)
+          if (dist < 1) {
+            dx = ((i + j) % 2 === 0 ? 1 : -1) * 1.5
+            dy = 1.5
+            dist = Math.hypot(dx, dy)
+          }
+          const force = (k * k) / dist + (dist < 220 ? ((220 - dist) * 6) : 0)
+          const fx = (dx / dist) * force
+          const fy = (dy / dist) * force
+          disp[u].dx += fx
+          disp[u].dy += fy
+          disp[v].dx -= fx
+          disp[v].dy -= fy
+        }
+      }
+
+      // Spring attraction along entity edges (extra length when parallel claims exist).
+      for (const [u, v] of entityPairs) {
+        const pu = pos[u]
+        const pv = pos[v]
+        const dx = pu.x - pv.x
+        const dy = pu.y - pv.y
+        const dist = Math.max(Math.hypot(dx, dy), 1)
+        const parallelCount = pairClaims.get(`${u}||${v}`)?.length ?? 1
+        const targetLen = k + Math.max(0, parallelCount - 1) * 45
+        const force = ((dist - targetLen) * dist) / (targetLen * 1.2)
+        const fx = (dx / dist) * force
+        const fy = (dy / dist) * force
+        disp[u].dx -= fx
+        disp[u].dy -= fy
+        disp[v].dx += fx
+        disp[v].dy += fy
+      }
+
+      // Mild centering gravity so disconnected components stay cohesive.
+      for (const id of bfsOrder) {
+        disp[id].dx -= pos[id].x * 0.04
+        disp[id].dy -= pos[id].y * 0.04
+      }
+
+      const temp = (1 - iter / iterations) * 90 + 4
+      for (const id of bfsOrder) {
+        const d = disp[id]
+        const mag = Math.hypot(d.dx, d.dy)
+        if (mag > 1e-6) {
+          const step = Math.min(mag, temp)
+          pos[id].x += (d.dx / mag) * step
+          pos[id].y += (d.dy / mag) * step
+        }
+      }
+    }
+
+    // Stage 1b: 2-opt swap crossing reduction on crossing edge pairs.
+    let currentCrossings = countEntityEdgeCrossings(pos, entityPairs)
+    for (let pass = 0; pass < 6 && currentCrossings > 0; pass += 1) {
+      let improved = false
+      for (let i = 0; i < entityPairs.length && currentCrossings > 0; i += 1) {
+        for (let j = i + 1; j < entityPairs.length && currentCrossings > 0; j += 1) {
+          const [a1, b1] = entityPairs[i]
+          const [a2, b2] = entityPairs[j]
+          if (a1 === a2 || a1 === b2 || b1 === a2 || b1 === b2) continue
+          if (!segmentsIntersect(pos[a1], pos[b1], pos[a2], pos[b2])) continue
+          const candidates: Array<[string, string]> = [
+            [b1, a2],
+            [b1, b2],
+            [a1, a2],
+            [a1, b2],
+          ]
+          for (const [u, v] of candidates) {
+            const tmp = pos[u]
+            pos[u] = pos[v]
+            pos[v] = tmp
+            const nextCrossings = countEntityEdgeCrossings(pos, entityPairs)
+            if (nextCrossings < currentCrossings) {
+              currentCrossings = nextCrossings
+              improved = true
+              break
+            }
+            pos[v] = pos[u]
+            pos[u] = tmp
+          }
+        }
+      }
+      if (!improved) break
+    }
+
+    // Stage 1c: Push entities away from unrelated edges & enforce minimum entity separation.
+    const minEntityEdgeClearance = 100
+    const minEntityDist = 200
+    for (let pass = 0; pass < 24; pass += 1) {
+      let moved = false
+      for (const id of bfsOrder) {
+        const p = pos[id]
+        for (const [u, v] of entityPairs) {
+          if (id === u || id === v) continue
+          const a = pos[u]
+          const b = pos[v]
+          const dist = pointToSegmentDistance(p.x, p.y, a.x, a.y, b.x, b.y)
+          if (dist < minEntityEdgeClearance) {
+            const sx = b.x - a.x
+            const sy = b.y - a.y
+            const sLen = Math.max(Math.hypot(sx, sy), 1)
+            const t = Math.max(0, Math.min(1, ((p.x - a.x) * sx + (p.y - a.y) * sy) / (sLen * sLen)))
+            const projX = a.x + t * sx
+            const projY = a.y + t * sy
+            let nx = p.x - projX
+            let ny = p.y - projY
+            const nLen = Math.hypot(nx, ny)
+            if (nLen < 1e-3) {
+              nx = -sy / sLen
+              ny = sx / sLen
+            } else {
+              nx /= nLen
+              ny /= nLen
+            }
+            const push = (minEntityEdgeClearance - dist) * 0.6
+            p.x += nx * push
+            p.y += ny * push
+            moved = true
+          }
+        }
+      }
+      for (let i = 0; i < n; i += 1) {
+        const pu = pos[bfsOrder[i]]
+        for (let j = i + 1; j < n; j += 1) {
+          const pv = pos[bfsOrder[j]]
+          const dx = pu.x - pv.x
+          const dy = pu.y - pv.y
+          const dist = Math.hypot(dx, dy)
+          if (dist < minEntityDist) {
+            const safeDist = Math.max(dist, 1)
+            const push = (minEntityDist - dist) * 0.55
+            const ux = dist < 1 ? 1 : dx / safeDist
+            const uy = dist < 1 ? 0 : dy / safeDist
+            pu.x += ux * push
+            pu.y += uy * push
+            pv.x -= ux * push
+            pv.y -= uy * push
+            moved = true
+          }
+        }
+      }
+      if (!moved) break
+    }
+
+    // Recenter connected network around origin.
+    let cx = 0
+    let cy = 0
+    for (const id of bfsOrder) {
+      cx += pos[id].x
+      cy += pos[id].y
+    }
+    cx /= n
+    cy /= n
+    for (const id of bfsOrder) {
+      pos[id].x -= cx
+      pos[id].y -= cy
+    }
+  }
+
+  // Stage 2: Place isolated entities neatly in a left-side column clear of the network.
+  if (isolatedEntities.length > 0) {
+    let minX = 0
+    for (const p of Object.values(pos)) {
+      if (p.x < minX) minX = p.x
+    }
+    const colX = connectedEntities.length > 0 ? minX - 240 : 0
+    const rowStep = 136
+    const startY = -((isolatedEntities.length - 1) * rowStep) / 2
+    isolatedEntities.forEach((id, idx) => {
+      pos[id] = { x: colX, y: startY + idx * rowStep }
+    })
+  }
+
+  for (const id of entityIds) {
+    const p = pos[id] ?? { x: 0, y: 0 }
+    nodes[id].x = p.x
+    nodes[id].y = p.y
+    nodes[id].ring = id === raw.rootId ? 0 : 2
+  }
+
+  // Stage 3: Place 2-entity relation diamonds directly between their two entities.
+  const placedNodes: LayoutNode[] = entityIds.map((id) => nodes[id])
+  for (const [key, claims] of pairClaims.entries()) {
+    const [u, v] = key.split('||')
+    const pu = nodes[u]
+    const pv = nodes[v]
+    if (!pu || !pv) continue
+    placeBetweenEndpoints(claims, pu, pv, 68)
+    for (const claim of claims) placedNodes.push(claim)
+  }
+
+  // Helper: find clearest open position around an anchor away from nodes & entity edges.
+  const findClearestSpot = (
+    anchor: { x: number; y: number },
+    radius: number,
+    radii: number[],
+  ): { x: number; y: number } => {
+    let best = { x: anchor.x + radii[0], y: anchor.y }
+    let bestScore = Number.NEGATIVE_INFINITY
+    for (const dist of radii) {
+      for (let step = 0; step < SCAN_DIRECTIONS; step += 1) {
+        const angle = (step * Math.PI * 2) / SCAN_DIRECTIONS
+        const cx = anchor.x + Math.cos(angle) * dist
+        const cy = anchor.y + Math.sin(angle) * dist
+        let minNodeGap = Number.POSITIVE_INFINITY
+        for (const other of placedNodes) {
+          const gap = Math.hypot(cx - other.x, cy - other.y) - (radius + other.radius + COLLISION_MARGIN)
+          if (gap < minNodeGap) minNodeGap = gap
+        }
+        let minEdgeGap = Number.POSITIVE_INFINITY
+        for (const [u, v] of entityPairs) {
+          const a = nodes[u]
+          const b = nodes[v]
+          if (!a || !b) continue
+          const d = pointToSegmentDistance(cx, cy, a.x, a.y, b.x, b.y) - (radius + 14)
+          if (d < minEdgeGap) minEdgeGap = d
+        }
+        const score = Math.min(minNodeGap, minEdgeGap * 0.85) - dist * 0.08
+        if (score > bestScore) {
+          bestScore = score
+          best = { x: cx, y: cy }
+        }
+      }
+      if (bestScore >= 6) break
+    }
+    return best
+  }
+
+  // Place standalone single-entity claims in the clearest open direction around their owner.
+  standaloneClaims.sort((a, b) => a.id.localeCompare(b.id))
+  for (const claim of standaloneClaims) {
+    const owner = nodes[claim.entityId ?? claim.fromEntity ?? raw.rootId] ?? { x: 0, y: 0 }
+    const spot = findClearestSpot(owner, claim.radius, [112, 160, 210])
+    claim.x = spot.x
+    claim.y = spot.y
+    placedNodes.push(claim)
+  }
+
+  // Stage 4: Place observations in the clearest open direction around their parent diamond.
+  const obsNodes = Object.values(nodes)
+    .filter((n) => n.kind === 'observation')
+    .sort((a, b) => a.id.localeCompare(b.id))
+  for (const obs of obsNodes) {
+    const parent = nodes[obs.parentId ?? raw.rootId] ?? { x: 0, y: 0 }
+    const spot = findClearestSpot(parent, obs.radius, [78, 122, 168, 214])
+    obs.x = spot.x
+    obs.y = spot.y
+    placedNodes.push(obs)
+  }
+
+  const baselineNodeIds: Record<string, boolean> = {}
+  for (const id of Object.keys(nodes)) baselineNodeIds[id] = true
+  const baselineEdgeIds: Record<string, boolean> = {}
+  for (const edge of raw.edges) baselineEdgeIds[edge.id] = true
+
+  return {
+    nodes,
+    edges: raw.edges.map((edge) => ({ ...edge })),
+    rootId: raw.rootId,
+    layoutMode: 'network',
+    expanded: {},
+    childrenByParent: {},
+    branchAngles: {},
+    canonicalBranchAngles: {},
     baselineNodeIds,
     baselineEdgeIds,
     expansionLedger: {},
@@ -1330,6 +1822,43 @@ export function dragNode(
     childrenByParent: cloneChildren(state.childrenByParent),
   }
 
+  // In network layout mode, every node drags freely to (x, y); dragging an entity
+  // keeps its incident 2-entity relation diamonds neatly centered between endpoints.
+  if (state.layoutMode === 'network') {
+    const moved = nodes[nodeId]
+    const dx = x - moved.x
+    const dy = y - moved.y
+    moved.x = x
+    moved.y = y
+    if (moved.kind === 'entity' || moved.kind === 'opaque') {
+      const incidentPairs = new Map<string, LayoutNode[]>()
+      for (const candidate of Object.values(nodes)) {
+        if (candidate.kind !== 'claim') continue
+        if (candidate.standalone && (candidate.entityId === nodeId || candidate.fromEntity === nodeId)) {
+          candidate.x += dx
+          candidate.y += dy
+          continue
+        }
+        const a = candidate.fromEntity
+        const b = candidate.toEntity
+        if (!candidate.standalone && a && b && a !== b && (a === nodeId || b === nodeId) && nodes[a] && nodes[b]) {
+          const [lo, hi] = a < b ? [a, b] : [b, a]
+          const key = `${lo}||${hi}`
+          const list = incidentPairs.get(key) ?? []
+          list.push(candidate)
+          incidentPairs.set(key, list)
+        }
+      }
+      for (const [key, claims] of incidentPairs.entries()) {
+        const [u, v] = key.split('||')
+        const pu = nodes[u]
+        const pv = nodes[v]
+        if (pu && pv) placeBetweenEndpoints(claims, pu, pv, 68)
+      }
+    }
+    return { ...base, nodes, branchAngles: { ...state.branchAngles } }
+  }
+
   if (nodeId === state.rootId) {
     const dx = x - node.x
     const dy = y - node.y
@@ -1456,6 +1985,15 @@ export function dragNode(
     if (Math.abs(delta) > 1e-9) {
       rotateBranches(nodes, state.rootId, new Set([id]), delta)
     }
+  }
+
+  // Zero-radius rescue: if a non-root node was ever positioned at the root center,
+  // place it on its hop ring along the dragged angle so it can never stay stuck at (0, 0).
+  const dragged = nodes[nodeId]
+  if (Math.hypot(dragged.x - root.x, dragged.y - root.y) < 1e-3) {
+    const rescueRadius = ringRadius(Math.max(dragged.ring, 1))
+    dragged.x = root.x + Math.cos(nextAngles[branchId]) * rescueRadius
+    dragged.y = root.y + Math.sin(nextAngles[branchId]) * rescueRadius
   }
 
   return {

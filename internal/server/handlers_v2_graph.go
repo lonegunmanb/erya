@@ -321,12 +321,13 @@ func (h *v2Handlers) handleRegisterEntity(w http.ResponseWriter, r *http.Request
 		WriteError(w, http.StatusBadRequest, "INVALID_INPUT", "invalid visibility")
 		return
 	}
-	snap, err := h.client.GetCatalogSnapshot(r.Context(), catalog.GetCatalogReq{Caller: &principal})
+	snap, err := h.client.GetCatalogSnapshotPreservingArchived(r.Context(), catalog.GetCatalogReq{Caller: &principal})
 	if err != nil {
 		writeInternalError(w)
 		return
 	}
-	if _, exists := snap.Catalog.Spaces[ownerPath]; !exists {
+	ownerNode, exists := snap.Catalog.Spaces[ownerPath]
+	if !exists || ownerNode.Archived {
 		WriteError(w, http.StatusNotFound, "SPACE_NOT_FOUND", "space not found")
 		return
 	}
@@ -334,6 +335,13 @@ func (h *v2Handlers) handleRegisterEntity(w http.ResponseWriter, r *http.Request
 	if permErr != nil || !perm.Has(domain.PermWrite) {
 		WriteError(w, http.StatusForbidden, "PERMISSION_DENIED", "permission denied")
 		return
+	}
+	if principal.Kind == protocol.PrincipalAgent {
+		mode, modeErr := domain.EffectiveAgentMode(snap.Catalog, ownerPath)
+		if modeErr != nil || mode == domain.AgentModeReadOnly {
+			WriteError(w, http.StatusForbidden, ErrCodeAgentModeReadOnly, "agent writes are forbidden in read-only spaces")
+			return
+		}
 	}
 	if existing, exists := snap.Catalog.EntityRegistry[req.EntityID]; exists {
 		if existingOwner := existing.OwnerSpacePath; existingOwner != "" && existingOwner != ownerPath {
@@ -343,10 +351,17 @@ func (h *v2Handlers) handleRegisterEntity(w http.ResponseWriter, r *http.Request
 				return
 			}
 		}
+		if existing.Archived {
+			WriteError(w, http.StatusConflict, "ENTITY_ARCHIVED", "entity is archived")
+			return
+		}
 		if existing.EffectiveObjectKind() != kind {
 			WriteError(w, http.StatusConflict, "OBJECT_KIND_IMMUTABLE", "entity object_kind is immutable")
 			return
 		}
+	}
+	if req.Visibility == "" && ownerNode.DefaultObjectVisibility != "" {
+		req.Visibility = ownerNode.DefaultObjectVisibility
 	}
 	req.OwnerSpacePath = ownerPath
 	req.ObjectKind = kind

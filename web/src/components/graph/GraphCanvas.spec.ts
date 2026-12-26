@@ -1,5 +1,5 @@
 import { mount, type VueWrapper } from '@vue/test-utils'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import GraphCanvas from './GraphCanvas.vue'
 import type { GraphPreviewResp } from './graphApi'
 import { buildInitialLayout } from './layoutEngine'
@@ -87,5 +87,60 @@ describe('GraphCanvas wheel zoom anchoring', () => {
     const anchorAfter2 = worldAt(afterPanZoom, px2, py2)
     expect(anchorAfter2.x).toBeCloseTo(anchorBefore2.x, 6)
     expect(anchorAfter2.y).toBeCloseTo(anchorBefore2.y, 6)
+  })
+
+  it('tracks free 1:1 world coordinates during node drag and emits drop payload on drag-end', async () => {
+    const layout = sampleLayout()
+    const wrapper = mount(GraphCanvas, {
+      props: {
+        layout,
+        width: 1000,
+        height: 700,
+      },
+      attachTo: document.body,
+    })
+    mounted.push(wrapper)
+
+    const svg = wrapper.get('[data-testid="graph-canvas"]')
+    vi.spyOn(svg.element, 'getBoundingClientRect').mockReturnValue({
+      x: 0,
+      y: 0,
+      left: 0,
+      top: 0,
+      right: 500,
+      bottom: 350,
+      width: 500,
+      height: 350,
+      toJSON: () => ({}),
+    } as DOMRect)
+
+    const rootNode = layout.nodes['root']
+    const scaleBefore = (wrapper.vm.transform as { scale: number }).scale
+    const nodeEl = wrapper.get('[data-testid="graph-node-root"]')
+
+    await nodeEl.trigger('pointerdown', { button: 0, clientX: 250, clientY: 175 })
+    window.dispatchEvent(new MouseEvent('pointermove', { clientX: 300, clientY: 200 }))
+    window.dispatchEvent(new MouseEvent('pointerup', { clientX: 300, clientY: 200 }))
+
+    const dragEvents = wrapper.emitted('drag-node')
+    expect(dragEvents).toBeTruthy()
+    const moved = dragEvents![dragEvents!.length - 1][0] as { nodeId: string; x: number; y: number }
+    // rect is 500x350 vs canvas 1000x700 -> scaleX=0.5, scaleY=0.5 -> +50px client = +100 canvas units
+    expect(moved.nodeId).toBe('root')
+    expect(moved.x).toBeCloseTo(rootNode.x + 100 / scaleBefore, 4)
+    expect(moved.y).toBeCloseTo(rootNode.y + 50 / scaleBefore, 4)
+
+    const endEvents = wrapper.emitted('drag-end')
+    expect(endEvents).toBeTruthy()
+    const ended = endEvents![endEvents!.length - 1][0] as {
+      nodeId: string
+      x: number
+      y: number
+      moved: boolean
+    }
+    expect(ended.nodeId).toBe('root')
+    expect(ended.moved).toBe(true)
+    expect(ended.x).toBeCloseTo(moved.x, 6)
+    expect(ended.y).toBeCloseTo(moved.y, 6)
   })
 })

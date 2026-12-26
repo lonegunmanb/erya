@@ -1461,3 +1461,132 @@ func wikiSelfApproval(t *testing.T) {
 	f.assertUnchanged(t, doc, before, links, 1)
 	f.approve(t, p)
 }
+
+func TestWiki_MentionOnlyRegistrationAndSameAsAliasSecurity(t *testing.T) {
+	t.Parallel()
+
+	t.Run("mention_only_entity_in_private_default_space_preserves_private_visibility", func(t *testing.T) {
+		t.Parallel()
+		f := newWikiFixture(t)
+		admin := adminHeaders()
+		v2Call(t, f.testAPI, http.MethodPut, "/api/v1/spaces/visibility", admin, map[string]any{
+			"space_path":                "/vault",
+			"package_visibility":        string(domain.VisibilityPrivate),
+			"default_object_visibility": string(domain.VisibilityPrivate),
+		}, http.StatusOK)
+		v2ApplyMutation(t, f.testAPI, admin, "/vault", "register mention-only entity", domain.WriteMutation{
+			Observations: []domain.Observation{
+				spaceTestObservation("obs-solo-vault", "/vault", "Isolated mention in private space", adminPrincipal),
+			},
+			Mentions: []domain.ScopedMention{{
+				ID:          "person:solo-vault",
+				ObsID:       "obs-solo-vault",
+				EntityKind:  "person",
+				SurfaceText: "Solo Vault Person",
+			}},
+		}, http.StatusOK)
+
+		catResp := stage6Decode[struct {
+			Catalog domain.CatalogState `json:"catalog"`
+		}](t, v2Call(t, f.testAPI, http.MethodGet, "/api/v1/catalog", admin, nil, http.StatusOK))
+		meta, ok := catResp.Catalog.EntityRegistry["person:solo-vault"]
+		if !ok {
+			t.Fatalf("mention-only entity missing from EntityRegistry")
+		}
+		if meta.Visibility != domain.VisibilityPrivate {
+			t.Fatalf("mention-only entity visibility = %q, want PRIVATE", meta.Visibility)
+		}
+
+		// Admin can reference and read it without redaction; alice cannot.
+		f.publish(t, wikiPage, 0, "Ref [[entity:person:solo-vault|Solo]]")
+		adminRead := stage6Decode[server.WikiReadResp](t, v2Call(t, f.testAPI, http.MethodGet, wikiAPI+wikiPage, admin, nil, http.StatusOK))
+		if adminRead.HasRedactedContent || !strings.Contains(adminRead.ContentMarkdown, "person:solo-vault") {
+			t.Fatalf("admin should read mention-only entity without redaction: %+v", adminRead)
+		}
+		aliceRead := stage6Decode[server.WikiReadResp](t, v2Call(t, f.testAPI, http.MethodGet, wikiAPI+wikiPage, wikiEditor, nil, http.StatusOK))
+		if !aliceRead.HasRedactedContent || strings.Contains(aliceRead.ContentMarkdown, "person:solo-vault") {
+			t.Fatalf("unauthorized user must see redacted mention-only private entity: %+v", aliceRead)
+		}
+	})
+
+	t.Run("same_as_alias_resolves_without_redaction_and_allows_subsequent_edits", func(t *testing.T) {
+		t.Parallel()
+		f := newWikiFixture(t)
+		admin := adminHeaders()
+		v2ApplyMutation(t, f.testAPI, admin, "/a", "register alias with SAME_AS", domain.WriteMutation{
+			Observations: []domain.Observation{
+				spaceTestObservation("obs-alias", "/a", "Alias links to page entity", adminPrincipal),
+			},
+			Mentions: []domain.ScopedMention{{
+				ID:          "person:z-alias-hero",
+				ObsID:       "obs-alias",
+				EntityKind:  "person",
+				SurfaceText: "The Man in the Suit",
+			}},
+			MentionLinks: []domain.MentionLink{{
+				ID:             "mlink-alias-hero",
+				ObsID:          "obs-alias",
+				LeftMentionID:  "person:z-alias-hero",
+				RightMentionID: wikiPage,
+				Kind:           domain.MentionSameAs,
+				Author:         adminPrincipal,
+			}},
+		}, http.StatusOK)
+
+		f.publish(t, wikiPage, 0, "Tracked [[entity:person:z-alias-hero|Man in the Suit]]")
+		readResp := stage6Decode[server.WikiReadResp](t, v2Call(t, f.testAPI, http.MethodGet, wikiAPI+wikiPage, admin, nil, http.StatusOK))
+		if readResp.HasRedactedContent {
+			t.Fatalf("readable SAME_AS alias should not trigger redaction: %+v", readResp)
+		}
+		if !strings.Contains(readResp.ContentMarkdown, "person:z-alias-hero") {
+			t.Fatalf("alias markdown unexpectedly rewritten: %s", readResp.ContentMarkdown)
+		}
+		ent, ok := readResp.Entities["person:z-alias-hero"]
+		if !ok || ent.CanonicalEntityID != wikiPage {
+			t.Fatalf("hydrated alias entity = %+v (ok=%v), want canonical_entity_id=%q", ent, ok, wikiPage)
+		}
+
+		// Subsequent PUT v2 must succeed (not fail with PARTIAL_VISIBILITY_EDIT_FORBIDDEN).
+		v2Doc := f.publish(t, wikiPage, 1, "Updated [[entity:person:z-alias-hero|Man in the Suit]] v2")
+		if v2Doc.Version != 2 {
+			t.Fatalf("v2 version = %d, want 2", v2Doc.Version)
+		}
+	})
+
+	t.Run("same_as_in_readable_space_cannot_bypass_registered_private_vault_entity", func(t *testing.T) {
+		t.Parallel()
+		f := newWikiFixture(t)
+		admin := adminHeaders()
+		const vaultSecret = "person:vault-secret"
+		v2ApplyMutation(t, f.testAPI, admin, "/vault", "seed private vault entity", domain.WriteMutation{
+			Observations: []domain.Observation{
+				spaceTestObservation("obs-vault-secret", "/vault", "Vault secret entity", adminPrincipal),
+			},
+			Mentions: []domain.ScopedMention{{
+				ID:          vaultSecret,
+				ObsID:       "obs-vault-secret",
+				EntityKind:  "person",
+				SurfaceText: "Vault Secret",
+			}},
+		}, http.StatusOK)
+		v2ApplyMutation(t, f.testAPI, admin, "/a", "attempt alias of private vault entity", domain.WriteMutation{
+			Observations: []domain.Observation{
+				spaceTestObservation("obs-bypass-attempt", "/a", "Try linking secret to public page", adminPrincipal),
+			},
+			MentionLinks: []domain.MentionLink{{
+				ID:             "mlink-bypass-vault",
+				ObsID:          "obs-bypass-attempt",
+				LeftMentionID:  vaultSecret,
+				RightMentionID: wikiPage,
+				Kind:           domain.MentionSameAs,
+				Author:         adminPrincipal,
+			}},
+		}, http.StatusOK)
+
+		f.publish(t, wikiPage, 0, "Leak check [[entity:"+vaultSecret+"|Secret]]")
+		aliceRead := stage6Decode[server.WikiReadResp](t, v2Call(t, f.testAPI, http.MethodGet, wikiAPI+wikiPage, wikiEditor, nil, http.StatusOK))
+		if !aliceRead.HasRedactedContent || strings.Contains(aliceRead.ContentMarkdown, vaultSecret) {
+			t.Fatalf("SAME_AS in readable space bypassed vault privacy for %q: %+v", vaultSecret, aliceRead)
+		}
+	})
+}

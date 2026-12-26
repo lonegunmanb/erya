@@ -801,6 +801,7 @@ describe('WikiRead adversarial security', () => {
     for (const status of [404, 403]) {
       const api = new FakeWikiApi({
         getWiki: () => Promise.reject(new ApiError(status, 'NOT_FOUND', 'hidden')),
+        getCatalog: () => Promise.resolve({ catalog: { spaces: {}, entity_registry: {} } }),
       })
       const { wrapper } = await mountWiki(api)
       const empty = wrapper.find('[data-testid="wiki-not-found"]')
@@ -844,6 +845,7 @@ describe('WikiRead QC regressions', () => {
 
     const deniedApi = new FakeWikiApi({
       getWiki: () => Promise.reject(new ApiError(404, 'NOT_FOUND', 'hidden')),
+      getCatalog: () => Promise.resolve({ catalog: { spaces: {}, entity_registry: {} } }),
     })
     const { wrapper } = await mountWiki(deniedApi)
     expect(wrapper.find('[data-testid="wiki-not-found"]').text()).toContain(
