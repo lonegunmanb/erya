@@ -14,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/lonegunmanb/erya/internal/actor/catalog"
+	"github.com/lonegunmanb/erya/internal/actor/space"
 	"github.com/lonegunmanb/erya/internal/collab"
 	"github.com/lonegunmanb/erya/internal/domain"
 	"github.com/lonegunmanb/erya/internal/protocol"
@@ -36,6 +37,8 @@ type processReplayResp struct {
 	DisputedRootObsIDs []string                      `json:"disputed_root_obs_ids"`
 	Conflict           bool                          `json:"conflict"`
 	CostMetrics        *EvalCostMetrics              `json:"cost_metrics"`
+	SpawnRecord        *domain.SpawnRecord           `json:"spawn_record,omitempty"`
+	SpawnBasisStatus   domain.SpawnBasisStatus       `json:"spawn_basis_status,omitempty"`
 }
 
 type processReplayHandler struct {
@@ -59,6 +62,7 @@ type replayInputs struct {
 	transitions     []domain.ProcessTransitionSpec
 	initial         string
 	dimension       string
+	spawnRecord     *domain.SpawnRecord
 }
 
 func newProcessReplayHandler(client *ActorClient, coordinator *EvalCoordinator, store collab.Store) *processReplayHandler {
@@ -154,6 +158,7 @@ func (h *processReplayHandler) loadReplayInputs(
 	if werr != nil {
 		return replayInputs{}, werr
 	}
+	spawnRecord := h.loadReplaySpawnRecord(workCtx, principal, col, instanceID, binding, manifest)
 	snapshot, werr := h.verifiedSnapshot(workCtx, req.VerifiedSnapshotID)
 	if werr != nil {
 		return replayInputs{}, werr
@@ -183,7 +188,7 @@ func (h *processReplayHandler) loadReplayInputs(
 		principal: principal, manifest: manifest, snapshot: snapshot, col: col,
 		ledger: ledger, obsMeta: obsMeta, claimMeta: claimMeta, tombstoneMeta: tombstoneMeta,
 		events: events, partOf: partOf, transitions: transitions, initial: initial,
-		dimension: dimension, evidenceClipped: col.EvidenceClipped,
+		dimension: dimension, evidenceClipped: col.EvidenceClipped, spawnRecord: spawnRecord,
 	}, nil
 }
 
@@ -191,41 +196,44 @@ func runReplay(
 	inputs replayInputs,
 	instanceID string,
 	effectiveAt, knownAt time.Time,
-) (domain.ProcessEvalResult, domain.CoverageProof, error) {
+) (domain.ProcessReadOnlyReplayResult, domain.CoverageProof, error) {
 	coverage := replayCoverageProof(inputs)
 	records := replayLedgerRecords(inputs.obsMeta, inputs.claimMeta)
 	tombstoneRecords, err := replayTombstoneRecords(inputs.ledger, inputs.snapshot, inputs.tombstoneMeta, knownAt)
 	if err != nil {
-		return domain.ProcessEvalResult{}, coverage, err
+		return domain.ProcessReadOnlyReplayResult{}, coverage, err
 	}
 	records = append(tombstoneRecords, records...)
 	eventTimes := replayEventTimes(inputs.ledger, inputs.events, inputs.obsMeta, inputs.claimMeta)
 	replayManifest := replayGuardBridgeManifest(inputs.manifest)
-	result, err := domain.ReplayProcess(domain.ProcessReplayInput{
-		Manifest:      replayManifest,
-		Ontology:      inputs.col.Scope.Ontology,
-		Ledger:        inputs.ledger,
-		Cut:           domain.BitemporalCut{EffectiveAt: effectiveAt, KnownAt: knownAt},
-		LedgerRecords: records,
-		Snapshot:      inputs.snapshot,
-		PartOf:        inputs.partOf,
-		Coverage:      coverage,
-		Instances: []domain.ProcessInstance{{
-			ID:     instanceID,
-			States: map[string]string{inputs.dimension: inputs.initial},
-		}},
-		Events:        inputs.events,
-		EventTimes:    eventTimes,
-		Transitions:   inputs.transitions,
-		PerspectiveID: processReplayPerspective,
-		EvalOptions:   domain.EvalOptions{},
+	result, err := domain.ReplayProcessReadOnly(domain.ProcessReadOnlyReplayInput{
+		ProcessReplayInput: domain.ProcessReplayInput{
+			Manifest:      replayManifest,
+			Ontology:      inputs.col.Scope.Ontology,
+			Ledger:        inputs.ledger,
+			Cut:           domain.BitemporalCut{EffectiveAt: effectiveAt, KnownAt: knownAt},
+			LedgerRecords: records,
+			Snapshot:      inputs.snapshot,
+			PartOf:        inputs.partOf,
+			Coverage:      coverage,
+			Instances: []domain.ProcessInstance{{
+				ID:     instanceID,
+				States: map[string]string{inputs.dimension: inputs.initial},
+			}},
+			Events:        inputs.events,
+			EventTimes:    eventTimes,
+			Transitions:   inputs.transitions,
+			PerspectiveID: processReplayPerspective,
+			EvalOptions:   domain.EvalOptions{},
+		},
+		SpawnRecord: inputs.spawnRecord,
 	})
 	return result, coverage, err
 }
 
 func buildReplayResponse(
 	inputs replayInputs,
-	result domain.ProcessEvalResult,
+	result domain.ProcessReadOnlyReplayResult,
 	coverage domain.CoverageProof,
 	instanceID string,
 ) processReplayResp {
@@ -260,6 +268,8 @@ func buildReplayResponse(
 		DisputedRootObsIDs: disputed,
 		Conflict:           result.Conflict,
 		CostMetrics:        &cost,
+		SpawnRecord:        result.SpawnRecord,
+		SpawnBasisStatus:   result.SpawnBasisStatus,
 	}
 }
 
@@ -280,6 +290,210 @@ func (h *processReplayHandler) pinnedBinding(ctx context.Context, instanceID str
 		}
 	}
 	return binding, nil
+}
+
+func (h *processReplayHandler) loadReplaySpawnRecord(
+	ctx context.Context,
+	principal protocol.CallerPrincipal,
+	col ReplayScopeCollection,
+	instanceID string,
+	binding wikiProcessBinding,
+	manifest domain.SemanticManifest,
+) *domain.SpawnRecord {
+	ownerSpace := strings.TrimSpace(col.Meta.OwnerSpacePath)
+	rev1Doc, rev1Err := h.store.GetWikiDocument(ctx, instanceID, 1)
+	var recordedAt time.Time
+	if rev1Err == nil {
+		recordedAt = rev1Doc.CreatedAt
+	}
+	if ownerSpace != "" && replaySpaceReadable(col.Cat, principal, ownerSpace) {
+		resp, err := h.client.ListActiveProcessSpawns(ctx, ownerSpace, space.ListProcessSpawnsReq{
+			StableSpaceID: ownerSpace,
+			ProcessDefID:  binding.DefinitionID,
+		})
+		if err == nil && resp != nil {
+			for _, res := range resp.Spawns {
+				if res.ReservedInstanceID != instanceID {
+					continue
+				}
+				rec := spawnRecordFromReservation(res, binding, manifest, recordedAt)
+				rec.TriggerEventKind = h.resolvePinnedSpawnEventKind(ctx, binding, ownerSpace, rec.RuleID)
+				if rec.Validate() == nil {
+					return &rec
+				}
+			}
+		}
+	}
+	if rev1Err != nil {
+		return nil
+	}
+	return h.verifiedRev1SpawnRecord(ctx, instanceID, ownerSpace, binding, manifest, rev1Doc)
+}
+
+func (h *processReplayHandler) verifiedRev1SpawnRecord(
+	ctx context.Context,
+	instanceID, ownerSpace string,
+	binding wikiProcessBinding,
+	manifest domain.SemanticManifest,
+	rev1Doc collab.WikiDocument,
+) *domain.SpawnRecord {
+	opID := extractSpawnCommentValue(rev1Doc.ContentMarkdown, "spawn_operation_id")
+	if opID == "" {
+		return nil
+	}
+	marker, err := h.store.GetWikiSagaOperation(ctx, opID)
+	if err != nil {
+		return nil
+	}
+	if marker.OperationID != opID || marker.EntityID != instanceID || marker.BaseVersion != 0 || marker.TargetVersion != 1 {
+		return nil
+	}
+	if ownerSpace != "" && marker.OwnerSpacePath != "" && marker.OwnerSpacePath != ownerSpace {
+		return nil
+	}
+	rec := parseReplaySpawnRecordFromMarkdown(instanceID, ownerSpace, binding, manifest, rev1Doc.ContentMarkdown, rev1Doc.CreatedAt)
+	if rec == nil {
+		return nil
+	}
+	rec.TriggerEventKind = h.resolvePinnedSpawnEventKind(ctx, binding, ownerSpace, rec.RuleID)
+	return rec
+}
+
+func (h *processReplayHandler) resolvePinnedSpawnEventKind(
+	ctx context.Context,
+	binding wikiProcessBinding,
+	ownerSpace, ruleID string,
+) string {
+	ruleID = strings.TrimSpace(ruleID)
+	if ruleID == "" {
+		return ""
+	}
+	defDoc, err := h.store.GetWikiDocument(ctx, binding.DefinitionID, binding.Version)
+	if err != nil {
+		defDoc, err = h.store.GetWikiDocument(ctx, binding.DefinitionID, 0)
+		if err != nil {
+			return ""
+		}
+	}
+	parsed, _ := collab.ParseWikiMarkdown(defDoc.ContentMarkdown, nil)
+	for _, rule := range extractSpawnRuleSpecs(parsed, binding.DefinitionID, ownerSpace) {
+		if rule.RuleID == ruleID {
+			return strings.TrimSpace(rule.EventTypeID)
+		}
+	}
+	return ""
+}
+
+func spawnRecordFromReservation(
+	res space.SpawnReservation,
+	binding wikiProcessBinding,
+	manifest domain.SemanticManifest,
+	recordedAt time.Time,
+) domain.SpawnRecord {
+	version := res.ProcessDefVersion
+	if version == 0 {
+		version = binding.Version
+	}
+	digest := strings.TrimSpace(res.ManifestDigest)
+	if digest == "" {
+		digest = strings.TrimSpace(manifest.SemanticDigest)
+	}
+	return domain.SpawnRecord{
+		InstanceID:            res.ReservedInstanceID,
+		OperationID:           res.OperationID,
+		RuleID:                res.SpawnRuleID,
+		ProcessDefID:          res.ProcessDefID,
+		ProcessDefVersion:     version,
+		ManifestDigest:        digest,
+		Origin:                domain.ProcessInstanceOrigin{DefinitionOriginSpace: res.StableSpaceID, InstanceOwnerSpace: res.StableSpaceID},
+		TriggerEventID:        res.TriggerEventID,
+		NormalizedBusinessKey: res.NormalizedBusinessKey,
+		InitStateID:           res.InitStateID,
+		RoleBindings:          cloneSpawnRoleBindings(res.RoleBindings),
+		SupportingRootObsIDs:  uniqueSortedStrings(res.SupportingRootObsIDs),
+		RecordedAt:            recordedAt,
+		RecordedSeq:           res.ReservedSeq,
+	}
+}
+
+func parseReplaySpawnRecordFromMarkdown(
+	instanceID, ownerSpace string,
+	binding wikiProcessBinding,
+	manifest domain.SemanticManifest,
+	markdown string,
+	recordedAt time.Time,
+) *domain.SpawnRecord {
+	triggerEventID := extractSpawnCommentValue(markdown, "spawned_by_event_id")
+	ruleID := extractSpawnCommentValue(markdown, "spawn_rule_id")
+	if triggerEventID == "" || ruleID == "" {
+		return nil
+	}
+	digest := extractSpawnCommentValue(markdown, "manifest_digest")
+	if digest == "" {
+		digest = strings.TrimSpace(manifest.SemanticDigest)
+	}
+	rec := domain.SpawnRecord{
+		InstanceID:        instanceID,
+		OperationID:       extractSpawnCommentValue(markdown, "spawn_operation_id"),
+		RuleID:            ruleID,
+		ProcessDefID:      binding.DefinitionID,
+		ProcessDefVersion: binding.Version,
+		ManifestDigest:    digest,
+		Origin:            domain.ProcessInstanceOrigin{DefinitionOriginSpace: ownerSpace, InstanceOwnerSpace: ownerSpace},
+		TriggerEventID:    triggerEventID,
+		RoleBindings:      extractSpawnRoleBindingsFromMarkdown(markdown, triggerEventID),
+		RecordedAt:        recordedAt,
+	}
+	if rec.Validate() != nil {
+		return nil
+	}
+	return &rec
+}
+
+func extractSpawnCommentValue(markdown, key string) string {
+	prefix := "<!-- " + key + ": "
+	idx := strings.Index(markdown, prefix)
+	if idx < 0 {
+		return ""
+	}
+	rest := markdown[idx+len(prefix):]
+	end := strings.Index(rest, " -->")
+	if end < 0 {
+		return ""
+	}
+	return strings.TrimSpace(rest[:end])
+}
+
+func extractSpawnRoleBindingsFromMarkdown(markdown, triggerEventID string) []domain.SpawnRoleBinding {
+	lines := strings.Split(markdown, "\n")
+	var bindings []domain.SpawnRoleBinding
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		const rolePrefix = "- Role `"
+		if !strings.HasPrefix(trimmed, rolePrefix) {
+			continue
+		}
+		rest := trimmed[len(rolePrefix):]
+		roleEnd := strings.Index(rest, "`: [[entity:")
+		if roleEnd <= 0 {
+			continue
+		}
+		roleName := strings.TrimSpace(rest[:roleEnd])
+		targetPart := rest[roleEnd+len("`: [[entity:"):]
+		targetEnd := strings.IndexAny(targetPart, "|]")
+		if targetEnd <= 0 {
+			continue
+		}
+		targetID := strings.TrimSpace(targetPart[:targetEnd])
+		if roleName != "" && targetID != "" {
+			bindings = append(bindings, domain.SpawnRoleBinding{
+				RoleName:      roleName,
+				TargetID:      targetID,
+				SourceEventID: triggerEventID,
+			})
+		}
+	}
+	return bindings
 }
 
 func (h *processReplayHandler) pinnedManifest(
