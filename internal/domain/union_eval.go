@@ -95,7 +95,7 @@ type NibHandoffPayload struct {
 	Request      ScopeRequest        `json:"request"`
 	InputRef     string              `json:"input_ref"`
 	Replay       NibReplayDescriptor `json:"replay"`
-	RuleVersions map[string]string   `json:"rule_versions,omitempty"`
+	RuleVersions map[string]string   `json:"rule_versions,omitempty"` //nolint:tmgocheck // round-tripped handoff payload; omitempty avoids emitting JSON null rejected by decodeV2ValidatedBody
 	RetryHint    string              `json:"retry_hint,omitempty"`
 }
 

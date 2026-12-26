@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"weak"
 
 	"github.com/lonegunmanb/erya/internal/domain"
 	"github.com/lonegunmanb/erya/internal/relay"
@@ -55,8 +56,8 @@ func newObservationProjection() *observationProjection {
 
 var sharedProjectionRegistry = struct {
 	mu    sync.Mutex
-	byKey map[string]*observationProjection
-}{byKey: make(map[string]*observationProjection)}
+	byKey map[string]weak.Pointer[observationProjection]
+}{byKey: make(map[string]weak.Pointer[observationProjection])}
 
 // observationProjectionForInvoker returns a projection shared by every server
 // attached to the same underlying actor invoker in this process.
@@ -127,14 +128,19 @@ func observationProjectionForBackend(
 func sharedProjectionForKey(key string, init func(*observationProjection)) *observationProjection {
 	sharedProjectionRegistry.mu.Lock()
 	defer sharedProjectionRegistry.mu.Unlock()
-	projection := sharedProjectionRegistry.byKey[key]
-	if projection == nil {
-		projection = newObservationProjection()
-		if init != nil {
-			init(projection)
+	for k, wp := range sharedProjectionRegistry.byKey {
+		if wp.Value() == nil {
+			delete(sharedProjectionRegistry.byKey, k)
 		}
-		sharedProjectionRegistry.byKey[key] = projection
 	}
+	if projection := sharedProjectionRegistry.byKey[key].Value(); projection != nil {
+		return projection
+	}
+	projection := newObservationProjection()
+	if init != nil {
+		init(projection)
+	}
+	sharedProjectionRegistry.byKey[key] = weak.Make(projection)
 	return projection
 }
 
@@ -799,11 +805,11 @@ type observationProjectionSnapshot struct {
 	Observations  map[string]map[string]domain.Observation `json:"observations"`
 	Claims        map[string]map[string]string             `json:"claims"`
 	Active        map[string]map[string]bool               `json:"active"`
-	ActiveSeq     map[string]map[string]uint64             `json:"active_seq,omitempty"`
-	Tombstones    map[string]map[string]projectedTombstone `json:"tombstones,omitempty"`
-	SpaceSeq      map[string]uint64                        `json:"space_seq,omitempty"`
-	CheckpointSeq map[string]uint64                        `json:"checkpoint_seq,omitempty"`
-	SpaceEpoch    map[string]uint64                        `json:"space_epoch,omitempty"`
+	ActiveSeq     map[string]map[string]uint64             `json:"active_seq"`
+	Tombstones    map[string]map[string]projectedTombstone `json:"tombstones"`
+	SpaceSeq      map[string]uint64                        `json:"space_seq"`
+	CheckpointSeq map[string]uint64                        `json:"checkpoint_seq"`
+	SpaceEpoch    map[string]uint64                        `json:"space_epoch"`
 }
 
 func (p *observationProjection) applySnapshotLocked(snapshot observationProjectionSnapshot) {

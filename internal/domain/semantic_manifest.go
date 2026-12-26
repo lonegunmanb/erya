@@ -304,7 +304,8 @@ func validateManifestBasics(m SemanticManifest) error {
 }
 
 func validateManifestPredicateSignatures(signatures map[string]PredicateSignature) error {
-	for name, signature := range signatures {
+	for _, name := range slices.Sorted(maps.Keys(signatures)) {
+		signature := signatures[name]
 		if strings.TrimSpace(name) == "" {
 			return fmt.Errorf("%w: predicate signature key is required", ErrInvalidInput)
 		}
@@ -1615,8 +1616,8 @@ type VerifiedSnapshot struct {
 	SemanticDigest  string                      `json:"semantic_digest,omitempty"`
 	CatalogEpoch    uint64                      `json:"catalog_epoch,omitempty"`
 	KnownAt         time.Time                   `json:"known_at,omitzero"`
-	VersionVector   map[string]uint64           `json:"version_vector,omitempty"`
-	TimeMapping     map[string]SnapshotSequence `json:"time_mapping,omitempty"`
+	VersionVector   map[string]uint64           `json:"version_vector"`
+	TimeMapping     map[string]SnapshotSequence `json:"time_mapping"`
 	Coverage        CoverageProof               `json:"coverage"`
 	SnapshotDigest  string                      `json:"snapshot_digest,omitempty"`
 }
@@ -1625,11 +1626,12 @@ func (s VerifiedSnapshot) Clone() VerifiedSnapshot {
 	out := s
 	out.VersionVector = maps.Clone(s.VersionVector)
 	out.TimeMapping = maps.Clone(s.TimeMapping)
-	if s.Coverage.SourceWatermarks != nil {
-		out.Coverage.SourceWatermarks = maps.Clone(s.Coverage.SourceWatermarks)
-	}
-	if s.Coverage.RequiredWatermarks != nil {
-		out.Coverage.RequiredWatermarks = maps.Clone(s.Coverage.RequiredWatermarks)
+	out.Coverage = CoverageProof{
+		WindowClosed:        s.Coverage.WindowClosed,
+		SourceWatermarks:    maps.Clone(s.Coverage.SourceWatermarks),
+		RequiredWatermarks:  maps.Clone(s.Coverage.RequiredWatermarks),
+		PermissionsComplete: s.Coverage.PermissionsComplete,
+		NotTruncated:        s.Coverage.NotTruncated,
 	}
 	return out
 }

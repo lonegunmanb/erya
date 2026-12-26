@@ -394,7 +394,7 @@ func isSchemaDependencyPredicate(predicate string) bool {
 func (d SpaceDomain) Clone() SpaceDomain {
 	out := SpaceDomain{
 		State:                    d.State.Clone(),
-		QueryIndex:               d.QueryIndex,
+		QueryIndex:               domain.CloneQueryIndex(d.QueryIndex),
 		ObservationMetadata:      cloneMetadataMap(d.ObservationMetadata),
 		ClaimMetadata:            cloneMetadataMap(d.ClaimMetadata),
 		SchemaSubjectIndex:       cloneStringSliceMap(d.SchemaSubjectIndex),
@@ -493,7 +493,7 @@ func (r QuerySchemaDepsReq) AsOfSequence() (uint64, bool) {
 }
 
 type QuerySchemaDepsResp struct {
-	Facts      []domain.SignedFactRecord `json:"facts,omitempty"`
+	Facts      []domain.SignedFactRecord `json:"facts"`
 	NextCursor string                    `json:"next_cursor,omitempty"`
 	Truncated  bool                      `json:"truncated,omitempty"`
 	RowsRead   int                       `json:"rows_read"`
@@ -595,7 +595,7 @@ func (a *SpaceActor) IngestObservation(ctx context.Context, req IngestObservatio
 
 	a.turnMu.Lock()
 	sm := a.GetStateManager()
-	env, err := a.rt.LoadEnvelope(ctx, sm, defaultSpaceCtrl, defaultSpaceDomain)
+	env, err := a.rt.LoadEnvelope(ctx, sm, defaultSpaceCtrl, defaultSpaceDomain) //nolint:tmgocheck // actor turnMu serializes load-mutate-save per actor instance
 	if err != nil {
 		a.turnMu.Unlock()
 		return nil, err
@@ -617,7 +617,7 @@ func (a *SpaceActor) IngestObservation(ctx context.Context, req IngestObservatio
 	}
 	workEnv := env
 	workEnv.Domain = nextDom
-	if err := a.rt.SaveAtomic(ctx, sm, a.ID(), "IngestObservation", workEnv); err != nil {
+	if err := a.rt.SaveAtomic(ctx, sm, a.ID(), "IngestObservation", workEnv); err != nil { //nolint:tmgocheck // actor turnMu serializes load-mutate-save per actor instance
 		a.turnMu.Unlock()
 		return nil, err
 	}
@@ -643,7 +643,7 @@ func (a *SpaceActor) IngestClaim(ctx context.Context, req IngestClaimReq) (*Inge
 
 	a.turnMu.Lock()
 	sm := a.GetStateManager()
-	env, err := a.rt.LoadEnvelope(ctx, sm, defaultSpaceCtrl, defaultSpaceDomain)
+	env, err := a.rt.LoadEnvelope(ctx, sm, defaultSpaceCtrl, defaultSpaceDomain) //nolint:tmgocheck // actor turnMu serializes load-mutate-save per actor instance
 	if err != nil {
 		a.turnMu.Unlock()
 		return nil, err
@@ -665,7 +665,7 @@ func (a *SpaceActor) IngestClaim(ctx context.Context, req IngestClaimReq) (*Inge
 	}
 	workEnv := env
 	workEnv.Domain = nextDom
-	if err := a.rt.SaveAtomic(ctx, sm, a.ID(), "IngestClaim", workEnv); err != nil {
+	if err := a.rt.SaveAtomic(ctx, sm, a.ID(), "IngestClaim", workEnv); err != nil { //nolint:tmgocheck // actor turnMu serializes load-mutate-save per actor instance
 		a.turnMu.Unlock()
 		return nil, err
 	}
@@ -783,12 +783,9 @@ type SpawnReservation struct {
 func (r SpawnReservation) Clone() SpawnReservation {
 	out := r
 	out.SupportingRootObsIDs = slices.Clone(r.SupportingRootObsIDs)
-	if len(r.RoleBindings) > 0 {
-		out.RoleBindings = make([]domain.SpawnRoleBinding, len(r.RoleBindings))
-		for i, binding := range r.RoleBindings {
-			binding.SupportingRootObsIDs = slices.Clone(binding.SupportingRootObsIDs)
-			out.RoleBindings[i] = binding
-		}
+	out.RoleBindings = slices.Clone(r.RoleBindings)
+	for i := range out.RoleBindings {
+		out.RoleBindings[i].SupportingRootObsIDs = slices.Clone(out.RoleBindings[i].SupportingRootObsIDs)
 	}
 	return out
 }
@@ -922,7 +919,7 @@ type ListProcessSpawnsReq struct {
 }
 
 type ListProcessSpawnsResp struct {
-	Spawns []SpawnReservation `json:"spawns,omitempty"`
+	Spawns []SpawnReservation `json:"spawns"`
 }
 
 // SpaceSpawnReservationLogic is the pure-logic extension surface for Slice 078
@@ -974,7 +971,7 @@ func (a *SpaceActor) ReserveProcessSpawn(ctx context.Context, req ReserveProcess
 
 	a.turnMu.Lock()
 	sm := a.GetStateManager()
-	env, err := a.rt.LoadEnvelope(ctx, sm, defaultSpaceCtrl, defaultSpaceDomain)
+	env, err := a.rt.LoadEnvelope(ctx, sm, defaultSpaceCtrl, defaultSpaceDomain) //nolint:tmgocheck // actor turnMu serializes load-mutate-save per actor instance
 	if err != nil {
 		a.turnMu.Unlock()
 		return nil, err
@@ -997,7 +994,7 @@ func (a *SpaceActor) ReserveProcessSpawn(ctx context.Context, req ReserveProcess
 	if resp.Outcome != SpawnReserveReceiptHit {
 		workEnv := env
 		workEnv.Domain = nextDom
-		if err := a.rt.SaveAtomic(ctx, sm, a.ID(), "ReserveProcessSpawn", workEnv); err != nil {
+		if err := a.rt.SaveAtomic(ctx, sm, a.ID(), "ReserveProcessSpawn", workEnv); err != nil { //nolint:tmgocheck // actor turnMu serializes load-mutate-save per actor instance
 			a.turnMu.Unlock()
 			return nil, err
 		}
@@ -1017,7 +1014,7 @@ func (a *SpaceActor) MarkProcessSpawnActivated(ctx context.Context, req MarkProc
 
 	a.turnMu.Lock()
 	sm := a.GetStateManager()
-	env, err := a.rt.LoadEnvelope(ctx, sm, defaultSpaceCtrl, defaultSpaceDomain)
+	env, err := a.rt.LoadEnvelope(ctx, sm, defaultSpaceCtrl, defaultSpaceDomain) //nolint:tmgocheck // actor turnMu serializes load-mutate-save per actor instance
 	if err != nil {
 		a.turnMu.Unlock()
 		return nil, err
@@ -1040,7 +1037,7 @@ func (a *SpaceActor) MarkProcessSpawnActivated(ctx context.Context, req MarkProc
 	if !resp.AlreadyActive {
 		workEnv := env
 		workEnv.Domain = nextDom
-		if err := a.rt.SaveAtomic(ctx, sm, a.ID(), "MarkProcessSpawnActivated", workEnv); err != nil {
+		if err := a.rt.SaveAtomic(ctx, sm, a.ID(), "MarkProcessSpawnActivated", workEnv); err != nil { //nolint:tmgocheck // actor turnMu serializes load-mutate-save per actor instance
 			a.turnMu.Unlock()
 			return nil, err
 		}
@@ -1060,7 +1057,7 @@ func (a *SpaceActor) ReleaseFailedSpawnReservation(ctx context.Context, req Rele
 
 	a.turnMu.Lock()
 	sm := a.GetStateManager()
-	env, err := a.rt.LoadEnvelope(ctx, sm, defaultSpaceCtrl, defaultSpaceDomain)
+	env, err := a.rt.LoadEnvelope(ctx, sm, defaultSpaceCtrl, defaultSpaceDomain) //nolint:tmgocheck // actor turnMu serializes load-mutate-save per actor instance
 	if err != nil {
 		a.turnMu.Unlock()
 		return nil, err
@@ -1083,7 +1080,7 @@ func (a *SpaceActor) ReleaseFailedSpawnReservation(ctx context.Context, req Rele
 	if !resp.AlreadyReleased {
 		workEnv := env
 		workEnv.Domain = nextDom
-		if err := a.rt.SaveAtomic(ctx, sm, a.ID(), "ReleaseFailedSpawnReservation", workEnv); err != nil {
+		if err := a.rt.SaveAtomic(ctx, sm, a.ID(), "ReleaseFailedSpawnReservation", workEnv); err != nil { //nolint:tmgocheck // actor turnMu serializes load-mutate-save per actor instance
 			a.turnMu.Unlock()
 			return nil, err
 		}
@@ -1103,7 +1100,7 @@ func (a *SpaceActor) MarkProcessSpawnTerminated(ctx context.Context, req MarkPro
 
 	a.turnMu.Lock()
 	sm := a.GetStateManager()
-	env, err := a.rt.LoadEnvelope(ctx, sm, defaultSpaceCtrl, defaultSpaceDomain)
+	env, err := a.rt.LoadEnvelope(ctx, sm, defaultSpaceCtrl, defaultSpaceDomain) //nolint:tmgocheck // actor turnMu serializes load-mutate-save per actor instance
 	if err != nil {
 		a.turnMu.Unlock()
 		return nil, err
@@ -1126,7 +1123,7 @@ func (a *SpaceActor) MarkProcessSpawnTerminated(ctx context.Context, req MarkPro
 	if !resp.AlreadyTerminated {
 		workEnv := env
 		workEnv.Domain = nextDom
-		if err := a.rt.SaveAtomic(ctx, sm, a.ID(), "MarkProcessSpawnTerminated", workEnv); err != nil {
+		if err := a.rt.SaveAtomic(ctx, sm, a.ID(), "MarkProcessSpawnTerminated", workEnv); err != nil { //nolint:tmgocheck // actor turnMu serializes load-mutate-save per actor instance
 			a.turnMu.Unlock()
 			return nil, err
 		}
@@ -1138,7 +1135,7 @@ func (a *SpaceActor) MarkProcessSpawnTerminated(ctx context.Context, req MarkPro
 func (a *SpaceActor) ListActiveProcessSpawns(ctx context.Context, req ListProcessSpawnsReq) (*ListProcessSpawnsResp, error) {
 	a.turnMu.Lock()
 	sm := a.GetStateManager()
-	env, err := a.rt.LoadEnvelope(ctx, sm, defaultSpaceCtrl, defaultSpaceDomain)
+	env, err := a.rt.LoadEnvelope(ctx, sm, defaultSpaceCtrl, defaultSpaceDomain) //nolint:tmgocheck // actor turnMu serializes load-mutate-save per actor instance
 	a.turnMu.Unlock()
 	if err != nil {
 		return nil, err
@@ -1153,7 +1150,7 @@ func (a *SpaceActor) ListActiveProcessSpawns(ctx context.Context, req ListProces
 func (a *SpaceActor) ListPendingProcessSpawns(ctx context.Context, req ListProcessSpawnsReq) (*ListProcessSpawnsResp, error) {
 	a.turnMu.Lock()
 	sm := a.GetStateManager()
-	env, err := a.rt.LoadEnvelope(ctx, sm, defaultSpaceCtrl, defaultSpaceDomain)
+	env, err := a.rt.LoadEnvelope(ctx, sm, defaultSpaceCtrl, defaultSpaceDomain) //nolint:tmgocheck // actor turnMu serializes load-mutate-save per actor instance
 	a.turnMu.Unlock()
 	if err != nil {
 		return nil, err

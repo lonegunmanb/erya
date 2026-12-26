@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -1691,7 +1693,7 @@ func replayTombstoneRecords(
 	cutKnownAt time.Time,
 ) ([]domain.BitemporalRecord, error) {
 	records := make([]domain.BitemporalRecord, 0, len(ledger.Tombstones))
-	for id := range ledger.Tombstones {
+	for _, id := range slices.Sorted(maps.Keys(ledger.Tombstones)) {
 		knownAt := time.Time{}
 		if rec, ok := tombstoneMeta[id]; ok {
 			knownAt = rec.KnownAt

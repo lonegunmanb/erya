@@ -36,7 +36,7 @@ type CognitiveEvent struct {
 	FactKey       string                   `json:"fact_key,omitempty"`
 	BeforeStatus  EpistemicStatus          `json:"before_status,omitempty"`
 	AfterStatus   EpistemicStatus          `json:"after_status,omitempty"`
-	RootObsIDs    []string                 `json:"root_obs_ids,omitempty"`
+	RootObsIDs    []string                 `json:"root_obs_ids"`
 	TargetID      string                   `json:"target_id,omitempty"`
 	HasTombstones bool                     `json:"has_tombstones,omitempty"`
 	Actor         protocol.CallerPrincipal `json:"actor"`

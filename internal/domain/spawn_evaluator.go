@@ -142,17 +142,17 @@ type SpawnEvalInput struct {
 type SpawnEvalResult struct {
 	Outcome               SpawnOutcome               `json:"outcome"`
 	EventStatus           EpistemicStatus            `json:"event_status,omitempty"`
-	RoleStatuses          map[string]EpistemicStatus `json:"role_statuses,omitempty"`
+	RoleStatuses          map[string]EpistemicStatus `json:"role_statuses"`
 	GuardTruth            GuardTruth                 `json:"guard_truth,omitempty"`
 	NormalizedBusinessKey string                     `json:"normalized_business_key,omitempty"`
 	NormalizedSpawnKey    string                     `json:"normalized_spawn_key,omitempty"`
 	Decision              *SpawnDecision             `json:"decision,omitempty"`
 	ReusedInstanceID      string                     `json:"reused_instance_id,omitempty"`
 	ReuseEval             *ProcessEvalResult         `json:"reuse_eval,omitempty"`
-	CandidateInstanceIDs  []string                   `json:"candidate_instance_ids,omitempty"`
-	MissingRoles          []string                   `json:"missing_roles,omitempty"`
-	AmbiguousRoles        []string                   `json:"ambiguous_roles,omitempty"`
-	DisputedRootObsIDs    []string                   `json:"disputed_root_obs_ids,omitempty"`
+	CandidateInstanceIDs  []string                   `json:"candidate_instance_ids"`
+	MissingRoles          []string                   `json:"missing_roles"`
+	AmbiguousRoles        []string                   `json:"ambiguous_roles"`
+	DisputedRootObsIDs    []string                   `json:"disputed_root_obs_ids"`
 	DeferredReason        string                     `json:"deferred_reason,omitempty"`
 }
 

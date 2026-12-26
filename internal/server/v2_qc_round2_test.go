@@ -69,6 +69,7 @@ type accountingQueryInvoker struct {
 	delay      time.Duration
 	blockAt    int64
 	seq        atomic.Int64
+	inflight   sync.WaitGroup
 	tamper     func(spacePath string, kind space.QueryKind, occurrence int, raw []byte) ([]byte, error)
 	afterQuery func(ctx context.Context, req space.QuerySpaceReq) error
 }
@@ -156,6 +157,8 @@ func (a *accountingQueryInvoker) InvokeActor(
 	var req space.QuerySpaceReq
 	_ = json.Unmarshal(payload, &req)
 	if a.blockAt > 0 && a.seq.Add(1) >= a.blockAt {
+		a.inflight.Add(1)
+		defer a.inflight.Done()
 		<-ctx.Done()
 		a.record(req, payload, nil, ctx.Err())
 		return nil, ctx.Err()
@@ -613,6 +616,7 @@ func TestV2API_QC001_TimeoutAccountingIncludesFailedCall(t *testing.T) {
 	if result.Status != domain.EvalIncompleteBudgetExceeded || result.Publishable {
 		t.Fatalf("timeout accounted eval=%+v", result)
 	}
+	a.inflight.Wait()
 	rows, payload, calls := a.expected()
 	if calls < 2 {
 		t.Fatalf("expected at least two attempted calls, got %+v", a.snapshotCalls())

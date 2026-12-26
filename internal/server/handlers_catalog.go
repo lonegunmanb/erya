@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -277,7 +279,8 @@ func decodeLegacyValidatedBodyWithForbidden(
 			}
 		}
 	}
-	for name, raw := range fields {
+	for _, name := range slices.Sorted(maps.Keys(fields)) {
+		raw := fields[name]
 		if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 			return errors.New("field " + name + " must not be null")
 		}
@@ -315,7 +318,8 @@ func decodeV2ValidatedBody(w http.ResponseWriter, r *http.Request, dst any, requ
 	if err != nil {
 		return err
 	}
-	for name, raw := range fields {
+	for _, name := range slices.Sorted(maps.Keys(fields)) {
+		raw := fields[name]
 		if err := rejectJSONNulls(raw); err != nil {
 			return errors.New("field " + name + " must not be null")
 		}
@@ -354,8 +358,8 @@ func jsonContainsNull(value any) error {
 			}
 		}
 	case map[string]any:
-		for _, item := range typed {
-			if err := jsonContainsNull(item); err != nil {
+		for _, k := range slices.Sorted(maps.Keys(typed)) {
+			if err := jsonContainsNull(typed[k]); err != nil {
 				return err
 			}
 		}

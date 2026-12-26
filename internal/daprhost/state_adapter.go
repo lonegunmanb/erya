@@ -112,7 +112,7 @@ func (m *actorStateManager) Add(ctx context.Context, stateName string, value any
 		m.staged[stateName] = &stagedChange{operation: actorStateOpUpsert, value: data}
 		return nil
 	}
-	response, err := m.client.GetActorState(ctx, &daprclient.GetActorStateRequest{
+	response, err := m.client.GetActorState(ctx, &daprclient.GetActorStateRequest{ //nolint:tmgocheck // state manager mu serializes staged check-and-insert per actor instance
 		ActorType: m.actorType,
 		ActorID:   m.actorID,
 		KeyName:   stateName,
@@ -272,7 +272,7 @@ func (m *actorStateManager) Save(ctx context.Context) error {
 		}
 		operations = append(operations, operation)
 	}
-	if err := m.client.SaveStateTransactionally(ctx, m.actorType, m.actorID, operations); err != nil {
+	if err := m.client.SaveStateTransactionally(ctx, m.actorType, m.actorID, operations); err != nil { //nolint:tmgocheck // state manager mu serializes transactional flush and staged-map reset
 		return fmt.Errorf("daprhost: save actor state transaction: %w", err)
 	}
 	m.staged = make(map[string]*stagedChange)

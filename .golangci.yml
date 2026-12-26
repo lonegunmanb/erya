@@ -15,7 +15,13 @@ linters:
     - gosec
     - rowserrcheck
     - sqlclosecheck
+    - tmgocheck
   settings:
+    custom:
+      tmgocheck:
+        type: module
+        description: "The Machine custom static analysis rules"
+        original-url: github.com/lonegunmanb/tmgocheck
     depguard:
       rules:
         no_cgo:
@@ -50,6 +56,10 @@ linters:
         linters:
           - gocritic
         text: assignOp
+      - path: ^contracts/actors/
+        linters:
+          - tmgocheck
+        text: dtoomitempty
       - path: \.gen\.go$
         linters:
           - funlen

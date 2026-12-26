@@ -167,9 +167,11 @@ func (w *archiveCLIWire) wrap(next http.Handler) http.Handler {
 
 func archiveCLIRun(t *testing.T, env *cliTestEnv, wire *archiveCLIWire, method, path string, args ...string) (string, archiveCLIRequest) {
 	t.Helper()
-	wire.mu.Lock()
-	wire.calls = nil
-	wire.mu.Unlock()
+	func() {
+		wire.mu.Lock()
+		defer wire.mu.Unlock()
+		wire.calls = nil
+	}()
 	out := v2CLIOK(t, env, v2Admin, "", append([]string{"--json"}, args...)...)
 	wire.mu.Lock()
 	defer wire.mu.Unlock()

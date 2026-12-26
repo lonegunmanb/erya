@@ -642,7 +642,11 @@ func (h *draftAuthzHandlers) handleGetDrafts(w http.ResponseWriter, r *http.Requ
 		h.serveSingleDraftByID(w, ctx, authCtx, cat, draftID)
 		return
 	}
-	if entityID := strings.TrimSpace(r.URL.Query().Get("entity_id")); entityID != "" {
+	query, ok := parseRequestQuery(w, r)
+	if !ok {
+		return
+	}
+	if entityID := strings.TrimSpace(query.Get("entity_id")); entityID != "" {
 		h.serveSingleDraftByEntity(w, ctx, authCtx, cat, entityID)
 		return
 	}
@@ -797,7 +801,11 @@ func (h *draftAuthzHandlers) resolvePutDraftTarget(
 		}
 		return existing, true
 	}
-	entityID := strings.TrimSpace(r.URL.Query().Get("entity_id"))
+	query, ok := parseRequestQuery(w, r)
+	if !ok {
+		return collab.UserDraft{}, false
+	}
+	entityID := strings.TrimSpace(query.Get("entity_id"))
 	if entityID == "" {
 		WriteError(w, http.StatusBadRequest, "INVALID_INPUT", "entity_id is required")
 		return collab.UserDraft{}, false
@@ -887,7 +895,11 @@ func (h *draftAuthzHandlers) resolveExistingDraftForDelete(
 		}
 		return existing, true
 	}
-	entityID := strings.TrimSpace(r.URL.Query().Get("entity_id"))
+	query, ok := parseRequestQuery(w, r)
+	if !ok {
+		return collab.UserDraft{}, false
+	}
+	entityID := strings.TrimSpace(query.Get("entity_id"))
 	if entityID == "" {
 		WriteError(w, http.StatusBadRequest, "INVALID_INPUT", "entity_id is required")
 		return collab.UserDraft{}, false
@@ -955,8 +967,12 @@ func (h *draftAuthzHandlers) wrapPutWiki(next http.HandlerFunc) http.HandlerFunc
 // subscribes to draft notifications (?channel=drafts or ?draft_id=...).
 func (h *draftAuthzHandlers) wrapWebSocket(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		channel := strings.TrimSpace(r.URL.Query().Get("channel"))
-		draftID := strings.TrimSpace(r.URL.Query().Get("draft_id"))
+		query, ok := parseRequestQuery(w, r)
+		if !ok {
+			return
+		}
+		channel := strings.TrimSpace(query.Get("channel"))
+		draftID := strings.TrimSpace(query.Get("draft_id"))
 		if channel != "drafts" && draftID == "" {
 			next(w, r)
 			return

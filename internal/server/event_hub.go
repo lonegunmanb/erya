@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -63,9 +64,11 @@ type StreamParams struct {
 
 // ParseStreamParams validates event subscription query parameters.
 func ParseStreamParams(r *http.Request) (StreamParams, error) {
-	query := r.URL.Query()
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return StreamParams{}, fmt.Errorf("invalid query string: %w", err)
+	}
 	var params StreamParams
-	var err error
 	if params.AfterCursor, err = parseUintParam(query.Get("after_cursor")); err != nil {
 		return StreamParams{}, fmt.Errorf("invalid after_cursor: %w", err)
 	}
@@ -311,7 +314,7 @@ type DraftCollabFrame struct {
 	LastEditorPrincipal string              `json:"last_editor_principal,omitempty"`
 	DelegationID        string              `json:"delegation_id,omitempty"`
 	OperationID         string              `json:"operation_id,omitempty"`
-	Changes             []collab.SpanChange `json:"changes,omitempty"`
+	Changes             []collab.SpanChange `json:"changes"`
 	UpdatedAt           time.Time           `json:"updated_at"`
 }
 
@@ -446,8 +449,12 @@ func (h *draftCollabHandlers) wrapWebSocketWithAwareness(awareness *AwarenessHub
 			fallback(w, r)
 			return
 		}
-		channel := strings.TrimSpace(r.URL.Query().Get("channel"))
-		draftID := strings.TrimSpace(r.URL.Query().Get("draft_id"))
+		query, ok := parseRequestQuery(w, r)
+		if !ok {
+			return
+		}
+		channel := strings.TrimSpace(query.Get("channel"))
+		draftID := strings.TrimSpace(query.Get("draft_id"))
 		if channel != "drafts" && channel != "awareness" && draftID == "" {
 			fallback(w, r)
 			return
@@ -486,7 +493,7 @@ func (h *draftCollabHandlers) handleDraftWebSocketWithAwareness(
 	writeText := func(ctx context.Context, payload []byte) error {
 		writeMu.Lock()
 		defer writeMu.Unlock()
-		return conn.Write(ctx, websocket.MessageText, payload)
+		return conn.Write(ctx, websocket.MessageText, payload) //nolint:tmgocheck // writeMu serializes concurrent websocket frame writes on this connection
 	}
 
 	sub := h.hub.subscribe(authCtx, boundDraftID)

@@ -50,7 +50,7 @@ type JournalPollResp struct {
 	HasMore      bool            `json:"has_more"`
 	GapDetected  bool            `json:"gap_detected"`
 	GapReason    GapReason       `json:"gap_reason,omitempty"`
-	Records      []JournalRecord `json:"records,omitempty"`
+	Records      []JournalRecord `json:"records"`
 }
 
 func NewJournalState(journalEpoch uint64, maxCapacity int) (JournalState, error) {

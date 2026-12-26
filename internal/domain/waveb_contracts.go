@@ -62,7 +62,7 @@ type ArchiveMutationResult struct {
 	AffectedSpacePaths []string            `json:"affected_space_paths"`
 	AffectedEntityIDs  []string            `json:"affected_entity_ids"`
 	RevokedLinkIDs     []string            `json:"revoked_link_ids"`
-	ClaimScopes        []ArchiveClaimScope `json:"claim_scopes,omitempty"`
+	ClaimScopes        []ArchiveClaimScope `json:"claim_scopes"`
 }
 
 // ArchivedCatalogItem describes a row in the archive bin. ID means a path for

@@ -23,9 +23,9 @@ type ApplyResult struct {
 	Revision            *Revision        `json:"revision,omitempty"`
 	Pending             *PendingRevision `json:"pending,omitempty"`
 	NeedsReeval         bool             `json:"needs_reeval,omitempty"`
-	FlaggedReceiptIDs   []string         `json:"flagged_receipt_ids,omitempty"`
-	ReopenedInquiries   []string         `json:"reopened_inquiries,omitempty"`
-	SupersededInquiries []string         `json:"superseded_inquiries,omitempty"`
+	FlaggedReceiptIDs   []string         `json:"flagged_receipt_ids"`
+	ReopenedInquiries   []string         `json:"reopened_inquiries"`
+	SupersededInquiries []string         `json:"superseded_inquiries"`
 }
 
 type BotRollbackReq struct {
@@ -40,11 +40,11 @@ type BotRollbackReq struct {
 
 type BotRollbackResult struct {
 	RollbackRevision   *Revision `json:"rollback_revision,omitempty"`
-	RolledBackRevIDs   []uint64  `json:"rolled_back_rev_ids,omitempty"`
-	SkippedApprovedIDs []uint64  `json:"skipped_approved_ids,omitempty"`
+	RolledBackRevIDs   []uint64  `json:"rolled_back_rev_ids"`
+	SkippedApprovedIDs []uint64  `json:"skipped_approved_ids"`
 	TombstoneCount     int       `json:"tombstone_count"`
-	FlaggedReceiptIDs  []string  `json:"flagged_receipt_ids,omitempty"`
-	ReopenedInquiries  []string  `json:"reopened_inquiries,omitempty"`
+	FlaggedReceiptIDs  []string  `json:"flagged_receipt_ids"`
+	ReopenedInquiries  []string  `json:"reopened_inquiries"`
 }
 
 type WriteGateOutcome string
@@ -1382,7 +1382,7 @@ type SpawnEffectDrift struct {
 // PR spawn preview and the freshly re-evaluated state at approval time.
 type SpawnProposalDriftResult struct {
 	Drifted bool                 `json:"drifted"`
-	Drifts  []SpawnEffectDrift   `json:"drifts,omitempty"`
+	Drifts  []SpawnEffectDrift   `json:"drifts"`
 	Before  SpawnProposalSummary `json:"before"`
 	After   SpawnProposalSummary `json:"after"`
 }

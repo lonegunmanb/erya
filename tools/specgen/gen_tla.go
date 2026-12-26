@@ -2,7 +2,9 @@ package specgen
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -488,7 +490,7 @@ func (g *tlaGen) validateTLAIR() error {
 	if err := g.validateActionStages(ctrlNames, nonQuery); err != nil {
 		return err
 	}
-	for target := range g.wakeTargets {
+	for _, target := range slices.Sorted(maps.Keys(g.wakeTargets)) {
 		if !nonQuery[target] {
 			return fmt.Errorf("specgen: WakeSelf target %q is not a non-query action", target)
 		}

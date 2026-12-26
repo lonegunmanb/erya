@@ -468,14 +468,19 @@ func stopManagedProcess(ctx context.Context, proc *managedProcess, grace time.Du
 }
 
 func reserveLoopbackPorts(ctx context.Context, count int) ([]int, error) {
-	listeners := make([]net.Listener, 0, count)
+	const maxLoopbackPorts = 64
+	if count <= 0 || count > maxLoopbackPorts {
+		return nil, fmt.Errorf("daprhost: invalid loopback port count %d", count)
+	}
+	capHint := min(count, maxLoopbackPorts)
+	listeners := make([]net.Listener, 0, capHint)
 	defer func() {
 		for _, ln := range listeners {
 			_ = ln.Close()
 		}
 	}()
 	lc := net.ListenConfig{}
-	ports := make([]int, 0, count)
+	ports := make([]int, 0, capHint)
 	for i := 0; i < count; i++ {
 		ln, err := lc.Listen(ctx, "tcp", "127.0.0.1:0")
 		if err != nil {

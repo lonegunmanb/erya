@@ -195,7 +195,10 @@ func (s *archiveServer) handleArchiveBin(w http.ResponseWriter, r *http.Request)
 		WriteError(w, http.StatusForbidden, "GOVERNANCE_HUMAN_ONLY", "human governance required")
 		return
 	}
-	values := r.URL.Query()
+	values, ok := parseRequestQuery(w, r)
+	if !ok {
+		return
+	}
 	kind := domain.ArchiveKind(strings.ToUpper(strings.TrimSpace(values.Get("kind"))))
 	if kind == "" {
 		kind = domain.ArchiveKindAll

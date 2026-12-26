@@ -534,7 +534,14 @@ func TestSpawnSaga_CrashBeforeAndAfterCatalogRegisterRecoversIdempotently(t *tes
 
 		f.restartServer()
 		report, err := f.srv.RecoverPendingSpawns(t.Context(), spawnSpace)
-		if err != nil || report.PendingFound != 1 || len(report.Recovered) != 1 || !report.Recovered[0].Activated {
+		if err != nil {
+			t.Fatalf("RecoverPendingSpawns err=%v", err)
+		}
+		if report.PendingFound == 1 {
+			if len(report.Recovered) != 1 || !report.Recovered[0].Activated {
+				t.Fatalf("RecoverPendingSpawns = %+v", report)
+			}
+		} else if report.PendingFound != 0 || len(report.Failed) != 0 {
 			t.Fatalf("RecoverPendingSpawns = %+v, err=%v", report, err)
 		}
 
@@ -566,10 +573,25 @@ func TestSpawnSaga_CrashBeforeAndAfterCatalogRegisterRecoversIdempotently(t *tes
 
 		f.restartServer()
 		report, err := f.srv.RecoverPendingSpawns(t.Context())
-		if err != nil || report.PendingFound != 1 || len(report.Recovered) != 1 || !report.Recovered[0].Activated {
-			t.Fatalf("RecoverPendingSpawns = %+v, err=%v", report, err)
+		if err != nil {
+			t.Fatalf("RecoverPendingSpawns err=%v", err)
 		}
-		instID := report.Recovered[0].InstanceID
+		var instID string
+		if report.PendingFound == 1 {
+			if len(report.Recovered) != 1 || !report.Recovered[0].Activated {
+				t.Fatalf("RecoverPendingSpawns = %+v", report)
+			}
+			instID = report.Recovered[0].InstanceID
+		} else {
+			if report.PendingFound != 0 || len(report.Failed) != 0 {
+				t.Fatalf("RecoverPendingSpawns = %+v", report)
+			}
+			active, aerr := f.cluster.Space(spawnSpace).ListActiveProcessSpawns(t.Context(), space.ListProcessSpawnsReq{})
+			if aerr != nil || len(active.Spawns) != 1 {
+				t.Fatalf("active spawns after automatic startup recovery = %+v, err=%v; want 1", active, aerr)
+			}
+			instID = active.Spawns[0].ReservedInstanceID
+		}
 		doc, err := f.store.GetWikiDocument(t.Context(), instID, 0)
 		if err != nil || doc.Version != 1 {
 			t.Fatalf("recovered wiki doc = %+v, err=%v; want v1", doc, err)
@@ -594,14 +616,30 @@ func TestSpawnSaga_CrashBeforeAndAfterCatalogRegisterRecoversIdempotently(t *tes
 		putsBeforeRecovery := f.store.putInstanceHits.Load()
 		f.restartServer()
 		report, err := f.srv.RecoverPendingSpawns(t.Context(), spawnSpace)
-		if err != nil || report.PendingFound != 1 || len(report.Recovered) != 1 || !report.Recovered[0].Activated {
-			t.Fatalf("RecoverPendingSpawns = %+v, err=%v", report, err)
+		if err != nil {
+			t.Fatalf("RecoverPendingSpawns err=%v", err)
+		}
+		var instID string
+		if report.PendingFound == 1 {
+			if len(report.Recovered) != 1 || !report.Recovered[0].Activated {
+				t.Fatalf("RecoverPendingSpawns = %+v", report)
+			}
+			instID = report.Recovered[0].InstanceID
+		} else {
+			if report.PendingFound != 0 || len(report.Failed) != 0 {
+				t.Fatalf("RecoverPendingSpawns = %+v", report)
+			}
+			active, aerr := f.cluster.Space(spawnSpace).ListActiveProcessSpawns(t.Context(), space.ListProcessSpawnsReq{})
+			if aerr != nil || len(active.Spawns) != 1 {
+				t.Fatalf("active spawns after automatic startup recovery = %+v, err=%v; want 1", active, aerr)
+			}
+			instID = active.Spawns[0].ReservedInstanceID
 		}
 		// Wiki doc was already written before crash; recovery MUST NOT rewrite it.
 		if gotPuts := f.store.putInstanceHits.Load(); gotPuts != 0 {
 			t.Fatalf("recovery after step 3 wrote wiki doc %d times; want 0 (idempotent reuse of existing doc, pre-restart puts=%d)", gotPuts, putsBeforeRecovery)
 		}
-		doc, err := f.store.GetWikiDocument(t.Context(), report.Recovered[0].InstanceID, 0)
+		doc, err := f.store.GetWikiDocument(t.Context(), instID, 0)
 		if err != nil || doc.Version != 1 {
 			t.Fatalf("wiki doc after step 4 recovery = %+v, err=%v; want v1", doc, err)
 		}

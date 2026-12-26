@@ -32,7 +32,7 @@ type MoveEntityResult struct {
 	EntityID              string   `json:"entity_id"`
 	FromSpacePath         string   `json:"from_space_path"`
 	ToSpacePath           string   `json:"to_space_path"`
-	ReanchoredPeerLinkIDs []string `json:"reanchored_peer_link_ids,omitempty"`
+	ReanchoredPeerLinkIDs []string `json:"reanchored_peer_link_ids"`
 	FactLocatorCount      int      `json:"fact_locator_count"`
 }
 

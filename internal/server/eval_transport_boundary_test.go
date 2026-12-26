@@ -224,13 +224,24 @@ func TestEvalTransportBoundaryReplyAccounting(t *testing.T) {
 
 	const localDecodeDelay = 400 * time.Millisecond
 	var hookOnce sync.Once
+	releaseHook := make(chan struct{})
 	hookFinished := make(chan struct{})
 	srv.coordinator.afterTransport = func() {
 		hookOnce.Do(func() {
-			time.Sleep(localDecodeDelay)
-			close(hookFinished)
+			defer close(hookFinished)
+			select {
+			case <-releaseHook:
+			case <-time.After(2 * time.Second):
+			}
 		})
 	}
+	defer func() {
+		close(releaseHook)
+		select {
+		case <-hookFinished:
+		case <-time.After(time.Second):
+		}
+	}()
 
 	admin := map[string]string{
 		HeaderPrincipalKind: string(protocol.PrincipalUser),
@@ -249,12 +260,6 @@ func TestEvalTransportBoundaryReplyAccounting(t *testing.T) {
 	if err := json.Unmarshal(raw, &env); err != nil {
 		t.Fatalf("decode eval: %v body=%s", err, raw)
 	}
-	defer func() {
-		select {
-		case <-hookFinished:
-		case <-time.After(time.Second):
-		}
-	}()
 
 	if env.Status != domain.EvalIncompleteBudgetExceeded || env.Publishable {
 		t.Fatalf("expected non-publishable budget timeout, got %+v", env)

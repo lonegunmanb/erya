@@ -653,8 +653,12 @@ func namespaceQueryRoot(origin, root string) string {
 }
 
 func queryNonScalarIndexes(argCount int, scalar []int) []int {
+	if argCount <= 0 {
+		return nil
+	}
+	const maxQueryNonScalarCap = 64
 	if len(scalar) == 0 {
-		out := make([]int, 0, argCount)
+		out := make([]int, 0, min(argCount, maxQueryNonScalarCap))
 		for i := 0; i < argCount; i++ {
 			out = append(out, i)
 		}
@@ -664,7 +668,8 @@ func queryNonScalarIndexes(argCount int, scalar []int) []int {
 	for _, idx := range scalar {
 		skip[idx] = true
 	}
-	out := make([]int, 0, argCount-len(scalar))
+	capHint := min(max(argCount-len(scalar), 0), maxQueryNonScalarCap)
+	out := make([]int, 0, capHint)
 	for i := 0; i < argCount; i++ {
 		if !skip[i] {
 			out = append(out, i)

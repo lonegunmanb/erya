@@ -60,7 +60,7 @@ type WikiObservation struct {
 }
 
 type WikiPutReq struct {
-	BaseVersion     uint64                   `json:"base_version"`
+	BaseVersion     uint64                   `json:"base_version"` //nolint:tmgocheck // optimistic-concurrency guard; 0 creates v1 and existing docs reject mismatch with 409
 	ContentMarkdown string                   `json:"content_markdown"`
 	Summary         string                   `json:"summary"`
 	RetractLinks    []collab.RetractLinkSpec `json:"retract_links,omitempty"`
@@ -148,14 +148,14 @@ type InboxItem struct {
 	Kind                   InboxKind                     `json:"kind"`
 	SpacePath              string                        `json:"space_path"`
 	EntityID               string                        `json:"entity_id,omitempty"`
-	TargetEntityIDs        []string                      `json:"target_entity_ids,omitempty"`
+	TargetEntityIDs        []string                      `json:"target_entity_ids"`
 	Summary                string                        `json:"summary,omitempty"`
 	AuthorPrincipal        *protocol.CallerPrincipal     `json:"author_principal,omitempty"`
 	PendingID              string                        `json:"pending_id,omitempty"`
 	ProposalID             string                        `json:"proposal_id,omitempty"`
 	UnresolvedCommentCount *int                          `json:"unresolved_comment_count,omitempty"`
-	PendingLedgerAdds      []collab.PendingLedgerAddSpec `json:"pending_ledger_adds,omitempty"`
-	RetractLinks           []collab.RetractLinkSpec      `json:"retract_links,omitempty"`
+	PendingLedgerAdds      []collab.PendingLedgerAddSpec `json:"pending_ledger_adds"`
+	RetractLinks           []collab.RetractLinkSpec      `json:"retract_links"`
 	LinkID                 string                        `json:"link_id,omitempty"`
 	Version                uint64                        `json:"version,omitempty"`
 	Source                 *InboxPeerEndpoint            `json:"source,omitempty"`

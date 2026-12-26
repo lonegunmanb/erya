@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -199,7 +201,8 @@ func (c *Client) doRawWithHeaders(
 	if err := c.applyHeaders(req, hasBody, includePrincipal); err != nil {
 		return 0, nil, err
 	}
-	for name, value := range extraHeaders {
+	for _, name := range slices.Sorted(maps.Keys(extraHeaders)) {
+		value := extraHeaders[name]
 		if value == "" {
 			continue
 		}
@@ -518,7 +521,8 @@ func (c *Client) applyHeaders(req *http.Request, hasBody, includePrincipal bool)
 			headers[server.HeaderBatchID] = c.opts.BatchID
 		}
 	}
-	for name, value := range headers {
+	for _, name := range slices.Sorted(maps.Keys(headers)) {
+		value := headers[name]
 		if err := ValidateHeaderValue(name, value); err != nil {
 			return err
 		}

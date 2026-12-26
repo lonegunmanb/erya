@@ -655,7 +655,7 @@ func (r *memRouter) invokeSpace(ctx context.Context, actorID, method string, pay
 type ReplayMetadataRecord struct {
 	ID        string                    `json:"id"`
 	Effective *domain.EffectiveInterval `json:"effective,omitempty"`
-	KnownAt   time.Time                 `json:"known_at,omitempty"`
+	KnownAt   time.Time                 `json:"known_at,omitzero"`
 }
 
 type ReplayLedgerReq struct {
@@ -669,8 +669,8 @@ type ReplayLedgerReq struct {
 
 type ReplayLedgerResp struct {
 	Ledger       domain.SpaceLedger     `json:"ledger"`
-	Observations []ReplayMetadataRecord `json:"observations,omitempty"`
-	Claims       []ReplayMetadataRecord `json:"claims,omitempty"`
+	Observations []ReplayMetadataRecord `json:"observations"`
+	Claims       []ReplayMetadataRecord `json:"claims"`
 	RowsRead     int                    `json:"rows_read"`
 	PayloadBytes int                    `json:"payload_bytes,omitempty"`
 	Truncated    bool                   `json:"truncated,omitempty"`

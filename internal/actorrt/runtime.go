@@ -160,11 +160,11 @@ func (r *Runtime[TCtrl, TDom]) SaveAtomic(ctx context.Context, sm actor.StateMan
 		r.transformed = outboxIDSet(nextEnv.Outbox)
 		return nil
 	}
-	if err := sm.Set(ctx, KeyActorEnvelope, nextEnv); err != nil {
+	if err := sm.Set(ctx, KeyActorEnvelope, nextEnv); err != nil { //nolint:tmgocheck // saveMu serializes atomic actor envelope persistence
 		r.failSave(ctx, sm, &nextEnv, err)
 		return err
 	}
-	if err := sm.Save(ctx); err != nil {
+	if err := sm.Save(ctx); err != nil { //nolint:tmgocheck // saveMu serializes atomic actor envelope persistence
 		r.failSave(ctx, sm, &nextEnv, err)
 		return err
 	}

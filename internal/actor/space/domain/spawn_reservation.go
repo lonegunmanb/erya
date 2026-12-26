@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -317,7 +318,8 @@ func deriveUniqueSpawnIDs(dom space.SpaceDomain, v validatedReserveSpawn) (strin
 			domaincore.ErrInvalidInput, v.instanceID, instanceID,
 		)
 	}
-	for existingOp, existingRes := range dom.SpawnReservations {
+	for _, existingOp := range slices.Sorted(maps.Keys(dom.SpawnReservations)) {
+		existingRes := dom.SpawnReservations[existingOp]
 		if existingOp != opID && existingRes.ReservedInstanceID == instanceID {
 			return "", "", fmt.Errorf(
 				"%w: reserved_instance_id %q is already bound to operation %q",

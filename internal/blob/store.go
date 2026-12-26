@@ -499,7 +499,11 @@ func (s *store) Close() error {
 }
 
 func randomHex(numBytes int) (string, error) {
-	buf := make([]byte, numBytes)
+	const maxRandomHexBytes = 1024
+	if numBytes <= 0 || numBytes > maxRandomHexBytes {
+		return "", fmt.Errorf("blob: invalid random byte length %d", numBytes)
+	}
+	buf := make([]byte, min(numBytes, maxRandomHexBytes))
 	if _, err := rand.Read(buf); err != nil {
 		return "", fmt.Errorf("blob: read random bytes: %w", err)
 	}

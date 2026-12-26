@@ -30,3 +30,21 @@ func BuildQueryIndex(state SpaceState) *QueryIndex {
 		ActiveClaimCount:   len(activeIDs),
 	}
 }
+
+// CloneQueryIndex returns a deep copy of q so callers cannot alias internal maps or slices.
+func CloneQueryIndex(q *QueryIndex) *QueryIndex {
+	if q == nil {
+		return nil
+	}
+	entityClaims := make(map[string][]string, len(q.EntityClaims))
+	for k, v := range q.EntityClaims {
+		entityClaims[k] = slices.Clone(v)
+	}
+	return &QueryIndex{
+		CanonicalByMention: maps.Clone(q.CanonicalByMention),
+		EntityClaims:       entityClaims,
+		SortedClaimIDs:     slices.Clone(q.SortedClaimIDs),
+		ActiveClaimIDs:     slices.Clone(q.ActiveClaimIDs),
+		ActiveClaimCount:   q.ActiveClaimCount,
+	}
+}

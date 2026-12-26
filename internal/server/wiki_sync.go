@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"regexp"
 	"slices"
@@ -124,6 +125,12 @@ var wikiStoresByClient sync.Map
 func registerWikiStoreForClient(client *ActorClient, store collab.Store) {
 	if client != nil && store != nil {
 		wikiStoresByClient.Store(client, store)
+	}
+}
+
+func unregisterWikiStoreForClient(client *ActorClient) {
+	if client != nil {
+		wikiStoresByClient.Delete(client)
 	}
 }
 
@@ -1415,7 +1422,8 @@ func executeWikiPlan(
 			continue
 		}
 		duplicateTarget := false
-		for _, existing := range ledger.Tombstones {
+		for _, existingID := range slices.Sorted(maps.Keys(ledger.Tombstones)) {
+			existing := ledger.Tombstones[existingID]
 			if existing.TargetKind == tomb.TargetKind && existing.TargetID == tomb.TargetID &&
 				domain.IsTombstoneEffective(ledger, existing.ID, 0) {
 				if !ownership.ownsTombstone(state, existing.ID) {
@@ -2805,7 +2813,8 @@ func wikiCollectTypeHierarchyInternal(
 }
 
 func wikiAddLedgerTypeEdges(builder *wikiTypeHierarchyBuilder, ledger domain.SpaceLedger) *wikiError {
-	for id, claim := range ledger.Claims {
+	for _, id := range slices.Sorted(maps.Keys(ledger.Claims)) {
+		claim := ledger.Claims[id]
 		if claim.Predicate != "instance_of" && claim.Predicate != "subtype_of" {
 			continue
 		}

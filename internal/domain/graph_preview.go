@@ -92,8 +92,8 @@ type GraphPreviewResp struct {
 	RootEntityID                 string                 `json:"root_entity_id"`
 	Nodes                        []GraphNode            `json:"nodes"`
 	Edges                        []GraphEdge            `json:"edges"`
-	StandaloneClaims             []GraphClaimNode       `json:"standalone_claims,omitempty"`
-	Observations                 []GraphObservationNode `json:"observations,omitempty"`
+	StandaloneClaims             []GraphClaimNode       `json:"standalone_claims"`
+	Observations                 []GraphObservationNode `json:"observations"`
 	VisibleFootprints            []FootprintEntry       `json:"visible_footprints"`
 	RestrictedRefs               int                    `json:"restricted_refs"`
 	HoistBlockedByRestrictedRefs bool                   `json:"hoist_blocked_by_restricted_refs"`

@@ -8,8 +8,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -192,7 +194,8 @@ func applyStreamHeaders(req *http.Request, opts GlobalOptions) error {
 	if opts.Token != "" {
 		headers["Authorization"] = "Bearer " + opts.Token
 	}
-	for name, value := range headers {
+	for _, name := range slices.Sorted(maps.Keys(headers)) {
+		value := headers[name]
 		if err := ValidateHeaderValue(name, value); err != nil {
 			return err
 		}

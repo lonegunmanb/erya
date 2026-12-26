@@ -15,12 +15,14 @@ func TestSessionManager_IssuePrunesExpiredEntries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	manager.mu.Lock()
-	for token, entry := range manager.sessions {
-		entry.expiresAt = time.Now().Add(-time.Second)
-		manager.sessions[token] = entry
-	}
-	manager.mu.Unlock()
+	func() {
+		manager.mu.Lock()
+		defer manager.mu.Unlock()
+		for token, entry := range manager.sessions {
+			entry.expiresAt = time.Now().Add(-time.Second)
+			manager.sessions[token] = entry
+		}
+	}()
 	second, _, err := manager.issue(principal)
 	if err != nil {
 		t.Fatal(err)

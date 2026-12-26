@@ -157,15 +157,15 @@ type ReplayLedgerReq struct {
 type ReplayMetadataRecord struct {
 	ID        string                    `json:"id"`
 	Effective *domain.EffectiveInterval `json:"effective,omitempty"`
-	KnownAt   time.Time                 `json:"known_at,omitempty"`
+	KnownAt   time.Time                 `json:"known_at,omitzero"`
 }
 
 // ReplayLedgerResp carries the bounded ledger subset plus bitemporal metadata
 // for the requested claims and their observations.
 type ReplayLedgerResp struct {
 	Ledger       domain.SpaceLedger     `json:"ledger"`
-	Observations []ReplayMetadataRecord `json:"observations,omitempty"`
-	Claims       []ReplayMetadataRecord `json:"claims,omitempty"`
+	Observations []ReplayMetadataRecord `json:"observations"`
+	Claims       []ReplayMetadataRecord `json:"claims"`
 	RowsRead     int                    `json:"rows_read"`
 	Truncated    bool                   `json:"truncated,omitempty"`
 }

@@ -98,7 +98,7 @@ type EntityNeighborEdge struct {
 type SignedFactRecord struct {
 	Predicate        string   `json:"predicate"`
 	Args             []string `json:"args"`
-	EntityArgIndexes []int    `json:"entity_arg_indexes,omitempty"`
+	EntityArgIndexes []int    `json:"entity_arg_indexes,omitempty"` //nolint:tmgocheck // canonical NIB replay input digest hashes SignedFactRecord; omitempty preserves wire/digest compatibility for queued zero-arity payloads
 	Polarity         Polarity `json:"polarity"`
 	NamespacedRoots  []string `json:"namespaced_roots"`
 	OriginSpacePath  string   `json:"origin_space_path"`

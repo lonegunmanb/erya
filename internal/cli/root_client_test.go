@@ -280,7 +280,7 @@ func runHTTP1IdleChild(t *testing.T) {
 		t.Fatalf("stderr = %q, want empty", res.stderr)
 	}
 	// Allow the transport readLoop to observe any trailing bytes after the response.
-	time.Sleep(250 * time.Millisecond)
+	time.Sleep(100 * time.Millisecond)
 }
 
 func runHTTP2DebugChild(t *testing.T) {

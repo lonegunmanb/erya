@@ -99,7 +99,7 @@ type FocusSnapshot struct {
 type HumanAwarenessSummary struct {
 	Online                bool         `json:"online"`
 	SessionCount          int          `json:"session_count"`
-	EditorSessionIDs      []string     `json:"editor_session_ids,omitempty"`
+	EditorSessionIDs      []string     `json:"editor_session_ids"`
 	LatestDraftRev        uint64       `json:"latest_draft_rev,omitempty"`
 	FocusedTarget         *FocusTarget `json:"focused_target,omitempty"`
 	HasUnsyncedLocalEdits bool         `json:"has_unsynced_local_edits,omitempty"`

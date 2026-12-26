@@ -429,8 +429,12 @@ func (h *wikiHandlers) handleGetWiki(w http.ResponseWriter, r *http.Request) {
 		WriteURIResolveError(w, err)
 		return
 	}
+	query, ok := parseRequestQuery(w, r)
+	if !ok {
+		return
+	}
 	var version uint64
-	if raw := r.URL.Query().Get("version"); raw != "" {
+	if raw := query.Get("version"); raw != "" {
 		parsed, err := strconv.ParseUint(raw, 10, 64)
 		if err != nil {
 			WriteError(w, http.StatusBadRequest, "INVALID_INPUT", "invalid version")
@@ -629,7 +633,7 @@ func (h *wikiHandlers) handlePutWiki(w http.ResponseWriter, r *http.Request) {
 		AuthorPrincipal: principal,
 		Summary:         req.Summary,
 	}
-	stored, err := h.store.PutWikiDocument(ctx, req.BaseVersion, doc)
+	stored, err := h.store.PutWikiDocument(ctx, req.BaseVersion, doc) //nolint:tmgocheck // per-entity mu serializes version check and wiki commit
 	if err != nil {
 		writeWikiFailure(w, wikiStoreError(err, "wiki not found"))
 		return
@@ -706,7 +710,10 @@ func (h *wikiHandlers) handleListProposals(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	ctx := r.Context()
-	query := r.URL.Query()
+	query, ok := parseRequestQuery(w, r)
+	if !ok {
+		return
+	}
 	entityID := query.Get("entity_id")
 	space := query.Get("space")
 	status := collab.ProposalStatus(query.Get("status"))
@@ -1036,7 +1043,7 @@ func (h *wikiHandlers) executeApprovedProposal(
 	mu := h.lockFor(proposal.EntityID)
 	mu.Lock()
 	defer mu.Unlock()
-	acquired, lease, err := h.store.AcquireProposalApproval(ctx, proposal.ProposalID)
+	acquired, lease, err := h.store.AcquireProposalApproval(ctx, proposal.ProposalID) //nolint:tmgocheck // per-entity mu serializes proposal approval lease and commit
 	if err != nil {
 		writeWikiFailure(w, wikiStoreError(err, "proposal not found"))
 		return
@@ -1063,7 +1070,7 @@ func (h *wikiHandlers) executeApprovedProposal(
 		AuthorPrincipal: principal,
 		Summary:         summary,
 	}
-	storedDoc, committed, err := h.store.CommitProposalApproval(ctx, lease, doc, principal, req.Comment)
+	storedDoc, committed, err := h.store.CommitProposalApproval(ctx, lease, doc, principal, req.Comment) //nolint:tmgocheck // per-entity mu serializes proposal approval lease and commit
 	if err != nil {
 		h.failApprovedProposal(w, lease, wikiStoreError(err, "proposal not found"))
 		return
@@ -1105,7 +1112,11 @@ func (h *wikiHandlers) handlePutDraft(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w)
 		return
 	}
-	entityID := r.URL.Query().Get("entity_id")
+	query, ok := parseRequestQuery(w, r)
+	if !ok {
+		return
+	}
+	entityID := query.Get("entity_id")
 	if strings.TrimSpace(entityID) == "" {
 		WriteError(w, http.StatusBadRequest, "INVALID_INPUT", "entity_id is required")
 		return
@@ -1147,7 +1158,11 @@ func (h *wikiHandlers) handleGetDrafts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	entityID := r.URL.Query().Get("entity_id")
+	query, ok := parseRequestQuery(w, r)
+	if !ok {
+		return
+	}
+	entityID := query.Get("entity_id")
 	snap, werr := h.snapshot(ctx, principal)
 	if werr != nil {
 		writeWikiFailure(w, werr)
@@ -1193,7 +1208,11 @@ func (h *wikiHandlers) handleDeleteDraft(w http.ResponseWriter, r *http.Request)
 		writeInternalError(w)
 		return
 	}
-	entityID := r.URL.Query().Get("entity_id")
+	query, ok := parseRequestQuery(w, r)
+	if !ok {
+		return
+	}
+	entityID := query.Get("entity_id")
 	if strings.TrimSpace(entityID) == "" {
 		WriteError(w, http.StatusBadRequest, "INVALID_INPUT", "entity_id is required")
 		return

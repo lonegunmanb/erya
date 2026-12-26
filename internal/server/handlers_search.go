@@ -84,6 +84,15 @@ func (s *searchServer) handleSearch(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusOK, resp)
 }
 
+func parseRequestQuery(w http.ResponseWriter, r *http.Request) (url.Values, bool) {
+	values, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "INVALID_INPUT", "invalid query string")
+		return nil, false
+	}
+	return values, true
+}
+
 func parseSearchQuery(r *http.Request) (search.SearchQuery, error) {
 	values, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {

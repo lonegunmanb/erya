@@ -66,13 +66,13 @@ type wikiPutSpawnResp struct {
 	DisplayURI    string                       `json:"display_uri,omitempty"`
 	SpawnSummary  *domain.SpawnProposalSummary `json:"spawn_summary,omitempty"`
 	PreviewDigest string                       `json:"preview_digest,omitempty"`
-	SpawnResults  []SpawnSagaResult            `json:"spawn_results,omitempty"`
+	SpawnResults  []SpawnSagaResult            `json:"spawn_results"`
 }
 
 type wikiReviewSpawnResp struct {
 	Proposal     collab.WikiProposal  `json:"proposal"`
 	Document     *collab.WikiDocument `json:"document,omitempty"`
-	SpawnResults []SpawnSagaResult    `json:"spawn_results,omitempty"`
+	SpawnResults []SpawnSagaResult    `json:"spawn_results"`
 }
 
 // SpaceSpawnPolicyResp is returned by GET/PUT /api/v1/spaces/spawn-policy.
@@ -83,7 +83,7 @@ type SpaceSpawnPolicyResp struct {
 
 type setSpaceSpawnPolicyReq struct {
 	SpacePath      string `json:"space_path"`
-	AllowAutoSpawn bool   `json:"allow_auto_spawn"`
+	AllowAutoSpawn *bool  `json:"allow_auto_spawn"`
 }
 
 // SpawnProposalDriftDetails is the structured 409 SPAWN_PROPOSAL_DRIFTED payload
@@ -117,7 +117,7 @@ type SpawnProposalPreviewResp struct {
 	EditorPrincipal   string                       `json:"editor_principal,omitempty"`
 	DelegationID      string                       `json:"delegation_id,omitempty"`
 	ReviewerPrincipal string                       `json:"reviewer_principal,omitempty"`
-	BoundObsIDs       []string                     `json:"bound_obs_ids,omitempty"`
+	BoundObsIDs       []string                     `json:"bound_obs_ids"`
 }
 
 // SpawnRecomputeResp is returned by POST /api/v1/events/{entityID}/recompute-spawns.
@@ -133,7 +133,7 @@ type spawnProposalRecord struct {
 	EditorPrincipal      string                      `json:"editor_principal,omitempty"`
 	DelegationID         string                      `json:"delegation_id,omitempty"`
 	ReviewerPrincipal    string                      `json:"reviewer_principal,omitempty"`
-	BoundObsIDs          []string                    `json:"bound_obs_ids,omitempty"`
+	BoundObsIDs          []string                    `json:"bound_obs_ids"`
 	SpawnPendingRecovery bool                        `json:"spawn_pending_recovery,omitempty"`
 	LastSpawnError       string                      `json:"last_spawn_error,omitempty"`
 }
@@ -231,7 +231,11 @@ func (g *SpawnGovernance) handleGetSpaceSpawnPolicy(w http.ResponseWriter, r *ht
 	if !ok {
 		return
 	}
-	rawSpace := strings.TrimSpace(r.URL.Query().Get("space_path"))
+	query, ok := parseRequestQuery(w, r)
+	if !ok {
+		return
+	}
+	rawSpace := strings.TrimSpace(query.Get("space_path"))
 	norm, err := domain.NormalizeSpacePath(rawSpace)
 	if err != nil {
 		WriteError(w, http.StatusBadRequest, "INVALID_INPUT", "invalid space_path")
@@ -269,6 +273,11 @@ func (g *SpawnGovernance) handleSetSpaceSpawnPolicy(w http.ResponseWriter, r *ht
 	if !decodeV2OrFail(w, r, &req, "space_path", "allow_auto_spawn") {
 		return
 	}
+	if req.AllowAutoSpawn == nil {
+		WriteError(w, http.StatusBadRequest, "INVALID_INPUT", "allow_auto_spawn is required")
+		return
+	}
+	allowAutoSpawn := *req.AllowAutoSpawn
 	norm, err := domain.NormalizeSpacePath(req.SpacePath)
 	if err != nil {
 		WriteError(w, http.StatusBadRequest, "INVALID_INPUT", "invalid space_path")
@@ -293,11 +302,11 @@ func (g *SpawnGovernance) handleSetSpaceSpawnPolicy(w http.ResponseWriter, r *ht
 		WriteError(w, http.StatusForbidden, ErrCodePermissionDenied, "permission denied")
 		return
 	}
-	if err := g.SetSpaceAllowsAutoSpawn(r.Context(), norm, req.AllowAutoSpawn); err != nil {
+	if err := g.SetSpaceAllowsAutoSpawn(r.Context(), norm, allowAutoSpawn); err != nil {
 		writeInternalError(w)
 		return
 	}
-	WriteJSON(w, http.StatusOK, SpaceSpawnPolicyResp{SpacePath: norm, AllowAutoSpawn: req.AllowAutoSpawn})
+	WriteJSON(w, http.StatusOK, SpaceSpawnPolicyResp{SpacePath: norm, AllowAutoSpawn: allowAutoSpawn})
 }
 
 // --- Monotonic event-level strict_no_auto_spawn persistence ---

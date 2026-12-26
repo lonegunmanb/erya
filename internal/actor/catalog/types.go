@@ -221,7 +221,7 @@ func (a *SpaceCatalogActor) RegisterEntity(ctx context.Context, req RegisterEnti
 	a.turnMu.Lock()
 	defer a.turnMu.Unlock()
 	sm := a.GetStateManager()
-	env, err := a.rt.LoadEnvelope(ctx, sm, defaultCatalogCtrl, defaultCatalogDomain)
+	env, err := a.rt.LoadEnvelope(ctx, sm, defaultCatalogCtrl, defaultCatalogDomain) //nolint:tmgocheck // actor turnMu serializes load-mutate-save per actor instance
 	if err != nil {
 		return nil, err
 	}
@@ -231,7 +231,7 @@ func (a *SpaceCatalogActor) RegisterEntity(ctx context.Context, req RegisterEnti
 	}
 	if nextDom.State.Generation != env.Domain.State.Generation {
 		env.Domain = nextDom
-		if err := a.rt.SaveAtomic(ctx, sm, a.ID(), "RegisterEntity", env); err != nil {
+		if err := a.rt.SaveAtomic(ctx, sm, a.ID(), "RegisterEntity", env); err != nil { //nolint:tmgocheck // actor turnMu serializes load-mutate-save per actor instance
 			return nil, err
 		}
 	}
@@ -248,7 +248,7 @@ func (a *SpaceCatalogActor) RegisterManifest(ctx context.Context, req RegisterMa
 	a.turnMu.Lock()
 	defer a.turnMu.Unlock()
 	sm := a.GetStateManager()
-	env, err := a.rt.LoadEnvelope(ctx, sm, defaultCatalogCtrl, defaultCatalogDomain)
+	env, err := a.rt.LoadEnvelope(ctx, sm, defaultCatalogCtrl, defaultCatalogDomain) //nolint:tmgocheck // actor turnMu serializes load-mutate-save per actor instance
 	if err != nil {
 		return nil, err
 	}
@@ -258,7 +258,7 @@ func (a *SpaceCatalogActor) RegisterManifest(ctx context.Context, req RegisterMa
 	}
 	if nextDom.State.Generation != env.Domain.State.Generation {
 		env.Domain = nextDom
-		if err := a.rt.SaveAtomic(ctx, sm, a.ID(), "RegisterManifest", env); err != nil {
+		if err := a.rt.SaveAtomic(ctx, sm, a.ID(), "RegisterManifest", env); err != nil { //nolint:tmgocheck // actor turnMu serializes load-mutate-save per actor instance
 			return nil, err
 		}
 	}
@@ -274,7 +274,7 @@ func (a *SpaceCatalogActor) GetManifest(ctx context.Context, req GetManifestReq)
 	}
 	a.turnMu.Lock()
 	defer a.turnMu.Unlock()
-	env, err := a.rt.LoadEnvelope(ctx, a.GetStateManager(), defaultCatalogCtrl, defaultCatalogDomain)
+	env, err := a.rt.LoadEnvelope(ctx, a.GetStateManager(), defaultCatalogCtrl, defaultCatalogDomain) //nolint:tmgocheck // actor turnMu serializes envelope reads per actor instance
 	if err != nil {
 		return nil, err
 	}
@@ -291,7 +291,7 @@ func (a *SpaceCatalogActor) RegisterVerifiedSnapshot(ctx context.Context, req Re
 	a.turnMu.Lock()
 	defer a.turnMu.Unlock()
 	sm := a.GetStateManager()
-	env, err := a.rt.LoadEnvelope(ctx, sm, defaultCatalogCtrl, defaultCatalogDomain)
+	env, err := a.rt.LoadEnvelope(ctx, sm, defaultCatalogCtrl, defaultCatalogDomain) //nolint:tmgocheck // actor turnMu serializes load-mutate-save per actor instance
 	if err != nil {
 		return nil, err
 	}
@@ -301,7 +301,7 @@ func (a *SpaceCatalogActor) RegisterVerifiedSnapshot(ctx context.Context, req Re
 	}
 	if nextDom.State.Generation != env.Domain.State.Generation {
 		env.Domain = nextDom
-		if err := a.rt.SaveAtomic(ctx, sm, a.ID(), "RegisterVerifiedSnapshot", env); err != nil {
+		if err := a.rt.SaveAtomic(ctx, sm, a.ID(), "RegisterVerifiedSnapshot", env); err != nil { //nolint:tmgocheck // actor turnMu serializes load-mutate-save per actor instance
 			return nil, err
 		}
 	}
@@ -316,7 +316,7 @@ func (a *SpaceCatalogActor) GetVerifiedSnapshot(ctx context.Context, req GetVeri
 	}
 	a.turnMu.Lock()
 	defer a.turnMu.Unlock()
-	env, err := a.rt.LoadEnvelope(ctx, a.GetStateManager(), defaultCatalogCtrl, defaultCatalogDomain)
+	env, err := a.rt.LoadEnvelope(ctx, a.GetStateManager(), defaultCatalogCtrl, defaultCatalogDomain) //nolint:tmgocheck // actor turnMu serializes envelope reads per actor instance
 	if err != nil {
 		return nil, err
 	}

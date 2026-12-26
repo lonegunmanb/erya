@@ -27,6 +27,7 @@ func (l SpaceLedger) Clone() SpaceLedger {
 	out := NewSpaceLedger()
 	for id, obs := range l.Observations {
 		obs.CitesObsIDs = cloneLedgerStringSlice(obs.CitesObsIDs)
+		obs.Timestamps = slices.Clone(obs.Timestamps)
 		out.Observations[id] = obs
 	}
 	for id, mention := range l.Mentions {

@@ -7,8 +7,10 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -77,7 +79,8 @@ func CheckRepo(root string) ([]Violation, error) {
 	}
 
 	var violations []Violation
-	for _, files := range dirFiles {
+	for _, dir := range slices.Sorted(maps.Keys(dirFiles)) {
+		files := dirFiles[dir]
 		sort.Strings(files)
 		v, err := analyzePackageFiles(root, files)
 		if err != nil {

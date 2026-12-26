@@ -121,12 +121,16 @@ func (h *inboxHandlers) handleListComments(w http.ResponseWriter, r *http.Reques
 		writeInternalError(w)
 		return
 	}
-	spaceRaw := strings.TrimSpace(r.URL.Query().Get("space"))
+	query, ok := parseRequestQuery(w, r)
+	if !ok {
+		return
+	}
+	spaceRaw := strings.TrimSpace(query.Get("space"))
 	if spaceRaw == "" {
 		WriteError(w, http.StatusBadRequest, "INVALID_INPUT", "space is required")
 		return
 	}
-	kind, valid := parseCommentTargetKind(r.URL.Query().Get("target_kind"))
+	kind, valid := parseCommentTargetKind(query.Get("target_kind"))
 	if !valid {
 		WriteError(w, http.StatusBadRequest, "INVALID_INPUT", "invalid target_kind")
 		return
@@ -294,7 +298,10 @@ func (h *inboxHandlers) handleInbox(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w)
 		return
 	}
-	query := r.URL.Query()
+	query, ok := parseRequestQuery(w, r)
+	if !ok {
+		return
+	}
 	filter := inboxFilter{
 		space:  query.Get("space"),
 		entity: query.Get("entity_id"),
@@ -539,7 +546,8 @@ func (h *inboxHandlers) wikiProposalCandidates(
 	// to the remaining slots (each statement still carries an unconditional
 	// indexed entity_id predicate).
 	remaining := filter.limit
-	candidates := make([]inboxCandidate, 0, filter.limit)
+	const maxInboxCandidatePrealloc = 1000
+	candidates := make([]inboxCandidate, 0, min(max(filter.limit, 0), maxInboxCandidatePrealloc))
 	for _, scope := range spaces {
 		if remaining <= 0 {
 			break

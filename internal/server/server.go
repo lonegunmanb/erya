@@ -792,6 +792,7 @@ func (s *Server) Close() {
 		s.spawnSaga.Close()
 	}
 	if s.client != nil {
+		unregisterWikiStoreForClient(s.client)
 		s.client.Close()
 	}
 }

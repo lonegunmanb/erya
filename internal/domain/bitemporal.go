@@ -2,6 +2,8 @@ package domain
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -351,7 +353,7 @@ func deleteRecordsKnownAfterCut[T any](records map[string]T, meta map[string]Bit
 }
 
 func deleteClaimsExcludedByCut(claims map[string]Claim, meta map[string]BitemporalRecord, cut BitemporalCut) error {
-	for id := range claims {
+	for _, id := range slices.Sorted(maps.Keys(claims)) {
 		record, ok := meta[bitemporalMetaKey(bitemporalKindClaim, id)]
 		if !ok {
 			continue

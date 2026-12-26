@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -62,7 +63,7 @@ type ProcessReadOnlyReplayResult struct {
 	SpawnRecord            *SpawnRecord          `json:"spawn_record,omitempty"`
 	SpawnBasisStatus       SpawnBasisStatus      `json:"spawn_basis_status,omitempty"`
 	SpawnReconciliation    *SpawnReconcileResult `json:"spawn_reconciliation,omitempty"`
-	PreservedManualRecords []ManualProcessRecord `json:"preserved_manual_records,omitempty"`
+	PreservedManualRecords []ManualProcessRecord `json:"preserved_manual_records"`
 }
 
 // AttachSpawnExplanation attaches a cloned immutable SpawnRecord and its
@@ -374,7 +375,7 @@ func excludedBasisEventsAtCut(
 	}
 	candidates := collectBasisCandidateEventIDs(input, facts, supplied)
 	excluded := make(map[string]bool)
-	for eventID := range candidates {
+	for _, eventID := range slices.Sorted(maps.Keys(candidates)) {
 		if input.SpawnRecord != nil && eventID == input.SpawnRecord.TriggerEventID {
 			continue
 		}

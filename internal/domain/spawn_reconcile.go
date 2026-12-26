@@ -82,8 +82,8 @@ type SpawnRecord struct {
 	TriggerEventKind      string                `json:"trigger_event_kind,omitempty"`
 	NormalizedBusinessKey string                `json:"normalized_business_key,omitempty"`
 	InitStateID           string                `json:"init_state_id,omitempty"`
-	RoleBindings          []SpawnRoleBinding    `json:"role_bindings,omitempty"`
-	SupportingRootObsIDs  []string              `json:"supporting_root_obs_ids,omitempty"`
+	RoleBindings          []SpawnRoleBinding    `json:"role_bindings"`
+	SupportingRootObsIDs  []string              `json:"supporting_root_obs_ids"`
 	RecordedAt            time.Time             `json:"recorded_at,omitzero"`
 	RecordedSeq           uint64                `json:"recorded_seq,omitempty"`
 }
@@ -207,16 +207,16 @@ type SpawnReconcileResult struct {
 	SpawnRecord              SpawnRecord                `json:"spawn_record"`
 	BasisStatus              SpawnBasisStatus           `json:"spawn_basis_status"`
 	BasisValid               bool                       `json:"basis_valid"`
-	InvalidationReasons      []string                   `json:"invalidation_reasons,omitempty"`
+	InvalidationReasons      []string                   `json:"invalidation_reasons"`
 	TriggerEventStatus       EpistemicStatus            `json:"trigger_event_status,omitempty"`
-	RoleBindingStatuses      map[string]EpistemicStatus `json:"role_binding_statuses,omitempty"`
-	ChangedRoleTargets       map[string]string          `json:"changed_role_targets,omitempty"`
-	IndependentSupportingIDs []string                   `json:"independent_supporting_ids,omitempty"`
+	RoleBindingStatuses      map[string]EpistemicStatus `json:"role_binding_statuses"`
+	ChangedRoleTargets       map[string]string          `json:"changed_role_targets"`
+	IndependentSupportingIDs []string                   `json:"independent_supporting_ids"`
 	AutoAdvancePaused        bool                       `json:"auto_advance_paused"`
 	PauseReason              string                     `json:"pause_reason,omitempty"`
 	InstancePreserved        bool                       `json:"instance_preserved"`
-	PreservedManualRecords   []ManualProcessRecord      `json:"preserved_manual_records,omitempty"`
-	CurrentStates            map[string]string          `json:"current_states,omitempty"`
+	PreservedManualRecords   []ManualProcessRecord      `json:"preserved_manual_records"`
+	CurrentStates            map[string]string          `json:"current_states"`
 	RecomputedEval           *ProcessEvalResult         `json:"recomputed_eval,omitempty"`
 }
 

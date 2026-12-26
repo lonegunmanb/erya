@@ -732,7 +732,8 @@ func loadContiguousDeltasTx(ctx context.Context, tx *sql.Tx, draftID string, bas
 	defer func() { _ = rows.Close() }()
 
 	expectedRev := baseRev + 1
-	result := make([]storedDraftDelta, 0, currentRev-baseRev)
+	const maxDeltaPrealloc = 4096
+	result := make([]storedDraftDelta, 0, min(currentRev-baseRev, maxDeltaPrealloc))
 	for rows.Next() {
 		item, scanErr := scanStoredDraftDelta(rows)
 		if scanErr != nil {

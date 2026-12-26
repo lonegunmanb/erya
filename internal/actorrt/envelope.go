@@ -22,11 +22,11 @@ var (
 type PersistedEnvelope[TCtrl any, TDom any] struct {
 	Control       TCtrl                     `json:"control"`
 	Domain        TDom                      `json:"domain"`
-	Outbox        []protocol.OutboxEnvelope `json:"outbox,omitempty"`
+	Outbox        []protocol.OutboxEnvelope `json:"outbox,omitempty"` //nolint:tmgocheck // internal actor persistence envelope, not an API response DTO; omitempty keeps nil/empty outbox identical on disk
 	NextOutboxSeq uint64                    `json:"next_outbox_seq,omitempty"`
 	// ReminderDeadlines stores absolute Unix-nano deadlines for scheduled reminders
 	// so retries, contention, and cold activation preserve the original expiry.
-	ReminderDeadlines map[string]int64 `json:"reminder_deadlines,omitempty"`
+	ReminderDeadlines map[string]int64 `json:"reminder_deadlines,omitempty"` //nolint:tmgocheck // internal actor persistence envelope, not an API response DTO; omitempty keeps nil/empty deadlines identical on disk
 }
 
 // CloneDomain returns a deep copy of dom, preferring a domain Clone method over JSON round-tripping.

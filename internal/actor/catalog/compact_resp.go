@@ -55,10 +55,10 @@ func decodeCatalogPayload(payload []byte) (domain.CatalogState, error) {
 type catalogRespEnvelope struct {
 	Encoding          string   `json:"encoding,omitempty"`
 	CatalogBin        []byte   `json:"catalog_bin"`
-	AllowedPrefixes   []string `json:"allowed_prefixes,omitempty"`
-	DeniedVaultFences []string `json:"denied_vault_fences,omitempty"`
+	AllowedPrefixes   []string `json:"allowed_prefixes"`
+	DeniedVaultFences []string `json:"denied_vault_fences"`
 	Generation        uint64   `json:"generation,omitempty"`
-	ScopedEntityIDs   []string `json:"scoped_entity_ids,omitempty"`
+	ScopedEntityIDs   []string `json:"scoped_entity_ids"`
 }
 
 type catalogRespDecode struct {

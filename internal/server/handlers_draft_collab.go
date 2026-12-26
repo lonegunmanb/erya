@@ -65,7 +65,7 @@ type DraftDeltasResp struct {
 
 // DraftSemanticPatchReq applies an atomic semantic patch batch to a draft.
 type DraftSemanticPatchReq struct {
-	BaseRev     uint64                  `json:"base_rev"`
+	BaseRev     uint64                  `json:"base_rev"` //nolint:tmgocheck // required optimistic-concurrency guard validated by decodeV2OrFail
 	OperationID string                  `json:"operation_id,omitempty"`
 	Operations  []collab.PatchOperation `json:"operations"`
 	Summary     string                  `json:"summary,omitempty"`
@@ -155,8 +155,12 @@ func (h *draftCollabHandlers) wrapWebSocket(fallback http.HandlerFunc) http.Hand
 			fallback(w, r)
 			return
 		}
-		channel := strings.TrimSpace(r.URL.Query().Get("channel"))
-		draftID := strings.TrimSpace(r.URL.Query().Get("draft_id"))
+		query, ok := parseRequestQuery(w, r)
+		if !ok {
+			return
+		}
+		channel := strings.TrimSpace(query.Get("channel"))
+		draftID := strings.TrimSpace(query.Get("draft_id"))
 		if channel != "drafts" && draftID == "" {
 			fallback(w, r)
 			return
@@ -179,7 +183,11 @@ func (h *draftCollabHandlers) handleGetDrafts(w http.ResponseWriter, r *http.Req
 		WriteJSON(w, http.StatusOK, buildDraftCollabResp(draft))
 		return
 	}
-	if entityID := strings.TrimSpace(r.URL.Query().Get("entity_id")); entityID != "" {
+	query, ok := parseRequestQuery(w, r)
+	if !ok {
+		return
+	}
+	if entityID := strings.TrimSpace(query.Get("entity_id")); entityID != "" {
 		draft, err := h.authz.store.GetUserDraft(ctx, authCtx.OwnerUserID, entityID)
 		if errors.Is(err, collab.ErrNotFound) {
 			WriteError(w, http.StatusNotFound, "NOT_FOUND", "draft not found")
@@ -344,7 +352,11 @@ func (h *draftCollabHandlers) handleListDeltas(w http.ResponseWriter, r *http.Re
 	if !ok {
 		return
 	}
-	afterRev, err := parseUintParam(strings.TrimSpace(r.URL.Query().Get("after_rev")))
+	query, ok := parseRequestQuery(w, r)
+	if !ok {
+		return
+	}
+	afterRev, err := parseUintParam(strings.TrimSpace(query.Get("after_rev")))
 	if err != nil {
 		WriteError(w, http.StatusBadRequest, "INVALID_INPUT", "invalid after_rev")
 		return
@@ -657,7 +669,11 @@ func (h *draftCollabHandlers) writeHistoryPrunedError(w http.ResponseWriter, ctx
 }
 
 func parseDeleteExpectedRev(w http.ResponseWriter, r *http.Request, currentRev uint64) (uint64, bool) {
-	raw := strings.TrimSpace(r.URL.Query().Get("expected_rev"))
+	query, ok := parseRequestQuery(w, r)
+	if !ok {
+		return 0, false
+	}
+	raw := strings.TrimSpace(query.Get("expected_rev"))
 	if raw == "" {
 		WriteErrorWithDetails(w, http.StatusConflict, ErrCodeStaleDraftRevision, "expected_rev is required for draft delete", DraftStaleRevisionDetails{
 			CurrentRev: currentRev,

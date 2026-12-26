@@ -1014,9 +1014,14 @@ func ensureGuardTerm(terms map[string]TermDef, atom ast.Atom) {
 	if _, exists := terms[name]; exists {
 		return
 	}
-	roles := make([]RoleDef, atom.Predicate.Arity)
-	for i := range roles {
-		roles[i] = RoleDef{Name: fmt.Sprintf("arg%d", i), EntityKind: "string"}
+	arity := len(atom.Args)
+	if arity == 0 && atom.Predicate.Arity > 0 {
+		arity = atom.Predicate.Arity
+	}
+	const maxGuardTermPrealloc = 64
+	roles := make([]RoleDef, 0, min(arity, maxGuardTermPrealloc))
+	for i := range arity {
+		roles = append(roles, RoleDef{Name: fmt.Sprintf("arg%d", i), EntityKind: "string"})
 	}
 	terms[name] = TermDef{
 		Name:      name,

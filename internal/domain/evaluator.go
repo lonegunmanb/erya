@@ -33,7 +33,7 @@ type EvalSnapshot struct {
 	Mentions             MentionResolution       `json:"mentions"`
 	Facts                map[string]GroundedFact `json:"facts"`
 	OrderedFacts         []GroundedFact          `json:"ordered_facts"`
-	RuleHitCounts        map[string]uint64       `json:"rule_hit_counts,omitempty"`
+	RuleHitCounts        map[string]uint64       `json:"rule_hit_counts,omitempty"` //nolint:tmgocheck // round-tripped eval snapshot in revalidate request; omitempty avoids emitting JSON null rejected by decodeV2ValidatedBody
 	SafeFactKeys         map[string]bool         `json:"-"`
 	UnsafeRootsByFactKey map[string][]string     `json:"-"`
 }

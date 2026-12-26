@@ -885,7 +885,11 @@ func (r *URIResolver) handleResolve(w http.ResponseWriter, req *http.Request) {
 		}
 		authCtx = baselineAuthContext(principal, authCtx.Now)
 	}
-	rawURI := req.URL.Query().Get("uri")
+	query, ok := parseRequestQuery(w, req)
+	if !ok {
+		return
+	}
+	rawURI := query.Get("uri")
 	resolved, err := r.Resolve(req.Context(), authCtx, rawURI)
 	if err != nil {
 		WriteURIResolveError(w, err)

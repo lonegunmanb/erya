@@ -591,9 +591,6 @@ func initTempGoModule(dir string) error {
 }
 
 func mkTempGenDir(prefix string) (string, error) {
-	if dir, err := os.MkdirTemp(".", prefix); err == nil {
-		return dir, nil
-	}
 	dir, err := os.MkdirTemp("", prefix)
 	if err != nil {
 		return "", err
