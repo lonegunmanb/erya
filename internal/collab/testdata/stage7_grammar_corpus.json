@@ -1,0 +1,690 @@
+{
+  "version": 1,
+  "parsing": [
+    {
+      "name": "article_a_type",
+      "markdown": "# Leasing\r\n\r\n[[type_meta:type:Property|物件型]]\r\n[[prop:owner->type:Person|所有者 \\]]]\r\n",
+      "primitives": [
+        {
+          "kind": "type_meta",
+          "raw": "[[type_meta:type:Property|物件型]]",
+          "text": "物件型",
+          "reference": {
+            "target_id": "type:Property"
+          }
+        },
+        {
+          "kind": "prop",
+          "raw": "[[prop:owner->type:Person|所有者 \\]]]",
+          "text": "所有者 ]",
+          "reference": {
+            "target_id": "type:Person",
+            "name": "owner"
+          }
+        }
+      ]
+    },
+    {
+      "name": "article_b_process_definition",
+      "markdown": "# Leasing\n\n[[process_meta:process_def:leasing|Leasing]]\n[[role:customer->type:Person|顧客]]\n[[role:property->type:Property|物件]]\n[[state:pending*initial|待機]]\n[[state:viewed|内覧]]\n[[state:signed*terminal|契約済み]]\n[[transition:view(pending->viewed)@on:type:Viewing#match:customer,property#guard:eligible_viewing|内覧 \\| 済み]]\n[[transition:sign(viewed->signed)@on:type:Contract|締結]]\n",
+      "primitives": [
+        {
+          "kind": "process_meta",
+          "raw": "[[process_meta:process_def:leasing|Leasing]]",
+          "text": "Leasing",
+          "reference": {
+            "target_id": "process_def:leasing"
+          }
+        },
+        {
+          "kind": "role",
+          "raw": "[[role:customer->type:Person|顧客]]",
+          "text": "顧客"
+        },
+        {
+          "kind": "role",
+          "raw": "[[role:property->type:Property|物件]]",
+          "text": "物件"
+        },
+        {
+          "kind": "state",
+          "raw": "[[state:pending*initial|待機]]",
+          "text": "待機"
+        },
+        {
+          "kind": "state",
+          "raw": "[[state:viewed|内覧]]",
+          "text": "内覧"
+        },
+        {
+          "kind": "state",
+          "raw": "[[state:signed*terminal|契約済み]]",
+          "text": "契約済み"
+        },
+        {
+          "kind": "transition",
+          "raw": "[[transition:view(pending->viewed)@on:type:Viewing#match:customer,property#guard:eligible_viewing|内覧 \\| 済み]]",
+          "text": "内覧 | 済み"
+        },
+        {
+          "kind": "transition",
+          "raw": "[[transition:sign(viewed->signed)@on:type:Contract|締結]]",
+          "text": "締結"
+        }
+      ],
+      "state_machine": {
+        "process_def_id": "process_def:leasing",
+        "nodes": [
+          {
+            "id": "pending",
+            "initial": true
+          },
+          {
+            "id": "viewed"
+          },
+          {
+            "id": "signed",
+            "terminal": true
+          }
+        ],
+        "edges": [
+          {
+            "id": "view",
+            "from": "pending",
+            "to": "viewed",
+            "event_type_id": "type:Viewing",
+            "match_roles": [
+              "customer",
+              "property"
+            ],
+            "guard": "eligible_viewing"
+          },
+          {
+            "id": "sign",
+            "from": "viewed",
+            "to": "signed",
+            "event_type_id": "type:Contract"
+          }
+        ],
+        "roles": [
+          {
+            "name": "customer",
+            "type_id": "type:Person"
+          },
+          {
+            "name": "property",
+            "type_id": "type:Property"
+          }
+        ]
+      }
+    },
+    {
+      "name": "article_c_process_instance",
+      "markdown": "# Leasing\n\n[[entity:person:public|Visible mention]]\n[[process_bind:process_def:leasing@1|租赁定义]]\n",
+      "primitives": [
+        {
+          "kind": "entity",
+          "raw": "[[entity:person:public|Visible mention]]",
+          "text": "Visible mention"
+        },
+        {
+          "kind": "process_bind",
+          "raw": "[[process_bind:process_def:leasing@1|租赁定义]]",
+          "text": "租赁定义",
+          "reference": {
+            "target_id": "process_def:leasing",
+            "version": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "article_c_process_instance_version_2",
+      "markdown": "# Leasing\n\n[[entity:person:public|Visible mention]]\n[[process_bind:process_def:leasing@2|租赁定义]]\n",
+      "primitives": [
+        {
+          "kind": "entity",
+          "raw": "[[entity:person:public|Visible mention]]",
+          "text": "Visible mention"
+        },
+        {
+          "kind": "process_bind",
+          "raw": "[[process_bind:process_def:leasing@2|租赁定义]]",
+          "text": "租赁定义",
+          "reference": {
+            "target_id": "process_def:leasing",
+            "version": 2
+          }
+        }
+      ]
+    }
+  ],
+  "diagnostics": [
+    {
+      "name": "four_axis_diagnostics_clean_on_valid_leasing_def",
+      "markdown": "# Leasing\n\n[[process_meta:process_def:leasing|Leasing]]\n[[role:customer->type:Person|顧客]]\n[[role:property->type:Property|物件]]\n[[state:pending*initial|待機]]\n[[state:viewed|内覧]]\n[[state:signed*terminal|契約済み]]\n[[transition:view(pending->viewed)@on:type:Viewing#match:customer,property#guard:eligible_viewing|内覧 \\| 済み]]\n[[transition:sign(viewed->signed)@on:type:Contract|締結]]\n",
+      "publishable": true,
+      "diagnostics": []
+    },
+    {
+      "name": "unclosed_primitive_utf16",
+      "markdown": "# A\r\n\r\n😀日本 [[state:pending*initial|Pending",
+      "publishable": false,
+      "diagnostics": [
+        {
+          "axis": 1,
+          "code": "INVALID_WIKI_SYNTAX",
+          "severity": "error",
+          "position": {
+            "line": 3,
+            "col": 5,
+            "utf16_offset": 12
+          }
+        }
+      ]
+    },
+    {
+      "name": "invalid_transition_slot",
+      "markdown": "# Leasing\n\n[[process_meta:process_def:leasing|Leasing]]\n[[state:pending*initial|Pending]]\n[[state:signed*terminal|Signed]]\n[[transition:sign(pending->signed)#guard:eligible|Sign]]\n",
+      "publishable": false,
+      "diagnostics": [
+        {
+          "axis": 1,
+          "code": "INVALID_WIKI_SYNTAX",
+          "severity": "error",
+          "position": {
+            "line": 6,
+            "col": 1,
+            "utf16_offset": 123
+          }
+        }
+      ]
+    },
+    {
+      "name": "unknown_state_marker",
+      "markdown": "# Leasing\n\n[[process_meta:process_def:leasing|Leasing]]\n[[state:pending*other|Pending]]\n",
+      "publishable": false,
+      "diagnostics": [
+        {
+          "axis": 1,
+          "code": "INVALID_WIKI_SYNTAX",
+          "severity": "error",
+          "position": {
+            "line": 4,
+            "col": 1,
+            "utf16_offset": 56
+          }
+        }
+      ]
+    },
+    {
+      "name": "closed_syntax_after_valid_primitive_and_emoji",
+      "markdown": "# A\n\n[[entity:person:public|Visible]] 😀 [[state:pending*other|Pending]]\n",
+      "publishable": false,
+      "diagnostics": [
+        {
+          "axis": 1,
+          "code": "INVALID_WIKI_SYNTAX",
+          "severity": "error",
+          "position": {
+            "line": 3,
+            "col": 36,
+            "utf16_offset": 41
+          }
+        }
+      ]
+    },
+    {
+      "name": "closed_syntax_at_zero_offset",
+      "markdown": "[[state:pending*other|Pending]]\n\n# A\n",
+      "publishable": false,
+      "diagnostics": [
+        {
+          "axis": 1,
+          "code": "INVALID_WIKI_SYNTAX",
+          "severity": "error",
+          "position": {
+            "line": 1,
+            "col": 1,
+            "utf16_offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "ghost_source_and_target",
+      "markdown": "# Leasing\n\n[[process_meta:process_def:leasing|Leasing]]\n[[state:pending*initial|Pending]]\n[[state:signed*terminal|Signed]]\n[[transition:sign(pending->signed)@on:type:Contract|sign]]\n[[transition:ghost(missing_from->missing_to)@on:type:Contract|ghost]]\n",
+      "publishable": false,
+      "diagnostics": [
+        {
+          "axis": 2,
+          "code": "UNDEFINED_STATE",
+          "severity": "error",
+          "position": {
+            "line": 7,
+            "col": 1
+          }
+        },
+        {
+          "axis": 2,
+          "code": "UNDEFINED_STATE",
+          "severity": "error",
+          "position": {
+            "line": 7,
+            "col": 1
+          }
+        }
+      ],
+      "ghost_nodes": [
+        "missing_from",
+        "missing_to"
+      ]
+    },
+    {
+      "name": "duplicate_state_and_terminal_outedge_rejected",
+      "markdown": "# Leasing\n\n[[process_meta:process_def:leasing|Leasing]]\n[[state:pending*initial|Pending]]\n[[state:signed*terminal|Signed]]\n[[state:pending|Duplicate]]\n[[transition:sign(pending->signed)@on:type:Contract|sign]]\n[[transition:reopen(signed->pending)@on:type:Contract|reopen]]\n",
+      "publishable": false,
+      "diagnostics": [
+        {
+          "axis": 2,
+          "code": "DUPLICATE_STATE",
+          "severity": "error",
+          "position": {
+            "line": 6,
+            "col": 1
+          },
+          "related": [
+            {
+              "line": 4,
+              "col": 1
+            }
+          ]
+        },
+        {
+          "axis": 3,
+          "code": "TERMINAL_OUTEDGE",
+          "severity": "error",
+          "position": {
+            "line": 8,
+            "col": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "terminal_outedge_alone_rejects_publication",
+      "markdown": "# Leasing\n\n[[process_meta:process_def:leasing|Leasing]]\n[[state:pending*initial|Pending]]\n[[state:signed*terminal|Signed]]\n[[transition:sign(pending->signed)@on:type:Contract|sign]]\n[[transition:reopen(signed->pending)@on:type:Contract|reopen]]\n",
+      "control_markdown": "# Leasing\n\n[[process_meta:process_def:leasing|Leasing]]\n[[state:pending*initial|Pending]]\n[[state:signed*terminal|Signed]]\n[[transition:sign(pending->signed)@on:type:Contract|sign]]\n",
+      "publishable": false,
+      "diagnostics": [
+        {
+          "axis": 3,
+          "code": "TERMINAL_OUTEDGE",
+          "severity": "error",
+          "position": {
+            "line": 7,
+            "col": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "duplicate_transition",
+      "markdown": "# Leasing\n\n[[process_meta:process_def:leasing|Leasing]]\n[[state:pending*initial|Pending]]\n[[state:signed*terminal|Signed]]\n[[transition:sign(pending->signed)@on:type:Contract|sign]]\n[[transition:sign(pending->signed)@on:type:Other|sign]]\n",
+      "publishable": false,
+      "diagnostics": [
+        {
+          "axis": 2,
+          "code": "DUPLICATE_TRANSITION",
+          "severity": "error",
+          "position": {
+            "line": 7,
+            "col": 1
+          },
+          "related": [
+            {
+              "line": 6,
+              "col": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "duplicate_role",
+      "markdown": "# Leasing\n\n[[process_meta:process_def:leasing|Leasing]]\n[[state:pending*initial|Pending]]\n[[state:signed*terminal|Signed]]\n[[transition:sign(pending->signed)@on:type:Contract|sign]]\n[[role:customer->type:Person|Customer]]\n[[role:customer->type:Agent|Duplicate]]\n",
+      "publishable": false,
+      "diagnostics": [
+        {
+          "axis": 2,
+          "code": "DUPLICATE_ROLE",
+          "severity": "error",
+          "position": {
+            "line": 8,
+            "col": 1
+          },
+          "related": [
+            {
+              "line": 7,
+              "col": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "missing_initial",
+      "markdown": "# Leasing\n\n[[process_meta:process_def:leasing|Leasing]]\n[[state:pending|Pending]]\n[[state:signed*terminal|Signed]]\n[[transition:sign(pending->signed)@on:type:Contract|sign]]\n",
+      "publishable": false,
+      "diagnostics": [
+        {
+          "axis": 3,
+          "code": "MISSING_INITIAL",
+          "severity": "error"
+        }
+      ]
+    },
+    {
+      "name": "multiple_initials",
+      "markdown": "# Leasing\n\n[[process_meta:process_def:leasing|Leasing]]\n[[state:pending*initial|Pending]]\n[[state:review*initial|Review]]\n[[state:signed*terminal|Signed]]\n[[transition:sign(pending->signed)@on:type:Contract|sign]]\n[[transition:review(review->signed)@on:type:Contract|review]]\n",
+      "publishable": false,
+      "diagnostics": [
+        {
+          "axis": 3,
+          "code": "MULTIPLE_INITIALS",
+          "severity": "error"
+        }
+      ]
+    },
+    {
+      "name": "unreachable_and_isolated_states",
+      "markdown": "# Leasing\n\n[[process_meta:process_def:leasing|Leasing]]\n[[state:pending*initial|Pending]]\n[[state:signed*terminal|Signed]]\n[[transition:sign(pending->signed)@on:type:Contract|sign]]\n[[state:unreached|Unreachable]]\n[[state:isolated|Isolated]]\n[[transition:finish(unreached->signed)@on:type:Contract|finish]]\n",
+      "publishable": true,
+      "diagnostics": [
+        {
+          "axis": 3,
+          "code": "UNREACHABLE_STATE",
+          "severity": "warning",
+          "position": {
+            "line": 7,
+            "col": 1
+          }
+        },
+        {
+          "axis": 3,
+          "code": "ISOLATED_STATE",
+          "severity": "warning",
+          "position": {
+            "line": 8,
+            "col": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "unconditional_guard_conflict",
+      "markdown": "# Leasing\n\n[[process_meta:process_def:leasing|Leasing]]\n[[state:pending*initial|Pending]]\n[[state:signed*terminal|Signed]]\n[[state:declined*terminal|Declined]]\n[[transition:sign(pending->signed)@on:type:Contract|sign]]\n[[transition:decline(pending->declined)@on:type:Contract|decline]]\n",
+      "publishable": false,
+      "diagnostics": [
+        {
+          "axis": 4,
+          "code": "GUARD_CONFLICT",
+          "severity": "error"
+        }
+      ]
+    },
+    {
+      "name": "same_guard_conflict",
+      "markdown": "# Leasing\n\n[[process_meta:process_def:leasing|Leasing]]\n[[state:pending*initial|Pending]]\n[[state:signed*terminal|Signed]]\n[[state:declined*terminal|Declined]]\n[[transition:sign(pending->signed)@on:type:Contract#guard:qualified|sign]]\n[[transition:decline(pending->declined)@on:type:Contract#guard:qualified|decline]]\n",
+      "publishable": false,
+      "diagnostics": [
+        {
+          "axis": 4,
+          "code": "GUARD_CONFLICT",
+          "severity": "error"
+        }
+      ]
+    },
+    {
+      "name": "interval_overlap_counterexample_reported",
+      "markdown": "# Leasing\n\n[[process_meta:process_def:leasing|Leasing]]\n[[state:pending*initial|Pending]]\n[[state:signed*terminal|Signed]]\n[[state:declined*terminal|Declined]]\n[[transition:sign(pending->signed)@on:type:Contract#guard:at_least_50|sign]]\n[[transition:decline(pending->declined)@on:type:Contract#guard:at_least_100|decline]]\n",
+      "publishable": false,
+      "diagnostics": [
+        {
+          "axis": 4,
+          "code": "GUARD_CONFLICT",
+          "severity": "error",
+          "counterexample": "100万"
+        }
+      ],
+      "guards": {
+        "at_least_50": {
+          "field": "amount",
+          "operator": ">=",
+          "operand": "50万"
+        },
+        "at_least_100": {
+          "field": "amount",
+          "operator": ">=",
+          "operand": "100万"
+        }
+      }
+    },
+    {
+      "name": "nonoverlapping_boundary_intervals",
+      "markdown": "# Leasing\n\n[[process_meta:process_def:leasing|Leasing]]\n[[state:pending*initial|Pending]]\n[[state:signed*terminal|Signed]]\n[[state:declined*terminal|Declined]]\n[[transition:sign(pending->signed)@on:type:Contract#guard:below_100|sign]]\n[[transition:decline(pending->declined)@on:type:Contract#guard:at_least_100|decline]]\n",
+      "publishable": true,
+      "diagnostics": [],
+      "guards": {
+        "below_100": {
+          "field": "amount",
+          "operator": "<",
+          "operand": "100万"
+        },
+        "at_least_100": {
+          "field": "amount",
+          "operator": ">=",
+          "operand": "100万"
+        }
+      }
+    },
+    {
+      "name": "overlap_on_distinct_events_is_not_competition",
+      "markdown": "# Leasing\n\n[[process_meta:process_def:leasing|Leasing]]\n[[state:pending*initial|Pending]]\n[[state:signed*terminal|Signed]]\n[[state:declined*terminal|Declined]]\n[[transition:sign(pending->signed)@on:type:Contract#guard:at_least_50|sign]]\n[[transition:decline(pending->declined)@on:type:Manual#guard:at_least_100|decline]]\n",
+      "publishable": true,
+      "diagnostics": [],
+      "guards": {
+        "at_least_50": {
+          "field": "amount",
+          "operator": ">=",
+          "operand": "50万"
+        },
+        "at_least_100": {
+          "field": "amount",
+          "operator": ">=",
+          "operand": "100万"
+        }
+      }
+    },
+    {
+      "name": "overlap_on_distinct_sources_is_not_competition",
+      "markdown": "# Leasing\n\n[[process_meta:process_def:leasing|Leasing]]\n[[state:pending*initial|Pending]]\n[[state:review|Review]]\n[[state:signed*terminal|Signed]]\n[[state:declined*terminal|Declined]]\n[[transition:advance(pending->review)@on:type:Advance|advance]]\n[[transition:sign(pending->signed)@on:type:Contract#guard:at_least_50|sign]]\n[[transition:decline(review->declined)@on:type:Contract#guard:at_least_100|decline]]\n",
+      "publishable": true,
+      "diagnostics": [],
+      "guards": {
+        "at_least_50": {
+          "field": "amount",
+          "operator": ">=",
+          "operand": "50万"
+        },
+        "at_least_100": {
+          "field": "amount",
+          "operator": ">=",
+          "operand": "100万"
+        }
+      },
+      "state_machine": {
+        "process_def_id": "process_def:leasing",
+        "nodes": [
+          {
+            "id": "pending",
+            "initial": true
+          },
+          {
+            "id": "review"
+          },
+          {
+            "id": "signed",
+            "terminal": true
+          },
+          {
+            "id": "declined",
+            "terminal": true
+          }
+        ],
+        "edges": [
+          {
+            "id": "advance",
+            "from": "pending",
+            "to": "review",
+            "event_type_id": "type:Advance"
+          },
+          {
+            "id": "sign",
+            "from": "pending",
+            "to": "signed",
+            "event_type_id": "type:Contract",
+            "guard": "at_least_50"
+          },
+          {
+            "id": "decline",
+            "from": "review",
+            "to": "declined",
+            "event_type_id": "type:Contract",
+            "guard": "at_least_100"
+          }
+        ]
+      }
+    },
+    {
+      "name": "enum_overlap",
+      "markdown": "# Leasing\n\n[[process_meta:process_def:leasing|Leasing]]\n[[state:pending*initial|Pending]]\n[[state:signed*terminal|Signed]]\n[[state:declined*terminal|Declined]]\n[[transition:sign(pending->signed)@on:type:Contract#guard:retail_or_office|sign]]\n[[transition:decline(pending->declined)@on:type:Contract#guard:office_or_industrial|decline]]\n",
+      "publishable": false,
+      "diagnostics": [
+        {
+          "axis": 4,
+          "code": "GUARD_CONFLICT",
+          "severity": "error",
+          "counterexample": "office"
+        }
+      ],
+      "guards": {
+        "retail_or_office": {
+          "field": "use",
+          "operator": "in",
+          "values": [
+            "retail",
+            "office"
+          ]
+        },
+        "office_or_industrial": {
+          "field": "use",
+          "operator": "in",
+          "values": [
+            "office",
+            "industrial"
+          ]
+        }
+      }
+    },
+    {
+      "name": "external_mangle_guard_requires_runtime_disambiguation",
+      "markdown": "# Leasing\n\n[[process_meta:process_def:leasing|Leasing]]\n[[state:pending*initial|Pending]]\n[[state:signed*terminal|Signed]]\n[[state:declined*terminal|Declined]]\n[[transition:sign(pending->signed)@on:type:Contract#guard:at_least_50|sign]]\n[[transition:decline(pending->declined)@on:type:Contract#guard:eligible_after_external_review|decline]]\n",
+      "publishable": true,
+      "diagnostics": [
+        {
+          "axis": 4,
+          "code": "REQUIRES_RUNTIME_DISAMBIGUATION",
+          "severity": "warning"
+        }
+      ],
+      "guards": {
+        "at_least_50": {
+          "field": "amount",
+          "operator": ">=",
+          "operand": "50万"
+        }
+      }
+    }
+  ],
+  "adversarial": {
+    "fences": [
+      {
+        "language": "mangle",
+        "markdown": "```mangle\n[[transition:fake(pending->signed)@on:type:Contract#guard:example_only|Example]]\n[[state:forged*initial|Example]]\n[[entity:person:fenced|Example]]\n```\n\n[[entity:person:public|Visible mention]]\n",
+        "fenced_transition_id": "fake",
+        "fenced_state_id": "forged"
+      },
+      {
+        "language": "hcl",
+        "markdown": "~~~hcl\n[[transition:fake(pending->signed)@on:type:Contract#guard:example_only|Example]]\n[[state:forged*initial|Example]]\n[[entity:person:fenced|Example]]\n~~~\n\n[[entity:person:public|Visible mention]]\n",
+        "fenced_transition_id": "fake",
+        "fenced_state_id": "forged"
+      }
+    ],
+    "ce09": {
+      "base": "# Leasing\n\n前書き [[entity:person:public|Visible mention]]\n\n[[process_meta:process_def:leasing|Leasing]]\n\n[[role:customer->type:Person|顧客]]\n\n[[role:property->type:Property|物件]]\n\n[[state:pending*initial|待機]]\n\n[[state:viewed|内覧]]\n\n[[state:signed*terminal|契約済み]]\n\n[[transition:view(pending->viewed)@on:type:Viewing#match:customer,property#guard:eligible_viewing|内覧 \\| 済み]]\n\n[[transition:sign(viewed->signed)@on:type:Contract|締結]]\n",
+      "reordered": "# 店舗賃貸の契約手続き\n\n[[transition:sign(viewed->signed)@on:type:Contract|締結]]\n\n[[transition:view(pending->viewed)@on:type:Viewing#match:customer,property#guard:eligible_viewing|内覧 \\| 済み]]\n\n[[state:signed*terminal|契約済み]]\n\n[[state:viewed|内覧]]\n\n[[state:pending*initial|待機]]\n\n[[role:property->type:Property|物件]]\n\n[[role:customer->type:Person|顧客]]\n\n[[process_meta:process_def:leasing|Leasing]]\n",
+      "semantic_change": "# 店舗賃貸の契約手続き\n\n[[transition:sign(viewed->signed)@on:type:Contract|締結]]\n\n[[transition:view(pending->viewed)@on:type:Viewing#match:customer,property#guard:other_viewing|内覧 \\| 済み]]\n\n[[state:signed*terminal|契約済み]]\n\n[[state:viewed|内覧]]\n\n[[state:pending*initial|待機]]\n\n[[role:property->type:Property|物件]]\n\n[[role:customer->type:Person|顧客]]\n\n[[process_meta:process_def:leasing|Leasing]]\n"
+    },
+    "redaction": {
+      "markdown": "# Visibility\n\n[[process_meta:process_def:leasing|Leasing]]\n[[entity:person:secret_legacy_canary|Private mention]]\n[[entity:person:public|Visible mention]]\n[[role:reviewer->type:private_reviewer_canary|Reviewer]]\n[[state:pending*initial|Pending]]\n[[state:accepted*terminal|Accepted]]\n[[state:rejected*terminal|Rejected]]\n[[transition:accept(pending->accepted)@on:type:private_event_canary#guard:private_rule_canary|Accept]]\n[[transition:reject(pending->rejected)@on:type:private_event_canary#guard:private_rule_canary|Reject]]\n[[transition:manual(pending->accepted)@on:type:PublicEvent#guard:public_rule|Manual]]\n\n```hcl\n[[role:example->type:fenced_type_canary|Example]]\n```\n",
+      "denied_entity_ids": [
+        "person:secret_legacy_canary",
+        "type:private_reviewer_canary",
+        "type:private_event_canary",
+        "type:fenced_type_canary"
+      ],
+      "denied_rules": [
+        "private_rule_canary"
+      ],
+      "body_cases": [
+        {
+          "name": "type_meta",
+          "markdown": "[[type_meta:type:private_meta_canary|Private type]]",
+          "denied": "type:private_meta_canary"
+        },
+        {
+          "name": "prop",
+          "markdown": "[[prop:owner->type:private_prop_canary|Owner]]",
+          "denied": "type:private_prop_canary"
+        },
+        {
+          "name": "process_meta",
+          "markdown": "[[process_meta:process_def:private_meta_canary|Private process]]",
+          "denied": "process_def:private_meta_canary"
+        },
+        {
+          "name": "process_bind",
+          "markdown": "[[process_bind:process_def:private_bind_canary@1|Binding]]",
+          "denied": "process_def:private_bind_canary"
+        }
+      ],
+      "process_reference": {
+        "document_id": "process_def:visible_wiki",
+        "process_def_id": "process_def:private_graph_canary",
+        "markdown": "# Public graph\n\n[[process_meta:process_def:private_graph_canary|Leasing policy]]\n[[state:pending*initial|Pending]]\n[[state:signed*terminal|Signed]]\n[[transition:sign(pending->signed)@on:type:Contract|Sign]]\n",
+        "public_edge": {
+          "id": "sign",
+          "from": "pending",
+          "to": "signed",
+          "event_type_id": "type:Contract"
+        }
+      }
+    },
+    "same_name": {
+      "markdown": "# Collision\n\n[[process_meta:process_def:leasing|Leasing]]\n[[role:shared->type:Person|Role]]\n[[state:shared*initial|Start]]\n[[state:end*terminal|End]]\n[[transition:shared(shared->end)@on:type:Contract#match:shared|Finish]]\n",
+      "name": "shared"
+    }
+  }
+}

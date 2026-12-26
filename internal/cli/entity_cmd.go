@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/lonegunmanb/erya/internal/actor/catalog"
 	"github.com/lonegunmanb/erya/internal/domain"
 	"github.com/spf13/cobra"
 )
@@ -16,6 +17,7 @@ const (
 	entityPreviewPath        = "/api/v1/entities/preview"
 	entityMovePath           = "/api/v1/entities/move"
 	entitySettingsPathPrefix = "/api/v1/entities/"
+	entityRegisterPath       = "/api/v1/entities"
 )
 
 type entitySettingsRequest struct {
@@ -30,10 +32,74 @@ func newEntityCmd(rt *Runtime) *cobra.Command {
 		Short: "Inspect and manage entities across readable spaces",
 	}
 	cmd.AddCommand(
+		newEntityCreateCmd(rt),
 		newEntityPreviewCmd(rt),
 		newEntityMoveCmd(rt),
 		newEntitySettingsCmd(rt),
 		newEntityArchiveCmd(rt),
+	)
+	return cmd
+}
+
+func newEntityCreateCmd(rt *Runtime) *cobra.Command {
+	var spacePath, kindRaw string
+	cmd := &cobra.Command{
+		Use:   "create <entity-id>",
+		Short: "Register a catalog entity with an explicit ObjectKind",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			entityID := args[0]
+			if strings.TrimSpace(entityID) == "" {
+				return usageError("entity id must not be blank")
+			}
+			if strings.TrimSpace(spacePath) == "" {
+				return usageError("--space is required")
+			}
+			if cmd.Flags().Changed("kind") && strings.TrimSpace(kindRaw) == "" {
+				return usageError("--kind must not be blank")
+			}
+			kind, err := domain.ParseObjectKind(kindRaw)
+			if err != nil {
+				return usageError(
+					"invalid --kind %q: must be entity, type, event, process_definition, or process_instance",
+					kindRaw,
+				)
+			}
+			req := catalog.RegisterEntityReq{
+				EntityID:       entityID,
+				OwnerSpacePath: spacePath,
+				ObjectKind:     kind,
+			}
+			client, err := rt.Client()
+			if err != nil {
+				return err
+			}
+			resp, err := client.RegisterEntity(cmd.Context(), req)
+			if err != nil {
+				return err
+			}
+			if rt.opts.JSON {
+				return writeJSONOutput(cmd, resp)
+			}
+			if _, err := fmt.Fprintf(
+				cmd.OutOrStdout(),
+				"entity %s created kind=%s space=%s\n",
+				escapeTextValue(entityID),
+				kind,
+				escapeTextValue(spacePath),
+			); err != nil {
+				return generalError(err, "failed to write output")
+			}
+			return nil
+		},
+	}
+	flags := cmd.Flags()
+	flags.StringVar(&spacePath, "space", "", "owning space path (required)")
+	flags.StringVar(
+		&kindRaw,
+		"kind",
+		string(domain.ObjectKindEntity),
+		"object kind: entity, type, event, process_definition, process_instance",
 	)
 	return cmd
 }

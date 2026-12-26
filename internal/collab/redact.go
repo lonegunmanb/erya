@@ -2,6 +2,7 @@ package collab
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -9,6 +10,14 @@ import (
 func RedactWikiMarkdown(markdown string, ctx RedactionContext) (string, bool) {
 	layout := analyzeMarkdown(markdown)
 	lineStarts := computeLineStarts(markdown)
+	segments := make([]redactionSegment, 0, len(layout.blocks)+len(layout.fences))
+	for _, block := range layout.blocks {
+		segments = append(segments, redactionSegment{start: block.start, end: block.end})
+	}
+	for _, fence := range layout.fences {
+		segments = append(segments, redactionSegment{start: fence.start, end: fence.end, fence: true})
+	}
+	sort.SliceStable(segments, func(i, j int) bool { return segments[i].start < segments[j].start })
 	var out strings.Builder
 	last := 0
 	anon := 0
@@ -17,11 +26,17 @@ func RedactWikiMarkdown(markdown string, ctx RedactionContext) (string, bool) {
 		anon++
 		return fmt.Sprintf("anon-%d", anon)
 	}
-	for _, block := range layout.blocks {
-		redactedBlock, changed := redactBlock(markdown, block.start, block.end, ctx, nextAnon, lineStarts)
-		out.WriteString(markdown[last:block.start])
-		out.WriteString(redactedBlock)
-		last = block.end
+	for _, segment := range segments {
+		var replacement string
+		var changed bool
+		if segment.fence {
+			replacement, changed = redactFence(markdown, segment.start, segment.end, ctx, lineStarts)
+		} else {
+			replacement, changed = redactBlock(markdown, segment.start, segment.end, ctx, nextAnon, lineStarts)
+		}
+		out.WriteString(markdown[last:segment.start])
+		out.WriteString(replacement)
+		last = segment.end
 		if changed {
 			redactedAny = true
 		}
@@ -31,6 +46,70 @@ func RedactWikiMarkdown(markdown string, ctx RedactionContext) (string, bool) {
 	}
 	out.WriteString(markdown[last:])
 	return out.String(), true
+}
+
+type redactionSegment struct {
+	start int
+	end   int
+	fence bool
+}
+
+func redactFence(markdown string, start, end int, ctx RedactionContext, lineStarts []int) (string, bool) {
+	var out strings.Builder
+	last := start
+	changed := false
+	for i := start; i < end; {
+		if markdown[i] == '[' && i+1 < end && markdown[i+1] == '[' {
+			if prim, _, next, ok := parsePrimitiveAt(markdown, i, end, nil, lineStarts, true); ok && isStage7Kind(prim.Kind) {
+				rendered, ch := redactStage7Primitive(markdown[i:next], ctx)
+				if ch {
+					out.WriteString(markdown[last:i])
+					out.WriteString(rendered)
+					last = next
+					changed = true
+				}
+				i = next
+				continue
+			}
+			if next, ok := stage7CapsuleSpanEnd(markdown, i, end); ok {
+				rendered, ch := redactStage7Primitive(markdown[i:next], ctx)
+				if ch {
+					out.WriteString(markdown[last:i])
+					out.WriteString(rendered)
+					last = next
+					changed = true
+				}
+				i = next
+				continue
+			}
+		}
+		i++
+	}
+	if !changed {
+		return markdown[start:end], false
+	}
+	out.WriteString(markdown[last:end])
+	return out.String(), true
+}
+
+func stage7CapsuleSpanEnd(markdown string, start, end int) (int, bool) {
+	kind, _, _, ok := readPrimitiveKind(markdown, start+2, end)
+	if !ok || !isStage7Kind(kind) {
+		return 0, false
+	}
+	for i := start + 2; i+1 < end; i++ {
+		switch markdown[i] {
+		case '\\':
+			i++
+		case '\r', '\n':
+			return 0, false
+		case ']':
+			if markdown[i+1] == ']' {
+				return i + 2, true
+			}
+		}
+	}
+	return 0, false
 }
 
 func redactBlock(markdown string, start, end int, ctx RedactionContext, nextAnon func() string, lineStarts []int) (string, bool) {
@@ -131,9 +210,124 @@ func renderPrimitive(raw string, p ParsedPrimitive, ctx RedactionContext, nextAn
 		return renderRelation(raw, p, ctx, nextAnon)
 	case PrimitiveClaim:
 		return renderClaim(raw, p, ctx, nextAnon)
+	case PrimitiveTypeMeta, PrimitiveProp, PrimitiveProcessMeta, PrimitiveProcessBind,
+		PrimitiveRole, PrimitiveState, PrimitiveTransition:
+		return redactStage7Primitive(raw, ctx)
 	default:
 		return raw, false
 	}
+}
+
+type redactionSlot struct {
+	start int
+	end   int
+	rule  bool
+}
+
+type redactionSpan struct {
+	start int
+	end   int
+}
+
+func redactStage7Primitive(raw string, ctx RedactionContext) (string, bool) {
+	kind, bodyStart, _, ok := readPrimitiveKind(raw, 2, len(raw))
+	if !ok || !isStage7Kind(kind) || len(raw) < 4 {
+		return raw, false
+	}
+	headEnd := len(raw) - 2
+	if pipe := findUnescapedPipe(raw); pipe >= 0 && pipe < headEnd {
+		headEnd = pipe
+	}
+	if bodyStart > headEnd {
+		return raw, false
+	}
+	slots, ok := stage7RedactionSlots(kind, raw, bodyStart, headEnd)
+	if !ok {
+		return raw, false
+	}
+	denied := deniedRedactionSpans(raw, slots, ctx)
+	if len(denied) == 0 {
+		return raw, false
+	}
+	sort.Slice(denied, func(i, j int) bool { return denied[i].start < denied[j].start })
+	var out strings.Builder
+	last := 0
+	for _, s := range denied {
+		if s.start < last {
+			continue
+		}
+		out.WriteString(raw[last:s.start])
+		out.WriteString(redactedReference)
+		last = s.end
+	}
+	out.WriteString(raw[last:])
+	return out.String(), true
+}
+
+func stage7RedactionSlots(kind PrimitiveKind, raw string, bodyStart, headEnd int) ([]redactionSlot, bool) {
+	switch kind {
+	case PrimitiveTypeMeta, PrimitiveProcessMeta:
+		return []redactionSlot{{start: bodyStart, end: headEnd}}, true
+	case PrimitiveProp, PrimitiveRole:
+		arrow := strings.Index(raw[bodyStart:headEnd], "->")
+		if arrow < 0 {
+			return nil, false
+		}
+		return []redactionSlot{{start: bodyStart + arrow + 2, end: headEnd}}, true
+	case PrimitiveProcessBind:
+		at := strings.IndexByte(raw[bodyStart:headEnd], '@')
+		if at <= 0 {
+			return nil, false
+		}
+		return []redactionSlot{{start: bodyStart, end: bodyStart + at}}, true
+	case PrimitiveState:
+		return nil, false
+	case PrimitiveTransition:
+		return transitionRedactionSlots(raw, bodyStart, headEnd)
+	default:
+		return nil, false
+	}
+}
+
+func transitionRedactionSlots(raw string, bodyStart, headEnd int) ([]redactionSlot, bool) {
+	on := strings.Index(raw[bodyStart:headEnd], "@on:")
+	if on < 0 {
+		return nil, false
+	}
+	eventStart := bodyStart + on + len("@on:")
+	eventEnd := headEnd
+	if hash := strings.IndexByte(raw[eventStart:headEnd], '#'); hash >= 0 {
+		eventEnd = eventStart + hash
+	}
+	slots := []redactionSlot{{start: eventStart, end: eventEnd}}
+	if guard := strings.Index(raw[bodyStart:headEnd], "#guard:"); guard >= 0 {
+		guardStart := bodyStart + guard + len("#guard:")
+		if guardStart <= headEnd {
+			slots = append(slots, redactionSlot{start: guardStart, end: headEnd, rule: true})
+		}
+	}
+	return slots, true
+}
+
+func deniedRedactionSpans(raw string, slots []redactionSlot, ctx RedactionContext) []redactionSpan {
+	var denied []redactionSpan
+	for _, s := range slots {
+		if s.end <= s.start || s.end > len(raw) {
+			continue
+		}
+		value := raw[s.start:s.end]
+		if value == redactedReference {
+			continue
+		}
+		readable := canReadEntity(ctx, value)
+		if s.rule {
+			readable = canReadRule(ctx, value)
+		}
+		if !readable {
+			denied = append(denied, redactionSpan{start: s.start, end: s.end})
+		}
+	}
+	return denied
 }
 
 func renderEntity(raw string, p ParsedPrimitive, ctx RedactionContext, nextAnon func() string) (string, bool) {
@@ -244,6 +438,14 @@ func canSeeActiveLink(ctx RedactionContext, id string) bool {
 	return ctx.Policy != nil && ctx.Policy.CanSeeActiveLink(id)
 }
 
+func canReadRule(ctx RedactionContext, predicate string) bool {
+	if ctx.Policy == nil {
+		return false
+	}
+	policy, ok := ctx.Policy.(RuleRedactionPolicy)
+	return ok && policy.CanReadRule(predicate)
+}
+
 // ExtractHeadings builds a table of contents from already redacted Markdown.
 func ExtractHeadings(markdown string) []Heading {
 	layout := analyzeMarkdown(markdown)
@@ -267,7 +469,7 @@ func ExtractHeadings(markdown string) []Heading {
 		if state.blank {
 			continue
 		}
-		content := markdown[state.contentStart:line.contentEnd]
+		content := state.content(markdown, line.contentEnd)
 		if level, text, ok := parseHeadingLine(content); ok {
 			add(level, text)
 			continue
@@ -294,7 +496,7 @@ func collectSetextHeading(markdown string, lines []sourceLine, layout markdownLa
 		if nextState.blank || !sameContainers(nextState.containers, state.containers) {
 			break
 		}
-		nextContent := markdown[nextState.contentStart:lines[j].contentEnd]
+		nextContent := nextState.content(markdown, lines[j].contentEnd)
 		if isSetextUnderline(nextContent) {
 			level := 1
 			if strings.HasPrefix(strings.TrimLeft(nextContent, " \t"), "-") {
@@ -448,6 +650,21 @@ func parsedPrimitiveDisplay(prim ParsedPrimitive) string {
 			return prim.Text
 		}
 		return prim.ObservationID
+	case PrimitiveTypeMeta, PrimitiveProcessMeta:
+		if prim.Text != "" {
+			return prim.Text
+		}
+		return prim.EntityID
+	case PrimitiveProp, PrimitiveRole, PrimitiveState, PrimitiveTransition:
+		if prim.Text != "" {
+			return prim.Text
+		}
+		return prim.Predicate
+	case PrimitiveProcessBind:
+		if prim.Text != "" {
+			return prim.Text
+		}
+		return prim.EntityID
 	default:
 		return ""
 	}

@@ -3,11 +3,68 @@ package collab
 import (
 	"errors"
 	"sort"
+	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
-const validationCodeInvalidWikiSyntax = "INVALID_WIKI_SYNTAX"
+const (
+	validationCodeInvalidWikiSyntax = "INVALID_WIKI_SYNTAX"
+	redactedReference               = "[REDACTED]"
+)
+
+const (
+	PrimitiveTypeMeta    PrimitiveKind = "type_meta"
+	PrimitiveProp        PrimitiveKind = "prop"
+	PrimitiveProcessMeta PrimitiveKind = "process_meta"
+	PrimitiveProcessBind PrimitiveKind = "process_bind"
+	PrimitiveRole        PrimitiveKind = "role"
+	PrimitiveState       PrimitiveKind = "state"
+	PrimitiveTransition  PrimitiveKind = "transition"
+)
+
+const (
+	primitiveArgVersion   PrimitiveArgKind = "VERSION"
+	primitiveArgStateMode PrimitiveArgKind = "STATE_MODE"
+	primitiveArgFrom      PrimitiveArgKind = "FROM"
+	primitiveArgTo        PrimitiveArgKind = "TO"
+	primitiveArgMatchRole PrimitiveArgKind = "MATCH_ROLE"
+	primitiveArgGuard     PrimitiveArgKind = "GUARD"
+)
+
+// StructuralReference holds the parsed target of a type, property, or process
+// declaration. Name is set for prop and Version for process_bind.
+type StructuralReference struct {
+	TargetID string `json:"target_id"`
+	Name     string `json:"name,omitempty"`
+	Version  uint64 `json:"version,omitempty"`
+}
+
+// StructuralReference returns the decoded structural payload from the AST,
+// without consulting the source.
+func (p ParsedPrimitive) StructuralReference() (StructuralReference, bool) {
+	switch p.Kind {
+	case PrimitiveTypeMeta, PrimitiveProcessMeta:
+		if p.EntityID == "" {
+			return StructuralReference{}, false
+		}
+		return StructuralReference{TargetID: p.EntityID}, true
+	case PrimitiveProp:
+		if p.EntityID == "" || p.Predicate == "" {
+			return StructuralReference{}, false
+		}
+		return StructuralReference{TargetID: p.EntityID, Name: p.Predicate}, true
+	case PrimitiveProcessBind:
+		version, ok := stage7Version(p)
+		if p.EntityID == "" || !ok {
+			return StructuralReference{}, false
+		}
+		return StructuralReference{TargetID: p.EntityID, Version: version}, true
+	default:
+		return StructuralReference{}, false
+	}
+}
 
 // ParseWikiMarkdown scans the four collaboration primitives and reports syntax diagnostics.
 func ParseWikiMarkdown(markdown string, arity func(predicate string) (int, bool)) ([]ParsedPrimitive, []ValidationError) {
@@ -39,7 +96,8 @@ func BackfillWikiMarkdown(markdown string, primitives []ParsedPrimitive) (string
 
 func backfillPrimitive(raw string, p ParsedPrimitive) (string, error) {
 	switch p.Kind {
-	case PrimitiveEntity, PrimitiveObservation:
+	case PrimitiveEntity, PrimitiveObservation, PrimitiveTypeMeta, PrimitiveProp,
+		PrimitiveProcessMeta, PrimitiveProcessBind, PrimitiveRole, PrimitiveState, PrimitiveTransition:
 		return raw, nil
 	case PrimitiveRelation:
 		return backfillRelation(raw, p), nil
@@ -141,11 +199,29 @@ type wikiScanner struct {
 	markdown    string
 	arity       func(string) (int, bool)
 	primitives  []ParsedPrimitive
-	diagnostics []ValidationError
+	diagnostics []scannerDiagnostic
 	lineStarts  []int
 }
 
+type scannerDiagnostic struct {
+	pos     int
+	line    int
+	col     int
+	message string
+}
+
 func scanPrimitives(markdown string, arity func(string) (int, bool), strict bool) ([]ParsedPrimitive, []ValidationError) {
+	primitives, positioned := scanPrimitivesWithPositions(markdown, arity, strict)
+	diagnostics := make([]ValidationError, len(positioned))
+	for i, d := range positioned {
+		diagnostics[i] = ValidationError{
+			Line: d.line, Col: d.col, Code: validationCodeInvalidWikiSyntax, Message: d.message,
+		}
+	}
+	return primitives, diagnostics
+}
+
+func scanPrimitivesWithPositions(markdown string, arity func(string) (int, bool), strict bool) ([]ParsedPrimitive, []scannerDiagnostic) {
 	sc := &wikiScanner{markdown: markdown, arity: arity, lineStarts: computeLineStarts(markdown)}
 	sc.scan(strict)
 	return sc.primitives, sc.diagnostics
@@ -184,8 +260,8 @@ func (s *wikiScanner) scanSegment(start, end int, strict bool) bool {
 
 func (s *wikiScanner) addDiagnostic(pos int, message string) {
 	line, col := lineCol(s.markdown, s.lineStarts, pos)
-	s.diagnostics = append(s.diagnostics, ValidationError{
-		Line: line, Col: col, Code: validationCodeInvalidWikiSyntax, Message: message,
+	s.diagnostics = append(s.diagnostics, scannerDiagnostic{
+		pos: pos, line: line, col: col, message: message,
 	})
 }
 
@@ -290,10 +366,22 @@ type containerMarker struct {
 }
 
 type lineContainer struct {
-	containers   []containerMarker
-	contentStart int
-	blank        bool
-	listStart    bool
+	containers    []containerMarker
+	contentStart  int
+	virtualIndent int
+	blank         bool
+	listStart     bool
+}
+
+func (c lineContainer) content(markdown string, contentEnd int) string {
+	if c.contentStart >= contentEnd {
+		return ""
+	}
+	raw := markdown[c.contentStart:contentEnd]
+	if c.virtualIndent == 0 {
+		return raw
+	}
+	return strings.Repeat(" ", c.virtualIndent) + raw
 }
 
 type activeFenceState struct {
@@ -334,26 +422,138 @@ func splitLines(markdown string) []sourceLine {
 	return lines
 }
 
-func matchQuoteMarker(s string, pos, end int) (int, bool) {
-	q := pos
-	spaces := 0
-	for q < end && s[q] == ' ' && spaces < 4 {
-		q++
-		spaces++
-	}
-	if spaces > 3 || q >= end || s[q] != '>' {
-		return pos, false
-	}
-	q++
-	if q < end && (s[q] == ' ' || s[q] == '\t') {
-		q++
-	}
-	return q, true
+type lineCursor struct {
+	s       string
+	pos     int
+	end     int
+	col     int
+	virtual int
 }
 
-func matchActiveContainers(markdown string, line sourceLine, active []containerMarker) (int, int, bool) {
-	rawBlank := strings.Trim(markdown[line.start:line.contentEnd], " \t") == ""
-	pos := line.start
+func newLineCursor(s string, line sourceLine) lineCursor {
+	return lineCursor{s: s, pos: line.start, end: line.contentEnd}
+}
+
+func (c *lineCursor) consumeWhitespace(want int) int {
+	consumed := 0
+	for consumed < want {
+		if c.virtual > 0 {
+			take := min(c.virtual, want-consumed)
+			c.virtual -= take
+			c.col += take
+			consumed += take
+			continue
+		}
+		if c.pos >= c.end {
+			break
+		}
+		switch c.s[c.pos] {
+		case ' ':
+			c.pos++
+			c.col++
+			consumed++
+		case '\t':
+			width := 4 - (c.col % 4)
+			c.pos++
+			if width <= want-consumed {
+				c.col += width
+				consumed += width
+			} else {
+				take := want - consumed
+				c.col += take
+				c.virtual += width - take
+				consumed += take
+			}
+		default:
+			return consumed
+		}
+	}
+	return consumed
+}
+
+func (c *lineCursor) content() string {
+	if c.pos >= c.end {
+		return strings.Repeat(" ", c.virtual)
+	}
+	if c.virtual == 0 {
+		return c.s[c.pos:c.end]
+	}
+	return strings.Repeat(" ", c.virtual) + c.s[c.pos:c.end]
+}
+
+func (c *lineCursor) atIndentLimit() bool {
+	if c.virtual > 0 {
+		return true
+	}
+	return c.pos < c.end && (c.s[c.pos] == ' ' || c.s[c.pos] == '\t')
+}
+
+func matchQuoteMarkerCursor(c *lineCursor) bool {
+	saved := *c
+	c.consumeWhitespace(3)
+	if c.atIndentLimit() || c.pos >= c.end || c.s[c.pos] != '>' {
+		*c = saved
+		return false
+	}
+	c.pos++
+	c.col++
+	c.consumeWhitespace(1)
+	return true
+}
+
+func detectListMarkerCursor(c *lineCursor) (bool, int) {
+	saved := *c
+	startCol := c.col
+	c.consumeWhitespace(3)
+	if c.atIndentLimit() || c.pos >= c.end {
+		*c = saved
+		return false, 0
+	}
+	markerLen := 0
+	switch c.s[c.pos] {
+	case '-', '*', '+':
+		c.pos++
+		c.col++
+		markerLen = 1
+	default:
+		if c.s[c.pos] >= '0' && c.s[c.pos] <= '9' {
+			j := c.pos
+			for j < c.end && c.s[j] >= '0' && c.s[j] <= '9' && j-c.pos < 9 {
+				j++
+			}
+			if j < c.end && (c.s[j] == '.' || c.s[j] == ')') && j-c.pos <= 9 {
+				markerLen = (j - c.pos) + 1
+				c.col += markerLen
+				c.pos = j + 1
+			}
+		}
+	}
+	if markerLen == 0 {
+		*c = saved
+		return false, 0
+	}
+	if c.pos >= c.end {
+		return true, c.col - startCol
+	}
+	if c.s[c.pos] != ' ' && c.s[c.pos] != '\t' {
+		*c = saved
+		return false, 0
+	}
+	wsStart := *c
+	consumed := c.consumeWhitespace(5)
+	if consumed == 0 {
+		*c = saved
+		return false, 0
+	}
+	if consumed > 4 {
+		*c = wsStart
+		c.consumeWhitespace(1)
+	}
+	return true, c.col - startCol
+}
+
+func matchActiveContainersCursor(c *lineCursor, active []containerMarker) (int, bool) {
+	rawBlank := strings.Trim(c.s[c.pos:c.end], " \t") == ""
 	matched := 0
 	for _, marker := range active {
 		if marker.kind == containerList {
@@ -361,68 +561,65 @@ func matchActiveContainers(markdown string, line sourceLine, active []containerM
 				matched++
 				continue
 			}
-			spaces := 0
-			for pos+spaces < line.contentEnd && markdown[pos+spaces] == ' ' {
-				spaces++
-			}
-			if spaces < marker.indent {
+			saved := *c
+			if c.consumeWhitespace(marker.indent) < marker.indent {
+				*c = saved
 				break
 			}
-			pos += marker.indent
 			matched++
 			continue
 		}
-		next, ok := matchQuoteMarker(markdown, pos, line.contentEnd)
-		if !ok {
+		if !matchQuoteMarkerCursor(c) {
 			break
 		}
-		pos = next
 		matched++
 	}
-	return pos, matched, rawBlank
+	return matched, rawBlank
 }
 
-func parseNewContainers(markdown string, line sourceLine, pos int) ([]containerMarker, int, bool) {
+func parseNewContainers(c *lineCursor) ([]containerMarker, bool) {
 	var containers []containerMarker
 	listStarted := false
-	for pos < line.contentEnd {
-		if isThematicBreak(markdown[pos:line.contentEnd]) {
+	for c.pos < c.end || c.virtual > 0 {
+		if isThematicBreak(c.content()) {
 			break
 		}
-		if next, ok := matchQuoteMarker(markdown, pos, line.contentEnd); ok {
+		saved := *c
+		if matchQuoteMarkerCursor(c) {
 			containers = append(containers, containerMarker{kind: containerQuote})
-			pos = next
 			continue
 		}
-		if ok, listContent := detectListMarker(markdown, pos, line.contentEnd); ok {
-			indent := listContent - pos
+		*c = saved
+		if ok, indent := detectListMarkerCursor(c); ok {
 			if indent <= 0 {
 				break
 			}
 			containers = append(containers, containerMarker{kind: containerList, indent: indent})
-			pos = listContent
 			listStarted = true
 			continue
 		}
+		*c = saved
 		break
 	}
-	return containers, pos, listStarted
+	return containers, listStarted
 }
 
 func parseLineState(markdown string, line sourceLine, tracker []containerMarker) (lineContainer, []containerMarker) {
-	pos, matched, rawBlank := matchActiveContainers(markdown, line, tracker)
+	cursor := newLineCursor(markdown, line)
+	matched, rawBlank := matchActiveContainersCursor(&cursor, tracker)
 	base := append([]containerMarker(nil), tracker[:matched]...)
 	if rawBlank {
 		return lineContainer{containers: base, contentStart: line.contentEnd, blank: true}, base
 	}
-	newContainers, contentStart, listStarted := parseNewContainers(markdown, line, pos)
+	newContainers, listStarted := parseNewContainers(&cursor)
 	base = append(base, newContainers...)
-	blank := strings.Trim(markdown[contentStart:line.contentEnd], " \t") == ""
+	blank := strings.Trim(cursor.content(), " \t") == ""
 	state := lineContainer{
-		containers:   append([]containerMarker(nil), base...),
-		contentStart: contentStart,
-		blank:        blank,
-		listStart:    listStarted,
+		containers:    append([]containerMarker(nil), base...),
+		contentStart:  cursor.pos,
+		virtualIndent: cursor.virtual,
+		blank:         blank,
+		listStart:     listStarted,
 	}
 	return state, append([]containerMarker(nil), base...)
 }
@@ -434,12 +631,13 @@ func analyzeContainersAndFences(markdown string, lines []sourceLine) ([]lineCont
 	var active *activeFenceState
 	for idx, line := range lines {
 		if active != nil {
-			pos, matched, rawBlank := matchActiveContainers(markdown, line, active.containers)
+			cursor := newLineCursor(markdown, line)
+			matched, rawBlank := matchActiveContainersCursor(&cursor, active.containers)
 			if matched == len(active.containers) {
-				tail := markdown[pos:line.contentEnd]
+				tail := cursor.content()
 				blank := rawBlank || strings.Trim(tail, " \t") == ""
 				containers := append([]containerMarker(nil), active.containers...)
-				state := lineContainer{containers: containers, contentStart: pos, blank: blank}
+				state := lineContainer{containers: containers, contentStart: cursor.pos, virtualIndent: cursor.virtual, blank: blank}
 				states[idx] = state
 				tracker = append([]containerMarker(nil), containers...)
 				if blank {
@@ -462,7 +660,7 @@ func analyzeContainersAndFences(markdown string, lines []sourceLine) ([]lineCont
 		if state.blank {
 			continue
 		}
-		content := markdown[state.contentStart:line.contentEnd]
+		content := state.content(markdown, line.contentEnd)
 		if ch, n, ok := openingFence(content); ok {
 			active = &activeFenceState{
 				start:      line.start,
@@ -476,55 +674,6 @@ func analyzeContainersAndFences(markdown string, lines []sourceLine) ([]lineCont
 		fences = append(fences, fenceRange{start: active.start, end: len(markdown)})
 	}
 	return states, fences
-}
-
-func detectListMarker(s string, start, end int) (bool, int) {
-	i := start
-	spaces := 0
-	for i < end && s[i] == ' ' && spaces < 4 {
-		i++
-		spaces++
-	}
-	if spaces > 3 || i >= end {
-		return false, 0
-	}
-	markerEnd := -1
-	switch s[i] {
-	case '-', '*', '+':
-		markerEnd = i + 1
-	default:
-		if s[i] >= '0' && s[i] <= '9' {
-			j := i
-			for j < end && s[j] >= '0' && s[j] <= '9' && j-i < 9 {
-				j++
-			}
-			if j < end && (s[j] == '.' || s[j] == ')') && j-i <= 9 {
-				markerEnd = j + 1
-			}
-		}
-	}
-	if markerEnd < 0 {
-		return false, 0
-	}
-	if markerEnd < end && s[markerEnd] != ' ' && s[markerEnd] != '\t' {
-		return false, 0
-	}
-	if markerEnd >= end {
-		return true, markerEnd
-	}
-	j := markerEnd
-	count := 0
-	for j < end && (s[j] == ' ' || s[j] == '\t') && count < 5 {
-		j++
-		count++
-	}
-	if count == 0 {
-		return false, 0
-	}
-	if count > 4 {
-		return true, markerEnd + 1
-	}
-	return true, j
 }
 
 func sameContainers(a, b []containerMarker) bool {
@@ -607,7 +756,7 @@ func buildInlineBlocks(markdown string, lines []sourceLine, states []lineContain
 			continue
 		}
 		state := states[idx]
-		content := markdown[state.contentStart:line.contentEnd]
+		content := state.content(markdown, line.contentEnd)
 		if state.blank || strings.Trim(content, " \t") == "" {
 			closeBlock()
 			continue
@@ -753,6 +902,20 @@ func readPrimitiveKind(markdown string, pos, limit int) (PrimitiveKind, int, str
 		return PrimitiveClaim, pos + 1, "", true
 	case string(PrimitiveObservation):
 		return PrimitiveObservation, pos + 1, "", true
+	case string(PrimitiveTypeMeta):
+		return PrimitiveTypeMeta, pos + 1, "", true
+	case string(PrimitiveProp):
+		return PrimitiveProp, pos + 1, "", true
+	case string(PrimitiveProcessMeta):
+		return PrimitiveProcessMeta, pos + 1, "", true
+	case string(PrimitiveProcessBind):
+		return PrimitiveProcessBind, pos + 1, "", true
+	case string(PrimitiveRole):
+		return PrimitiveRole, pos + 1, "", true
+	case string(PrimitiveState):
+		return PrimitiveState, pos + 1, "", true
+	case string(PrimitiveTransition):
+		return PrimitiveTransition, pos + 1, "", true
 	default:
 		return "", 0, "unknown or forged wiki primitive kind", false
 	}
@@ -834,9 +997,338 @@ func parsePrimitiveBody(kind PrimitiveKind, body string, arity func(string) (int
 		return parseRelationBody(body)
 	case PrimitiveClaim:
 		return parseClaimBody(body, arity, lexical)
+	case PrimitiveTypeMeta:
+		return parseTypeMetaBody(body)
+	case PrimitiveProp:
+		return parsePropBody(body)
+	case PrimitiveProcessMeta:
+		return parseProcessMetaBody(body)
+	case PrimitiveProcessBind:
+		return parseProcessBindBody(body)
+	case PrimitiveRole:
+		return parseRoleBody(body)
+	case PrimitiveState:
+		return parseStateBody(body)
+	case PrimitiveTransition:
+		return parseTransitionBody(body)
 	default:
 		return ParsedPrimitive{}, "unknown wiki primitive kind", false
 	}
+}
+
+func isStage7Kind(kind PrimitiveKind) bool {
+	switch kind {
+	case PrimitiveTypeMeta, PrimitiveProp, PrimitiveProcessMeta, PrimitiveProcessBind,
+		PrimitiveRole, PrimitiveState, PrimitiveTransition:
+		return true
+	default:
+		return false
+	}
+}
+
+func splitStage7Label(body string) (string, string) {
+	pipe := findUnescapedPipe(body)
+	if pipe >= 0 {
+		return body[:pipe], body[pipe+1:]
+	}
+	return body, ""
+}
+
+func splitStage7RequiredLabel(body string) (string, string, bool) {
+	pipe := findUnescapedPipe(body)
+	if pipe < 0 {
+		return "", "", false
+	}
+	return body[:pipe], body[pipe+1:], true
+}
+
+func parseTypeMetaBody(body string) (ParsedPrimitive, string, bool) {
+	head, labelRaw := splitStage7Label(body)
+	if !validStage7RefID(head) {
+		return ParsedPrimitive{}, "invalid type metadata target", false
+	}
+	return ParsedPrimitive{EntityID: head, Text: unescapeText(labelRaw)}, "", true
+}
+
+func parseProcessMetaBody(body string) (ParsedPrimitive, string, bool) {
+	head, labelRaw := splitStage7Label(body)
+	if !validStage7RefID(head) {
+		return ParsedPrimitive{}, "invalid process metadata target", false
+	}
+	return ParsedPrimitive{EntityID: head, Text: unescapeText(labelRaw)}, "", true
+}
+
+func parsePropBody(body string) (ParsedPrimitive, string, bool) {
+	head, labelRaw := splitStage7Label(body)
+	idx := strings.Index(head, "->")
+	if idx <= 0 || idx+2 >= len(head) {
+		return ParsedPrimitive{}, "invalid property declaration", false
+	}
+	name, target := head[:idx], head[idx+2:]
+	if !validStage7ID(name) || !validStage7RefID(target) {
+		return ParsedPrimitive{}, "invalid property name or target type", false
+	}
+	return ParsedPrimitive{Predicate: name, EntityID: target, Text: unescapeText(labelRaw)}, "", true
+}
+
+func parseRoleBody(body string) (ParsedPrimitive, string, bool) {
+	head, labelRaw, ok := splitStage7RequiredLabel(body)
+	if !ok {
+		return ParsedPrimitive{}, "role declaration requires a label separator", false
+	}
+	idx := strings.Index(head, "->")
+	if idx <= 0 || idx+2 >= len(head) {
+		return ParsedPrimitive{}, "invalid role declaration", false
+	}
+	name, typeID := head[:idx], head[idx+2:]
+	if !validStage7ID(name) || !validStage7RefID(typeID) {
+		return ParsedPrimitive{}, "invalid role name or type", false
+	}
+	return ParsedPrimitive{Predicate: name, EntityID: typeID, Text: unescapeText(labelRaw)}, "", true
+}
+
+func parseProcessBindBody(body string) (ParsedPrimitive, string, bool) {
+	head, labelRaw := splitStage7Label(body)
+	at := strings.IndexByte(head, '@')
+	if at <= 0 || at+1 >= len(head) {
+		return ParsedPrimitive{}, "invalid process binding syntax", false
+	}
+	target, versionRaw := head[:at], head[at+1:]
+	if !validStage7RefID(target) {
+		return ParsedPrimitive{}, "invalid process binding target", false
+	}
+	version, err := strconv.ParseUint(versionRaw, 10, 64)
+	if err != nil || version == 0 {
+		return ParsedPrimitive{}, "invalid process binding version", false
+	}
+	return ParsedPrimitive{
+		EntityID: target,
+		Args:     []PrimitiveArg{{Kind: primitiveArgVersion, Value: strconv.FormatUint(version, 10)}},
+		Text:     unescapeText(labelRaw),
+	}, "", true
+}
+
+func parseStateBody(body string) (ParsedPrimitive, string, bool) {
+	head, labelRaw, ok := splitStage7RequiredLabel(body)
+	if !ok {
+		return ParsedPrimitive{}, "state declaration requires a label separator", false
+	}
+	id := head
+	mode := ""
+	if star := strings.IndexByte(head, '*'); star >= 0 {
+		id = head[:star]
+		mode = head[star+1:]
+		if mode != "initial" && mode != "terminal" {
+			return ParsedPrimitive{}, "unknown state marker", false
+		}
+	}
+	if !validStage7ID(id) {
+		return ParsedPrimitive{}, "invalid state identifier", false
+	}
+	var args []PrimitiveArg
+	if mode != "" {
+		args = []PrimitiveArg{{Kind: primitiveArgStateMode, Value: mode}}
+	}
+	return ParsedPrimitive{Predicate: id, Args: args, Text: unescapeText(labelRaw)}, "", true
+}
+
+func parseTransitionBody(body string) (ParsedPrimitive, string, bool) {
+	head, labelRaw, ok := splitStage7RequiredLabel(body)
+	if !ok {
+		return ParsedPrimitive{}, "transition declaration requires a label separator", false
+	}
+	open := strings.IndexByte(head, '(')
+	if open <= 0 {
+		return ParsedPrimitive{}, "transition is missing its state pair", false
+	}
+	id := head[:open]
+	if !validStage7ID(id) {
+		return ParsedPrimitive{}, "invalid transition identifier", false
+	}
+	rest := head[open:]
+	closeRel, ok := findMatchingParen(rest)
+	if !ok {
+		return ParsedPrimitive{}, "unclosed transition state pair", false
+	}
+	from, to, ok := splitTransitionPair(rest[1:closeRel])
+	if !ok {
+		return ParsedPrimitive{}, "invalid transition state pair", false
+	}
+	rest = rest[closeRel+1:]
+	if !strings.HasPrefix(rest, "@on:") {
+		return ParsedPrimitive{}, "transition requires @on:<event_type_id>", false
+	}
+	rest = rest[len("@on:"):]
+	eventID, markers := rest, ""
+	if cut := strings.IndexByte(rest, '#'); cut >= 0 {
+		eventID, markers = rest[:cut], rest[cut:]
+	}
+	if !validStage7RefID(eventID) {
+		return ParsedPrimitive{}, "invalid transition event type", false
+	}
+	matchRoles, guard, ok := parseTransitionMarkers(markers)
+	if !ok {
+		return ParsedPrimitive{}, "invalid transition marker", false
+	}
+	args := make([]PrimitiveArg, 0, 3+len(matchRoles))
+	args = append(args,
+		PrimitiveArg{Kind: primitiveArgFrom, Value: from},
+		PrimitiveArg{Kind: primitiveArgTo, Value: to},
+	)
+	for _, role := range matchRoles {
+		args = append(args, PrimitiveArg{Kind: primitiveArgMatchRole, Value: role})
+	}
+	if guard != "" {
+		args = append(args, PrimitiveArg{Kind: primitiveArgGuard, Value: guard})
+	}
+	return ParsedPrimitive{
+		Predicate: id,
+		EntityID:  eventID,
+		Args:      args,
+		Text:      unescapeText(labelRaw),
+	}, "", true
+}
+
+func splitTransitionPair(pair string) (string, string, bool) {
+	idx := strings.Index(pair, "->")
+	if idx <= 0 || idx+2 >= len(pair) {
+		return "", "", false
+	}
+	from, to := pair[:idx], pair[idx+2:]
+	if !validStage7ID(from) || !validStage7ID(to) {
+		return "", "", false
+	}
+	return from, to, true
+}
+
+func parseTransitionMarkers(markers string) ([]string, string, bool) {
+	var matchRoles []string
+	guard := ""
+	seenMatch := false
+	seenGuard := false
+	rest := markers
+	for len(rest) > 0 {
+		switch {
+		case strings.HasPrefix(rest, "#match:"):
+			if seenMatch || seenGuard {
+				return nil, "", false
+			}
+			seenMatch = true
+			roles, remaining, ok := parseTransitionMatch(rest[len("#match:"):])
+			if !ok {
+				return nil, "", false
+			}
+			matchRoles = roles
+			rest = remaining
+		case strings.HasPrefix(rest, "#guard:"):
+			if seenGuard {
+				return nil, "", false
+			}
+			seenGuard = true
+			parsedGuard, ok := parseTransitionGuard(rest[len("#guard:"):])
+			if !ok {
+				return nil, "", false
+			}
+			guard = parsedGuard
+			rest = ""
+		default:
+			return nil, "", false
+		}
+	}
+	return matchRoles, guard, true
+}
+
+func parseTransitionMatch(input string) ([]string, string, bool) {
+	raw := input
+	rest := ""
+	if cut := strings.IndexByte(input, '#'); cut >= 0 {
+		raw = input[:cut]
+		rest = input[cut:]
+	}
+	if raw == "" {
+		return nil, "", false
+	}
+	roles, ok := parseUniqueMatchRoles(raw)
+	if !ok {
+		return nil, "", false
+	}
+	return roles, rest, true
+}
+
+func parseUniqueMatchRoles(raw string) ([]string, bool) {
+	parts := strings.Split(raw, ",")
+	seen := make(map[string]struct{}, len(parts))
+	roles := make([]string, 0, len(parts))
+	for _, role := range parts {
+		if !validStage7ID(role) {
+			return nil, false
+		}
+		if _, duplicate := seen[role]; duplicate {
+			return nil, false
+		}
+		seen[role] = struct{}{}
+		roles = append(roles, role)
+	}
+	return roles, true
+}
+
+func parseTransitionGuard(raw string) (string, bool) {
+	if raw == "" || strings.ContainsRune(raw, '#') || !validStage7ID(raw) {
+		return "", false
+	}
+	return raw, true
+}
+
+func stage7Version(p ParsedPrimitive) (uint64, bool) {
+	for _, arg := range p.Args {
+		if arg.Kind != primitiveArgVersion {
+			continue
+		}
+		version, err := strconv.ParseUint(arg.Value, 10, 64)
+		if err != nil || version == 0 {
+			return 0, false
+		}
+		return version, true
+	}
+	return 0, false
+}
+
+func stage7StateMode(p ParsedPrimitive) string {
+	for _, arg := range p.Args {
+		if arg.Kind == primitiveArgStateMode {
+			return arg.Value
+		}
+	}
+	return ""
+}
+
+type stage7TransitionFields struct {
+	From        string
+	To          string
+	EventTypeID string
+	MatchRoles  []string
+	Guard       string
+}
+
+func decodeStage7Transition(p ParsedPrimitive) (stage7TransitionFields, bool) {
+	fields := stage7TransitionFields{EventTypeID: p.EntityID}
+	haveFrom, haveTo := false, false
+	for _, arg := range p.Args {
+		switch arg.Kind {
+		case primitiveArgFrom:
+			fields.From, haveFrom = arg.Value, true
+		case primitiveArgTo:
+			fields.To, haveTo = arg.Value, true
+		case primitiveArgMatchRole:
+			fields.MatchRoles = append(fields.MatchRoles, arg.Value)
+		case primitiveArgGuard:
+			fields.Guard = arg.Value
+		}
+	}
+	if !haveFrom || !haveTo || fields.From == "" || fields.To == "" || fields.EventTypeID == "" {
+		return stage7TransitionFields{}, false
+	}
+	return fields, true
 }
 
 func parseEntityBody(body string) (ParsedPrimitive, string, bool) {
@@ -1293,6 +1785,61 @@ func validID(s string) bool {
 
 func validEntityID(s string) bool {
 	return validID(s) && strings.Contains(s, ":")
+}
+
+func validStage7ID(s string) bool {
+	if s == "" {
+		return false
+	}
+	if s == redactedReference {
+		return true
+	}
+	for _, r := range s {
+		if !isStage7IDRune(r) {
+			return false
+		}
+	}
+	return true
+}
+
+func validStage7RefID(s string) bool {
+	if s == redactedReference {
+		return true
+	}
+	if !validStage7ID(s) {
+		return false
+	}
+	idx := strings.IndexByte(s, ':')
+	return idx > 0 && idx < len(s)-1
+}
+
+func isStage7IDRune(r rune) bool {
+	if r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
+		return true
+	}
+	switch r {
+	case '.', '_', ':', '/', '-':
+		return true
+	}
+	return unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r)
+}
+
+func utf16Offset(markdown string, pos int) int {
+	if pos < 0 {
+		pos = 0
+	}
+	if pos > len(markdown) {
+		pos = len(markdown)
+	}
+	units := 0
+	for _, r := range markdown[:pos] {
+		if r > 0xFFFF {
+			units += 2
+		} else {
+			units++
+		}
+	}
+	return units
 }
 
 func isIDChar(b byte) bool {

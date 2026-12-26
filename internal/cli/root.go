@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/lonegunmanb/erya/internal/server"
 	"github.com/spf13/cobra"
 )
 
@@ -133,6 +134,7 @@ func buildRootCmd(rt *Runtime) *cobra.Command {
 		newBlobCmd(rt),
 		newWikiCmd(rt),
 		newDraftCmd(rt),
+		newProcessCmd(rt),
 		newInboxCmd(rt),
 	)
 	root.SetHelpCommand(newHelpCmd(root))
@@ -255,10 +257,14 @@ func sanitizeReturnedError(err error, executed, root *cobra.Command, tokens []st
 		for _, detail := range cliErr.Details {
 			details = append(details, redactTokens(detail, tokens))
 		}
+		message = redactTokens(message, tokens)
+		if cliErr.APICode != server.ErrCodeInvalidWikiSyntax {
+			message = sanitizeErrorText(message, "")
+		}
 		return &CLIError{
 			Code:    cliErr.Code,
 			APICode: apiCode,
-			Message: sanitizeErrorText(redactTokens(message, tokens), ""),
+			Message: message,
 			Details: details,
 		}
 	}

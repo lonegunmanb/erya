@@ -77,8 +77,11 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 	sessions := newSessionManager(opts.SessionTTL)
 	sessionHandlers := newSessionHandlers(sessions, opts.Authenticator, origins)
 	blobHandlers := newBlobHandlers(client, opts.BlobStore)
-	wiki := newWikiHandlers(client, opts.CollabStore)
-	inbox := newInboxHandlers(client, opts.CollabStore, wiki)
+	wikiStore := newWikiManifestCommitStore(opts.CollabStore, client)
+	registerWikiStoreForClient(client, wikiStore)
+	wiki := newWikiHandlers(client, wikiStore)
+	replay := newProcessReplayHandler(client, coordinator, wikiStore)
+	inbox := newInboxHandlers(client, wikiStore, wiki)
 	router := chi.NewRouter()
 	configureWebUI(router)
 	router.Get("/healthz", handleHealthz)
@@ -112,7 +115,7 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 			r.Get("/events/poll", events.handlePoll)
 			r.Get("/events/stream", events.handleStream)
 			r.Get("/search", searchHandlers.handleSearch)
-			registerV2AndCollabRoutes(r, v2, sessionHandlers, blobHandlers, wiki)
+			registerV2AndCollabRoutes(r, v2, sessionHandlers, blobHandlers, wiki, replay)
 		})
 	})
 	return &Server{handler: router, coordinator: coordinator, client: client}, nil
@@ -124,6 +127,7 @@ func registerV2AndCollabRoutes(
 	sessionHandlers *sessionHandlers,
 	blobHandlers *blobHandlers,
 	wiki *wikiHandlers,
+	replay *processReplayHandler,
 ) {
 	r.Put("/spaces/visibility", v2.handleSetVisibility)
 	r.Put("/spaces/imports", v2.handleSetImports)
@@ -143,9 +147,16 @@ func registerV2AndCollabRoutes(
 	r.Post("/wiki/proposals/{proposalID}/review", wiki.handleReviewProposal)
 	r.Get("/wiki/{entityID}", wiki.handleGetWiki)
 	r.Put("/wiki/{entityID}", wiki.handlePutWiki)
+	registerProcessPublishRoutes(r, wiki, replay)
 	r.Get("/drafts", wiki.handleGetDrafts)
 	r.Put("/drafts", wiki.handlePutDraft)
 	r.Delete("/drafts", wiki.handleDeleteDraft)
+}
+
+func registerProcessPublishRoutes(r chi.Router, wiki *wikiHandlers, replay *processReplayHandler) {
+	r.Post("/wiki/{entityID}/validate", wiki.handleValidateWiki)
+	r.Post("/processes/{entityID}/diff-upgrade", wiki.handleDiffUpgrade)
+	r.Post("/processes/{entityID}/replay", replay.handleProcessReplay)
 }
 
 func configureWebUI(router chi.Router) {
