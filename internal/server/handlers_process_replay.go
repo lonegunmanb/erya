@@ -28,23 +28,28 @@ type processReplayReq struct {
 }
 
 type processReplayResp struct {
-	State              string                        `json:"state"`
-	Projections        []domain.TransitionProjection `json:"projections"`
-	CoverageProof      *domain.CoverageProof         `json:"coverage_proof"`
-	InputCoverage      *domain.InputCoverage         `json:"input_coverage"`
-	GuardTruth         map[string]domain.GuardTruth  `json:"guard_truth"`
-	HeldCandidates     []string                      `json:"held_candidates"`
-	DisputedRootObsIDs []string                      `json:"disputed_root_obs_ids"`
-	Conflict           bool                          `json:"conflict"`
-	CostMetrics        *EvalCostMetrics              `json:"cost_metrics"`
-	SpawnRecord        *domain.SpawnRecord           `json:"spawn_record,omitempty"`
-	SpawnBasisStatus   domain.SpawnBasisStatus       `json:"spawn_basis_status,omitempty"`
+	CanonicalURI         string                        `json:"canonical_uri,omitempty"`
+	DisplayURI           string                        `json:"display_uri,omitempty"`
+	ManifestCanonicalURI string                        `json:"manifest_canonical_uri,omitempty"`
+	ManifestDisplayURI   string                        `json:"manifest_display_uri,omitempty"`
+	State                string                        `json:"state"`
+	Projections          []domain.TransitionProjection `json:"projections"`
+	CoverageProof        *domain.CoverageProof         `json:"coverage_proof"`
+	InputCoverage        *domain.InputCoverage         `json:"input_coverage"`
+	GuardTruth           map[string]domain.GuardTruth  `json:"guard_truth"`
+	HeldCandidates       []string                      `json:"held_candidates"`
+	DisputedRootObsIDs   []string                      `json:"disputed_root_obs_ids"`
+	Conflict             bool                          `json:"conflict"`
+	CostMetrics          *EvalCostMetrics              `json:"cost_metrics"`
+	SpawnRecord          *domain.SpawnRecord           `json:"spawn_record,omitempty"`
+	SpawnBasisStatus     domain.SpawnBasisStatus       `json:"spawn_basis_status,omitempty"`
 }
 
 type processReplayHandler struct {
 	client      *ActorClient
 	coordinator *EvalCoordinator
 	store       collab.Store
+	workspaceID domain.WorkspaceID
 }
 
 type replayInputs struct {
@@ -124,7 +129,22 @@ func (h *processReplayHandler) executeReplay(
 	if err != nil {
 		return processReplayResp{}, replayWikiError(err)
 	}
-	return buildReplayResponse(inputs, result, coverage, instanceID), nil
+	resp := buildReplayResponse(inputs, result, coverage, instanceID)
+	title := ""
+	if doc, err := h.store.GetWikiDocument(ctx, instanceID, 0); err == nil {
+		redacted, _ := collab.RedactWikiMarkdown(doc.ContentMarkdown, collab.RedactionContext{
+			EntityID: instanceID,
+			Policy: uriRedactionPolicy{
+				ctx:    ctx,
+				cat:    inputs.col.Cat,
+				acting: principal,
+			},
+		})
+		title = extractMarkdownTitle(redacted)
+	}
+	resp.CanonicalURI, resp.DisplayURI = formatObjectURIs(h.workspaceID, instanceID, title, 0)
+	resp.ManifestCanonicalURI, resp.ManifestDisplayURI = formatManifestURIs(h.workspaceID, inputs.manifest.SemanticDigest)
+	return resp, nil
 }
 
 func (h *processReplayHandler) loadReplayInputs(

@@ -29,6 +29,7 @@ import WikiHistoryDiffPane from '../components/wiki/WikiHistoryDiffPane.vue'
 import WikiEditorPane from '../components/wiki/WikiEditorPane.vue'
 import ApprovalQueuePane from '../components/review/ApprovalQueuePane.vue'
 import { resolveVerifiedTocHeadings, type WikiSelection } from '../components/wiki/markdown'
+import { formatDisplayURI } from '../utils/eryaUri'
 
 const props = withDefaults(
   defineProps<{
@@ -146,6 +147,77 @@ function isAbortError(error: unknown): boolean {
 }
 
 const ownerSpacePath = computed(() => wiki.value?.owner_space_path ?? '')
+
+const uriCopied = ref(false)
+const uriCopyFailed = ref(false)
+let uriCopyTimer: ReturnType<typeof setTimeout> | null = null
+
+const displayUri = computed(() => {
+  const current = wiki.value as
+    | (WikiReadResp & {
+        workspace_id?: string
+        canonical_uri?: string
+        display_uri?: string
+      })
+    | null
+  if (!current) {
+    return ''
+  }
+  if (typeof current.display_uri === 'string' && current.display_uri.trim() !== '') {
+    return current.display_uri.trim()
+  }
+  if (typeof current.canonical_uri === 'string' && current.canonical_uri.trim() !== '') {
+    return current.canonical_uri.trim()
+  }
+  if (typeof current.workspace_id === 'string' && current.workspace_id.trim() !== '') {
+    try {
+      return formatDisplayURI(
+        {
+          workspace_id: current.workspace_id.trim(),
+          kind: 'objects',
+          entity_id: current.entity_id,
+        },
+        current.headings?.[0]?.text ?? current.entity_id,
+      )
+    } catch {
+      return ''
+    }
+  }
+  return ''
+})
+
+async function copyDisplayUri() {
+  const target = displayUri.value
+  if (!target) {
+    return
+  }
+  if (typeof navigator === 'undefined' || typeof navigator.clipboard?.writeText !== 'function') {
+    uriCopied.value = false
+    if (typeof uriCopyFailed !== 'undefined') {
+      uriCopyFailed.value = true
+    }
+    return
+  }
+  try {
+    await navigator.clipboard.writeText(target)
+    uriCopied.value = true
+    if (typeof uriCopyFailed !== 'undefined') {
+      uriCopyFailed.value = false
+    }
+    if (uriCopyTimer !== null) {
+      clearTimeout(uriCopyTimer)
+    }
+    uriCopyTimer = setTimeout(() => {
+      uriCopied.value = false
+      uriCopyTimer = null
+    }, 1800)
+  } catch {
+    uriCopied.value = false
+    if (typeof uriCopyFailed !== 'undefined') {
+      uriCopyFailed.value = true
+    }
+  }
+}
 
 function entityRegistryEntry(
   registry: Record<string, CatalogEntityMeta> | undefined,
@@ -1845,6 +1917,18 @@ onUnmounted(() => {
             <RouterLink to="/spaces">目录</RouterLink>
             <span aria-hidden="true"> / </span>
             <span>{{ ownerSpacePath }}</span>
+            <button
+              v-if="displayUri"
+              type="button"
+              class="wiki-header__copy-uri"
+              data-testid="copy-display-uri-btn"
+              :data-copy-state="uriCopied ? 'copied' : uriCopyFailed ? 'failed' : 'idle'"
+              :title="displayUri"
+              :aria-label="`复制 URI: ${displayUri}`"
+              @click="copyDisplayUri"
+            >
+              {{ uriCopied ? '已复制 URI' : uriCopyFailed ? '复制失败' : '复制 URI' }}
+            </button>
           </nav>
           <div class="wiki-header__controls">
             <label class="wiki-header__toggle" :title="historicalToggleTitle">

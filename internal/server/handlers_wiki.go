@@ -25,6 +25,7 @@ type wikiHandlers struct {
 	store           collab.Store
 	draftAuthz      *draftAuthzHandlers
 	spawnGov        *SpawnGovernance
+	workspaceID     domain.WorkspaceID
 	locks           sync.Map
 	abandonedLeases sync.Map
 }
@@ -423,7 +424,11 @@ func (h *wikiHandlers) handleGetWiki(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	entityID := chi.URLParam(r, "entityID")
+	entityID, err := extractExportEntityIDParam(r)
+	if err != nil {
+		WriteURIResolveError(w, err)
+		return
+	}
 	var version uint64
 	if raw := r.URL.Query().Get("version"); raw != "" {
 		parsed, err := strconv.ParseUint(raw, 10, 64)
@@ -473,7 +478,7 @@ func (h *wikiHandlers) handleGetWiki(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp := hydrateWikiRead(view, doc, redacted, changed, meta, headings, hasDraft)
-	WriteJSON(w, http.StatusOK, resp)
+	h.writeWikiReadWithURIs(w, resp, version)
 }
 
 func cloneRetractLinks(in []collab.RetractLinkSpec) []collab.RetractLinkSpec {
@@ -504,7 +509,11 @@ func (h *wikiHandlers) handlePutWiki(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w)
 		return
 	}
-	entityID := chi.URLParam(r, "entityID")
+	entityID, err := extractExportEntityIDParam(r)
+	if err != nil {
+		WriteURIResolveError(w, err)
+		return
+	}
 	var req wikiPutWithSpawnReq
 	if !decodeV2OrFail(w, r, &req, "base_version", "content_markdown") {
 		return

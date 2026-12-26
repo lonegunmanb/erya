@@ -20,6 +20,16 @@ export const routes: RouteRecordRaw[] = [
     },
   },
   {
+    path: '/objects/:entityId',
+    name: 'object',
+    component: WikiWorkspaceView,
+    meta: {
+      title: '词条百科',
+      description: '浏览词条、实体及其来源证据的网络。',
+      shape: 'entity',
+    },
+  },
+  {
     path: '/inbox',
     name: 'inbox',
     component: ReviewInboxView,

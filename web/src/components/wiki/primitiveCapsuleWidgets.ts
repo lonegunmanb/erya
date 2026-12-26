@@ -35,6 +35,7 @@ export type EryaPrimitiveKind =
   | 'role'
   | 'state'
   | 'transition'
+  | 'spawn'
 
 export type RedactedPrimitiveKind = 'opaque' | 'redacted_obs' | 'redacted_claim'
 
@@ -53,6 +54,7 @@ export type CapsulePrimitiveKind =
 export interface ScannedPrimitive {
   kind: CapsulePrimitiveKind
   id: string
+  stableId?: string
   raw: string
   from: number
   to: number
@@ -68,7 +70,9 @@ export interface ScannedPrimitive {
   toState?: string
   eventTypeId?: string
   matchRoles?: string[]
+  keyRoles?: string[]
   guard?: string
+  initState?: string
   meta?: Record<string, string>
 }
 
@@ -128,6 +132,7 @@ const BUILTIN_KINDS = new Set<string>([
   'role',
   'state',
   'transition',
+  'spawn',
   'opaque',
   'redacted_obs',
   'redacted_claim',
@@ -984,6 +989,7 @@ function parseSinglePrimitive(
         primitive: {
           kind: 'state',
           id: redacted ? REDACTED_TOKEN : stateId,
+          stableId: stateId === REDACTED_TOKEN ? REDACTED_TOKEN : stateId,
           stateMode,
           raw,
           from,
@@ -1083,6 +1089,7 @@ function parseSinglePrimitive(
         primitive: {
           kind: 'transition',
           id: redacted ? REDACTED_TOKEN : transId,
+          stableId: transId === REDACTED_TOKEN ? REDACTED_TOKEN : transId,
           fromState,
           toState,
           eventTypeId: redacted ? REDACTED_TOKEN : eventTypeId,
@@ -1092,6 +1099,112 @@ function parseSinglePrimitive(
           from,
           to,
           label: redacted ? REDACTED_TOKEN : label || transId,
+          redacted,
+        },
+      }
+    }
+    case 'spawn': {
+      const pipe = findUnescapedPipe(body)
+      if (pipe < 0) {
+        return { ok: false, message: 'spawn declaration requires a label separator' }
+      }
+      const head = body.slice(0, pipe)
+      const label = unescapeLabel(body.slice(pipe + 1))
+      const onIdx = head.indexOf('@on:')
+      if (onIdx <= 0) {
+        return { ok: false, message: 'spawn requires <rule_id>@on:<event_type_id>' }
+      }
+      const ruleId = head.slice(0, onIdx)
+      if (!validStage7Id(ruleId)) {
+        return { ok: false, message: 'invalid spawn rule identifier' }
+      }
+      const afterOn = head.slice(onIdx + '@on:'.length)
+      const hashIdx = afterOn.indexOf('#')
+      if (hashIdx <= 0) {
+        return { ok: false, message: 'spawn requires #key:<role1,role2>' }
+      }
+      const eventTypeId = afterOn.slice(0, hashIdx)
+      if (!validStage7RefId(eventTypeId)) {
+        return { ok: false, message: 'invalid spawn event type' }
+      }
+      let mRest = afterOn.slice(hashIdx)
+      let keyRoles: string[] | undefined
+      let guard: string | undefined
+      let initState: string | undefined
+      let seenKey = false
+      let seenGuard = false
+      let seenInit = false
+
+      while (mRest.length > 0) {
+        if (mRest.startsWith('#key:')) {
+          if (seenKey || seenGuard || seenInit) {
+            return { ok: false, message: 'invalid spawn marker order or duplicate #key' }
+          }
+          seenKey = true
+          const after = mRest.slice('#key:'.length)
+          const nextHash = after.indexOf('#')
+          const rawRoles = nextHash >= 0 ? after.slice(0, nextHash) : after
+          mRest = nextHash >= 0 ? after.slice(nextHash) : ''
+          if (!rawRoles) {
+            return { ok: false, message: 'empty #key roles' }
+          }
+          const parts = rawRoles.split(',')
+          const seen = new Set<string>()
+          for (const part of parts) {
+            if (!validStage7Id(part) || seen.has(part)) {
+              return { ok: false, message: 'invalid or duplicate #key role' }
+            }
+            seen.add(part)
+          }
+          keyRoles = parts
+        } else if (mRest.startsWith('#guard:')) {
+          if (!seenKey || seenGuard || seenInit) {
+            return { ok: false, message: 'invalid spawn #guard position or duplicate' }
+          }
+          seenGuard = true
+          const after = mRest.slice('#guard:'.length)
+          const nextHash = after.indexOf('#')
+          const gRaw = nextHash >= 0 ? after.slice(0, nextHash) : after
+          mRest = nextHash >= 0 ? after.slice(nextHash) : ''
+          if (!gRaw || !validStage7Id(gRaw)) {
+            return { ok: false, message: 'invalid spawn #guard predicate' }
+          }
+          guard = gRaw
+        } else if (mRest.startsWith('#init:')) {
+          if (!seenKey || seenInit) {
+            return { ok: false, message: 'invalid spawn #init position or duplicate' }
+          }
+          seenInit = true
+          const after = mRest.slice('#init:'.length)
+          if (!after || after.includes('#') || !validStage7Id(after)) {
+            return { ok: false, message: 'invalid spawn #init state identifier' }
+          }
+          initState = after
+          mRest = ''
+        } else {
+          return { ok: false, message: 'unknown spawn marker' }
+        }
+      }
+
+      if (!keyRoles || keyRoles.length === 0) {
+        return { ok: false, message: 'spawn requires non-empty #key roles' }
+      }
+      const redacted =
+        containsRedactedToken(ruleId, eventTypeId, guard, initState, label, ...keyRoles) ||
+        isOpaqueEntityId(eventTypeId)
+      return {
+        ok: true,
+        primitive: {
+          kind: 'spawn',
+          id: redacted ? REDACTED_TOKEN : ruleId,
+          eventTypeId: redacted ? REDACTED_TOKEN : eventTypeId,
+          keyRoles: redacted ? [REDACTED_TOKEN] : keyRoles,
+          guard: guard === REDACTED_TOKEN ? REDACTED_TOKEN : guard,
+          initState: initState === REDACTED_TOKEN ? REDACTED_TOKEN : initState,
+          raw,
+          from,
+          to,
+          label: redacted ? REDACTED_TOKEN : label || ruleId,
           redacted,
         },
       }
@@ -1218,6 +1331,9 @@ export function scanPrimitivesInMarkdown(
 
 const selectCapsuleEffect = StateEffect.define<{ from: number; to: number } | null>()
 const expandCapsuleEffect = StateEffect.define<{ from: number; to: number } | null>()
+export const setAgentPulseRangesEffect = StateEffect.define<
+  Array<{ from: number; to: number }> | null
+>()
 
 function renderCapsuleTextContent(
   prim: ScannedPrimitive,
@@ -1321,6 +1437,24 @@ function renderCapsuleTextContent(
       }
       break
     }
+    case 'spawn': {
+      appendPart('cm-erya-capsule__icon', '⚡')
+      const summaryParts = [
+        `@on:${prim.eventTypeId ?? ''}`,
+        `#key:${(prim.keyRoles ?? []).join(',')}`,
+      ]
+      if (prim.guard) {
+        summaryParts.push(`#guard:${prim.guard}`)
+      }
+      if (prim.initState) {
+        summaryParts.push(`#init:${prim.initState}`)
+      }
+      appendPart('cm-erya-capsule__summary', summaryParts.join(' · '))
+      if (prim.label && prim.label !== prim.id) {
+        appendPart('cm-erya-capsule__label', prim.label)
+      }
+      break
+    }
     default:
       appendPart('cm-erya-capsule__label', prim.label || prim.id)
       break
@@ -1341,11 +1475,15 @@ function syncCapsuleDomElement(
   el: HTMLElement,
   prim: ScannedPrimitive,
   selected: boolean,
+  pulsing: boolean,
   registry?: PrimitiveCapsuleRegistry,
 ): void {
   const classes = ['cm-erya-capsule', `cm-erya-capsule--${prim.kind}`]
   if (selected) {
     classes.push('cm-erya-capsule--selected')
+  }
+  if (pulsing) {
+    classes.push('cm-erya-capsule--agent-pulse')
   }
   if (prim.redacted) {
     classes.push('cm-erya-capsule--redacted')
@@ -1363,6 +1501,7 @@ function syncCapsuleDomElement(
   el.setAttribute('data-capsule-from', String(prim.from))
   el.setAttribute('data-capsule-to', String(prim.to))
   el.setAttribute('data-capsule-redacted', prim.redacted ? 'true' : 'false')
+  el.setAttribute('data-agent-pulse', pulsing ? 'true' : 'false')
   el.setAttribute('role', 'button')
   el.setAttribute('tabindex', '-1')
   if (prim.redacted) {
@@ -1381,6 +1520,7 @@ export class PrimitiveCapsuleWidget extends WidgetType {
   constructor(
     readonly primitive: ScannedPrimitive,
     readonly selected: boolean,
+    readonly pulsing: boolean,
     private readonly onCapsuleFocus?: (payload: CapsuleFocusPayload) => void,
     private readonly registry?: PrimitiveCapsuleRegistry,
   ) {
@@ -1390,6 +1530,7 @@ export class PrimitiveCapsuleWidget extends WidgetType {
   eq(other: PrimitiveCapsuleWidget): boolean {
     return (
       this.selected === other.selected &&
+      this.pulsing === other.pulsing &&
       this.primitive.kind === other.primitive.kind &&
       this.primitive.id === other.primitive.id &&
       this.primitive.raw === other.primitive.raw &&
@@ -1411,7 +1552,7 @@ export class PrimitiveCapsuleWidget extends WidgetType {
       onCapsuleFocus: this.onCapsuleFocus,
       registry: this.registry,
     })
-    syncCapsuleDomElement(dom, this.primitive, this.selected, this.registry)
+    syncCapsuleDomElement(dom, this.primitive, this.selected, this.pulsing, this.registry)
     return true
   }
 
@@ -1424,7 +1565,7 @@ export class PrimitiveCapsuleWidget extends WidgetType {
       onCapsuleFocus: this.onCapsuleFocus,
       registry: this.registry,
     })
-    syncCapsuleDomElement(el, this.primitive, this.selected, this.registry)
+    syncCapsuleDomElement(el, this.primitive, this.selected, this.pulsing, this.registry)
 
     el.addEventListener('mousedown', (event) => {
       event.preventDefault()
@@ -1491,6 +1632,7 @@ interface CapsuleFieldState {
   scan: PrimitiveScanResult
   expandedRange: { from: number; to: number } | null
   selectedRange: { from: number; to: number } | null
+  agentPulseRanges: Array<{ from: number; to: number }>
   decorations: DecorationSet
   atomicRanges: RangeSet<Decoration>
 }
@@ -1499,6 +1641,7 @@ function buildCapsuleFieldDecorations(
   scan: PrimitiveScanResult,
   expandedRange: { from: number; to: number } | null,
   selectedRange: { from: number; to: number } | null,
+  agentPulseRanges: Array<{ from: number; to: number }>,
   options: PrimitiveCapsulesOptions,
 ): { decorations: DecorationSet; atomicRanges: RangeSet<Decoration> } {
   const decos: Range<Decoration>[] = []
@@ -1526,8 +1669,16 @@ function buildCapsuleFieldDecorations(
       selectedRange.from === prim.from &&
       selectedRange.to === prim.to
 
+    const isPulsing = agentPulseRanges.some((r) => prim.from < r.to && prim.to > r.from)
+
     const widgetDeco = Decoration.replace({
-      widget: new PrimitiveCapsuleWidget(prim, isSelected, options.onCapsuleFocus, options.registry),
+      widget: new PrimitiveCapsuleWidget(
+        prim,
+        isSelected,
+        isPulsing,
+        options.onCapsuleFocus,
+        options.registry,
+      ),
     })
     decos.push(widgetDeco.range(prim.from, prim.to))
     atomics.push(widgetDeco.range(prim.from, prim.to))
@@ -1566,11 +1717,12 @@ function createCapsuleStateField(options: PrimitiveCapsulesOptions) {
   return StateField.define<CapsuleFieldState>({
     create(state) {
       const scan = scanPrimitivesInMarkdown(state.doc.toString(), options.registry)
-      const built = buildCapsuleFieldDecorations(scan, null, null, options)
+      const built = buildCapsuleFieldDecorations(scan, null, null, [], options)
       return {
         scan,
         expandedRange: null,
         selectedRange: null,
+        agentPulseRanges: [],
         decorations: built.decorations,
         atomicRanges: built.atomicRanges,
       }
@@ -1582,6 +1734,7 @@ function createCapsuleStateField(options: PrimitiveCapsulesOptions) {
 
       let expandedRange = value.expandedRange
       let selectedRange = value.selectedRange
+      let agentPulseRanges = value.agentPulseRanges
 
       if (tr.docChanged) {
         if (expandedRange) {
@@ -1594,15 +1747,27 @@ function createCapsuleStateField(options: PrimitiveCapsulesOptions) {
           const mappedTo = tr.changes.mapPos(selectedRange.to, -1)
           selectedRange = mappedTo > mappedFrom ? { from: mappedFrom, to: mappedTo } : null
         }
+        if (agentPulseRanges.length > 0) {
+          agentPulseRanges = agentPulseRanges
+            .map((r) => ({
+              from: tr.changes.mapPos(r.from, 1),
+              to: tr.changes.mapPos(r.to, -1),
+            }))
+            .filter((r) => r.to > r.from)
+        }
       }
 
       let explicitExpand = false
+      let pulseChanged = false
       for (const effect of tr.effects) {
         if (effect.is(expandCapsuleEffect)) {
           expandedRange = effect.value
           explicitExpand = effect.value !== null
         } else if (effect.is(selectCapsuleEffect)) {
           selectedRange = effect.value
+        } else if (effect.is(setAgentPulseRangesEffect)) {
+          agentPulseRanges = effect.value ? [...effect.value] : []
+          pulseChanged = true
         }
       }
 
@@ -1645,19 +1810,32 @@ function createCapsuleStateField(options: PrimitiveCapsulesOptions) {
 
       const needsRebuild =
         tr.docChanged ||
+        pulseChanged ||
         expandedRange !== value.expandedRange ||
         selectedRange !== value.selectedRange ||
-        tr.effects.some((e) => e.is(expandCapsuleEffect) || e.is(selectCapsuleEffect))
+        tr.effects.some(
+          (e) =>
+            e.is(expandCapsuleEffect) ||
+            e.is(selectCapsuleEffect) ||
+            e.is(setAgentPulseRangesEffect),
+        )
 
       if (!needsRebuild) {
         return value
       }
 
-      const built = buildCapsuleFieldDecorations(scan, expandedRange, selectedRange, options)
+      const built = buildCapsuleFieldDecorations(
+        scan,
+        expandedRange,
+        selectedRange,
+        agentPulseRanges,
+        options,
+      )
       return {
         scan,
         expandedRange,
         selectedRange,
+        agentPulseRanges,
         decorations: built.decorations,
         atomicRanges: built.atomicRanges,
       }
@@ -1871,6 +2049,11 @@ export const primitiveCapsulesTheme = EditorView.baseTheme({
     backgroundColor: 'rgba(77, 115, 150, 0.22)',
     outline: '1px solid var(--erya-sig-tactical-ice, #4D7396)',
   },
+  '.cm-erya-capsule--agent-pulse': {
+    borderColor: '#38BDF8',
+    backgroundColor: 'rgba(56, 189, 248, 0.18)',
+    outline: '1px solid #38BDF8',
+  },
   '.cm-erya-capsule--entity': {
     borderColor: '#3A5875',
     backgroundColor: 'rgba(77, 115, 150, 0.14)',
@@ -1907,6 +2090,12 @@ export const primitiveCapsulesTheme = EditorView.baseTheme({
   '.cm-erya-capsule--transition': {
     borderColor: '#4D7396',
     backgroundColor: 'rgba(27, 38, 56, 0.92)',
+    fontFamily: "'JetBrains Mono', 'IBM Plex Mono', 'Noto Sans SC', monospace",
+    fontSize: '0.88em',
+  },
+  '.cm-erya-capsule--spawn': {
+    borderColor: 'var(--erya-signal-amber, #9A7838)',
+    backgroundColor: 'rgba(154, 120, 56, 0.14)',
     fontFamily: "'JetBrains Mono', 'IBM Plex Mono', 'Noto Sans SC', monospace",
     fontSize: '0.88em',
   },

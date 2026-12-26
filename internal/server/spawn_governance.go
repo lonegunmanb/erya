@@ -62,6 +62,8 @@ type wikiReviewWithSpawnReq struct {
 type wikiPutSpawnResp struct {
 	Document      *collab.WikiDocument         `json:"document,omitempty"`
 	Proposal      *collab.WikiProposal         `json:"proposal,omitempty"`
+	CanonicalURI  string                       `json:"canonical_uri,omitempty"`
+	DisplayURI    string                       `json:"display_uri,omitempty"`
 	SpawnSummary  *domain.SpawnProposalSummary `json:"spawn_summary,omitempty"`
 	PreviewDigest string                       `json:"preview_digest,omitempty"`
 	SpawnResults  []SpawnSagaResult            `json:"spawn_results,omitempty"`
@@ -140,9 +142,10 @@ type spawnProposalRecord struct {
 // strict_no_auto_spawn persistence, PR drift re-verification, and the
 // human self-report vs delegated Agent Observation red line (Slice 080).
 type SpawnGovernance struct {
-	client    *ActorClient
-	store     collab.Store
-	spawnSaga *SpawnSagaCoordinator
+	client      *ActorClient
+	store       collab.Store
+	spawnSaga   *SpawnSagaCoordinator
+	workspaceID domain.WorkspaceID
 
 	mu             sync.RWMutex
 	memSpacePolicy map[string]bool
@@ -859,7 +862,13 @@ func (g *SpawnGovernance) writeDirectCommitResponse(
 		)
 		return
 	}
-	WriteJSON(w, http.StatusOK, wikiPutSpawnResp{Document: &stored, SpawnResults: spawnResults})
+	canonical, display := formatObjectURIs(g.workspaceID, stored.EntityID, extractMarkdownTitle(stored.ContentMarkdown), 0)
+	WriteJSON(w, http.StatusOK, wikiPutSpawnResp{
+		Document:     &stored,
+		CanonicalURI: canonical,
+		DisplayURI:   display,
+		SpawnResults: spawnResults,
+	})
 }
 
 // createGovernedProposal persists the event's spawn preview/strictness metadata
@@ -901,8 +910,11 @@ func (h *wikiHandlers) createGovernedProposal(
 		writeWikiFailure(w, wikiStoreError(err, "proposal not found"))
 		return
 	}
+	canonical, display := formatObjectURIs(h.workspaceID, stored.EntityID, extractMarkdownTitle(stored.ProposedMarkdown), 0)
 	WriteJSON(w, http.StatusAccepted, wikiPutSpawnResp{
 		Proposal:      &stored,
+		CanonicalURI:  canonical,
+		DisplayURI:    display,
 		SpawnSummary:  spawnSummary,
 		PreviewDigest: previewDigest,
 	})

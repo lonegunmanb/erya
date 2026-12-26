@@ -72,7 +72,7 @@ func New(opts Options) (*Server, error) {
 	}
 	wsID := resolveWorkspaceID(opts.WorkspaceID)
 	api := &restPassthrough{handler: opts.APIHandler}
-	authorizer := newDraftSubscriptionAuthorizer(api, wsID, opts.SubscriptionAuthorizer)
+	authorizer := newUnifiedURISubscriptionAuthorizer(api, wsID, newDraftSubscriptionAuthorizer(api, wsID, opts.SubscriptionAuthorizer))
 	hub := newSubscriptionHub(authorizer, opts.OnFormalEventSubscribe)
 	mcpSrv := mcp.NewServer(
 		&mcp.Implementation{
@@ -97,6 +97,8 @@ func New(opts Options) (*Server, error) {
 	registerFormalEventResources(mcpSrv, api)
 	registerDraftTools(mcpSrv, api, opts.Awareness, wsID)
 	registerDraftResources(mcpSrv, api, opts.Awareness, wsID)
+	urs := registerUnifiedURIResources(mcpSrv, api, wsID)
+	mcpSrv.AddReceivingMiddleware(uriNormalizationMiddleware(wsID, urs))
 
 	getServer := func(*http.Request) *mcp.Server { return mcpSrv }
 	stateless := mcp.NewStreamableHTTPHandler(getServer, &mcp.StreamableHTTPOptions{
@@ -159,6 +161,10 @@ func (s *Server) Close() {
 }
 
 func (s *Server) serveStreamableHTTP(w http.ResponseWriter, r *http.Request) {
+	if err := normalizeListenRequestBody(r, s.workspaceID); err != nil {
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return
+	}
 	useStateless, err := routeToStatelessHTTP(r)
 	if err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
