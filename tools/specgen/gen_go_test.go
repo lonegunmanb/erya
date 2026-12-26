@@ -464,7 +464,7 @@ func runTestMain(m *testing.M) int {
 		fmt.Fprintf(os.Stderr, "generate Go: %v\n", err)
 		return 1
 	}
-	dir, err := os.MkdirTemp(".", "_tmpgen-")
+	dir, err := mkTempGenDir("_tmpgen-")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "mkdtemp: %v\n", err)
 		return 1
@@ -539,9 +539,75 @@ func assertAllGeneratedFormatted(t *testing.T, files map[string][]byte) {
 	}
 }
 
+func findModuleRoot() (string, error) {
+	dir, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return dir, nil
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", errors.New("go.mod not found")
+		}
+		dir = parent
+	}
+}
+
+func initTempGoModule(dir string) error {
+	modRoot, err := findModuleRoot()
+	if err != nil {
+		return err
+	}
+	rawMod, err := os.ReadFile(filepath.Join(modRoot, "go.mod"))
+	if err != nil {
+		return err
+	}
+	lines := strings.Split(string(rawMod), "\n")
+	modPath := ""
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "module ") {
+			modPath = strings.TrimSpace(strings.TrimPrefix(trimmed, "module "))
+			lines[i] = "module " + modPath + "/tools/specgen/tmpgen"
+			break
+		}
+	}
+	if modPath == "" {
+		return errors.New("module directive not found in go.mod")
+	}
+	tempMod := strings.Join(lines, "\n") + fmt.Sprintf("\nrequire %s v0.0.0\n\nreplace %s => %q\n", modPath, modPath, modRoot)
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(tempMod), 0o644); err != nil {
+		return err
+	}
+	if rawSum, err := os.ReadFile(filepath.Join(modRoot, "go.sum")); err == nil {
+		if err := os.WriteFile(filepath.Join(dir, "go.sum"), rawSum, 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func mkTempGenDir(prefix string) (string, error) {
+	if dir, err := os.MkdirTemp(".", prefix); err == nil {
+		return dir, nil
+	}
+	dir, err := os.MkdirTemp("", prefix)
+	if err != nil {
+		return "", err
+	}
+	if err := initTempGoModule(dir); err != nil {
+		_ = os.RemoveAll(dir)
+		return "", err
+	}
+	return dir, nil
+}
+
 func compileGeneratedPackageCGO0(t *testing.T, files map[string][]byte) {
 	t.Helper()
-	dir, err := os.MkdirTemp(".", "_tmpcompile-")
+	dir, err := mkTempGenDir("_tmpcompile-")
 	if err != nil {
 		t.Fatalf("mkdtemp compile dir: %v", err)
 	}

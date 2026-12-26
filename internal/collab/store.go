@@ -63,6 +63,7 @@ var collabSchema = []string{
 		owner_user_id TEXT NOT NULL,
 		entity_id TEXT NOT NULL,
 		draft_id TEXT NOT NULL DEFAULT '',
+		draft_rev INTEGER NOT NULL DEFAULT 1,
 		content_markdown TEXT NOT NULL,
 		summary TEXT NOT NULL,
 		last_editor_principal TEXT NOT NULL DEFAULT '',
@@ -70,6 +71,30 @@ var collabSchema = []string{
 		updated_at TEXT NOT NULL,
 		PRIMARY KEY (owner_user_id, entity_id)
 	)`,
+	`CREATE TABLE IF NOT EXISTS draft_deltas (
+		draft_id TEXT NOT NULL,
+		rev INTEGER NOT NULL,
+		base_rev INTEGER NOT NULL,
+		changes_json TEXT NOT NULL,
+		inverse_changes_json TEXT NOT NULL,
+		editor_principal TEXT NOT NULL DEFAULT '',
+		delegation_id TEXT NOT NULL DEFAULT '',
+		operation_id TEXT NOT NULL DEFAULT '',
+		created_at TEXT NOT NULL,
+		PRIMARY KEY (draft_id, rev)
+	)`,
+	`CREATE TABLE IF NOT EXISTS draft_idempotency_receipts (
+		draft_id TEXT NOT NULL,
+		operation_id TEXT NOT NULL,
+		request_hash TEXT NOT NULL,
+		result_rev INTEGER NOT NULL,
+		response_json TEXT NOT NULL,
+		created_at TEXT NOT NULL,
+		expires_at TEXT NOT NULL,
+		PRIMARY KEY (draft_id, operation_id)
+	)`,
+	`CREATE INDEX IF NOT EXISTS idx_draft_idempotency_receipts_expires ON draft_idempotency_receipts(draft_id, expires_at)`,
+	`CREATE INDEX IF NOT EXISTS idx_draft_idempotency_receipts_expires_at ON draft_idempotency_receipts(expires_at)`,
 	`CREATE TABLE IF NOT EXISTS delegation_credentials (
 		delegation_id TEXT PRIMARY KEY,
 		owner_user_id TEXT NOT NULL,
@@ -106,16 +131,31 @@ const proposalSelectColumns = `SELECT proposal_id, entity_id, linked_pending_id,
 	proposed_markdown, retract_links_json, pending_adds_json, summary, author_principal,
 	status, review_comment, reviewed_by, created_at, lease_token FROM wiki_proposals`
 
+// SQLiteStoreOptions configures optional retention bounds for the SQLite collab store.
+type SQLiteStoreOptions struct {
+	DeltaRingLimit     int
+	ReceiptTTL         time.Duration
+	ReceiptMaxPerDraft int
+}
+
 type sqliteStore struct {
-	db *sql.DB
+	db                 *sql.DB
+	deltaRingLimit     int
+	receiptTTL         time.Duration
+	receiptMaxPerDraft int
 }
 
 type rowScanner interface {
 	Scan(dest ...any) error
 }
 
-// OpenSQLiteStore opens the collaboration store at dbPath.
+// OpenSQLiteStore opens the collaboration store at dbPath with default options.
 func OpenSQLiteStore(ctx context.Context, dbPath string) (Store, error) {
+	return OpenSQLiteStoreWithOptions(ctx, dbPath, SQLiteStoreOptions{})
+}
+
+// OpenSQLiteStoreWithOptions opens the collaboration store with custom retention limits.
+func OpenSQLiteStoreWithOptions(ctx context.Context, dbPath string, opts SQLiteStoreOptions) (Store, error) {
 	if strings.TrimSpace(dbPath) == "" {
 		return nil, errors.New("collab: sqlite path must not be empty")
 	}
@@ -132,7 +172,24 @@ func OpenSQLiteStore(ctx context.Context, dbPath string) (Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	return &sqliteStore{db: db}, nil
+	ringLimit := opts.DeltaRingLimit
+	if ringLimit <= 0 {
+		ringLimit = DefaultDeltaRingLimit
+	}
+	receiptTTL := opts.ReceiptTTL
+	if receiptTTL <= 0 {
+		receiptTTL = DefaultReceiptTTL
+	}
+	receiptMax := opts.ReceiptMaxPerDraft
+	if receiptMax <= 0 {
+		receiptMax = DefaultReceiptMaxPerDraft
+	}
+	return &sqliteStore{
+		db:                 db,
+		deltaRingLimit:     ringLimit,
+		receiptTTL:         receiptTTL,
+		receiptMaxPerDraft: receiptMax,
+	}, nil
 }
 
 func sqliteCollabDSN(dbPath string) string {
@@ -871,7 +928,7 @@ func (s *sqliteStore) RejectWikiProposal(
 	return proposal, nil
 }
 
-const userDraftSelectColumns = `SELECT owner_user_id, entity_id, draft_id, content_markdown, summary,
+const userDraftSelectColumns = `SELECT owner_user_id, entity_id, draft_id, draft_rev, content_markdown, summary,
 	last_editor_principal, delegation_id, updated_at FROM user_drafts`
 
 func (s *sqliteStore) GetUserDraft(ctx context.Context, ownerUserID, entityID string) (UserDraft, error) {
@@ -903,11 +960,13 @@ func (s *sqliteStore) GetUserDraftByID(ctx context.Context, draftID string) (Use
 
 func scanUserDraft(row rowScanner) (UserDraft, error) {
 	var draft UserDraft
+	var revRaw int64
 	var updatedRaw string
 	if err := row.Scan(
 		&draft.OwnerUserID,
 		&draft.EntityID,
 		&draft.DraftID,
+		&revRaw,
 		&draft.ContentMarkdown,
 		&draft.Summary,
 		&draft.LastEditorPrincipal,
@@ -916,10 +975,15 @@ func scanUserDraft(row rowScanner) (UserDraft, error) {
 	); err != nil {
 		return UserDraft{}, err
 	}
+	rev, err := versionFromInt64(revRaw)
+	if err != nil {
+		return UserDraft{}, err
+	}
 	updated, err := parseTime(updatedRaw)
 	if err != nil {
 		return UserDraft{}, err
 	}
+	draft.DraftRev = rev
 	draft.UpdatedAt = updated
 	return draft, nil
 }
@@ -949,25 +1013,49 @@ func (s *sqliteStore) PutUserDraft(ctx context.Context, draft UserDraft) (UserDr
 		return UserDraft{}, errors.New("collab: draft owner_user_id and entity_id are required")
 	}
 	draft.UpdatedAt = normalizeTime(draft.UpdatedAt)
-	newDraftID, err := generateDraftID()
-	if err != nil {
-		return UserDraft{}, err
-	}
+	draft.ContentMarkdown = NormalizeNewlines(draft.ContentMarkdown)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return UserDraft{}, fmt.Errorf("collab: begin put user draft: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	stored, err := s.upsertUserDraftTx(ctx, tx, draft)
+	if err != nil {
+		return UserDraft{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return UserDraft{}, fmt.Errorf("collab: commit put user draft: %w", err)
+	}
+	return stored, nil
+}
+
+func (s *sqliteStore) upsertUserDraftTx(ctx context.Context, tx *sql.Tx, draft UserDraft) (UserDraft, error) {
+	existing, err := scanUserDraft(tx.QueryRowContext(
+		ctx,
+		userDraftSelectColumns+` WHERE owner_user_id = ? AND entity_id = ?`,
+		draft.OwnerUserID,
+		draft.EntityID,
+	))
+	if errors.Is(err, sql.ErrNoRows) {
+		if draft.DraftRev > 0 {
+			return UserDraft{}, ErrStaleDraftRevision
+		}
+		return insertNewUserDraftTx(ctx, tx, draft)
+	}
+	if err != nil {
+		return UserDraft{}, fmt.Errorf("collab: load existing user draft: %w", err)
+	}
+	return s.updateExistingDraftWithDeltaTx(ctx, tx, existing, draft, "")
+}
+
+func insertNewUserDraftTx(ctx context.Context, tx *sql.Tx, draft UserDraft) (UserDraft, error) {
+	newDraftID, err := generateDraftID()
+	if err != nil {
+		return UserDraft{}, err
+	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO user_drafts(
-			owner_user_id, entity_id, draft_id, content_markdown, summary, last_editor_principal, delegation_id, updated_at
-		) VALUES(?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(owner_user_id, entity_id) DO UPDATE SET
-			draft_id = CASE WHEN user_drafts.draft_id = '' THEN excluded.draft_id ELSE user_drafts.draft_id END,
-			content_markdown = excluded.content_markdown,
-			summary = excluded.summary,
-			last_editor_principal = excluded.last_editor_principal,
-			delegation_id = excluded.delegation_id,
-			updated_at = excluded.updated_at`,
+			owner_user_id, entity_id, draft_id, draft_rev, content_markdown, summary, last_editor_principal, delegation_id, updated_at
+		) VALUES(?, ?, ?, 1, ?, ?, ?, ?, ?)`,
 		draft.OwnerUserID,
 		draft.EntityID,
 		newDraftID,
@@ -978,21 +1066,75 @@ func (s *sqliteStore) PutUserDraft(ctx context.Context, draft UserDraft) (UserDr
 		formatTime(draft.UpdatedAt),
 	)
 	if err != nil {
-		return UserDraft{}, fmt.Errorf("collab: put user draft: %w", err)
+		return UserDraft{}, fmt.Errorf("collab: insert user draft: %w", err)
 	}
-	stored, err := scanUserDraft(tx.QueryRowContext(
-		ctx,
-		userDraftSelectColumns+` WHERE owner_user_id = ? AND entity_id = ?`,
-		draft.OwnerUserID,
-		draft.EntityID,
-	))
+	draft.DraftID = newDraftID
+	draft.DraftRev = 1
+	return draft, nil
+}
+
+func (s *sqliteStore) updateExistingDraftWithDeltaTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	existing UserDraft,
+	next UserDraft,
+	operationID string,
+) (UserDraft, error) {
+	if next.DraftRev > 0 && next.DraftRev != existing.DraftRev {
+		return UserDraft{}, ErrStaleDraftRevision
+	}
+	oldDoc := NormalizeNewlines(existing.ContentMarkdown)
+	newDoc := NormalizeNewlines(next.ContentMarkdown)
+	changes := ComputeMinimalDelta(oldDoc, newDoc)
+	_, inverseChanges, err := applyUTF16ChangesWithInverse(oldDoc, changes)
 	if err != nil {
-		return UserDraft{}, fmt.Errorf("collab: reload user draft: %w", err)
+		return UserDraft{}, err
 	}
-	if err := tx.Commit(); err != nil {
-		return UserDraft{}, fmt.Errorf("collab: commit put user draft: %w", err)
+	nextRev := existing.DraftRev + 1
+	res, err := tx.ExecContext(ctx, `UPDATE user_drafts
+		SET content_markdown = ?, summary = ?, draft_rev = ?, last_editor_principal = ?, delegation_id = ?, updated_at = ?
+		WHERE owner_user_id = ? AND entity_id = ? AND draft_id = ? AND draft_rev = ?`,
+		newDoc,
+		next.Summary,
+		nextRev,
+		next.LastEditorPrincipal,
+		next.DelegationID,
+		formatTime(next.UpdatedAt),
+		existing.OwnerUserID,
+		existing.EntityID,
+		existing.DraftID,
+		existing.DraftRev,
+	)
+	if err != nil {
+		return UserDraft{}, fmt.Errorf("collab: update user draft: %w", err)
 	}
-	return stored, nil
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return UserDraft{}, fmt.Errorf("collab: check update draft rows: %w", err)
+	}
+	if affected != 1 {
+		return UserDraft{}, ErrStaleDraftRevision
+	}
+	delta := DraftDelta{
+		DraftID:         existing.DraftID,
+		Rev:             nextRev,
+		BaseRev:         existing.DraftRev,
+		Changes:         changes,
+		EditorPrincipal: next.LastEditorPrincipal,
+		DelegationID:    next.DelegationID,
+		OperationID:     operationID,
+		CreatedAt:       next.UpdatedAt,
+	}
+	if err := s.insertDraftDeltaTx(ctx, tx, delta, inverseChanges); err != nil {
+		return UserDraft{}, err
+	}
+	existing.DraftRev = nextRev
+	existing.ContentMarkdown = newDoc
+	existing.Summary = next.Summary
+	existing.LastEditorPrincipal = next.LastEditorPrincipal
+	existing.DelegationID = next.DelegationID
+	existing.UpdatedAt = next.UpdatedAt
+	return existing, nil
 }
 
 func (s *sqliteStore) UpdateUserDraftByID(ctx context.Context, expectedDraftID string, draft UserDraft) (UserDraft, error) {
@@ -1000,42 +1142,28 @@ func (s *sqliteStore) UpdateUserDraftByID(ctx context.Context, expectedDraftID s
 		return UserDraft{}, ErrNotFound
 	}
 	draft.UpdatedAt = normalizeTime(draft.UpdatedAt)
+	draft.ContentMarkdown = NormalizeNewlines(draft.ContentMarkdown)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return UserDraft{}, fmt.Errorf("collab: begin update user draft by id: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	res, err := tx.ExecContext(ctx, `UPDATE user_drafts
-		SET content_markdown = ?, summary = ?, last_editor_principal = ?, delegation_id = ?, updated_at = ?
-		WHERE owner_user_id = ? AND entity_id = ? AND draft_id = ?`,
-		draft.ContentMarkdown,
-		draft.Summary,
-		draft.LastEditorPrincipal,
-		draft.DelegationID,
-		formatTime(draft.UpdatedAt),
-		draft.OwnerUserID,
-		draft.EntityID,
-		expectedDraftID,
-	)
-	if err != nil {
-		return UserDraft{}, fmt.Errorf("collab: update user draft by id: %w", err)
-	}
-	affected, err := res.RowsAffected()
-	if err != nil {
-		return UserDraft{}, fmt.Errorf("collab: check update draft rows: %w", err)
-	}
-	if affected == 0 {
-		return UserDraft{}, ErrNotFound
-	}
-	stored, err := scanUserDraft(tx.QueryRowContext(
+	existing, err := scanUserDraft(tx.QueryRowContext(
 		ctx,
 		userDraftSelectColumns+` WHERE owner_user_id = ? AND entity_id = ? AND draft_id = ?`,
 		draft.OwnerUserID,
 		draft.EntityID,
 		expectedDraftID,
 	))
+	if errors.Is(err, sql.ErrNoRows) {
+		return UserDraft{}, ErrNotFound
+	}
 	if err != nil {
-		return UserDraft{}, fmt.Errorf("collab: reload updated user draft: %w", err)
+		return UserDraft{}, fmt.Errorf("collab: load user draft by id: %w", err)
+	}
+	stored, err := s.updateExistingDraftWithDeltaTx(ctx, tx, existing, draft, "")
+	if err != nil {
+		return UserDraft{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return UserDraft{}, fmt.Errorf("collab: commit update user draft by id: %w", err)
@@ -1044,16 +1172,29 @@ func (s *sqliteStore) UpdateUserDraftByID(ctx context.Context, expectedDraftID s
 }
 
 func (s *sqliteStore) DeleteUserDraft(ctx context.Context, ownerUserID, entityID string) error {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM user_drafts WHERE owner_user_id = ? AND entity_id = ?`, ownerUserID, entityID)
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
+		return fmt.Errorf("collab: begin delete user draft: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	var draftID string
+	err = tx.QueryRowContext(ctx, `SELECT draft_id FROM user_drafts WHERE owner_user_id = ? AND entity_id = ?`, ownerUserID, entityID).Scan(&draftID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("collab: lookup draft for delete: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM user_drafts WHERE owner_user_id = ? AND entity_id = ?`, ownerUserID, entityID); err != nil {
 		return fmt.Errorf("collab: delete user draft: %w", err)
 	}
-	affected, err := res.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("collab: check delete draft rows: %w", err)
+	if draftID != "" {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM draft_deltas WHERE draft_id = ?`, draftID); err != nil {
+			return fmt.Errorf("collab: delete draft deltas: %w", err)
+		}
 	}
-	if affected == 0 {
-		return ErrNotFound
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("collab: commit delete user draft: %w", err)
 	}
 	return nil
 }
@@ -1062,7 +1203,12 @@ func (s *sqliteStore) DeleteUserDraftByID(ctx context.Context, ownerUserID, draf
 	if strings.TrimSpace(draftID) == "" {
 		return ErrNotFound
 	}
-	res, err := s.db.ExecContext(ctx, `DELETE FROM user_drafts WHERE owner_user_id = ? AND draft_id = ?`, ownerUserID, draftID)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("collab: begin delete user draft by id: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, `DELETE FROM user_drafts WHERE owner_user_id = ? AND draft_id = ?`, ownerUserID, draftID)
 	if err != nil {
 		return fmt.Errorf("collab: delete user draft by id: %w", err)
 	}
@@ -1072,6 +1218,12 @@ func (s *sqliteStore) DeleteUserDraftByID(ctx context.Context, ownerUserID, draf
 	}
 	if affected == 0 {
 		return ErrNotFound
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM draft_deltas WHERE draft_id = ?`, draftID); err != nil {
+		return fmt.Errorf("collab: delete draft deltas by id: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("collab: commit delete user draft by id: %w", err)
 	}
 	return nil
 }

@@ -10,10 +10,25 @@ import (
 )
 
 var (
-	ErrStaleWikiVersion   = errors.New("collab: stale wiki version")
-	ErrInvalidWikiSyntax  = errors.New("collab: invalid wiki syntax")
-	ErrProposalNotPending = errors.New("collab: proposal is not pending or approval lease is no longer current")
-	ErrNotFound           = errors.New("collab: record not found")
+	ErrStaleWikiVersion           = errors.New("collab: stale wiki version")
+	ErrInvalidWikiSyntax          = errors.New("collab: invalid wiki syntax")
+	ErrProposalNotPending         = errors.New("collab: proposal is not pending or approval lease is no longer current")
+	ErrNotFound                   = errors.New("collab: record not found")
+	ErrStaleDraftRevision         = errors.New("collab: stale draft revision")
+	ErrHistoryPruned              = errors.New("collab: draft delta history pruned")
+	ErrIdempotencyConflict        = errors.New("collab: idempotency key reused with different payload")
+	ErrInvalidDelta               = errors.New("collab: invalid utf-16 delta")
+	ErrInvalidUTF16Offset         = errors.New("collab: invalid utf-16 offset")
+	ErrSurrogateSplit             = errors.New("collab: utf-16 offset splits surrogate pair")
+	ErrInvalidPatchOp             = errors.New("collab: invalid semantic patch operation")
+	ErrTargetNotFound             = errors.New("collab: patch target not found")
+	ErrTargetTouched              = errors.New("collab: patch target touched by concurrent revision")
+	ErrFingerprintMismatch        = errors.New("collab: primitive fingerprint mismatch")
+	ErrScopeChanged               = errors.New("collab: primitive AST scope changed or invalid")
+	ErrAmbiguousPrimitiveTarget   = errors.New("collab: ambiguous primitive target")
+	ErrAmbiguousHunkMatch         = errors.New("collab: ambiguous replace_hunk match")
+	ErrProtectedPrimitiveBoundary = errors.New("collab: replace_hunk crosses protected primitive boundary")
+	ErrOverlappingPatchOps        = errors.New("collab: overlapping patch operations in batch")
 )
 
 type WikiDocument struct {
@@ -52,6 +67,7 @@ type WikiProposal struct {
 
 type UserDraft struct {
 	DraftID             string    `json:"draft_id,omitempty"`
+	DraftRev            uint64    `json:"draft_rev"`
 	OwnerUserID         string    `json:"owner_user_id"`
 	EntityID            string    `json:"entity_id"`
 	ContentMarkdown     string    `json:"content_markdown"`

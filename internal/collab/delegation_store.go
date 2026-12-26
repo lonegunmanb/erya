@@ -32,7 +32,7 @@ const (
 	delegationTokenPrefix = "erya_dlg_" //nolint:gosec // G101: token format prefix, not a hardcoded secret.
 	delegationTokenBytes  = 32
 	delegationIDBytes     = 12
-	draftIDBytes          = 16
+	draftIDBytes          = 6
 )
 
 var (
@@ -118,7 +118,7 @@ func generateDraftID() (string, error) {
 	if _, err := rand.Read(buf); err != nil {
 		return "", fmt.Errorf("collab: generate draft id: %w", err)
 	}
-	return "draft-" + hex.EncodeToString(buf), nil
+	return "drf_" + hex.EncodeToString(buf), nil
 }
 
 func generateDelegationID() (string, error) {
@@ -167,6 +167,7 @@ func ensureUserDraftMetadataColumns(ctx context.Context, db *sql.DB) error {
 		stmt string
 	}{
 		{"draft_id", `ALTER TABLE user_drafts ADD COLUMN draft_id TEXT NOT NULL DEFAULT ''`},
+		{"draft_rev", `ALTER TABLE user_drafts ADD COLUMN draft_rev INTEGER NOT NULL DEFAULT 1`},
 		{"last_editor_principal", `ALTER TABLE user_drafts ADD COLUMN last_editor_principal TEXT NOT NULL DEFAULT ''`},
 		{"delegation_id", `ALTER TABLE user_drafts ADD COLUMN delegation_id TEXT NOT NULL DEFAULT ''`},
 	}
@@ -181,8 +182,20 @@ func ensureUserDraftMetadataColumns(ctx context.Context, db *sql.DB) error {
 	if err := backfillLegacyDraftIDs(ctx, db); err != nil {
 		return err
 	}
+	if err := normalizeLegacyDraftNewlines(ctx, db); err != nil {
+		return err
+	}
 	if _, err := db.ExecContext(ctx, `CREATE UNIQUE INDEX IF NOT EXISTS idx_user_drafts_draft_id ON user_drafts(draft_id) WHERE draft_id != ''`); err != nil {
 		return fmt.Errorf("collab: create user_drafts draft_id index: %w", err)
+	}
+	return nil
+}
+
+func normalizeLegacyDraftNewlines(ctx context.Context, db *sql.DB) error {
+	if _, err := db.ExecContext(ctx, `UPDATE user_drafts
+		SET content_markdown = REPLACE(REPLACE(content_markdown, char(13) || char(10), char(10)), char(13), char(10))
+		WHERE instr(content_markdown, char(13)) > 0`); err != nil {
+		return fmt.Errorf("collab: normalize legacy draft newlines: %w", err)
 	}
 	return nil
 }
