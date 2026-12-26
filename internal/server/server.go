@@ -96,14 +96,8 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 	sessions := newSessionManager(opts.SessionTTL)
 	sessionHandlers := newSessionHandlers(sessions, opts.Authenticator, origins)
 	blobHandlers := newBlobHandlers(client, opts.BlobStore)
-	delegationStore := opts.DelegationStore
-	if delegationStore == nil && opts.CollabStore != nil {
-		delegationStore, _ = opts.CollabStore.(collab.DelegationStore)
-	}
-	authzCollabStore := newDraftAuthzStore(opts.CollabStore, client, opts.Now)
-	wikiStore := newWikiManifestCommitStore(authzCollabStore, client)
-	registerWikiStoreForClient(client, wikiStore)
-	spawnSaga, spawnGov, wiki := initSpawnAndWiki(client, wikiStore, coordinator, opts)
+	delegationStore := resolveDelegationStore(opts)
+	wikiStore, spawnSaga, spawnGov, wiki := initSpawnAndWiki(client, coordinator, opts)
 	draftAuthz := newDraftAuthzHandlers(client, opts.CollabStore, delegationStore, origins, opts.Now)
 	wiki.draftAuthz = draftAuthz
 	draftCollab := newDraftCollabHandlers(draftAuthz, opts.CollabStore)
@@ -154,12 +148,25 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 	}, nil
 }
 
+func resolveDelegationStore(opts Options) collab.DelegationStore {
+	if opts.DelegationStore != nil {
+		return opts.DelegationStore
+	}
+	if opts.CollabStore != nil {
+		delegationStore, _ := opts.CollabStore.(collab.DelegationStore)
+		return delegationStore
+	}
+	return nil
+}
+
 func initSpawnAndWiki(
 	client *ActorClient,
-	wikiStore collab.Store,
 	coordinator *EvalCoordinator,
 	opts Options,
-) (*SpawnSagaCoordinator, *SpawnGovernance, *wikiHandlers) {
+) (collab.Store, *SpawnSagaCoordinator, *SpawnGovernance, *wikiHandlers) {
+	authzCollabStore := newDraftAuthzStore(opts.CollabStore, client, opts.Now)
+	wikiStore := newWikiManifestCommitStore(authzCollabStore, client)
+	registerWikiStoreForClient(client, wikiStore)
 	durable := strings.TrimSpace(opts.StateDir) != "" && !opts.EphemeralBackend
 	spawnSaga := attachNewSpawnSaga(client, wikiStore, coordinator, durable)
 	// Route post-commit auto-spawns through SpawnGovernance instead of raw
@@ -168,7 +175,7 @@ func initSpawnAndWiki(
 	spawnGov := newSpawnGovernance(client, wikiStore, spawnSaga)
 	wiki := newWikiHandlers(client, wikiStore)
 	wiki.spawnGov = spawnGov
-	return spawnSaga, spawnGov, wiki
+	return wikiStore, spawnSaga, spawnGov, wiki
 }
 
 func registerCoreAPIRoutes(

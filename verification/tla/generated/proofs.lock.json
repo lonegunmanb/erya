@@ -29,6 +29,13 @@
       "distinct_states": 11,
       "verified_at_utc": "2026-12-23T17:30:01Z"
     },
+    "ProcessSpawn": {
+      "spec_name": "ProcessSpawn",
+      "sha256": "f821db49140188f7e321ca416a1b83378c97eba8cae30d48c05357c371316d42",
+      "states_generated": 12183,
+      "distinct_states": 2292,
+      "verified_at_utc": "2026-12-26T11:50:59Z"
+    },
     "Space": {
       "spec_name": "Space",
       "sha256": "b47bf377356c369d7ecd853235f9c64f46b968857bbada1691c11d6cfdf4cfff",

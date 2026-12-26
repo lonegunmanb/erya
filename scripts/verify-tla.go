@@ -278,18 +278,22 @@ func discoverComposes(root string) ([]string, error) {
 }
 
 func discoverStandaloneTLA(root string) ([]string, error) {
-	dir := filepath.Join(root, "verification", "tla", "draftsession")
-	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	} else if err != nil {
-		return nil, fmt.Errorf("stat standalone TLA directory %s: %w", dir, err)
+	var all []string
+	for _, sub := range []string{"draftsession", "processspawn"} {
+		dir := filepath.Join(root, "verification", "tla", sub)
+		if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return nil, fmt.Errorf("stat standalone TLA directory %s: %w", dir, err)
+		}
+		matches, err := filepath.Glob(filepath.Join(dir, "*.tla"))
+		if err != nil {
+			return nil, fmt.Errorf("glob standalone TLA files in %s: %w", dir, err)
+		}
+		all = append(all, matches...)
 	}
-	matches, err := filepath.Glob(filepath.Join(dir, "*.tla"))
-	if err != nil {
-		return nil, fmt.Errorf("glob standalone TLA files in %s: %w", dir, err)
-	}
-	sort.Strings(matches)
-	return matches, nil
+	sort.Strings(all)
+	return all, nil
 }
 
 func preflightStandaloneModuleNames(specs, composes, standalones []string) error {
