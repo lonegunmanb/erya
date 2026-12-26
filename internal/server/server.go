@@ -107,6 +107,7 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 	draftCollab := newDraftCollabHandlers(draftAuthz, opts.CollabStore)
 	awarenessHub := NewAwarenessHub(opts.AwarenessTTL, opts.Now)
 	replay := newProcessReplayHandler(client, coordinator, wikiStore)
+	assignURIWorkspaceID(wsID, wiki, replay)
 	inbox := newInboxHandlers(client, wikiStore, wiki)
 	uriResolver, jsonldExporter, err := newServerURIHandlers(wsID, client, opts)
 	if err != nil {
@@ -252,21 +253,21 @@ func registerV2AndCollabRoutes(
 	r.Put("/wiki/{entityID}", draftAuthz.wrapPutWiki(wiki.handlePutWiki))
 	r.Post("/wiki/{entityID}/publish-draft", wiki.handlePublishDraft)
 	registerProcessPublishRoutes(r, wiki, replay)
-	r.Get("/drafts", draftCollab.wrapGetDrafts(draftAuthz.wrapGetDrafts(wiki.handleGetDrafts)))
-	r.Get("/drafts/{draftID}", draftCollab.wrapGetDrafts(draftAuthz.wrapGetDrafts(wiki.handleGetDrafts)))
-	r.Put("/drafts", draftCollab.wrapPutDraft(draftAuthz.wrapPutDraft(wiki.handlePutDraft)))
-	r.Put("/drafts/{draftID}", draftCollab.wrapPutDraft(draftAuthz.wrapPutDraft(wiki.handlePutDraft)))
+	r.Get("/drafts", wrapURIEnrichment(wiki.workspaceID, draftCollab.wrapGetDrafts(draftAuthz.wrapGetDrafts(wiki.handleGetDrafts))))
+	r.Get("/drafts/{draftID}", wrapURIEnrichment(wiki.workspaceID, draftCollab.wrapGetDrafts(draftAuthz.wrapGetDrafts(wiki.handleGetDrafts))))
+	r.Put("/drafts", wrapURIEnrichment(wiki.workspaceID, draftCollab.wrapPutDraft(draftAuthz.wrapPutDraft(wiki.handlePutDraft))))
+	r.Put("/drafts/{draftID}", wrapURIEnrichment(wiki.workspaceID, draftCollab.wrapPutDraft(draftAuthz.wrapPutDraft(wiki.handlePutDraft))))
 	r.Delete("/drafts", draftCollab.wrapDeleteDraft(draftAuthz.wrapDeleteDraft(wiki.handleDeleteDraft)))
 	r.Delete("/drafts/{draftID}", draftCollab.wrapDeleteDraft(draftAuthz.wrapDeleteDraft(wiki.handleDeleteDraft)))
-	r.Post("/drafts/{draftID}/deltas", draftCollab.handleSubmitDelta)
-	r.Get("/drafts/{draftID}/deltas", draftCollab.handleListDeltas)
+	r.Post("/drafts/{draftID}/deltas", wrapURIEnrichment(wiki.workspaceID, draftCollab.handleSubmitDelta))
+	r.Get("/drafts/{draftID}/deltas", wrapURIEnrichment(wiki.workspaceID, draftCollab.handleListDeltas))
 	r.Get("/drafts/{draftID}/receipts/{opID}", draftCollab.handleGetReceipt)
-	r.Post("/drafts/{draftID}/patch", draftCollab.handleSemanticPatch)
+	r.Post("/drafts/{draftID}/patch", wrapURIEnrichment(wiki.workspaceID, draftCollab.handleSemanticPatch))
 }
 
 func registerProcessPublishRoutes(r chi.Router, wiki *wikiHandlers, replay *processReplayHandler) {
 	r.Post("/wiki/{entityID}/validate", wiki.handleValidateWiki)
-	r.Post("/processes/{entityID}/diff-upgrade", wiki.handleDiffUpgrade)
+	r.Post("/processes/{entityID}/diff-upgrade", wrapDiffUpgradeURIEnrichment(wiki.workspaceID, wiki, wiki.handleDiffUpgrade))
 	r.Post("/processes/{entityID}/replay", replay.handleProcessReplay)
 }
 
@@ -302,6 +303,21 @@ func configureWebUI(router chi.Router) {
 		if webui.IsReservedPath(r.URL.Path) {
 			writeWebUIGuardError(w, http.StatusNotFound, "NOT_FOUND", "not found")
 			return
+		}
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			rawPath := r.URL.RawPath
+			if rawPath == "" {
+				rawPath = r.URL.Path
+			}
+			if isWebObjectDeepLinkPath(rawPath) {
+				spaReq := r.Clone(r.Context())
+				u := *r.URL
+				u.Path = "/"
+				u.RawPath = ""
+				spaReq.URL = &u
+				webHandler.ServeHTTP(w, spaReq)
+				return
+			}
 		}
 		webHandler.ServeHTTP(w, r)
 	})

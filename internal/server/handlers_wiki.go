@@ -24,6 +24,7 @@ type wikiHandlers struct {
 	client          *ActorClient
 	store           collab.Store
 	draftAuthz      *draftAuthzHandlers
+	workspaceID     domain.WorkspaceID
 	locks           sync.Map
 	abandonedLeases sync.Map
 }
@@ -422,7 +423,11 @@ func (h *wikiHandlers) handleGetWiki(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	entityID := chi.URLParam(r, "entityID")
+	entityID, err := extractExportEntityIDParam(r)
+	if err != nil {
+		WriteURIResolveError(w, err)
+		return
+	}
 	var version uint64
 	if raw := r.URL.Query().Get("version"); raw != "" {
 		parsed, err := strconv.ParseUint(raw, 10, 64)
@@ -472,7 +477,7 @@ func (h *wikiHandlers) handleGetWiki(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp := hydrateWikiRead(view, doc, redacted, changed, meta, headings, hasDraft)
-	WriteJSON(w, http.StatusOK, resp)
+	h.writeWikiReadWithURIs(w, resp, version)
 }
 
 func cloneRetractLinks(in []collab.RetractLinkSpec) []collab.RetractLinkSpec {
@@ -503,7 +508,11 @@ func (h *wikiHandlers) handlePutWiki(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w)
 		return
 	}
-	entityID := chi.URLParam(r, "entityID")
+	entityID, err := extractExportEntityIDParam(r)
+	if err != nil {
+		WriteURIResolveError(w, err)
+		return
+	}
 	var req WikiPutReq
 	if !decodeV2OrFail(w, r, &req, "base_version", "content_markdown") {
 		return
@@ -589,7 +598,7 @@ func (h *wikiHandlers) handlePutWiki(w http.ResponseWriter, r *http.Request) {
 			writeWikiFailure(w, wikiStoreError(err, "proposal not found"))
 			return
 		}
-		WriteJSON(w, http.StatusAccepted, WikiPutResp{Proposal: &stored})
+		h.writeWikiPutWithURIs(w, http.StatusAccepted, WikiPutResp{Proposal: &stored})
 		return
 	}
 	mu := h.lockFor(entityID)
@@ -632,7 +641,7 @@ func (h *wikiHandlers) handlePutWiki(w http.ResponseWriter, r *http.Request) {
 		writeWikiFailure(w, wikiStoreError(err, "wiki not found"))
 		return
 	}
-	WriteJSON(w, http.StatusOK, WikiPutResp{Document: &stored})
+	h.writeWikiPutWithURIs(w, http.StatusOK, WikiPutResp{Document: &stored})
 }
 
 //nolint:gocognit // Proposal redaction filters nested structured fields deterministically.
@@ -1413,7 +1422,7 @@ func (h *wikiHandlers) commitDualCASPublish(
 			writeWikiFailure(w, wikiStoreError(err, "proposal not found"))
 			return
 		}
-		WriteJSON(w, http.StatusAccepted, WikiPutResp{Proposal: &stored})
+		h.writeWikiPutWithURIs(w, http.StatusAccepted, WikiPutResp{Proposal: &stored})
 		return
 	}
 	commitSummary := summary
@@ -1440,5 +1449,5 @@ func (h *wikiHandlers) commitDualCASPublish(
 		writeWikiFailure(w, wikiStoreError(err, "wiki not found"))
 		return
 	}
-	WriteJSON(w, http.StatusOK, WikiPutResp{Document: &stored})
+	h.writeWikiPutWithURIs(w, http.StatusOK, WikiPutResp{Document: &stored})
 }

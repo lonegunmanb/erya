@@ -171,6 +171,19 @@ func (c *Client) doRawWithHeaders(
 	reqBody any,
 	includePrincipal bool,
 ) (int, []byte, error) {
+	if includePrincipal {
+		var err error
+		path, query, err = c.normalizeRequestURIs(ctx, path, query)
+		if err != nil {
+			return 0, nil, err
+		}
+		if reqBody != nil {
+			reqBody, err = c.normalizeRequestBodyURIs(ctx, reqBody)
+			if err != nil {
+				return 0, nil, err
+			}
+		}
+	}
 	target, err := c.resolveTargetURL(path, query)
 	if err != nil {
 		return 0, nil, err
