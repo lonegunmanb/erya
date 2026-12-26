@@ -532,7 +532,9 @@ func TestWikiAPI_Adversarial(t *testing.T) {
 		{"agent mode gates active evidence writes", wikiAgentModes},
 		{"human cannot approve own proposal", wikiSelfApproval},
 	} {
+		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			tc.run(t)
 		})
 	}

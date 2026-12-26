@@ -35,6 +35,24 @@ const (
 	slice062Edge      = "[[transition:view(pending->viewed)@on:type:Viewing|View]]"
 )
 
+const (
+	slice062HelperEnv     = "ERYA_SLICE062_HELPER_SUBPROCESS"
+	slice062HelperArgsEnv = "ERYA_SLICE062_HELPER_ARGS"
+)
+
+func TestProcessCLI_SubprocessHelper(t *testing.T) {
+	if os.Getenv(slice062HelperEnv) != "1" {
+		return
+	}
+	var args []string
+	if err := json.Unmarshal([]byte(os.Getenv(slice062HelperArgsEnv)), &args); err != nil {
+		fmt.Fprintf(os.Stderr, "decode helper args: %v\n", err)
+		os.Exit(2)
+	}
+	err := ExecuteContext(context.Background(), args, os.Stdin, os.Stdout, os.Stderr)
+	os.Exit(ExitCode(err))
+}
+
 func TestProcessCLI(t *testing.T) {
 	t.Setenv("ERYA_JSON", "")
 	t.Run("cli_wiki_export_edit_and_import_roundtrip", testSlice062WikiRoundtrip)
@@ -322,19 +340,16 @@ func testSlice062ReplayCoverage(t *testing.T) {
 		})
 	}
 	t.Run("process_streams", func(t *testing.T) {
-		// Build once; use real pipes for the two cases that prove all stdout is captured.
-		binary := filepath.Join(t.TempDir(), "erya.exe")
-		build := exec.CommandContext(t.Context(), "go", "build", "-o", binary, "../../cmd/erya")
-		if output, err := build.CombinedOutput(); err != nil {
-			t.Fatalf("build erya: %v\n%s", err, output)
-		}
+		// Re-exec the compiled test binary as a real OS subprocess (same entry/exit
+		// contract as cmd/erya/main.go) to prove stdout/stderr pipes and exit codes
+		// without paying a 17s `go build ../../cmd/erya` inside unit tests.
 		for _, tt := range []struct{ name, snapshot string }{
 			{"complete", "snapshot:complete"},
 			{"lagging_watermark", "snapshot:lagging"},
 		} {
 			t.Run(tt.name, func(t *testing.T) {
 				checkReplay(t, tt.snapshot, true, func(args []string) runResult {
-					return runSlice062Binary(t, binary, wire.url, args)
+					return runSlice062Binary(t, wire.url, args)
 				})
 			})
 		}
@@ -353,14 +368,22 @@ func slice062CheckIncompleteReplay(t *testing.T, result runResult, reason string
 	}
 }
 
-func runSlice062Binary(t *testing.T, binary, endpoint string, args []string) runResult {
+func runSlice062Binary(t *testing.T, endpoint string, args []string) runResult {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, binary, slice062Args(endpoint, args...)...)
+	encodedArgs, err := json.Marshal(slice062Args(endpoint, args...))
+	if err != nil {
+		t.Fatalf("marshal helper args: %v", err)
+	}
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestProcessCLI_SubprocessHelper$")
+	cmd.Env = append(os.Environ(),
+		slice062HelperEnv+"=1",
+		slice062HelperArgsEnv+"="+string(encodedArgs),
+	)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	err := cmd.Run()
+	err = cmd.Run()
 	if cmd.ProcessState == nil || !cmd.ProcessState.Exited() || ctx.Err() != nil {
 		t.Fatalf("erya did not exit normally: %v (stdout=%q, stderr=%q)", err, stdout.String(), stderr.String())
 	}
