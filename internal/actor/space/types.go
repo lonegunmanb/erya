@@ -3,6 +3,7 @@ package space
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -298,6 +299,15 @@ type SpaceDomain struct {
 	// ordinary write path so timed claim ingestion validates the same effective
 	// ontology as an ordinary actor write.
 	AncestorOntologies []domain.OntologyLayer `json:"ancestor_ontologies,omitempty"`
+	// SpawnReservations persists durable process-spawn intents keyed by
+	// deterministic operation_id across actor deactivation and crashes.
+	SpawnReservations map[string]SpawnReservation `json:"spawn_reservations,omitempty"`
+	// ActiveSpawnByBusinessKey maps encoded (stable_space_id, process_def_id,
+	// normalized_business_key) to the single active or pending operation_id.
+	ActiveSpawnByBusinessKey map[string]string `json:"active_spawn_by_business_key,omitempty"`
+	// SpawnReceipts maps encoded (process_def_id, spawn_rule_id, trigger_event_id)
+	// to its idempotent trigger receipt, surviving instance termination.
+	SpawnReceipts map[string]SpawnTriggerReceipt `json:"spawn_receipts,omitempty"`
 }
 
 func (d *SpaceDomain) RebuildSchemaIndexes() {
@@ -383,15 +393,18 @@ func isSchemaDependencyPredicate(predicate string) bool {
 
 func (d SpaceDomain) Clone() SpaceDomain {
 	out := SpaceDomain{
-		State:                  d.State.Clone(),
-		QueryIndex:             d.QueryIndex,
-		ObservationMetadata:    cloneMetadataMap(d.ObservationMetadata),
-		ClaimMetadata:          cloneMetadataMap(d.ClaimMetadata),
-		SchemaSubjectIndex:     cloneStringSliceMap(d.SchemaSubjectIndex),
-		SchemaMentionLinkIndex: cloneStringSliceMap(d.SchemaMentionLinkIndex),
-		SchemaTombstoneIndex:   cloneStringSliceMap(d.SchemaTombstoneIndex),
-		SchemaIndexVersion:     d.SchemaIndexVersion,
-		AncestorOntologies:     CloneOntologyLayers(d.AncestorOntologies),
+		State:                    d.State.Clone(),
+		QueryIndex:               d.QueryIndex,
+		ObservationMetadata:      cloneMetadataMap(d.ObservationMetadata),
+		ClaimMetadata:            cloneMetadataMap(d.ClaimMetadata),
+		SchemaSubjectIndex:       cloneStringSliceMap(d.SchemaSubjectIndex),
+		SchemaMentionLinkIndex:   cloneStringSliceMap(d.SchemaMentionLinkIndex),
+		SchemaTombstoneIndex:     cloneStringSliceMap(d.SchemaTombstoneIndex),
+		SchemaIndexVersion:       d.SchemaIndexVersion,
+		AncestorOntologies:       CloneOntologyLayers(d.AncestorOntologies),
+		SpawnReservations:        cloneSpawnReservationMap(d.SpawnReservations),
+		ActiveSpawnByBusinessKey: cloneStringMap(d.ActiveSpawnByBusinessKey),
+		SpawnReceipts:            cloneSpawnReceiptMap(d.SpawnReceipts),
 	}
 	if len(d.LastEvents) > 0 {
 		out.LastEvents = make([]domain.CognitiveEvent, len(d.LastEvents))
@@ -705,4 +718,449 @@ func (a *SpaceActor) ensureSchemaQueryViewLocked(
 	}
 	cache.set(view)
 	return view, nil
+}
+
+var (
+	// ErrSpawnReservationNotFound reports an unknown spawn reservation operation_id.
+	ErrSpawnReservationNotFound = errors.New("space: spawn reservation not found")
+	// ErrInvalidSpawnTransition reports an illegal lifecycle transition on a spawn reservation.
+	ErrInvalidSpawnTransition = errors.New("space: invalid spawn reservation state transition")
+)
+
+// SpawnReservationStatus represents the lifecycle state of a durable process-spawn intent.
+type SpawnReservationStatus string
+
+const (
+	// SpawnStatusPendingActivation marks a reserved instance that is visible to
+	// same-key deduplication but hidden from external active-instance queries.
+	SpawnStatusPendingActivation SpawnReservationStatus = "PENDING_ACTIVATION"
+	// SpawnStatusActive marks an activated instance visible to external queries.
+	SpawnStatusActive SpawnReservationStatus = "ACTIVE"
+	// SpawnStatusTerminated marks a completed/terminated instance whose business
+	// key slot has been freed while its trigger receipt remains permanently.
+	SpawnStatusTerminated SpawnReservationStatus = "TERMINATED"
+	// SpawnStatusReleased marks a pre-activation reservation rolled back after failure.
+	SpawnStatusReleased SpawnReservationStatus = "RELEASED"
+)
+
+// SpawnReserveOutcome classifies the atomic result of ReserveProcessSpawn.
+type SpawnReserveOutcome string
+
+const (
+	// SpawnReserveReserved indicates a new PENDING_ACTIVATION reservation was persisted.
+	SpawnReserveReserved SpawnReserveOutcome = "RESERVED"
+	// SpawnReserveReusedActive indicates a different event matched an existing
+	// PENDING_ACTIVATION or ACTIVE reservation on the same business key.
+	SpawnReserveReusedActive SpawnReserveOutcome = "REUSED_ACTIVE"
+	// SpawnReserveReceiptHit indicates an idempotent replay of a previously
+	// recorded (process_def_id, spawn_rule_id, trigger_event_id) receipt.
+	SpawnReserveReceiptHit SpawnReserveOutcome = "RECEIPT_HIT"
+)
+
+// SpawnReservation persists a durable process-spawn intent inside SpaceActor.
+type SpawnReservation struct {
+	OperationID           string                    `json:"operation_id"`
+	ReservedInstanceID    string                    `json:"reserved_instance_id"`
+	StableSpaceID         string                    `json:"stable_space_id"`
+	ProcessDefID          string                    `json:"process_def_id"`
+	ProcessDefVersion     uint64                    `json:"process_def_version,omitempty"`
+	SpawnRuleID           string                    `json:"spawn_rule_id"`
+	TriggerEventID        string                    `json:"trigger_event_id"`
+	NormalizedBusinessKey string                    `json:"normalized_business_key"`
+	ManifestDigest        string                    `json:"manifest_digest"`
+	InitStateID           string                    `json:"init_state_id,omitempty"`
+	SupportingRootObsIDs  []string                  `json:"supporting_root_obs_ids,omitempty"`
+	RoleBindings          []domain.SpawnRoleBinding `json:"role_bindings,omitempty"`
+	Status                SpawnReservationStatus    `json:"status"`
+	ReservedSeq           uint64                    `json:"reserved_seq"`
+	ActivatedSeq          uint64                    `json:"activated_seq,omitempty"`
+	TerminatedSeq         uint64                    `json:"terminated_seq,omitempty"`
+	ReleasedSeq           uint64                    `json:"released_seq,omitempty"`
+	TerminalStateID       string                    `json:"terminal_state_id,omitempty"`
+	ReleaseReason         string                    `json:"release_reason,omitempty"`
+}
+
+func (r SpawnReservation) Clone() SpawnReservation {
+	out := r
+	out.SupportingRootObsIDs = slices.Clone(r.SupportingRootObsIDs)
+	if len(r.RoleBindings) > 0 {
+		out.RoleBindings = make([]domain.SpawnRoleBinding, len(r.RoleBindings))
+		for i, binding := range r.RoleBindings {
+			binding.SupportingRootObsIDs = slices.Clone(binding.SupportingRootObsIDs)
+			out.RoleBindings[i] = binding
+		}
+	}
+	return out
+}
+
+// SpawnTriggerReceipt records an idempotent trigger receipt for
+// (process_def_id, spawn_rule_id, trigger_event_id).
+type SpawnTriggerReceipt struct {
+	StableSpaceID         string `json:"stable_space_id"`
+	ProcessDefID          string `json:"process_def_id"`
+	SpawnRuleID           string `json:"spawn_rule_id"`
+	TriggerEventID        string `json:"trigger_event_id"`
+	NormalizedBusinessKey string `json:"normalized_business_key"`
+	OperationID           string `json:"operation_id"`
+	ReservedInstanceID    string `json:"reserved_instance_id"`
+	ReusedExisting        bool   `json:"reused_existing,omitempty"`
+	RecordedSeq           uint64 `json:"recorded_seq"`
+}
+
+func (r SpawnTriggerReceipt) Clone() SpawnTriggerReceipt {
+	return r
+}
+
+func cloneSpawnReservationMap(in map[string]SpawnReservation) map[string]SpawnReservation {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]SpawnReservation, len(in))
+	for k, v := range in {
+		out[k] = v.Clone()
+	}
+	return out
+}
+
+func cloneSpawnReceiptMap(in map[string]SpawnTriggerReceipt) map[string]SpawnTriggerReceipt {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]SpawnTriggerReceipt, len(in))
+	for k, v := range in {
+		out[k] = v.Clone()
+	}
+	return out
+}
+
+func cloneStringMap(in map[string]string) map[string]string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
+}
+
+type ReserveProcessSpawnReq struct {
+	StableSpaceID         string                    `json:"stable_space_id,omitempty"`
+	ProcessDefID          string                    `json:"process_def_id"`
+	ProcessDefVersion     uint64                    `json:"process_def_version,omitempty"`
+	SpawnRuleID           string                    `json:"spawn_rule_id"`
+	TriggerEventID        string                    `json:"trigger_event_id"`
+	NormalizedBusinessKey string                    `json:"normalized_business_key"`
+	ManifestDigest        string                    `json:"manifest_digest"`
+	InitStateID           string                    `json:"init_state_id,omitempty"`
+	ReservedInstanceID    string                    `json:"reserved_instance_id,omitempty"`
+	SupportingRootObsIDs  []string                  `json:"supporting_root_obs_ids,omitempty"`
+	RoleBindings          []domain.SpawnRoleBinding `json:"role_bindings,omitempty"`
+}
+
+type ReserveProcessSpawnResp struct {
+	Outcome            SpawnReserveOutcome    `json:"outcome"`
+	Created            bool                   `json:"created"`
+	Reused             bool                   `json:"reused"`
+	OperationID        string                 `json:"operation_id"`
+	ReservedInstanceID string                 `json:"reserved_instance_id"`
+	Status             SpawnReservationStatus `json:"status"`
+	Reservation        SpawnReservation       `json:"reservation"`
+}
+
+type MarkProcessSpawnActivatedReq struct {
+	StableSpaceID      string `json:"stable_space_id,omitempty"`
+	OperationID        string `json:"operation_id"`
+	ReservedInstanceID string `json:"reserved_instance_id,omitempty"`
+}
+
+type MarkProcessSpawnActivatedResp struct {
+	Activated          bool                   `json:"activated"`
+	AlreadyActive      bool                   `json:"already_active,omitempty"`
+	OperationID        string                 `json:"operation_id"`
+	ReservedInstanceID string                 `json:"reserved_instance_id"`
+	Status             SpawnReservationStatus `json:"status"`
+	Reservation        SpawnReservation       `json:"reservation"`
+}
+
+type ReleaseFailedSpawnReservationReq struct {
+	StableSpaceID      string `json:"stable_space_id,omitempty"`
+	OperationID        string `json:"operation_id"`
+	ReservedInstanceID string `json:"reserved_instance_id,omitempty"`
+	Reason             string `json:"reason,omitempty"`
+}
+
+type ReleaseFailedSpawnReservationResp struct {
+	Released           bool                   `json:"released"`
+	AlreadyReleased    bool                   `json:"already_released,omitempty"`
+	OperationID        string                 `json:"operation_id"`
+	ReservedInstanceID string                 `json:"reserved_instance_id"`
+	Status             SpawnReservationStatus `json:"status"`
+	Reservation        SpawnReservation       `json:"reservation"`
+}
+
+type MarkProcessSpawnTerminatedReq struct {
+	StableSpaceID      string `json:"stable_space_id,omitempty"`
+	OperationID        string `json:"operation_id,omitempty"`
+	ReservedInstanceID string `json:"reserved_instance_id,omitempty"`
+	TerminalStateID    string `json:"terminal_state_id,omitempty"`
+}
+
+type MarkProcessSpawnTerminatedResp struct {
+	Terminated         bool                   `json:"terminated"`
+	AlreadyTerminated  bool                   `json:"already_terminated,omitempty"`
+	OperationID        string                 `json:"operation_id"`
+	ReservedInstanceID string                 `json:"reserved_instance_id"`
+	Status             SpawnReservationStatus `json:"status"`
+	Reservation        SpawnReservation       `json:"reservation"`
+}
+
+type ListProcessSpawnsReq struct {
+	StableSpaceID         string `json:"stable_space_id,omitempty"`
+	ProcessDefID          string `json:"process_def_id,omitempty"`
+	NormalizedBusinessKey string `json:"normalized_business_key,omitempty"`
+}
+
+type ListProcessSpawnsResp struct {
+	Spawns []SpawnReservation `json:"spawns,omitempty"`
+}
+
+// SpaceSpawnReservationLogic is the pure-logic extension surface for Slice 078
+// process-spawn business-key reservation and idempotent event receipts.
+type SpaceSpawnReservationLogic interface {
+	ReserveProcessSpawn(SpaceCtrl, SpaceDomain, ReserveProcessSpawnReq) (SpaceDomain, *ReserveProcessSpawnResp, error)
+	MarkProcessSpawnActivated(SpaceCtrl, SpaceDomain, MarkProcessSpawnActivatedReq) (SpaceDomain, *MarkProcessSpawnActivatedResp, error)
+	ReleaseFailedSpawnReservation(SpaceCtrl, SpaceDomain, ReleaseFailedSpawnReservationReq) (SpaceDomain, *ReleaseFailedSpawnReservationResp, error)
+	MarkProcessSpawnTerminated(SpaceCtrl, SpaceDomain, MarkProcessSpawnTerminatedReq) (SpaceDomain, *MarkProcessSpawnTerminatedResp, error)
+	ListActiveProcessSpawns(SpaceCtrl, SpaceDomain, ListProcessSpawnsReq) (*ListProcessSpawnsResp, error)
+	ListPendingProcessSpawns(SpaceCtrl, SpaceDomain, ListProcessSpawnsReq) (*ListProcessSpawnsResp, error)
+}
+
+func resolveActorSpawnSpaceID(actorID, reqSpaceID string) (string, error) {
+	owner := strings.TrimSpace(actorID)
+	if owner == "" {
+		return "", fmt.Errorf("%w: space actor id is required", domain.ErrInvalidInput)
+	}
+	if strings.HasPrefix(owner, "/") {
+		norm, err := domain.NormalizeSpacePath(owner)
+		if err != nil {
+			return "", err
+		}
+		owner = norm
+	}
+	trimmed := strings.TrimSpace(reqSpaceID)
+	if trimmed == "" {
+		return owner, nil
+	}
+	if strings.HasPrefix(trimmed, "/") {
+		norm, err := domain.NormalizeSpacePath(trimmed)
+		if err != nil {
+			return "", err
+		}
+		trimmed = norm
+	}
+	if trimmed != owner {
+		return "", fmt.Errorf("%w: stable_space_id %q does not match owning space %q", domain.ErrInvalidInput, trimmed, owner)
+	}
+	return owner, nil
+}
+
+func (a *SpaceActor) ReserveProcessSpawn(ctx context.Context, req ReserveProcessSpawnReq) (*ReserveProcessSpawnResp, error) {
+	spaceID, err := resolveActorSpawnSpaceID(a.ID(), req.StableSpaceID)
+	if err != nil {
+		return nil, err
+	}
+	req.StableSpaceID = spaceID
+
+	a.turnMu.Lock()
+	sm := a.GetStateManager()
+	env, err := a.rt.LoadEnvelope(ctx, sm, defaultSpaceCtrl, defaultSpaceDomain)
+	if err != nil {
+		a.turnMu.Unlock()
+		return nil, err
+	}
+	domCopy, err := actorrt.CloneDomain(env.Domain)
+	if err != nil {
+		a.turnMu.Unlock()
+		return nil, err
+	}
+	logic, ok := a.logic.(SpaceSpawnReservationLogic)
+	if !ok {
+		a.turnMu.Unlock()
+		return nil, fmt.Errorf("space actor logic does not support spawn reservation")
+	}
+	nextDom, resp, err := logic.ReserveProcessSpawn(env.Control, domCopy, req)
+	if err != nil {
+		a.turnMu.Unlock()
+		return nil, err
+	}
+	if resp.Outcome != SpawnReserveReceiptHit {
+		workEnv := env
+		workEnv.Domain = nextDom
+		if err := a.rt.SaveAtomic(ctx, sm, a.ID(), "ReserveProcessSpawn", workEnv); err != nil {
+			a.turnMu.Unlock()
+			return nil, err
+		}
+	}
+	a.turnMu.Unlock()
+	return resp, nil
+}
+
+func (a *SpaceActor) MarkProcessSpawnActivated(ctx context.Context, req MarkProcessSpawnActivatedReq) (*MarkProcessSpawnActivatedResp, error) {
+	if req.StableSpaceID != "" {
+		spaceID, err := resolveActorSpawnSpaceID(a.ID(), req.StableSpaceID)
+		if err != nil {
+			return nil, err
+		}
+		req.StableSpaceID = spaceID
+	}
+
+	a.turnMu.Lock()
+	sm := a.GetStateManager()
+	env, err := a.rt.LoadEnvelope(ctx, sm, defaultSpaceCtrl, defaultSpaceDomain)
+	if err != nil {
+		a.turnMu.Unlock()
+		return nil, err
+	}
+	domCopy, err := actorrt.CloneDomain(env.Domain)
+	if err != nil {
+		a.turnMu.Unlock()
+		return nil, err
+	}
+	logic, ok := a.logic.(SpaceSpawnReservationLogic)
+	if !ok {
+		a.turnMu.Unlock()
+		return nil, fmt.Errorf("space actor logic does not support spawn reservation")
+	}
+	nextDom, resp, err := logic.MarkProcessSpawnActivated(env.Control, domCopy, req)
+	if err != nil {
+		a.turnMu.Unlock()
+		return nil, err
+	}
+	if !resp.AlreadyActive {
+		workEnv := env
+		workEnv.Domain = nextDom
+		if err := a.rt.SaveAtomic(ctx, sm, a.ID(), "MarkProcessSpawnActivated", workEnv); err != nil {
+			a.turnMu.Unlock()
+			return nil, err
+		}
+	}
+	a.turnMu.Unlock()
+	return resp, nil
+}
+
+func (a *SpaceActor) ReleaseFailedSpawnReservation(ctx context.Context, req ReleaseFailedSpawnReservationReq) (*ReleaseFailedSpawnReservationResp, error) {
+	if req.StableSpaceID != "" {
+		spaceID, err := resolveActorSpawnSpaceID(a.ID(), req.StableSpaceID)
+		if err != nil {
+			return nil, err
+		}
+		req.StableSpaceID = spaceID
+	}
+
+	a.turnMu.Lock()
+	sm := a.GetStateManager()
+	env, err := a.rt.LoadEnvelope(ctx, sm, defaultSpaceCtrl, defaultSpaceDomain)
+	if err != nil {
+		a.turnMu.Unlock()
+		return nil, err
+	}
+	domCopy, err := actorrt.CloneDomain(env.Domain)
+	if err != nil {
+		a.turnMu.Unlock()
+		return nil, err
+	}
+	logic, ok := a.logic.(SpaceSpawnReservationLogic)
+	if !ok {
+		a.turnMu.Unlock()
+		return nil, fmt.Errorf("space actor logic does not support spawn reservation")
+	}
+	nextDom, resp, err := logic.ReleaseFailedSpawnReservation(env.Control, domCopy, req)
+	if err != nil {
+		a.turnMu.Unlock()
+		return nil, err
+	}
+	if !resp.AlreadyReleased {
+		workEnv := env
+		workEnv.Domain = nextDom
+		if err := a.rt.SaveAtomic(ctx, sm, a.ID(), "ReleaseFailedSpawnReservation", workEnv); err != nil {
+			a.turnMu.Unlock()
+			return nil, err
+		}
+	}
+	a.turnMu.Unlock()
+	return resp, nil
+}
+
+func (a *SpaceActor) MarkProcessSpawnTerminated(ctx context.Context, req MarkProcessSpawnTerminatedReq) (*MarkProcessSpawnTerminatedResp, error) {
+	if req.StableSpaceID != "" {
+		spaceID, err := resolveActorSpawnSpaceID(a.ID(), req.StableSpaceID)
+		if err != nil {
+			return nil, err
+		}
+		req.StableSpaceID = spaceID
+	}
+
+	a.turnMu.Lock()
+	sm := a.GetStateManager()
+	env, err := a.rt.LoadEnvelope(ctx, sm, defaultSpaceCtrl, defaultSpaceDomain)
+	if err != nil {
+		a.turnMu.Unlock()
+		return nil, err
+	}
+	domCopy, err := actorrt.CloneDomain(env.Domain)
+	if err != nil {
+		a.turnMu.Unlock()
+		return nil, err
+	}
+	logic, ok := a.logic.(SpaceSpawnReservationLogic)
+	if !ok {
+		a.turnMu.Unlock()
+		return nil, fmt.Errorf("space actor logic does not support spawn reservation")
+	}
+	nextDom, resp, err := logic.MarkProcessSpawnTerminated(env.Control, domCopy, req)
+	if err != nil {
+		a.turnMu.Unlock()
+		return nil, err
+	}
+	if !resp.AlreadyTerminated {
+		workEnv := env
+		workEnv.Domain = nextDom
+		if err := a.rt.SaveAtomic(ctx, sm, a.ID(), "MarkProcessSpawnTerminated", workEnv); err != nil {
+			a.turnMu.Unlock()
+			return nil, err
+		}
+	}
+	a.turnMu.Unlock()
+	return resp, nil
+}
+
+func (a *SpaceActor) ListActiveProcessSpawns(ctx context.Context, req ListProcessSpawnsReq) (*ListProcessSpawnsResp, error) {
+	a.turnMu.Lock()
+	sm := a.GetStateManager()
+	env, err := a.rt.LoadEnvelope(ctx, sm, defaultSpaceCtrl, defaultSpaceDomain)
+	a.turnMu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	logic, ok := a.logic.(SpaceSpawnReservationLogic)
+	if !ok {
+		return nil, fmt.Errorf("space actor logic does not support spawn reservation")
+	}
+	return logic.ListActiveProcessSpawns(env.Control, env.Domain, req)
+}
+
+func (a *SpaceActor) ListPendingProcessSpawns(ctx context.Context, req ListProcessSpawnsReq) (*ListProcessSpawnsResp, error) {
+	a.turnMu.Lock()
+	sm := a.GetStateManager()
+	env, err := a.rt.LoadEnvelope(ctx, sm, defaultSpaceCtrl, defaultSpaceDomain)
+	a.turnMu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	logic, ok := a.logic.(SpaceSpawnReservationLogic)
+	if !ok {
+		return nil, fmt.Errorf("space actor logic does not support spawn reservation")
+	}
+	return logic.ListPendingProcessSpawns(env.Control, env.Domain, req)
 }
