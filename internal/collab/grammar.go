@@ -7,6 +7,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/lonegunmanb/erya/internal/domain"
 )
 
 const (
@@ -25,13 +27,69 @@ const (
 )
 
 const (
-	primitiveArgVersion   PrimitiveArgKind = "VERSION"
-	primitiveArgStateMode PrimitiveArgKind = "STATE_MODE"
-	primitiveArgFrom      PrimitiveArgKind = "FROM"
-	primitiveArgTo        PrimitiveArgKind = "TO"
-	primitiveArgMatchRole PrimitiveArgKind = "MATCH_ROLE"
-	primitiveArgGuard     PrimitiveArgKind = "GUARD"
+	primitiveArgVersion     PrimitiveArgKind = "VERSION"
+	primitiveArgStateMode   PrimitiveArgKind = "STATE_MODE"
+	primitiveArgFrom        PrimitiveArgKind = "FROM"
+	primitiveArgTo          PrimitiveArgKind = "TO"
+	primitiveArgMatchRole   PrimitiveArgKind = "MATCH_ROLE"
+	primitiveArgGuard       PrimitiveArgKind = "GUARD"
+	primitiveArgWorkspaceID PrimitiveArgKind = "WORKSPACE_ID"
+	primitiveArgURIEntityID PrimitiveArgKind = "URI_ENTITY_ID"
+	primitiveArgURIVersion  PrimitiveArgKind = "URI_VERSION"
+	primitiveArgURIFragment PrimitiveArgKind = "URI_FRAGMENT"
 )
+
+// WorkspaceID returns the explicit workspace authority parsed from an external
+// or cross-workspace erya:// object reference, if present.
+func (p ParsedPrimitive) WorkspaceID() (domain.WorkspaceID, bool) {
+	for _, arg := range p.Args {
+		if arg.Kind == primitiveArgWorkspaceID && arg.Value != "" {
+			wsID, err := domain.ParseWorkspaceID(arg.Value)
+			if err != nil {
+				return "", false
+			}
+			return wsID, true
+		}
+	}
+	return "", false
+}
+
+// CanonicalRef returns the typed workspace-qualified object reference (including
+// any version and fragment selectors) when the primitive was parsed from an erya:// URI.
+func (p ParsedPrimitive) CanonicalRef() (domain.CanonicalRef, bool) {
+	wsID, ok := p.WorkspaceID()
+	if !ok {
+		return domain.CanonicalRef{}, false
+	}
+	var entityID, version, fragment string
+	for _, arg := range p.Args {
+		switch arg.Kind {
+		case primitiveArgURIEntityID:
+			entityID = arg.Value
+		case primitiveArgURIVersion:
+			version = arg.Value
+		case primitiveArgURIFragment:
+			fragment = arg.Value
+		}
+	}
+	if entityID == "" {
+		if ref, err := domain.ParseEryaURI(p.EntityID); err == nil && ref.Kind == domain.ResourceKindObjects {
+			entityID = ref.EntityID
+		} else {
+			entityID = p.EntityID
+		}
+	}
+	if err := domain.ValidateEntityID(entityID); err != nil {
+		return domain.CanonicalRef{}, false
+	}
+	return domain.CanonicalRef{
+		WorkspaceID: wsID,
+		Kind:        domain.ResourceKindObjects,
+		EntityID:    entityID,
+		Version:     version,
+		Fragment:    fragment,
+	}, true
+}
 
 // StructuralReference holds the parsed target of a type, property, or process
 // declaration. Name is set for prop and Version for process_bind.
@@ -117,7 +175,7 @@ func backfillRelation(raw string, p ParsedPrimitive) string {
 	out.WriteString("rel:")
 	out.WriteString(p.Predicate)
 	out.WriteString(string(p.Direction))
-	out.WriteString(p.EntityID)
+	out.WriteString(relationBackfillTarget(raw, p))
 	if p.ClaimID != "" {
 		out.WriteString("#clm:")
 		out.WriteString(p.ClaimID)
@@ -132,6 +190,52 @@ func backfillRelation(raw string, p ParsedPrimitive) string {
 	}
 	out.WriteString(phraseSuffix(raw, PrimitiveRelation))
 	return out.String()
+}
+
+func relationBackfillTarget(raw string, p ParsedPrimitive) string {
+	if orig, ok := extractRawRelationTarget(raw); ok && relationTargetMatchesPrimitive(orig, p) {
+		return orig
+	}
+	if ref, ok := p.CanonicalRef(); ok {
+		if uri, err := domain.FormatCanonicalURI(ref); err == nil {
+			return escapeMarkdownURIFragmentBindings(uri)
+		}
+	}
+	return p.EntityID
+}
+
+func extractRawRelationTarget(raw string) (string, bool) {
+	if !strings.HasPrefix(raw, "[[") || !strings.HasSuffix(raw, "]]") {
+		return "", false
+	}
+	body := raw[2 : len(raw)-2]
+	body = strings.TrimPrefix(body, "!")
+	if !strings.HasPrefix(body, "rel:") {
+		return "", false
+	}
+	body = body[len("rel:"):]
+	head := body
+	if pipe := findUnescapedPipe(body); pipe >= 0 {
+		head = body[:pipe]
+	}
+	_, _, rest, ok := splitRelationHead(head)
+	if !ok {
+		return "", false
+	}
+	target, _ := splitEntityBindings(rest)
+	return target, target != ""
+}
+
+func relationTargetMatchesPrimitive(origTarget string, p ParsedPrimitive) bool {
+	origID, origRef, ok := parseEntityRef(origTarget)
+	if !ok {
+		return false
+	}
+	pRef, hasPRef := p.CanonicalRef()
+	if origRef == nil {
+		return !hasPRef && origID == p.EntityID
+	}
+	return hasPRef && origRef.EqualCanonical(pRef)
 }
 
 func backfillClaim(raw string, p ParsedPrimitive) string {
@@ -1337,10 +1441,15 @@ func parseEntityBody(body string) (ParsedPrimitive, string, bool) {
 	if pipe >= 0 {
 		idPart, textPart = body[:pipe], body[pipe+1:]
 	}
-	if !validEntityID(idPart) {
+	entityID, ref, ok := parseEntityRef(idPart)
+	if !ok {
 		return ParsedPrimitive{}, "invalid entity ID", false
 	}
-	return ParsedPrimitive{EntityID: idPart, Text: unescapeText(textPart)}, "", true
+	prim := ParsedPrimitive{EntityID: entityID, Text: unescapeText(textPart)}
+	if ref != nil {
+		prim.Args = canonicalRefArgs(*ref)
+	}
+	return prim, "", true
 }
 
 func parseObservationBody(body string) (ParsedPrimitive, string, bool) {
@@ -1365,11 +1474,15 @@ func parseRelationBody(body string) (ParsedPrimitive, string, bool) {
 	if !ok {
 		return ParsedPrimitive{}, "invalid relation syntax", false
 	}
-	entityID, bindings := splitEntityBindings(rest)
-	if !validEntityID(entityID) {
+	entityRaw, bindings := splitEntityBindings(rest)
+	entityID, ref, ok := parseEntityRef(entityRaw)
+	if !ok {
 		return ParsedPrimitive{}, "invalid relation target entity ID", false
 	}
 	prim := ParsedPrimitive{Predicate: pred, Direction: dir, EntityID: entityID, Text: unescapeText(phraseRaw)}
+	if ref != nil {
+		prim.Args = canonicalRefArgs(*ref)
+	}
 	if msg, ok := parseRelationBindings(bindings, &prim); !ok {
 		return ParsedPrimitive{}, msg, false
 	}
@@ -1397,11 +1510,31 @@ func splitRelationHead(head string) (string, RelationDirection, string, bool) {
 }
 
 func splitEntityBindings(rest string) (string, string) {
+	if strings.HasPrefix(rest, domain.EryaURIScheme+"://") {
+		if cut := findRelationBindingStart(rest); cut >= 0 {
+			return rest[:cut], rest[cut:]
+		}
+		return rest, ""
+	}
 	cut := strings.IndexAny(rest, "#@")
 	if cut < 0 {
 		return rest, ""
 	}
 	return rest[:cut], rest[cut:]
+}
+
+func findRelationBindingStart(s string) int {
+	for i := 0; i < len(s); i++ {
+		if s[i] != '#' && s[i] != '@' {
+			continue
+		}
+		if strings.HasPrefix(s[i:], "#clm:") ||
+			strings.HasPrefix(s[i:], "#lnk:") ||
+			strings.HasPrefix(s[i:], "@obs:") {
+			return i
+		}
+	}
+	return -1
 }
 
 func parseRelationBindings(bindings string, prim *ParsedPrimitive) (string, bool) {
@@ -1783,8 +1916,48 @@ func validID(s string) bool {
 	return true
 }
 
+func parseEntityRef(raw string) (string, *domain.CanonicalRef, bool) {
+	if strings.HasPrefix(raw, domain.EryaURIScheme+"://") {
+		ref, err := domain.ParseEryaURI(raw)
+		if err != nil || ref.Kind != domain.ResourceKindObjects || ref.EntityID == "" {
+			return "", nil, false
+		}
+		qualifiedID, err := domain.FormatCanonicalURI(domain.CanonicalRef{
+			WorkspaceID: ref.WorkspaceID,
+			Kind:        domain.ResourceKindObjects,
+			EntityID:    ref.EntityID,
+		})
+		if err != nil {
+			return "", nil, false
+		}
+		norm := ref.Normalized()
+		return qualifiedID, &norm, true
+	}
+	if !validEntityID(raw) {
+		return "", nil, false
+	}
+	return raw, nil, true
+}
+
+func canonicalRefArgs(ref domain.CanonicalRef) []PrimitiveArg {
+	args := []PrimitiveArg{
+		{Kind: primitiveArgWorkspaceID, Value: string(ref.WorkspaceID)},
+		{Kind: primitiveArgURIEntityID, Value: ref.EntityID},
+	}
+	if ref.Version != "" {
+		args = append(args, PrimitiveArg{Kind: primitiveArgURIVersion, Value: ref.Version})
+	}
+	if ref.Fragment != "" {
+		args = append(args, PrimitiveArg{Kind: primitiveArgURIFragment, Value: ref.Fragment})
+	}
+	return args
+}
+
 func validEntityID(s string) bool {
-	return validID(s) && strings.Contains(s, ":")
+	if !validID(s) || !strings.Contains(s, ":") {
+		return false
+	}
+	return domain.ValidateEntityID(s) == nil
 }
 
 func validStage7ID(s string) bool {
@@ -1810,7 +1983,10 @@ func validStage7RefID(s string) bool {
 		return false
 	}
 	idx := strings.IndexByte(s, ':')
-	return idx > 0 && idx < len(s)-1
+	if idx <= 0 || idx >= len(s)-1 {
+		return false
+	}
+	return domain.ValidateEntityID(s) == nil
 }
 
 func isStage7IDRune(r rune) bool {
