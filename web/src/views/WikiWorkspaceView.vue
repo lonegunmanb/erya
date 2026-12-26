@@ -20,6 +20,7 @@ import type {
   WikiReadResp,
 } from '../api/wiki'
 import { HttpWikiApi, isApiError, visibilityLabel } from '../api/wiki'
+import { createDraftCollabApi } from '../api/draftCollab'
 import { sessionState } from '../api/session'
 import { onEryaBroadcast, type EryaBroadcast } from '../stores/telemetry'
 import WikiTocSidebar from '../components/wiki/WikiTocSidebar.vue'
@@ -27,6 +28,7 @@ import WikiReadPane from '../components/wiki/WikiReadPane.vue'
 import WikiInspectorPane from '../components/wiki/WikiInspectorPane.vue'
 import WikiHistoryDiffPane from '../components/wiki/WikiHistoryDiffPane.vue'
 import WikiEditorPane from '../components/wiki/WikiEditorPane.vue'
+import ProcessInstanceReplayBar from '../components/wiki/ProcessInstanceReplayBar.vue'
 import ApprovalQueuePane from '../components/review/ApprovalQueuePane.vue'
 import { resolveVerifiedTocHeadings, type WikiSelection } from '../components/wiki/markdown'
 import { formatDisplayURI } from '../utils/eryaUri'
@@ -44,6 +46,10 @@ const route = useRoute()
 const router = useRouter()
 const fallbackApi = new HttpWikiApi()
 const apiClient = computed<WikiApi>(() => props.api ?? fallbackApi)
+const draftCollabClient = createDraftCollabApi()
+
+const activeDraftId = ref('')
+const activeDraftRev = ref(0)
 
 const PERM_GOVERN = 4
 
@@ -147,6 +153,62 @@ function isAbortError(error: unknown): boolean {
 }
 
 const ownerSpacePath = computed(() => wiki.value?.owner_space_path ?? '')
+
+const currentObjectKind = computed(() => {
+  const fromCatalog = entityRegistryEntry(catalog.value?.catalog?.entity_registry)?.object_kind
+  const fromWiki = (wiki.value as (WikiReadResp & { object_kind?: string }) | null)?.object_kind
+  return fromCatalog ?? fromWiki ?? ''
+})
+
+const isProcessInstance = computed(() => currentObjectKind.value === 'process_instance')
+
+const boundProcessInfo = computed<{ defId: string; version?: number }>(() => {
+  const md = wiki.value?.content_markdown ?? ''
+  const match = md.match(/\[\[process_bind:([^@|\]]+)@([1-9][0-9]*)(?:\|[^\]]*)?\]\]/)
+  if (match) {
+    return { defId: match[1].trim(), version: Number(match[2]) }
+  }
+  return { defId: '', version: undefined }
+})
+
+const latestProcessDefVersion = computed<number | undefined>(() => {
+  const defId = boundProcessInfo.value.defId
+  if (!defId) {
+    return undefined
+  }
+  const manifests = (
+    catalog.value?.catalog as
+      | { semantic_manifests?: Record<string, { process_def_id?: string; process_def_version?: number }> }
+      | undefined
+  )?.semantic_manifests
+  if (!manifests || typeof manifests !== 'object') {
+    return undefined
+  }
+  let maxVer: number | undefined
+  for (const m of Object.values(manifests)) {
+    if (m?.process_def_id === defId && typeof m.process_def_version === 'number' && m.process_def_version > 0) {
+      if (maxVer === undefined || m.process_def_version > maxVer) {
+        maxVer = Math.trunc(m.process_def_version)
+      }
+    }
+  }
+  return maxVer
+})
+
+const verifiedSnapshotOptions = computed<Array<{ id: string; label: string }>>(() => {
+  const snaps = (
+    catalog.value?.catalog as
+      | { verified_snapshots?: Record<string, { snapshot_id?: string; label?: string }> }
+      | undefined
+  )?.verified_snapshots
+  if (!snaps || typeof snaps !== 'object') {
+    return []
+  }
+  return Object.entries(snaps).map(([key, snap]) => {
+    const id = snap?.snapshot_id || key
+    return { id, label: snap?.label ? `${snap.label} (${id})` : id }
+  })
+})
 
 const uriCopied = ref(false)
 const uriCopyFailed = ref(false)
@@ -998,7 +1060,9 @@ function resetForEntity(): void {
   wiki.value = null
   notFound.value = false
   errorMessage.value = ''
-  activeTab.value = 'read'
+  activeDraftId.value = ''
+  activeDraftRev.value = 0
+  activeTab.value = route.query.tab === 'edit' ? 'edit' : 'read'
   pendingItems.value = []
   pendingCapped.value = false
   pendingStatus.value = 'idle'
@@ -1088,6 +1152,53 @@ async function loadWiki(): Promise<void> {
   } catch (error) {
     if (!isCurrentLoad(token, sess, id) || isAbortError(error)) {
       return
+    }
+    const requestedDraftId =
+      typeof route.query.draft_id === 'string' ? route.query.draft_id.trim() : ''
+    const wantsDraftEdit =
+      isApiError(error, 404) && (requestedDraftId !== '' || route.query.tab === 'edit')
+    if (wantsDraftEdit) {
+      try {
+        const draft = requestedDraftId
+          ? await draftCollabClient.getDraftById(requestedDraftId, { signal })
+          : await draftCollabClient.getDraftByEntity(id, { signal })
+        if (!isCurrentLoad(token, sess, id)) {
+          return
+        }
+        const entityMatches = draft.entity_id === id
+        const draftIdMatches = !requestedDraftId || draft.draft_id === requestedDraftId
+        if (entityMatches && draftIdMatches) {
+          const md = typeof draft.content_markdown === 'string' ? draft.content_markdown : ''
+          const headingMatch = md.match(/^#\s+(.+)$/m)
+          const title = headingMatch?.[1]?.trim() || id
+          activeDraftId.value = draft.draft_id
+          activeDraftRev.value = typeof draft.draft_rev === 'number' ? draft.draft_rev : 0
+          activeTab.value = 'edit'
+          notFound.value = false
+          errorMessage.value = ''
+          wiki.value = {
+            entity_id: id,
+            owner_space_path: '',
+            version: 0,
+            content_markdown: md,
+            headings: [],
+            has_redacted_content: false,
+            has_user_draft: true,
+            entities: {
+              [id]: { name: title, visibility: 'INTERNAL', space_path: '' },
+            },
+            claims: {},
+            links: {},
+            observations: {},
+          }
+          void loadCatalog(id, token, sess, signal)
+          return
+        }
+      } catch (draftError) {
+        if (!isCurrentLoad(token, sess, id) || isAbortError(draftError)) {
+          return
+        }
+      }
     }
     wiki.value = null
     if (isApiError(error, 404) || isApiError(error, 403)) {
@@ -2104,7 +2215,16 @@ onUnmounted(() => {
             重试刷新
           </button>
         </div>
-        <div v-if="activeTab === 'read'" class="wiki-read-layout">
+        <template v-if="activeTab === 'read'">
+          <ProcessInstanceReplayBar
+            v-if="isProcessInstance"
+            :entity-id="entityId"
+            :process-def-label="boundProcessInfo.defId"
+            :pinned-def-version="boundProcessInfo.version"
+            :latest-def-version="latestProcessDefVersion"
+            :verified-snapshots="verifiedSnapshotOptions"
+          />
+          <div class="wiki-read-layout">
           <WikiTocSidebar
             :headings="verifiedHeadings"
             :historical="historical"
@@ -2151,7 +2271,8 @@ onUnmounted(() => {
             @expand-graph="expandGraph"
             @revoke-link="handleRevoke"
           />
-        </div>
+          </div>
+        </template>
 
         <section v-else-if="activeTab === 'edit'" class="wiki-editor-panel" data-testid="tab-edit-panel">
           <div
@@ -2179,6 +2300,9 @@ onUnmounted(() => {
             :permission="editorPermission"
             :historical="historical"
             :imports="wikiEditorImports"
+            :draft-id="activeDraftId"
+            :draft-rev="activeDraftRev"
+            :object-kind="currentObjectKind"
             :proposal-id="wikiProposalId"
             :proposal-markdown="selectedProposalMarkdown"
             :proposal-base-markdown="selectedProposalBaseMarkdown"

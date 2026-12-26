@@ -309,6 +309,7 @@ export interface PredicateDefinition {
 
 export interface CatalogEntityMeta {
   entity_id?: string
+  object_kind?: string
   owner_space_path?: string
   visibility?: string
   auto_accept_links?: boolean
