@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/lonegunmanb/erya/internal/domain"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -35,6 +36,15 @@ type Options struct {
 	// URIs without crossing into L3 draft notification channels.
 	OnFormalEventSubscribe FormalEventWatcher
 
+	// WorkspaceID is the canonical Erya workspace authority used when
+	// formatting and validating erya://<ws_id>/drafts/* resource URIs.
+	// Defaults to DefaultWorkspaceID ("ws") when unset.
+	WorkspaceID domain.WorkspaceID
+
+	// Awareness optionally provides live multi-tab browser focus presence and
+	// immutable focus_ref snapshots. When nil, draft tools run in headless mode.
+	Awareness AwarenessProvider
+
 	// Version overrides the server implementation version reported during MCP
 	// discovery/initialization.
 	Version string
@@ -45,6 +55,7 @@ type Options struct {
 type Server struct {
 	mcpServer        *mcp.Server
 	hub              *SubscriptionHub
+	workspaceID      domain.WorkspaceID
 	statelessHandler *mcp.StreamableHTTPHandler
 	statefulHandler  *mcp.StreamableHTTPHandler
 	httpHandler      http.Handler
@@ -59,7 +70,10 @@ func New(opts Options) (*Server, error) {
 	if version == "" {
 		version = defaultServerVersion
 	}
-	hub := newSubscriptionHub(opts.SubscriptionAuthorizer, opts.OnFormalEventSubscribe)
+	wsID := resolveWorkspaceID(opts.WorkspaceID)
+	api := &restPassthrough{handler: opts.APIHandler}
+	authorizer := newDraftSubscriptionAuthorizer(api, wsID, opts.SubscriptionAuthorizer)
+	hub := newSubscriptionHub(authorizer, opts.OnFormalEventSubscribe)
 	mcpSrv := mcp.NewServer(
 		&mcp.Implementation{
 			Name:    defaultServerName,
@@ -79,9 +93,10 @@ func New(opts Options) (*Server, error) {
 	)
 	hub.bindServer(mcpSrv)
 
-	api := &restPassthrough{handler: opts.APIHandler}
 	registerV2Tools(mcpSrv, api)
 	registerFormalEventResources(mcpSrv, api)
+	registerDraftTools(mcpSrv, api, opts.Awareness, wsID)
+	registerDraftResources(mcpSrv, api, opts.Awareness, wsID)
 
 	getServer := func(*http.Request) *mcp.Server { return mcpSrv }
 	stateless := mcp.NewStreamableHTTPHandler(getServer, &mcp.StreamableHTTPOptions{
@@ -95,6 +110,7 @@ func New(opts Options) (*Server, error) {
 	srv := &Server{
 		mcpServer:        mcpSrv,
 		hub:              hub,
+		workspaceID:      wsID,
 		statelessHandler: stateless,
 		statefulHandler:  stateful,
 	}
@@ -116,6 +132,11 @@ func (s *Server) Handler() http.Handler {
 // tests.
 func (s *Server) MCPServer() *mcp.Server {
 	return s.mcpServer
+}
+
+// WorkspaceID returns the canonical workspace ID configured for this MCP server.
+func (s *Server) WorkspaceID() domain.WorkspaceID {
+	return s.workspaceID
 }
 
 // Subscriptions returns the internal notification hub bridging domain/journal

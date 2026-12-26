@@ -106,7 +106,7 @@ func (p *restPassthrough) invoke(
 		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("Accept", "application/json")
-	copyAuthHeaders(req.Header, extraHeaders(extra))
+	copyAuthHeaders(req.Header, callerHeaders(ctx, extra))
 	rec := newResponseBuffer()
 	p.handler.ServeHTTP(rec, req)
 	return rec.code, rec.body.Bytes(), nil

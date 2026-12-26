@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -33,6 +34,9 @@ const (
 	headerMCPProtocolVersion = "Mcp-Protocol-Version"
 	headerMCPSessionID       = "Mcp-Session-Id"
 	maxPeekBodyBytes         = 4 << 20
+
+	methodNotificationResourceUpdated = "notifications/resources/updated"
+	metaKeyInternalDeliveryID         = "_erya_internal_delivery_id"
 )
 
 // SubscriptionMode identifies which MCP subscription wire mechanism a peer uses.
@@ -73,8 +77,11 @@ type SubscriptionHub struct {
 	authorizer        SubscriptionAuthorizer
 	onFormalSubscribe FormalEventWatcher
 	subscribers       map[string]map[*mcp.ServerSession]struct{}
+	subscriberHeaders map[string]map[*mcp.ServerSession]http.Header
 	watchedSessions   map[*mcp.ServerSession]struct{}
 	watchers          map[string]context.CancelFunc
+	deliverySeq       atomic.Uint64
+	activeDeliveries  map[uint64]map[*mcp.ServerSession]struct{}
 	baseCtx           context.Context
 	baseCancel        context.CancelFunc
 }
@@ -85,8 +92,10 @@ func newSubscriptionHub(authorizer SubscriptionAuthorizer, onFormalSubscribe For
 		authorizer:        authorizer,
 		onFormalSubscribe: onFormalSubscribe,
 		subscribers:       make(map[string]map[*mcp.ServerSession]struct{}),
+		subscriberHeaders: make(map[string]map[*mcp.ServerSession]http.Header),
 		watchedSessions:   make(map[*mcp.ServerSession]struct{}),
 		watchers:          make(map[string]context.CancelFunc),
+		activeDeliveries:  make(map[uint64]map[*mcp.ServerSession]struct{}),
 		baseCtx:           baseCtx,
 		baseCancel:        baseCancel,
 	}
@@ -96,6 +105,9 @@ func (h *SubscriptionHub) bindServer(s *mcp.Server) {
 	h.mu.Lock()
 	h.server = s
 	h.mu.Unlock()
+	if s != nil {
+		s.AddSendingMiddleware(h.sendingMiddleware)
+	}
 }
 
 // Close cancels all active formal event watchers owned by the hub.
@@ -131,11 +143,18 @@ func (h *SubscriptionHub) SubscribeHandler(ctx context.Context, req *mcp.Subscri
 	var watchCtx context.Context
 	var watchSession *mcp.ServerSession
 
+	clonedHeaders := make(http.Header, len(forwardedAuthHeaders))
+	copyAuthHeaders(clonedHeaders, headers)
+
 	h.mu.Lock()
 	if h.subscribers[uri] == nil {
 		h.subscribers[uri] = make(map[*mcp.ServerSession]struct{})
 	}
 	h.subscribers[uri][req.Session] = struct{}{}
+	if h.subscriberHeaders[uri] == nil {
+		h.subscriberHeaders[uri] = make(map[*mcp.ServerSession]http.Header)
+	}
+	h.subscriberHeaders[uri][req.Session] = clonedHeaders
 	if req.Session != nil {
 		if _, watched := h.watchedSessions[req.Session]; !watched {
 			h.watchedSessions[req.Session] = struct{}{}
@@ -189,6 +208,12 @@ func (h *SubscriptionHub) watchSessionDisconnect(sess *mcp.ServerSession) {
 	var emptyURIs []string
 	for uri, sessions := range h.subscribers {
 		delete(sessions, sess)
+		if hdrs, ok := h.subscriberHeaders[uri]; ok {
+			delete(hdrs, sess)
+			if len(hdrs) == 0 {
+				delete(h.subscriberHeaders, uri)
+			}
+		}
 		if len(sessions) == 0 {
 			delete(h.subscribers, uri)
 			emptyURIs = append(emptyURIs, uri)
@@ -207,6 +232,12 @@ func (h *SubscriptionHub) removeSubscription(uri string, sess *mcp.ServerSession
 	h.mu.Lock()
 	if sessions, ok := h.subscribers[uri]; ok {
 		delete(sessions, sess)
+		if hdrs, hok := h.subscriberHeaders[uri]; hok {
+			delete(hdrs, sess)
+			if len(hdrs) == 0 {
+				delete(h.subscriberHeaders, uri)
+			}
+		}
 		if len(sessions) == 0 {
 			delete(h.subscribers, uri)
 			if cancel, active := h.watchers[uri]; active {
@@ -216,6 +247,105 @@ func (h *SubscriptionHub) removeSubscription(uri string, sess *mcp.ServerSession
 		}
 	}
 	h.mu.Unlock()
+}
+
+// NotifyAuthorizedResourceUpdated dispatches a resource update notification
+// strictly to individually authorized active subscribers for uri, preserving
+// per-stream subscriptionId metadata on 2026-07-28 and legacy wire format.
+func (h *SubscriptionHub) NotifyAuthorizedResourceUpdated(
+	ctx context.Context,
+	uri string,
+	allow func(headers http.Header) bool,
+) error {
+	if strings.TrimSpace(uri) == "" {
+		return errors.New("mcpserver: notification uri must not be empty")
+	}
+	h.mu.RLock()
+	srv := h.server
+	hdrsMap := h.subscriberHeaders[uri]
+	if len(hdrsMap) == 0 {
+		h.mu.RUnlock()
+		return nil
+	}
+	snapshot := make(map[*mcp.ServerSession]http.Header, len(hdrsMap))
+	for sess, hdr := range hdrsMap {
+		snapshot[sess] = hdr.Clone()
+	}
+	h.mu.RUnlock()
+	if srv == nil {
+		return errors.New("mcpserver: subscription hub is not bound to a server")
+	}
+	allowed := make(map[*mcp.ServerSession]struct{}, len(snapshot))
+	for sess, hdr := range snapshot {
+		if allow == nil || allow(hdr) {
+			allowed[sess] = struct{}{}
+		}
+	}
+	if len(allowed) == 0 {
+		return nil
+	}
+	deliveryID := h.deliverySeq.Add(1)
+	h.mu.Lock()
+	h.activeDeliveries[deliveryID] = allowed
+	h.mu.Unlock()
+	defer func() {
+		h.mu.Lock()
+		delete(h.activeDeliveries, deliveryID)
+		h.mu.Unlock()
+	}()
+	return srv.ResourceUpdated(ctx, &mcp.ResourceUpdatedNotificationParams{
+		URI:  uri,
+		Meta: mcp.Meta{metaKeyInternalDeliveryID: deliveryID},
+	})
+}
+
+func (h *SubscriptionHub) sendingMiddleware(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		if method != methodNotificationResourceUpdated || req == nil {
+			return next(ctx, method, req)
+		}
+		params, ok := req.GetParams().(*mcp.ResourceUpdatedNotificationParams)
+		if !ok || params == nil || params.Meta == nil {
+			return next(ctx, method, req)
+		}
+		rawID, tagged := params.Meta[metaKeyInternalDeliveryID]
+		if !tagged {
+			return next(ctx, method, req)
+		}
+		deliveryID, _ := rawID.(uint64)
+		sess, _ := req.GetSession().(*mcp.ServerSession)
+		if !h.isSessionAllowedForDelivery(deliveryID, sess) {
+			return nil, nil
+		}
+		var cleanMeta mcp.Meta
+		if len(params.Meta) > 1 {
+			cleanMeta = make(mcp.Meta, len(params.Meta)-1)
+			for k, v := range params.Meta {
+				if k != metaKeyInternalDeliveryID {
+					cleanMeta[k] = v
+				}
+			}
+		}
+		clonedReq := &mcp.ServerRequest[*mcp.ResourceUpdatedNotificationParams]{
+			Session: sess,
+			Params: &mcp.ResourceUpdatedNotificationParams{
+				URI:  params.URI,
+				Meta: cleanMeta,
+			},
+		}
+		return next(ctx, method, clonedReq)
+	}
+}
+
+func (h *SubscriptionHub) isSessionAllowedForDelivery(deliveryID uint64, sess *mcp.ServerSession) bool {
+	if sess == nil {
+		return false
+	}
+	h.mu.RLock()
+	allowed := h.activeDeliveries[deliveryID]
+	_, ok := allowed[sess]
+	h.mu.RUnlock()
+	return ok
 }
 
 // NotifyResourceUpdated dispatches a resource update notification to all active

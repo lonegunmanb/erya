@@ -33,6 +33,8 @@ type Options struct {
 	DelegationStore   collab.DelegationStore
 	Now               func() time.Time
 	SessionTTL        time.Duration
+	WorkspaceID       domain.WorkspaceID
+	AwarenessTTL      time.Duration
 	PublicOrigin      string
 	TrustedProxies    []string
 	// StateDir, when set, names the durable backend directory shared by the
@@ -56,6 +58,7 @@ type Server struct {
 	coordinator *EvalCoordinator
 	client      *ActorClient
 	draftAuthz  *draftAuthzHandlers
+	awareness   *AwarenessHub
 	mcpServer   *mcpserver.Server
 }
 
@@ -99,6 +102,7 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 	draftAuthz := newDraftAuthzHandlers(client, opts.CollabStore, delegationStore, origins, opts.Now)
 	wiki.draftAuthz = draftAuthz
 	draftCollab := newDraftCollabHandlers(draftAuthz, opts.CollabStore)
+	awarenessHub := NewAwarenessHub(opts.AwarenessTTL, opts.Now)
 	replay := newProcessReplayHandler(client, coordinator, wikiStore)
 	inbox := newInboxHandlers(client, wikiStore, wiki)
 	apiAuth := mcpDelegationAwareAuthenticator(opts.Authenticator, delegationStore, opts.Now)
@@ -109,7 +113,7 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 		r.Group(func(r chi.Router) {
 			r.Use(PrincipalOrReadOnlySessionMiddleware(apiAuth, sessions))
 			r.Use(DelegationMiddleware(delegationStore, opts.Now))
-			r.Get("/ws", draftCollab.wrapWebSocket(draftAuthz.wrapWebSocket(events.handleWebSocket)))
+			r.Get("/ws", draftCollab.wrapWebSocketWithAwareness(awarenessHub, draftAuthz.wrapWebSocket(events.handleWebSocket)))
 			r.Get("/blobs/{blobID}", blobHandlers.handleDownload)
 		})
 		r.Group(func(r chi.Router) {
@@ -119,11 +123,18 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 			registerV2AndCollabRoutes(r, v2, sessionHandlers, blobHandlers, wiki, draftAuthz, draftCollab, replay)
 		})
 	})
-	mcpSrv, err := mountMCPServer(router, client, opts, delegationStore)
+	mcpSrv, err := mountMCPServer(router, client, opts, delegationStore, awarenessHub, draftCollab)
 	if err != nil {
 		return nil, err
 	}
-	return &Server{handler: router, coordinator: coordinator, client: client, draftAuthz: draftAuthz, mcpServer: mcpSrv}, nil
+	return &Server{
+		handler:     router,
+		coordinator: coordinator,
+		client:      client,
+		draftAuthz:  draftAuthz,
+		awareness:   awarenessHub,
+		mcpServer:   mcpSrv,
+	}, nil
 }
 
 func registerCoreAPIRoutes(
@@ -165,6 +176,8 @@ func mountMCPServer(
 	client *ActorClient,
 	opts Options,
 	delegationStore collab.DelegationStore,
+	awareness *AwarenessHub,
+	draftCollab *draftCollabHandlers,
 ) (*mcpserver.Server, error) {
 	var mcpSrv *mcpserver.Server
 	apiHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -179,10 +192,15 @@ func mountMCPServer(
 	mcpSrv, err = mcpserver.New(mcpserver.Options{
 		APIHandler:             apiHandler,
 		AuthMiddleware:         mcpAuthMiddleware(opts.Authenticator, delegationStore, opts.Now),
+		WorkspaceID:            opts.WorkspaceID,
+		Awareness:              newMCPAwarenessAdapter(awareness, delegationStore, opts.Now),
 		OnFormalEventSubscribe: newFormalEventJournalWatcher(client, opts.EventPollInterval, func() *mcpserver.Server { return mcpSrv }),
 	})
 	if err != nil {
 		return nil, err
+	}
+	if draftCollab != nil && draftCollab.hub != nil {
+		draftCollab.hub.addObserver(newMCPDraftNotificationBridge(mcpSrv, delegationStore))
 	}
 	router.Handle("/mcp", mcpSrv.Handler())
 	router.Handle("/mcp/*", mcpSrv.Handler())
@@ -305,6 +323,11 @@ func (s *Server) Handler() http.Handler {
 // MCPServer returns the embedded L3-3 MCP control-plane server mounted on /mcp.
 func (s *Server) MCPServer() *mcpserver.Server {
 	return s.mcpServer
+}
+
+// AwarenessHub returns the in-memory transient browser awareness hub.
+func (s *Server) AwarenessHub() *AwarenessHub {
+	return s.awareness
 }
 
 func mcpAuthMiddleware(
