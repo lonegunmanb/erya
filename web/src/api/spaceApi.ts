@@ -26,6 +26,12 @@ export interface ArchiveSpaceReq {
   reason: string
 }
 
+export interface CreateSpaceReq {
+  space_path: string
+  explicit_mode?: string
+  vault_fence?: boolean
+}
+
 export interface ArchiveEntitiesReq {
   space_path: string
   entity_ids: string[]
@@ -119,6 +125,7 @@ export interface ExplorerEntity {
 
 export interface SpaceExplorerApi {
   getCatalog(options?: { signal?: AbortSignal }): Promise<CatalogResp>
+  createSpace?(req: CreateSpaceReq): Promise<unknown>
   querySpace(req: SpaceQueryRequest, options?: { signal?: AbortSignal }): Promise<QuerySpaceResp>
   moveEntity(req: MoveEntityReq): Promise<unknown>
   archiveSpace(req: ArchiveSpaceReq): Promise<unknown>
@@ -154,6 +161,10 @@ export class HttpSpaceApi implements SpaceExplorerApi {
 
   getCatalog(options: { signal?: AbortSignal } = {}): Promise<CatalogResp> {
     return this.client.request<CatalogResp>('GET', '/api/v1/catalog', { signal: options.signal })
+  }
+
+  createSpace(req: CreateSpaceReq): Promise<unknown> {
+    return this.client.request<unknown>('POST', '/api/v1/spaces', { body: req })
   }
 
   querySpace(

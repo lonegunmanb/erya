@@ -1868,6 +1868,57 @@ function handleKeydown(event: KeyboardEvent): void {
   }
 }
 
+const createSpaceOpen = ref(false)
+const createSpacePath = ref('')
+const createSpaceMode = ref('')
+const createSpaceVaultFence = ref(false)
+const createSpaceBusy = ref(false)
+const createSpaceError = ref('')
+
+function openCreateSpaceForm(): void {
+  createSpaceOpen.value = !createSpaceOpen.value
+  createSpaceError.value = ''
+  if (createSpaceOpen.value) {
+    const base = activeSpacePath.value && activeSpacePath.value !== '/' ? `${activeSpacePath.value}/` : '/'
+    createSpacePath.value = base
+    createSpaceMode.value = ''
+    createSpaceVaultFence.value = false
+  }
+}
+
+async function submitCreateSpace(): Promise<void> {
+  const raw = createSpacePath.value.trim()
+  if (!raw || raw === '/' || !raw.startsWith('/')) {
+    createSpaceError.value = '请输入以 / 开头的合法目录路径，例如 /sales/east'
+    return
+  }
+  const normalized = raw.replace(/\/+/g, '/').replace(/\/+$/, '')
+  const createFn = api().createSpace
+  if (typeof createFn !== 'function') {
+    createSpaceError.value = '当前客户端不支持创建目录'
+    return
+  }
+  createSpaceBusy.value = true
+  createSpaceError.value = ''
+  try {
+    await createFn.call(api(), {
+      space_path: normalized,
+      ...(createSpaceMode.value ? { explicit_mode: createSpaceMode.value } : {}),
+      ...(createSpaceVaultFence.value ? { vault_fence: true } : {}),
+    })
+    createSpaceOpen.value = false
+    createSpacePath.value = ''
+    await loadCatalog()
+    activeSpacePath.value = normalized
+    archiveView.value = false
+    notice.value = `已创建目录 ${normalized}`
+  } catch (err) {
+    createSpaceError.value = normalizeErrorMessage(err)
+  } finally {
+    createSpaceBusy.value = false
+  }
+}
+
 function resetViewForSession(): void {
   viewEpoch += 1
   abortAllRequests()
@@ -1990,8 +2041,69 @@ onBeforeUnmount(() => {
     <aside class="explorer__tree" data-testid="space-tree" aria-label="活跃目录树">
       <div class="tree__header">
         <span class="tree__title">⬡ 活跃目录</span>
-        <span class="tree__count">{{ activeSpaces.length }}</span>
+        <div class="tree__header-right">
+          <span class="tree__count">{{ activeSpaces.length }}</span>
+          <button
+            type="button"
+            class="tree__create-btn"
+            data-testid="create-space-btn"
+            :aria-expanded="createSpaceOpen"
+            @click="openCreateSpaceForm"
+          >
+            + 新建目录
+          </button>
+        </div>
       </div>
+      <form
+        v-if="createSpaceOpen"
+        class="tree__create-form"
+        data-testid="create-space-form"
+        @submit.prevent="submitCreateSpace"
+      >
+        <input
+          v-model="createSpacePath"
+          type="text"
+          class="tree__create-input"
+          placeholder="例如 /china/shanghai"
+          aria-label="新目录路径"
+          data-testid="create-space-path-input"
+          :disabled="createSpaceBusy"
+        />
+        <select
+          v-model="createSpaceMode"
+          class="tree__create-select"
+          aria-label="Agent 档位"
+          :disabled="createSpaceBusy"
+        >
+          <option value="">继承上级档位</option>
+          <option value="READ_ONLY">只读 (READ_ONLY)</option>
+          <option value="HUMAN_REVIEW">人类审阅 (HUMAN_REVIEW)</option>
+          <option value="AUTOPILOT">自动巡航 (AUTOPILOT)</option>
+        </select>
+        <label class="tree__create-check">
+          <input v-model="createSpaceVaultFence" type="checkbox" :disabled="createSpaceBusy" />
+          <span>🔒 私有隔离围栏 (Vault Fence)</span>
+        </label>
+        <p v-if="createSpaceError" class="tree__create-error" role="alert">{{ createSpaceError }}</p>
+        <div class="tree__create-actions">
+          <button
+            type="submit"
+            class="tree__create-submit"
+            data-testid="create-space-submit"
+            :disabled="createSpaceBusy"
+          >
+            {{ createSpaceBusy ? '创建中…' : '确认创建' }}
+          </button>
+          <button
+            type="button"
+            class="tree__create-cancel"
+            :disabled="createSpaceBusy"
+            @click="createSpaceOpen = false"
+          >
+            取消
+          </button>
+        </div>
+      </form>
       <nav class="tree__nodes">
         <button
           v-for="space in activeSpaces"
@@ -2506,4 +2618,15 @@ onBeforeUnmount(() => {
 .multi-restore-pane__blocked { color: #e4b6b8; }
 .multi-restore-pane__outcome { margin: 0; color: #9fc7b7; }
 .multi-restore-pane__actions { display: flex; gap: 8px; }
+.tree__header-right { display: flex; align-items: center; gap: 6px; }
+.tree__create-btn { border: 1px solid var(--erya-signal-ice); background: var(--erya-signal-ice-tint); color: var(--erya-sig-ice-hi, #8db4d6); font-size: 11px; font-weight: 600; padding: 2px 7px; cursor: pointer; }
+.tree__create-btn:hover { border-color: var(--erya-sig-ice-hi, #8db4d6); }
+.tree__create-form { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--erya-border-strong); background: var(--erya-bg-surface); }
+.tree__create-input, .tree__create-select { width: 100%; height: 26px; padding: 0 7px; border: 1px solid var(--erya-border-strong); background: var(--erya-bg-void); color: var(--erya-text-primary); font-family: var(--erya-font-mono); font-size: 11.5px; outline: none; }
+.tree__create-input:focus, .tree__create-select:focus { border-color: var(--erya-signal-ice); }
+.tree__create-check { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--erya-text-secondary); cursor: pointer; }
+.tree__create-error { margin: 0; font-size: 11px; color: var(--erya-sig-crimson-hi, #df7b7e); }
+.tree__create-actions { display: flex; gap: 6px; }
+.tree__create-submit { flex: 1; height: 24px; border: 1px solid var(--erya-signal-ice); background: var(--erya-signal-ice-tint); color: var(--erya-sig-ice-hi, #8db4d6); font-size: 11px; font-weight: 600; cursor: pointer; }
+.tree__create-cancel { height: 24px; padding: 0 8px; border: 1px solid var(--erya-border-strong); background: var(--erya-bg-elevated); color: var(--erya-text-secondary); font-size: 11px; cursor: pointer; }
 </style>
