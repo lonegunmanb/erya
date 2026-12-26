@@ -89,6 +89,8 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 	registerWikiStoreForClient(client, wikiStore)
 	wiki := newWikiHandlers(client, wikiStore)
 	draftAuthz := newDraftAuthzHandlers(client, opts.CollabStore, delegationStore, origins, opts.Now)
+	wiki.draftAuthz = draftAuthz
+	draftCollab := newDraftCollabHandlers(draftAuthz, opts.CollabStore)
 	replay := newProcessReplayHandler(client, coordinator, wikiStore)
 	inbox := newInboxHandlers(client, wikiStore, wiki)
 	router := chi.NewRouter()
@@ -98,7 +100,7 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 		r.Group(func(r chi.Router) {
 			r.Use(PrincipalOrReadOnlySessionMiddleware(opts.Authenticator, sessions))
 			r.Use(DelegationMiddleware(delegationStore, opts.Now))
-			r.Get("/ws", draftAuthz.wrapWebSocket(events.handleWebSocket))
+			r.Get("/ws", draftCollab.wrapWebSocket(draftAuthz.wrapWebSocket(events.handleWebSocket)))
 			r.Get("/blobs/{blobID}", blobHandlers.handleDownload)
 		})
 		r.Group(func(r chi.Router) {
@@ -126,7 +128,7 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 			r.Get("/events/poll", events.handlePoll)
 			r.Get("/events/stream", events.handleStream)
 			r.Get("/search", searchHandlers.handleSearch)
-			registerV2AndCollabRoutes(r, v2, sessionHandlers, blobHandlers, wiki, draftAuthz, replay)
+			registerV2AndCollabRoutes(r, v2, sessionHandlers, blobHandlers, wiki, draftAuthz, draftCollab, replay)
 		})
 	})
 	return &Server{handler: router, coordinator: coordinator, client: client, draftAuthz: draftAuthz}, nil
@@ -139,6 +141,7 @@ func registerV2AndCollabRoutes(
 	blobHandlers *blobHandlers,
 	wiki *wikiHandlers,
 	draftAuthz *draftAuthzHandlers,
+	draftCollab *draftCollabHandlers,
 	replay *processReplayHandler,
 ) {
 	r.Put("/spaces/visibility", v2.handleSetVisibility)
@@ -163,13 +166,18 @@ func registerV2AndCollabRoutes(
 	r.Post("/wiki/proposals/{proposalID}/review", wiki.handleReviewProposal)
 	r.Get("/wiki/{entityID}", draftAuthz.wrapGetWiki(wiki.handleGetWiki))
 	r.Put("/wiki/{entityID}", draftAuthz.wrapPutWiki(wiki.handlePutWiki))
+	r.Post("/wiki/{entityID}/publish-draft", wiki.handlePublishDraft)
 	registerProcessPublishRoutes(r, wiki, replay)
-	r.Get("/drafts", draftAuthz.wrapGetDrafts(wiki.handleGetDrafts))
-	r.Get("/drafts/{draftID}", draftAuthz.wrapGetDrafts(wiki.handleGetDrafts))
-	r.Put("/drafts", draftAuthz.wrapPutDraft(wiki.handlePutDraft))
-	r.Put("/drafts/{draftID}", draftAuthz.wrapPutDraft(wiki.handlePutDraft))
-	r.Delete("/drafts", draftAuthz.wrapDeleteDraft(wiki.handleDeleteDraft))
-	r.Delete("/drafts/{draftID}", draftAuthz.wrapDeleteDraft(wiki.handleDeleteDraft))
+	r.Get("/drafts", draftCollab.wrapGetDrafts(draftAuthz.wrapGetDrafts(wiki.handleGetDrafts)))
+	r.Get("/drafts/{draftID}", draftCollab.wrapGetDrafts(draftAuthz.wrapGetDrafts(wiki.handleGetDrafts)))
+	r.Put("/drafts", draftCollab.wrapPutDraft(draftAuthz.wrapPutDraft(wiki.handlePutDraft)))
+	r.Put("/drafts/{draftID}", draftCollab.wrapPutDraft(draftAuthz.wrapPutDraft(wiki.handlePutDraft)))
+	r.Delete("/drafts", draftCollab.wrapDeleteDraft(draftAuthz.wrapDeleteDraft(wiki.handleDeleteDraft)))
+	r.Delete("/drafts/{draftID}", draftCollab.wrapDeleteDraft(draftAuthz.wrapDeleteDraft(wiki.handleDeleteDraft)))
+	r.Post("/drafts/{draftID}/deltas", draftCollab.handleSubmitDelta)
+	r.Get("/drafts/{draftID}/deltas", draftCollab.handleListDeltas)
+	r.Get("/drafts/{draftID}/receipts/{opID}", draftCollab.handleGetReceipt)
+	r.Post("/drafts/{draftID}/patch", draftCollab.handleSemanticPatch)
 }
 
 func registerProcessPublishRoutes(r chi.Router, wiki *wikiHandlers, replay *processReplayHandler) {

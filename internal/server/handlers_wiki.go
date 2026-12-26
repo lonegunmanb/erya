@@ -23,6 +23,7 @@ import (
 type wikiHandlers struct {
 	client          *ActorClient
 	store           collab.Store
+	draftAuthz      *draftAuthzHandlers
 	locks           sync.Map
 	abandonedLeases sync.Map
 }
@@ -1028,6 +1029,9 @@ func (h *wikiHandlers) executeApprovedProposal(
 	plan *wikiPlan,
 	comment string,
 ) {
+	mu := h.lockFor(proposal.EntityID)
+	mu.Lock()
+	defer mu.Unlock()
 	acquired, lease, err := h.store.AcquireProposalApproval(ctx, proposal.ProposalID)
 	if err != nil {
 		writeWikiFailure(w, wikiStoreError(err, "proposal not found"))
@@ -1189,4 +1193,252 @@ func (h *wikiHandlers) handleDeleteDraft(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *wikiHandlers) handlePublishDraft(w http.ResponseWriter, r *http.Request) {
+	if h.store == nil || h.draftAuthz == nil || h.draftAuthz.lookup == nil {
+		writeInternalError(w)
+		return
+	}
+	authCtx, ok := h.draftAuthz.authContext(w, r)
+	if !ok || h.draftAuthz.rejectUnbondedAgent(w, authCtx) {
+		return
+	}
+	entityID := strings.TrimSpace(chi.URLParam(r, "entityID"))
+	var req WikiPublishDraftReq
+	if !decodeV2OrFail(w, r, &req, "draft_id", "expected_draft_rev", "expected_document_version") {
+		return
+	}
+	ctx := r.Context()
+	acting := authCtx.EffectiveActorPrincipal()
+	snap, werr := h.snapshot(ctx, acting)
+	if werr != nil {
+		writeWikiFailure(w, werr)
+		return
+	}
+	draft, ok := h.authorizeDraftPublish(w, ctx, authCtx, snap.Catalog, entityID, strings.TrimSpace(req.DraftID))
+	if !ok {
+		return
+	}
+	meta, readable := wikiReadableMeta(snap.Catalog, acting, entityID)
+	if !readable {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "wiki not found")
+		return
+	}
+	h.executeDualCASPublish(w, ctx, snap, meta, acting, draft.DraftID, req)
+}
+
+func (h *wikiHandlers) authorizeDraftPublish(
+	w http.ResponseWriter,
+	ctx context.Context,
+	authCtx AuthContext,
+	cat domain.CatalogState,
+	entityID, draftID string,
+) (collab.UserDraft, bool) {
+	if draftID == "" {
+		WriteError(w, http.StatusBadRequest, "INVALID_INPUT", "draft_id is required")
+		return collab.UserDraft{}, false
+	}
+	draft, err := h.draftAuthz.lookup.GetUserDraftByID(ctx, draftID)
+	if errors.Is(err, collab.ErrNotFound) || (err == nil && draft.EntityID != entityID) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "draft not found")
+		return collab.UserDraft{}, false
+	}
+	if err != nil {
+		writeInternalError(w)
+		return collab.UserDraft{}, false
+	}
+	if err := AuthorizeDraftAccess(authCtx, cat, draft, DraftActionPublish); err != nil {
+		writeDraftAuthzError(w, err, "draft not found")
+		return collab.UserDraft{}, false
+	}
+	return draft, true
+}
+
+func (h *wikiHandlers) checkLockedDraftRev(
+	w http.ResponseWriter,
+	ctx context.Context,
+	draftID string,
+	expectedRev uint64,
+) (collab.UserDraft, bool) {
+	current, err := h.draftAuthz.lookup.GetUserDraftByID(ctx, draftID)
+	if errors.Is(err, collab.ErrNotFound) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "draft not found")
+		return collab.UserDraft{}, false
+	}
+	if err != nil {
+		writeInternalError(w)
+		return collab.UserDraft{}, false
+	}
+	if expectedRev == 0 || current.DraftRev != expectedRev {
+		WriteErrorWithDetails(w, http.StatusConflict, ErrCodeStaleDraftRevision, "stale draft revision", DraftStaleRevisionDetails{
+			CurrentRev: current.DraftRev,
+		})
+		return collab.UserDraft{}, false
+	}
+	return current, true
+}
+
+func (h *wikiHandlers) executeDualCASPublish(
+	w http.ResponseWriter,
+	ctx context.Context,
+	snap *catalog.GetCatalogResp,
+	meta domain.EntityMeta,
+	acting protocol.CallerPrincipal,
+	draftID string,
+	req WikiPublishDraftReq,
+) {
+	draft, ok := h.checkLockedDraftRev(w, ctx, draftID, req.ExpectedDraftRev)
+	if !ok {
+		return
+	}
+	frozenMarkdown := draft.ContentMarkdown
+	summary := strings.TrimSpace(req.Summary)
+	if summary == "" {
+		summary = strings.TrimSpace(draft.Summary)
+	}
+	latest, exists, werr := h.latestDocument(ctx, meta.EntityID)
+	if werr != nil {
+		writeWikiFailure(w, werr)
+		return
+	}
+	var latestVersion uint64
+	if exists {
+		latestVersion = latest.Version
+	}
+	if !h.checkPartialVisibilityForPublish(w, ctx, snap.Catalog, acting, meta.EntityID, latest, exists) {
+		return
+	}
+	if req.ExpectedDocumentVersion != latestVersion {
+		WriteError(w, http.StatusConflict, ErrCodeStaleWikiVersion, "stale wiki version")
+		return
+	}
+	decision, err := domain.EvaluateV2WriteGate(snap.Catalog, acting, meta.OwnerSpacePath)
+	if err != nil {
+		writeInternalError(w)
+		return
+	}
+	if decision.Outcome == domain.WriteGateReject {
+		if decision.AgentMode == domain.AgentModeReadOnly {
+			WriteError(w, http.StatusForbidden, ErrCodeAgentModeReadOnly, "agent mode is read-only")
+			return
+		}
+		WriteError(w, http.StatusForbidden, ErrCodePermissionDenied, "permission denied")
+		return
+	}
+	var baseDoc *collab.WikiDocument
+	if exists {
+		copied := latest
+		baseDoc = &copied
+	}
+	plan, werr := buildWikiPlan(ctx, h.client, snap, meta, acting, frozenMarkdown, req.RetractLinks, req.ExpectedDocumentVersion, baseDoc)
+	if werr != nil {
+		writeWikiFailure(w, werr)
+		return
+	}
+	mu := h.lockFor(meta.EntityID)
+	mu.Lock()
+	defer mu.Unlock()
+	if _, ok := h.checkLockedDraftRev(w, ctx, draftID, req.ExpectedDraftRev); !ok {
+		return
+	}
+	lockedLatest, lockedExists, werr := h.latestDocument(ctx, meta.EntityID)
+	if werr != nil {
+		writeWikiFailure(w, werr)
+		return
+	}
+	var lockedVersion uint64
+	if lockedExists {
+		lockedVersion = lockedLatest.Version
+	}
+	if lockedVersion != req.ExpectedDocumentVersion {
+		WriteError(w, http.StatusConflict, ErrCodeStaleWikiVersion, "stale wiki version")
+		return
+	}
+	h.commitDualCASPublish(w, ctx, decision.Outcome, meta.EntityID, acting, frozenMarkdown, summary, req, plan)
+}
+
+func (h *wikiHandlers) checkPartialVisibilityForPublish(
+	w http.ResponseWriter,
+	ctx context.Context,
+	cat domain.CatalogState,
+	acting protocol.CallerPrincipal,
+	entityID string,
+	latest collab.WikiDocument,
+	exists bool,
+) bool {
+	if !exists {
+		return true
+	}
+	refs := newWikiViewRefs()
+	refs.addEntity(cat, entityID)
+	refs.addMarkdown(cat, latest.ContentMarkdown)
+	view, werr := h.loadView(ctx, cat, acting, refs)
+	if werr != nil {
+		writeWikiFailure(w, werr)
+		return false
+	}
+	_, changed := collab.RedactWikiMarkdown(latest.ContentMarkdown, collab.RedactionContext{EntityID: entityID, Policy: view})
+	if changed {
+		WriteError(w, http.StatusForbidden, ErrCodePartialVisibilityEditForbidden, "partial visibility edit forbidden")
+		return false
+	}
+	return true
+}
+
+func (h *wikiHandlers) commitDualCASPublish(
+	w http.ResponseWriter,
+	ctx context.Context,
+	outcome domain.WriteGateOutcome,
+	entityID string,
+	acting protocol.CallerPrincipal,
+	frozenMarkdown, summary string,
+	req WikiPublishDraftReq,
+	plan *wikiPlan,
+) {
+	if outcome == domain.WriteGatePending {
+		proposal := collab.WikiProposal{
+			ProposalID:        nextWikiProposalID(),
+			EntityID:          entityID,
+			BaseVersion:       req.ExpectedDocumentVersion,
+			ProposedMarkdown:  frozenMarkdown,
+			RetractLinks:      cloneRetractLinks(req.RetractLinks),
+			PendingLedgerAdds: clonePendingAdds(plan.PendingAdds),
+			Summary:           summary,
+			AuthorPrincipal:   acting,
+			Status:            collab.ProposalPending,
+		}
+		stored, err := h.store.CreateWikiProposal(ctx, proposal)
+		if err != nil {
+			writeWikiFailure(w, wikiStoreError(err, "proposal not found"))
+			return
+		}
+		WriteJSON(w, http.StatusAccepted, WikiPutResp{Proposal: &stored})
+		return
+	}
+	commitSummary := summary
+	if commitSummary == "" {
+		commitSummary = fmt.Sprintf("Wiki edit v%d", req.ExpectedDocumentVersion+1)
+	}
+	operation := wikiOperationRef{
+		store:       h.store,
+		operationID: directWikiOperationID(entityID, req.ExpectedDocumentVersion+1, acting),
+	}
+	if werr := executeWikiPlan(ctx, h.client, operation, acting, plan, commitSummary); werr != nil {
+		writeWikiFailure(w, werr)
+		return
+	}
+	doc := collab.WikiDocument{
+		EntityID:        entityID,
+		Version:         req.ExpectedDocumentVersion + 1,
+		ContentMarkdown: plan.BackfilledMarkdown,
+		AuthorPrincipal: acting,
+		Summary:         summary,
+	}
+	stored, err := h.store.PutWikiDocument(ctx, req.ExpectedDocumentVersion, doc)
+	if err != nil {
+		writeWikiFailure(w, wikiStoreError(err, "wiki not found"))
+		return
+	}
+	WriteJSON(w, http.StatusOK, WikiPutResp{Document: &stored})
 }

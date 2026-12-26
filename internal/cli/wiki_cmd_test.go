@@ -169,15 +169,16 @@ func TestWikiCLI_Commands(t *testing.T) {
 func TestDraftCLI_Commands(t *testing.T) {
 	draft := collab.UserDraft{EntityID: wikiCLIEntity, OwnerUserID: wikiCLIAuthor, ContentMarkdown: "## 研究\nunfinished [[rel:", Summary: "Working copy"}
 	id := url.Values{"entity_id": {wikiCLIEntity}}
+	zeroRev := uint64(0)
 	for _, step := range []wikiCLIStep{
 		{name: "put saves unfinished markdown", args: []string{"draft", "put", wikiCLIEntity, "--file", "-", "--summary", draft.Summary}, identity: wikiCLIAuthor, stdin: draft.ContentMarkdown,
-			request: wikiCLIRequest{method: http.MethodPut, path: wikiCLIDraftsPath, query: id, body: server.DraftPutReq{ContentMarkdown: draft.ContentMarkdown, Summary: draft.Summary}}, code: http.StatusOK, response: draft},
+			request: wikiCLIRequest{method: http.MethodPut, path: wikiCLIDraftsPath, query: id, body: server.DraftCollabPutReq{ExpectedRev: &zeroRev, ContentMarkdown: draft.ContentMarkdown, Summary: draft.Summary}}, code: http.StatusOK, response: server.DraftCollabResp{UserDraft: draft}},
 		{name: "list shows own saved draft", args: []string{"draft", "list"}, identity: wikiCLIAuthor,
 			request: wikiCLIRequest{method: http.MethodGet, path: wikiCLIDraftsPath}, code: http.StatusOK, response: server.DraftsResp{Drafts: []collab.UserDraft{draft}}},
 		{name: "get restores unfinished markdown", args: []string{"draft", "get", wikiCLIEntity}, identity: wikiCLIAuthor,
 			request: wikiCLIRequest{method: http.MethodGet, path: wikiCLIDraftsPath, query: id}, code: http.StatusOK, response: draft},
-		{name: "rm deletes only selected draft", args: []string{"draft", "rm", wikiCLIEntity}, identity: wikiCLIAuthor,
-			request: wikiCLIRequest{method: http.MethodDelete, path: wikiCLIDraftsPath, query: id}, code: http.StatusNoContent},
+		{name: "rm deletes only selected draft", args: []string{"draft", "rm", wikiCLIEntity, "--expected-rev", "1"}, identity: wikiCLIAuthor,
+			request: wikiCLIRequest{method: http.MethodDelete, path: wikiCLIDraftsPath, query: url.Values{"entity_id": {wikiCLIEntity}, "expected_rev": {"1"}}}, code: http.StatusNoContent},
 	} {
 		t.Run(step.name, func(t *testing.T) {
 			runWikiCLIStep(t, step)

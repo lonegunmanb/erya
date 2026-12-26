@@ -134,7 +134,7 @@ func (s *WorkerTicketSpec) LiveQueuedTicketEventuallyDrains() bool {
 
 func writeTempSpec(t *testing.T, src string) string {
 	t.Helper()
-	dir, err := os.MkdirTemp(".", ".specgen-test-")
+	dir, err := mkTempGenDir(".specgen-test-")
 	if err != nil {
 		t.Fatalf("mkdirtemp: %v", err)
 	}

@@ -134,7 +134,7 @@ func buildRootCmd(rt *Runtime) *cobra.Command {
 		newEventsCmd(rt),
 		newBlobCmd(rt),
 		newWikiCmd(rt),
-		newDraftCmd(rt),
+		extendDraftCollabCmd(newDraftCmd(rt), rt),
 		newProcessCmd(rt),
 		newInboxCmd(rt),
 	)

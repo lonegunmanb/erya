@@ -8,10 +8,12 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/lonegunmanb/erya/internal/actor/catalog"
 	"github.com/lonegunmanb/erya/internal/actor/journal"
+	"github.com/lonegunmanb/erya/internal/collab"
 	"github.com/lonegunmanb/erya/internal/domain"
 	"github.com/lonegunmanb/erya/internal/protocol"
 )
@@ -20,9 +22,11 @@ import (
 type StreamFrameKind string
 
 const (
-	FrameEvent     StreamFrameKind = "event"
-	FrameGap       StreamFrameKind = "gap"
-	FrameHeartbeat StreamFrameKind = "heartbeat"
+	FrameEvent        StreamFrameKind = "event"
+	FrameGap          StreamFrameKind = "gap"
+	FrameHeartbeat    StreamFrameKind = "heartbeat"
+	FrameDraftUpdated StreamFrameKind = "draft_updated"
+	FrameDraftDeleted StreamFrameKind = "draft_deleted"
 )
 
 const (
@@ -285,4 +289,114 @@ func emitFrames(emit func(StreamFrame) error, frames []StreamFrame) error {
 		}
 	}
 	return nil
+}
+
+// DraftCollabFrame is the transient L3 WebSocket frame pushed after a committed
+// SQLite draft transaction. It is never written to L2 EventJournalActor.
+type DraftCollabFrame struct {
+	Kind                StreamFrameKind     `json:"kind"`
+	Type                string              `json:"type,omitempty"`
+	DraftID             string              `json:"draft_id"`
+	EntityID            string              `json:"entity_id,omitempty"`
+	OwnerUserID         string              `json:"owner_user_id,omitempty"`
+	DraftRev            uint64              `json:"draft_rev"`
+	EditorPrincipal     string              `json:"editor_principal,omitempty"`
+	LastEditorPrincipal string              `json:"last_editor_principal,omitempty"`
+	DelegationID        string              `json:"delegation_id,omitempty"`
+	OperationID         string              `json:"operation_id,omitempty"`
+	Changes             []collab.SpanChange `json:"changes,omitempty"`
+	UpdatedAt           time.Time           `json:"updated_at"`
+}
+
+type draftCollabSub struct {
+	authCtx AuthContext
+	draftID string
+	ch      chan DraftCollabFrame
+}
+
+// draftCollabHub fans out committed transient draft_updated / draft_deleted
+// frames strictly to connections authorized for the target draft.
+type draftCollabHub struct {
+	mu   sync.RWMutex
+	subs map[*draftCollabSub]struct{}
+}
+
+func newDraftCollabHub() *draftCollabHub {
+	return &draftCollabHub{subs: make(map[*draftCollabSub]struct{})}
+}
+
+func (h *draftCollabHub) subscribe(authCtx AuthContext, draftID string) *draftCollabSub {
+	sub := &draftCollabSub{
+		authCtx: authCtx,
+		draftID: strings.TrimSpace(draftID),
+		ch:      make(chan DraftCollabFrame, draftEventBufferSize),
+	}
+	h.mu.Lock()
+	h.subs[sub] = struct{}{}
+	h.mu.Unlock()
+	return sub
+}
+
+func (h *draftCollabHub) unsubscribe(sub *draftCollabSub) {
+	h.mu.Lock()
+	delete(h.subs, sub)
+	h.mu.Unlock()
+}
+
+func (h *draftCollabHub) publish(
+	ctx context.Context,
+	delegations collab.DelegationStore,
+	cat domain.CatalogState,
+	now time.Time,
+	frame DraftCollabFrame,
+) {
+	if h == nil {
+		return
+	}
+	h.mu.RLock()
+	subs := make([]*draftCollabSub, 0, len(h.subs))
+	for sub := range h.subs {
+		subs = append(subs, sub)
+	}
+	h.mu.RUnlock()
+	targetDraft := collab.UserDraft{
+		DraftID:     frame.DraftID,
+		OwnerUserID: frame.OwnerUserID,
+		EntityID:    frame.EntityID,
+	}
+	for _, sub := range subs {
+		if !h.subscriberAuthorized(ctx, delegations, cat, now, sub, targetDraft) {
+			continue
+		}
+		select {
+		case sub.ch <- frame:
+		default:
+		}
+	}
+}
+
+func (h *draftCollabHub) subscriberAuthorized(
+	ctx context.Context,
+	delegations collab.DelegationStore,
+	cat domain.CatalogState,
+	now time.Time,
+	sub *draftCollabSub,
+	targetDraft collab.UserDraft,
+) bool {
+	if sub.draftID != "" && sub.draftID != targetDraft.DraftID {
+		return false
+	}
+	authCtx := sub.authCtx
+	authCtx.Now = now
+	if authCtx.ActualPrincipal.Kind == protocol.PrincipalAgent {
+		if authCtx.Delegation == nil || delegations == nil {
+			return false
+		}
+		latest, err := delegations.GetDelegation(ctx, authCtx.OwnerUserID, authCtx.DelegationID)
+		if err != nil || !latest.IsActive(now) {
+			return false
+		}
+		authCtx.Delegation = &latest
+	}
+	return AuthorizeDraftAccess(authCtx, cat, targetDraft, DraftActionRead) == nil
 }

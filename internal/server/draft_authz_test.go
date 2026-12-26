@@ -415,6 +415,14 @@ func agentDelegationHeaders(agentID, token string) map[string]string {
 	return h
 }
 
+func draftPutWithRev(rev uint64, markdown, summary string) server.DraftCollabPutReq {
+	return server.DraftCollabPutReq{
+		ExpectedRev:     &rev,
+		ContentMarkdown: markdown,
+		Summary:         summary,
+	}
+}
+
 func TestDraftAuthz_HappyPath_ScopedDelegationAndRevocation(t *testing.T) {
 	t.Parallel()
 	f := newDraftAuthzFixture(t)
@@ -422,7 +430,7 @@ func TestDraftAuthz_HappyPath_ScopedDelegationAndRevocation(t *testing.T) {
 	// User creates draft A.
 	draftA := stage6Decode[collab.UserDraft](t, v2Call(t, f.testAPI, http.MethodPut,
 		"/api/v1/drafts?entity_id="+f.entityA, f.aliceHdr,
-		server.DraftPutReq{ContentMarkdown: "# Alice Draft A", Summary: "v1"}, http.StatusOK))
+		draftPutWithRev(0, "# Alice Draft A", "v1"), http.StatusOK))
 	if draftA.DraftID == "" || draftA.OwnerUserID != "user:alice" || draftA.LastEditorPrincipal != "user:alice" {
 		t.Fatalf("unexpected draftA: %+v", draftA)
 	}
@@ -456,7 +464,7 @@ func TestDraftAuthz_HappyPath_ScopedDelegationAndRevocation(t *testing.T) {
 	// Agent edits draft A; owner_user_id never transfers, audit preserves last_editor_principal and delegation_id.
 	edited := stage6Decode[collab.UserDraft](t, v2Call(t, f.testAPI, http.MethodPut,
 		"/api/v1/drafts/"+draftA.DraftID, botHdr,
-		server.DraftPutReq{ContentMarkdown: "# Agent Revised A", Summary: "agent edit"}, http.StatusOK))
+		draftPutWithRev(1, "# Agent Revised A", "agent edit"), http.StatusOK))
 	if edited.OwnerUserID != "user:alice" ||
 		edited.LastEditorPrincipal != "agent:bot" ||
 		edited.DelegationID != issued.Credential.DelegationID ||
@@ -490,7 +498,7 @@ func TestDraftAuthz_ErrorPaths_CE15AndCeiling(t *testing.T) {
 	f := newDraftAuthzFixture(t)
 
 	v2Call(t, f.testAPI, http.MethodPut, "/api/v1/drafts?entity_id="+f.entityA, f.aliceHdr,
-		server.DraftPutReq{ContentMarkdown: "# Private A"}, http.StatusOK)
+		draftPutWithRev(0, "# Private A", ""), http.StatusOK)
 
 	// CE-15: unbonded agent carrying only raw X-Erya-On-Behalf-Of header is rejected everywhere.
 	rawHeaderAgent := map[string]string{
@@ -550,7 +558,7 @@ func TestDraftAuthz_DeleteAndRecreateRotatesDraftID(t *testing.T) {
 
 	d1 := stage6Decode[collab.UserDraft](t, v2Call(t, f.testAPI, http.MethodPut,
 		"/api/v1/drafts?entity_id="+f.entityA, f.aliceHdr,
-		server.DraftPutReq{ContentMarkdown: "# Draft v1"}, http.StatusOK))
+		draftPutWithRev(0, "# Draft v1", ""), http.StatusOK))
 	issued := stage6Decode[collab.IssuedDelegation](t, v2Call(t, f.testAPI, http.MethodPost,
 		"/api/v1/auth/delegations", f.aliceHdr,
 		server.DelegationCreateReq{
@@ -565,10 +573,10 @@ func TestDraftAuthz_DeleteAndRecreateRotatesDraftID(t *testing.T) {
 	v2Call(t, f.testAPI, http.MethodGet, "/api/v1/drafts?entity_id="+f.entityA, botHdr, nil, http.StatusOK)
 
 	// User deletes and recreates draft for the same entity_id.
-	v2Call(t, f.testAPI, http.MethodDelete, "/api/v1/drafts?entity_id="+f.entityA, f.aliceHdr, nil, http.StatusNoContent)
+	v2Call(t, f.testAPI, http.MethodDelete, "/api/v1/drafts?entity_id="+f.entityA+"&expected_rev=1", f.aliceHdr, nil, http.StatusNoContent)
 	d2 := stage6Decode[collab.UserDraft](t, v2Call(t, f.testAPI, http.MethodPut,
 		"/api/v1/drafts?entity_id="+f.entityA, f.aliceHdr,
-		server.DraftPutReq{ContentMarkdown: "# Draft recreated"}, http.StatusOK))
+		draftPutWithRev(0, "# Draft recreated", ""), http.StatusOK))
 	if d2.DraftID == "" || d2.DraftID == d1.DraftID {
 		t.Fatalf("delete+recreate did not issue fresh draft_id: old=%q new=%q", d1.DraftID, d2.DraftID)
 	}
@@ -600,7 +608,7 @@ func TestDraftAuthz_Adversarial(t *testing.T) {
 		f := newDraftAuthzFixture(t)
 		draftA := stage6Decode[collab.UserDraft](t, v2Call(t, f.testAPI, http.MethodPut,
 			"/api/v1/drafts?entity_id="+f.entityA, f.aliceHdr,
-			server.DraftPutReq{ContentMarkdown: "# A0"}, http.StatusOK))
+			draftPutWithRev(0, "# A0", ""), http.StatusOK))
 		issued := stage6Decode[collab.IssuedDelegation](t, v2Call(t, f.testAPI, http.MethodPost,
 			"/api/v1/auth/delegations", f.aliceHdr,
 			server.DelegationCreateReq{
@@ -649,7 +657,7 @@ func TestDraftAuthz_Adversarial(t *testing.T) {
 		}
 		// Trigger a post-revoke draft mutation; the revoked WS subscriber must not receive it.
 		v2Call(t, f.testAPI, http.MethodPut, "/api/v1/drafts?entity_id="+f.entityA, f.aliceHdr,
-			server.DraftPutReq{ContentMarkdown: "# Post-revoke update"}, http.StatusOK)
+			draftPutWithRev(1, "# Post-revoke update", ""), http.StatusOK)
 		readCtx, readCancel := context.WithTimeout(t.Context(), 150*time.Millisecond)
 		defer readCancel()
 		if _, msg, readErr := conn.Read(readCtx); readErr == nil {
@@ -670,13 +678,13 @@ func TestDraftAuthz_Adversarial(t *testing.T) {
 
 		draftA := stage6Decode[collab.UserDraft](t, v2Call(t, f.testAPI, http.MethodPut,
 			"/api/v1/drafts?entity_id="+f.entityA, f.aliceHdr,
-			server.DraftPutReq{ContentMarkdown: "# Alice A"}, http.StatusOK))
+			draftPutWithRev(0, "# Alice A", ""), http.StatusOK))
 		draftB := stage6Decode[collab.UserDraft](t, v2Call(t, f.testAPI, http.MethodPut,
 			"/api/v1/drafts?entity_id="+f.entityB, f.aliceHdr,
-			server.DraftPutReq{ContentMarkdown: secretB}, http.StatusOK))
+			draftPutWithRev(0, secretB, ""), http.StatusOK))
 		// Same entity_id owned by user:bob (key-space isolation).
 		v2Call(t, f.testAPI, http.MethodPut, "/api/v1/drafts?entity_id="+f.entityA, f.bobHdr,
-			server.DraftPutReq{ContentMarkdown: bobBody}, http.StatusOK)
+			draftPutWithRev(0, bobBody, ""), http.StatusOK)
 
 		issued := stage6Decode[collab.IssuedDelegation](t, v2Call(t, f.testAPI, http.MethodPost,
 			"/api/v1/auth/delegations", f.aliceHdr,
@@ -740,10 +748,10 @@ func TestDraftAuthz_Adversarial(t *testing.T) {
 
 		// Trigger mutation on B first, then mutation on A. The first WS frame MUST be A (never B).
 		v2Call(t, f.testAPI, http.MethodPut, "/api/v1/drafts?entity_id="+f.entityB, f.aliceHdr,
-			server.DraftPutReq{ContentMarkdown: "B updated silently"}, http.StatusOK)
-		v2Call(t, f.testAPI, http.MethodDelete, "/api/v1/drafts?entity_id="+f.entityB, f.aliceHdr, nil, http.StatusNoContent)
+			draftPutWithRev(1, "B updated silently", ""), http.StatusOK)
+		v2Call(t, f.testAPI, http.MethodDelete, "/api/v1/drafts?entity_id="+f.entityB+"&expected_rev=2", f.aliceHdr, nil, http.StatusNoContent)
 		v2Call(t, f.testAPI, http.MethodPut, "/api/v1/drafts?entity_id="+f.entityA, f.aliceHdr,
-			server.DraftPutReq{ContentMarkdown: "# A updated"}, http.StatusOK)
+			draftPutWithRev(1, "# A updated", ""), http.StatusOK)
 
 		_, msg, err := conn.Read(wsCtx)
 		if err != nil {
@@ -763,7 +771,7 @@ func TestDraftAuthz_Adversarial(t *testing.T) {
 		f := newDraftAuthzFixture(t)
 		draftA := stage6Decode[collab.UserDraft](t, v2Call(t, f.testAPI, http.MethodPut,
 			"/api/v1/drafts?entity_id="+f.entityA, f.aliceHdr,
-			server.DraftPutReq{ContentMarkdown: "# Durable"}, http.StatusOK))
+			draftPutWithRev(0, "# Durable", ""), http.StatusOK))
 		issued := stage6Decode[collab.IssuedDelegation](t, v2Call(t, f.testAPI, http.MethodPost,
 			"/api/v1/auth/delegations", f.aliceHdr,
 			server.DelegationCreateReq{
@@ -774,7 +782,7 @@ func TestDraftAuthz_Adversarial(t *testing.T) {
 			}, http.StatusCreated))
 		v2Call(t, f.testAPI, http.MethodPut, "/api/v1/drafts/"+draftA.DraftID,
 			agentDelegationHeaders("agent:bot", issued.Token),
-			server.DraftPutReq{ContentMarkdown: "# Persisted by bot"}, http.StatusOK)
+			draftPutWithRev(1, "# Persisted by bot", ""), http.StatusOK)
 
 		// Reopen SQLite store independently and verify durability + hashed token oracle.
 		reopened, err := collab.OpenSQLiteStore(t.Context(), f.dbPath)
@@ -808,7 +816,7 @@ func TestDraftAuthz_Adversarial(t *testing.T) {
 		f := newDraftAuthzFixture(t)
 		draftA := stage6Decode[collab.UserDraft](t, v2Call(t, f.testAPI, http.MethodPut,
 			"/api/v1/drafts?entity_id="+f.entityA, f.aliceHdr,
-			server.DraftPutReq{ContentMarkdown: "# Draft A"}, http.StatusOK))
+			draftPutWithRev(0, "# Draft A", ""), http.StatusOK))
 
 		// Delegation with ONLY draft:write (no wiki:publish).
 		writeOnly := stage6Decode[collab.IssuedDelegation](t, v2Call(t, f.testAPI, http.MethodPost,
@@ -951,7 +959,7 @@ func TestDraftWebSocket_DeliveryRechecksAuthz(t *testing.T) {
 	f := newDraftAuthzFixture(t)
 	draftA := stage6Decode[collab.UserDraft](t, v2Call(t, f.testAPI, http.MethodPut,
 		"/api/v1/drafts?entity_id="+f.entityA, f.aliceHdr,
-		server.DraftPutReq{ContentMarkdown: "# WS Delivery Seam"}, http.StatusOK))
+		draftPutWithRev(0, "# WS Delivery Seam", ""), http.StatusOK))
 	issued := stage6Decode[collab.IssuedDelegation](t, v2Call(t, f.testAPI, http.MethodPost,
 		"/api/v1/auth/delegations", f.aliceHdr,
 		server.DelegationCreateReq{
@@ -1024,10 +1032,10 @@ func TestDraftAuthz_ExistenceDenialParity(t *testing.T) {
 	const secretB = "OUT_OF_RESOURCE_SECRET_B"
 	draftA := stage6Decode[collab.UserDraft](t, v2Call(t, f.testAPI, http.MethodPut,
 		"/api/v1/drafts?entity_id="+f.entityA, f.aliceHdr,
-		server.DraftPutReq{ContentMarkdown: "# Draft A"}, http.StatusOK))
+		draftPutWithRev(0, "# Draft A", ""), http.StatusOK))
 	draftB := stage6Decode[collab.UserDraft](t, v2Call(t, f.testAPI, http.MethodPut,
 		"/api/v1/drafts?entity_id="+f.entityB, f.aliceHdr,
-		server.DraftPutReq{ContentMarkdown: secretB}, http.StatusOK))
+		draftPutWithRev(0, secretB, ""), http.StatusOK))
 
 	// Read-only single-draft credential scoped ONLY to draft A.
 	readOnlyA := stage6Decode[collab.IssuedDelegation](t, v2Call(t, f.testAPI, http.MethodPost,
@@ -1114,7 +1122,7 @@ func TestDelegationMiddleware_RouteIsolation(t *testing.T) {
 	f := newDraftAuthzFixture(t)
 	draftA := stage6Decode[collab.UserDraft](t, v2Call(t, f.testAPI, http.MethodPut,
 		"/api/v1/drafts?entity_id="+f.entityA, f.aliceHdr,
-		server.DraftPutReq{ContentMarkdown: "# Isolated"}, http.StatusOK))
+		draftPutWithRev(0, "# Isolated", ""), http.StatusOK))
 	issued := stage6Decode[collab.IssuedDelegation](t, v2Call(t, f.testAPI, http.MethodPost,
 		"/api/v1/auth/delegations", f.aliceHdr,
 		server.DelegationCreateReq{

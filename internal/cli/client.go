@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/lonegunmanb/erya/internal/actor/catalog"
@@ -96,7 +97,19 @@ func (c *Client) DoJSON(
 	query url.Values,
 	reqBody, respDst any,
 ) error {
-	return c.do(ctx, method, path, query, reqBody, respDst, true)
+	return c.doWithHeaders(ctx, method, path, query, nil, reqBody, respDst, true)
+}
+
+// DoJSONWithHeaders performs a bounded JSON request with optional extra headers
+// (such as X-Erya-Delegation-Token).
+func (c *Client) DoJSONWithHeaders(
+	ctx context.Context,
+	method, path string,
+	query url.Values,
+	extraHeaders map[string]string,
+	reqBody, respDst any,
+) error {
+	return c.doWithHeaders(ctx, method, path, query, extraHeaders, reqBody, respDst, true)
 }
 
 // DoHealth probes GET /healthz without X-Erya principal headers.
@@ -122,7 +135,18 @@ func (c *Client) do(
 	reqBody, respDst any,
 	includePrincipal bool,
 ) error {
-	status, raw, err := c.doRawWithPrincipal(ctx, method, path, query, reqBody, includePrincipal)
+	return c.doWithHeaders(ctx, method, path, query, nil, reqBody, respDst, includePrincipal)
+}
+
+func (c *Client) doWithHeaders(
+	ctx context.Context,
+	method, path string,
+	query url.Values,
+	extraHeaders map[string]string,
+	reqBody, respDst any,
+	includePrincipal bool,
+) error {
+	status, raw, err := c.doRawWithHeaders(ctx, method, path, query, extraHeaders, reqBody, includePrincipal)
 	if err != nil {
 		return err
 	}
@@ -133,6 +157,17 @@ func (c *Client) doRawWithPrincipal(
 	ctx context.Context,
 	method, path string,
 	query url.Values,
+	reqBody any,
+	includePrincipal bool,
+) (int, []byte, error) {
+	return c.doRawWithHeaders(ctx, method, path, query, nil, reqBody, includePrincipal)
+}
+
+func (c *Client) doRawWithHeaders(
+	ctx context.Context,
+	method, path string,
+	query url.Values,
+	extraHeaders map[string]string,
 	reqBody any,
 	includePrincipal bool,
 ) (int, []byte, error) {
@@ -150,6 +185,15 @@ func (c *Client) doRawWithPrincipal(
 	}
 	if err := c.applyHeaders(req, hasBody, includePrincipal); err != nil {
 		return 0, nil, err
+	}
+	for name, value := range extraHeaders {
+		if value == "" {
+			continue
+		}
+		if err := ValidateHeaderValue(name, value); err != nil {
+			return 0, nil, err
+		}
+		req.Header.Set(name, value)
 	}
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
@@ -257,6 +301,85 @@ func (c *Client) RevokeDelegation(ctx context.Context, delegationID string) (*co
 	path := "/api/v1/auth/delegations/" + url.PathEscape(delegationID)
 	var resp collab.DelegationCredential
 	if err := c.DoJSON(ctx, http.MethodDelete, path, nil, nil, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+func delegationHeaders(delegationToken string) map[string]string {
+	if trimmed := strings.TrimSpace(delegationToken); trimmed != "" {
+		return map[string]string{server.HeaderDelegationToken: trimmed}
+	}
+	return nil
+}
+
+// GetDraftByID calls GET /api/v1/drafts/{draftID} and returns the draft with diagnostics and outline.
+func (c *Client) GetDraftByID(ctx context.Context, draftID, delegationToken string) (*server.DraftCollabResp, error) {
+	path := "/api/v1/drafts/" + url.PathEscape(draftID)
+	var resp server.DraftCollabResp
+	if err := c.DoJSONWithHeaders(ctx, http.MethodGet, path, nil, delegationHeaders(delegationToken), nil, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+// GetDraftByEntity calls GET /api/v1/drafts?entity_id=... and returns the draft with diagnostics and outline.
+func (c *Client) GetDraftByEntity(ctx context.Context, entityID, delegationToken string) (*server.DraftCollabResp, error) {
+	query := url.Values{"entity_id": {entityID}}
+	var resp server.DraftCollabResp
+	if err := c.DoJSONWithHeaders(ctx, http.MethodGet, "/api/v1/drafts", query, delegationHeaders(delegationToken), nil, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+// PutDraftCAS calls PUT /api/v1/drafts/{draftID} (or PUT /api/v1/drafts?entity_id=...) with optimistic locking.
+func (c *Client) PutDraftCAS(ctx context.Context, draftID, entityID string, req server.DraftCollabPutReq, delegationToken string) (*server.DraftCollabResp, error) {
+	path := "/api/v1/drafts"
+	var query url.Values
+	if strings.TrimSpace(draftID) != "" {
+		path = "/api/v1/drafts/" + url.PathEscape(draftID)
+	} else {
+		query = url.Values{"entity_id": {entityID}}
+	}
+	var resp server.DraftCollabResp
+	if err := c.DoJSONWithHeaders(ctx, http.MethodPut, path, query, delegationHeaders(delegationToken), req, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+// PatchDraft calls POST /api/v1/drafts/{draftID}/patch to apply atomic semantic patch operations.
+func (c *Client) PatchDraft(ctx context.Context, draftID string, req server.DraftSemanticPatchReq, delegationToken string) (*server.DraftCollabResp, error) {
+	path := "/api/v1/drafts/" + url.PathEscape(draftID) + "/patch"
+	var resp server.DraftCollabResp
+	if err := c.DoJSONWithHeaders(ctx, http.MethodPost, path, nil, delegationHeaders(delegationToken), req, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+// DeleteDraftCAS calls DELETE /api/v1/drafts/{draftID}?expected_rev=... with optimistic locking.
+func (c *Client) DeleteDraftCAS(ctx context.Context, draftID string, expectedRev uint64, delegationToken string) error {
+	path := "/api/v1/drafts/" + url.PathEscape(draftID)
+	query := url.Values{"expected_rev": {strconv.FormatUint(expectedRev, 10)}}
+	return c.DoJSONWithHeaders(ctx, http.MethodDelete, path, query, delegationHeaders(delegationToken), nil, nil)
+}
+
+// DeleteDraftByEntityCAS calls DELETE /api/v1/drafts?entity_id=...&expected_rev=... with optimistic locking.
+func (c *Client) DeleteDraftByEntityCAS(ctx context.Context, entityID string, expectedRev uint64, delegationToken string) error {
+	query := url.Values{
+		"entity_id":    {entityID},
+		"expected_rev": {strconv.FormatUint(expectedRev, 10)},
+	}
+	return c.DoJSONWithHeaders(ctx, http.MethodDelete, "/api/v1/drafts", query, delegationHeaders(delegationToken), nil, nil)
+}
+
+// PublishDraft calls POST /api/v1/wiki/{entityID}/publish-draft with dual-CAS version checks.
+func (c *Client) PublishDraft(ctx context.Context, entityID string, req server.WikiPublishDraftReq, delegationToken string) (*server.WikiPutResp, error) {
+	path := "/api/v1/wiki/" + url.PathEscape(entityID) + "/publish-draft"
+	var resp server.WikiPutResp
+	if err := c.DoJSONWithHeaders(ctx, http.MethodPost, path, nil, delegationHeaders(delegationToken), req, &resp); err != nil {
 		return nil, err
 	}
 	return &resp, nil

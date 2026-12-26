@@ -123,7 +123,7 @@ func TestGenerateTLA_RequestFieldsAreInputsNotState(t *testing.T) {
 	if withNote == string(src) {
 		t.Fatal("failed to add unreferenced rich request field to fixture copy")
 	}
-	dir, err := os.MkdirTemp(".", ".request-fields-spec-*")
+	dir, err := mkTempGenDir(".request-fields-spec-*")
 	if err != nil {
 		t.Fatalf("create temp spec dir: %v", err)
 	}
@@ -174,7 +174,7 @@ func TestGenerateTLA_StagedRequestFieldIsPersistedState(t *testing.T) {
 	if staged == string(src) {
 		t.Fatal("failed to stage Submit fixture")
 	}
-	dir, err := os.MkdirTemp(".", ".staged-spec-*")
+	dir, err := mkTempGenDir(".staged-spec-*")
 	if err != nil {
 		t.Fatalf("create temp spec dir: %v", err)
 	}
@@ -395,7 +395,7 @@ func TestGenerateTLA_ExplicitReminderRPCDisabledAfterExpiry(t *testing.T) {
 	if rpc == string(src) {
 		t.Fatal("failed to convert reminder action to explicit RPC in fixture copy")
 	}
-	dir, err := os.MkdirTemp(".", ".reminder-rpc-spec-*")
+	dir, err := mkTempGenDir(".reminder-rpc-spec-*")
 	if err != nil {
 		t.Fatalf("create temp spec dir: %v", err)
 	}
@@ -429,11 +429,7 @@ func TestGenerateTLA_ExplicitReminderRPCDisabledAfterExpiry(t *testing.T) {
 
 func sanyCheckModel(t *testing.T, name string, tlaBytes []byte) {
 	t.Helper()
-	dir, err := os.MkdirTemp(".", ".deadline-spec-*")
-	if err != nil {
-		t.Fatalf("create temp spec dir: %v", err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, name), tlaBytes, 0o644); err != nil {
 		t.Fatalf("write %s: %v", name, err)
 	}
