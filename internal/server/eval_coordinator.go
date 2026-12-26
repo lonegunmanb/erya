@@ -19,14 +19,15 @@ import (
 )
 
 const (
-	defaultEvalTimeout = 5 * time.Second
-	maxEvalTimeout     = 5 * time.Second
-	maxEvalPageRows    = 256
-	maxEvalClaimChunk  = 64
-	candidatePredicate = "$possibly_same"
-	handoffReserveCap  = 150 * time.Millisecond
-	unboundedLimit     = 1 << 30
-	minActorWireBytes  = 64
+	defaultEvalTimeout       = 5 * time.Second
+	maxEvalTimeout           = 5 * time.Second
+	maxEvalPageRows          = 256
+	maxEvalClaimChunk        = 64
+	candidatePredicate       = "$possibly_same"
+	handoffReserveCap        = 150 * time.Millisecond
+	unboundedLimit           = 1 << 30
+	minActorWireBytes        = 64
+	defaultMaxSchemaRowsRead = 1024
 )
 
 var errQueryBudgetExhausted = errors.New("eval space query budget exhausted")
@@ -34,14 +35,16 @@ var errQueryBudgetExhausted = errors.New("eval space query budget exhausted")
 // EvalCostMetrics captures bounded I/O accounting for one evaluation request.
 type EvalCostMetrics struct {
 	RowsRead       int   `json:"rows_read"`
+	SchemaRowsRead int   `json:"schema_rows_read"`
 	PayloadBytes   int   `json:"payload_bytes"`
 	ActorWaitMs    int64 `json:"actor_wait_ms"`
 	TotalElapsedMs int64 `json:"total_elapsed_ms"`
 
-	actorWait time.Duration
-	mu        *sync.Mutex
-	inflight  map[int64]time.Time
-	nextRPC   int64
+	schemaRows int
+	actorWait  time.Duration
+	mu         *sync.Mutex
+	inflight   map[int64]time.Time
+	nextRPC    int64
 }
 
 func newEvalCostMetrics() *EvalCostMetrics {
@@ -63,6 +66,33 @@ func (m *EvalCostMetrics) add(rows, payload int, wait time.Duration) {
 	m.PayloadBytes += payload
 	m.actorWait += wait
 	m.mu.Unlock()
+}
+
+// addSchemaRows records schema dependency rows separately from business rows.
+// Callers also charge the same rows to RowsRead so the total stays inclusive.
+func (m *EvalCostMetrics) addSchemaRows(rows int) {
+	if m == nil || rows <= 0 {
+		return
+	}
+	if m.mu == nil {
+		m.schemaRows += rows
+		return
+	}
+	m.mu.Lock()
+	m.schemaRows += rows
+	m.mu.Unlock()
+}
+
+func (m *EvalCostMetrics) schemaSnapshot() int {
+	if m == nil {
+		return 0
+	}
+	if m.mu == nil {
+		return m.schemaRows
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.schemaRows
 }
 
 // beginRPC records the invocation start so an RPC still blocked at the
@@ -154,8 +184,10 @@ func (r *actorBoundedGraphReader) costPayload() int {
 type evalIOBudget struct {
 	mu          sync.Mutex
 	maxRows     int
+	maxSchema   int
 	maxPayload  int
 	usedRows    int
+	usedSchema  int
 	usedPayload int
 }
 
@@ -164,11 +196,15 @@ func newEvalIOBudget(budget domain.EvalBudget) *evalIOBudget {
 	if rows <= 0 {
 		rows = domain.DefaultMaxRowsScanned
 	}
+	schema := budget.MaxSchemaRowsRead
+	if schema == 0 {
+		schema = defaultMaxSchemaRowsRead
+	}
 	payload := budget.MaxPayloadBytes
 	if payload <= 0 {
 		payload = domain.DefaultMaxPayloadBytes
 	}
-	return &evalIOBudget{maxRows: rows, maxPayload: payload}
+	return &evalIOBudget{maxRows: rows, maxSchema: schema, maxPayload: payload}
 }
 
 func (b *evalIOBudget) remaining() (int, int) {
@@ -202,10 +238,38 @@ func (b *evalIOBudget) consume(rows, payload int) {
 	b.mu.Unlock()
 }
 
+func (b *evalIOBudget) consumeSchema(rows int) {
+	if b == nil || rows <= 0 {
+		return
+	}
+	b.mu.Lock()
+	b.usedSchema += rows
+	b.mu.Unlock()
+}
+
+func (b *evalIOBudget) schemaRemaining() int {
+	if b == nil {
+		return unboundedLimit
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	rows := b.maxSchema - b.usedSchema
+	if rows < 0 {
+		rows = 0
+	}
+	return rows
+}
+
 func (b *evalIOBudget) reason() string {
 	rows, payload := b.remaining()
+	b.mu.Lock()
+	schemaRemaining := b.maxSchema - b.usedSchema
+	b.mu.Unlock()
 	if rows <= 0 {
 		return "max_rows_scanned"
+	}
+	if schemaRemaining <= 0 {
+		return "max_schema_rows_read"
 	}
 	if payload <= 0 {
 		return "max_payload_bytes"
@@ -287,12 +351,30 @@ func handoffReserve(timeout time.Duration) time.Duration {
 }
 
 // Evaluate executes a bounded union evaluation with snapshot consistency checks.
+func validateEvalBudget(budget domain.EvalBudget) error {
+	if budget.MaxVisitedEntities < 0 || budget.MaxEdgesRead < 0 || budget.MaxFactsRead < 0 ||
+		budget.MaxRowsScanned < 0 || budget.MaxSchemaRowsRead < 0 || budget.MaxPayloadBytes < 0 ||
+		budget.MaxCreatedFacts < 0 {
+		return fmt.Errorf("%w: budget limits must be non-negative", domain.ErrInvalidInput)
+	}
+	if budget.MaxHops != nil && (*budget.MaxHops < 0 || *budget.MaxHops > domain.MaxExpandHops) {
+		return fmt.Errorf("%w: max_hops must be between 0 and %d", domain.ErrInvalidInput, domain.MaxExpandHops)
+	}
+	return nil
+}
+
 func (c *EvalCoordinator) Evaluate(
 	ctx context.Context,
 	principal protocol.CallerPrincipal,
 	req domain.ScopeRequest,
 ) (domain.UnionEvalResult, EvalCostMetrics, error) {
 	start := time.Now()
+	if err := validateEvalBudget(req.Budget); err != nil {
+		return domain.UnionEvalResult{}, EvalCostMetrics{}, err
+	}
+	if req.Budget.MaxSchemaRowsRead == 0 {
+		req.Budget.MaxSchemaRowsRead = defaultMaxSchemaRowsRead
+	}
 	deadlineCtx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
 	workTimeout := c.timeout - handoffReserve(c.timeout)
@@ -320,6 +402,160 @@ func (c *EvalCoordinator) Evaluate(
 		return result, finalizeEvalCost(cost, start), nil
 	}
 	return domain.UnionEvalResult{}, finalizeEvalCost(cost, start), domain.ErrSnapshotConflict
+}
+
+// ReplayScopeCollection carries the bounded two-phase scope, the merged
+// catalog metadata and the measured cost used by dual-time process replay.
+type ReplayScopeCollection struct {
+	Scope           domain.CollectedScope
+	Cat             domain.CatalogState
+	Meta            domain.EntityMeta
+	Cost            EvalCostMetrics
+	Budget          *evalIOBudget
+	EvidenceClipped bool
+}
+
+func replayMembershipEntityIDs(scope domain.CollectedScope) []string {
+	seen := make(map[string]bool)
+	out := make([]string, 0)
+	for _, facts := range [][]domain.SignedFactRecord{scope.Facts, scope.WithdrawnFacts} {
+		for _, fact := range facts {
+			if strings.TrimSpace(fact.Predicate) != "part_of" {
+				continue
+			}
+			indexes := fact.EntityArgIndexes
+			if len(indexes) == 0 {
+				for i := range fact.Args {
+					indexes = append(indexes, i)
+				}
+			}
+			for _, idx := range indexes {
+				if idx < 0 || idx >= len(fact.Args) {
+					continue
+				}
+				id := strings.TrimSpace(fact.Args[idx])
+				if id == "" || seen[id] {
+					continue
+				}
+				seen[id] = true
+				out = append(out, id)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// CollectReplayScope runs the two-phase bounded collector rooted at one
+// process instance. The root entity and its owner space are resolved from a
+// single scoped catalog read so every wire read stays inside the caller's
+// shared deadline and IO budget.
+func (c *EvalCoordinator) CollectReplayScope(
+	workCtx context.Context,
+	principal protocol.CallerPrincipal,
+	instanceID string,
+	cost *EvalCostMetrics,
+	budget *evalIOBudget,
+) (ReplayScopeCollection, error) {
+	hops := 2
+	req := domain.ScopeRequest{
+		Mode:          domain.ScopeModeRoots,
+		RootEntityIDs: []string{instanceID},
+		Budget: domain.EvalBudget{
+			MaxHops:           &hops,
+			MaxSchemaRowsRead: defaultMaxSchemaRowsRead,
+		},
+	}
+	if cost == nil {
+		cost = newEvalCostMetrics()
+	}
+	if budget == nil {
+		budget = newEvalIOBudget(req.Budget)
+	}
+	catalogReq := scopedCatalogRequest(principal, req, nil)
+	snap, err := runBoundedCatalogSnapshot(workCtx, c.client, catalogReq, cost, budget)
+	if err != nil {
+		return ReplayScopeCollection{Cost: finalizeEvalCost(cost, time.Now()), Budget: budget}, err
+	}
+	meta, ok := snap.Catalog.EntityRegistry[instanceID]
+	if !ok || meta.EntityID == "" || !wikiCanReadEntity(snap.Catalog, principal, instanceID) {
+		return ReplayScopeCollection{Cost: finalizeEvalCost(cost, time.Now()), Budget: budget}, domain.ErrEntityNotFound
+	}
+	req.ViewerSpacePath = meta.OwnerSpacePath
+	scopeCatalog := replayScopeCatalog(snap.Catalog, principal)
+	reader := c.newReader(workCtx, scopeCatalog, principal, req.ViewerSpacePath, cost)
+	reader.replayScope = true
+	reader.budget = budget
+	reader.enableScopedCatalog(snap.Generation, snap.ScopedEntityIDs, catalogReq.EntityIDs)
+	scope, err := runBoundedCollection(workCtx, reader, scopeCatalog, principal, req)
+	if err != nil {
+		return ReplayScopeCollection{Cat: reader.catalogSnapshot(), Meta: meta, Cost: finalizeEvalCost(cost, time.Now()), Budget: budget}, err
+	}
+	if budget.exceeded() && !scope.Usage.Truncated {
+		scope.Usage.Truncated = true
+		scope.Usage.TruncationReason = budget.reason()
+	}
+	if membershipIDs := replayMembershipEntityIDs(scope); len(membershipIDs) > 0 {
+		if err := reader.ensureCatalogEntities(membershipIDs); err != nil {
+			if errors.Is(err, errQueryBudgetExhausted) || budget.exceeded() {
+				if !scope.Usage.Truncated {
+					scope.Usage.Truncated = true
+					scope.Usage.TruncationReason = budget.reason()
+				}
+			} else {
+				return ReplayScopeCollection{Cat: reader.catalogSnapshot(), Meta: meta, Cost: finalizeEvalCost(cost, time.Now()), Budget: budget}, err
+			}
+		}
+	}
+	return ReplayScopeCollection{
+		Scope:  scope,
+		Cat:    reader.catalogSnapshot(),
+		Meta:   meta,
+		Cost:   finalizeEvalCost(cost, time.Now()),
+		Budget: budget,
+	}, nil
+}
+
+func replayScopeCatalog(cat domain.CatalogState, principal protocol.CallerPrincipal) domain.CatalogState {
+	out := cat.Clone()
+	normalizeReplayScopeCatalog(&out, principal)
+	return out
+}
+
+func normalizeReplayScopeCatalog(cat *domain.CatalogState, principal protocol.CallerPrincipal) {
+	if cat == nil {
+		return
+	}
+	readableSpaces := make(map[string]bool, len(cat.Spaces))
+	for path := range cat.Spaces {
+		perm, err := domain.EffectivePermissions(*cat, principal, path)
+		if err == nil && perm.Has(domain.PermRead) {
+			readableSpaces[path] = true
+		}
+	}
+	for path, node := range cat.Spaces {
+		if !readableSpaces[path] || node.PackageVisibility != domain.VisibilityPrivate {
+			continue
+		}
+		node.PackageVisibility = domain.VisibilityPublic
+		cat.Spaces[path] = node
+	}
+	for id, meta := range cat.EntityRegistry {
+		if !readableSpaces[meta.OwnerSpacePath] || meta.Visibility != domain.VisibilityPrivate {
+			continue
+		}
+		meta.Visibility = domain.VisibilityPublic
+		cat.EntityRegistry[id] = meta
+	}
+}
+
+func (r *actorBoundedGraphReader) catalogSnapshot() domain.CatalogState {
+	if r == nil {
+		return domain.CatalogState{}
+	}
+	r.catMu.Lock()
+	defer r.catMu.Unlock()
+	return r.cat.Clone()
 }
 
 func (c *EvalCoordinator) evaluateAttempt(
@@ -579,6 +815,7 @@ func (c *EvalCoordinator) budgetStopResult(
 			manifest = timeoutManifest(req, state.cat, state.reader)
 		}
 		usage.RowsRead = scope.Usage.RowsRead
+		usage.SchemaRowsRead = scope.Usage.SchemaRowsRead
 		usage.PayloadBytes = scope.Usage.PayloadBytes
 	}
 	return domain.UnionEvalResult{
@@ -998,6 +1235,46 @@ func runBoundedCatalogSnapshot(
 	}
 }
 
+// LoadReplayCatalogEntities refreshes scoped authorization and ownership
+// metadata for entities discovered while reading historical replay claims.
+func (c *EvalCoordinator) LoadReplayCatalogEntities(
+	ctx context.Context,
+	principal protocol.CallerPrincipal,
+	cat *domain.CatalogState,
+	entityIDs []string,
+	cost *EvalCostMetrics,
+	budget *evalIOBudget,
+) error {
+	if c == nil || cat == nil || len(entityIDs) == 0 {
+		return nil
+	}
+	missing := make([]string, 0, len(entityIDs))
+	seen := make(map[string]bool)
+	for _, raw := range entityIDs {
+		id := strings.TrimSpace(raw)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		if _, ok := cat.EntityRegistry[id]; !ok {
+			missing = append(missing, id)
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	sort.Strings(missing)
+	req := catalog.GetCatalogReq{Caller: &principal, Scoped: true, EntityIDs: missing}
+	resp, err := runBoundedCatalogSnapshot(ctx, c.client, req, cost, budget)
+	if err != nil {
+		return err
+	}
+	if resp != nil {
+		mergeCatalogSnapshotMaps(cat, resp.Catalog)
+	}
+	return nil
+}
+
 type evalConsistencyOutcome struct {
 	status consistencyStatus
 	cat    domain.CatalogState
@@ -1216,6 +1493,7 @@ func finalizeEvalCost(cost *EvalCostMetrics, start time.Time) EvalCostMetrics {
 	rows, payload, wait := cost.snapshot()
 	return EvalCostMetrics{
 		RowsRead:       rows,
+		SchemaRowsRead: cost.schemaSnapshot(),
 		PayloadBytes:   payload,
 		ActorWaitMs:    wait.Milliseconds(),
 		TotalElapsedMs: time.Since(start).Milliseconds(),
@@ -1252,6 +1530,7 @@ type actorBoundedGraphReader struct {
 	metaMemo                   map[string]spaceMeta
 	includeUnreadablePeerLinks bool
 	afterTransport             func()
+	replayScope                bool
 
 	catMu             sync.Mutex
 	scopedCatalog     bool
@@ -1331,6 +1610,9 @@ func (r *actorBoundedGraphReader) ensureCatalogEntities(entityIDs []string) erro
 		r.catalogDrifted = true
 	}
 	mergeCatalogSnapshotMaps(&r.cat, resp.Catalog)
+	if r.replayScope {
+		normalizeReplayScopeCatalog(&r.cat, r.caller)
+	}
 	for _, id := range missing {
 		r.loadedCatalogIDs[id] = true
 	}
@@ -1376,6 +1658,9 @@ func (r *actorBoundedGraphReader) ensureCatalogEvidence(origin, claimID string) 
 		r.catalogDrifted = true
 	}
 	mergeCatalogSnapshotMaps(&r.cat, resp.Catalog)
+	if r.replayScope {
+		normalizeReplayScopeCatalog(&r.cat, r.caller)
+	}
 	if r.loadedEvidence == nil {
 		r.loadedEvidence = make(map[string]bool)
 	}
@@ -1702,6 +1987,47 @@ func (r *actorBoundedGraphReader) querySliceMeasured(
 	return r.querySpaceMeasured(spacePath, req)
 }
 
+// queryBusinessClaimsMeasured reads the phase-1 business-only page through the
+// dedicated QueryBusinessClaims RPC implemented on both the in-memory router
+// and the persistent SpaceActorServer. The actor excludes instance_of,
+// subtype_of and process_bind before scanning or serializing rows, so schema
+// postings never consume Phase 1 allowance on either host.
+func (r *actorBoundedGraphReader) queryBusinessClaimsMeasured(
+	spacePath string,
+	req space.QuerySpaceReq,
+) (*space.QuerySpaceResp, SpaceQueryAccounting, error) {
+	req.Kind = space.QueryActiveClaims
+	if err := r.checkContext(); err != nil {
+		return nil, SpaceQueryAccounting{}, err
+	}
+	req.SpacePath = spacePath
+	if !r.canAffordQuery(spacePath, req) {
+		return nil, SpaceQueryAccounting{}, errQueryBudgetExhausted
+	}
+	reqBytes, rpcID := r.chargeRequest(spacePath, req)
+	raw, acct, err := r.client.QueryBusinessClaimsRawMeasured(r.ctx, spacePath, req)
+	r.chargeTransport(acct, reqBytes, rpcID)
+	if err != nil {
+		if r.budgetExceeded() {
+			return nil, acct, errQueryBudgetExhausted
+		}
+		return nil, acct, err
+	}
+	r.runAfterTransport()
+	var resp space.QuerySpaceResp
+	if decodeErr := json.Unmarshal(raw, &resp); decodeErr != nil {
+		if r.budgetExceeded() {
+			return nil, acct, errQueryBudgetExhausted
+		}
+		return nil, acct, fmt.Errorf("server: decode QueryBusinessClaims response: %w", decodeErr)
+	}
+	r.chargeDecodedRows(resp.RowsRead)
+	if r.budgetExceeded() {
+		return nil, acct, errQueryBudgetExhausted
+	}
+	return &resp, acct, nil
+}
+
 type locatorGroup struct {
 	locators  map[string]domain.FactLocator
 	entityIDs []string
@@ -1713,15 +2039,9 @@ func (r *actorBoundedGraphReader) visibleLocatorGroups(
 	return r.locatorGroups(entityIDs, false)
 }
 
-// visibleNeighborLocatorGroups keeps only locators that can yield a confirmed
-// edge. Unary and candidate claims cannot produce a neighbor edge, so querying
-// them would only add actor traffic.
-// indexedLocatorEntityIDs returns every entity referenced by the already
-// loaded fact locators for entityIDs so scoped catalog metadata can be fetched
-// before per-locator permission checks run.
-func (r *actorBoundedGraphReader) indexedLocatorEntityIDs(
+func (r *actorBoundedGraphReader) indexedLocatorEntityIDsMode(
 	entityIDs []string,
-	neighborsOnly bool,
+	neighborsOnly, businessOnly bool,
 ) []string {
 	r.catMu.Lock()
 	defer r.catMu.Unlock()
@@ -1729,6 +2049,9 @@ func (r *actorBoundedGraphReader) indexedLocatorEntityIDs(
 	out := make([]string, 0)
 	for _, entityID := range entityIDs {
 		for _, loc := range r.cat.EntityFactIndex[entityID] {
+			if businessOnly && isSchemaBindingLocatorPredicate(loc.Predicate) {
+				continue
+			}
 			if neighborsOnly && (len(loc.EntityArgIDs) < 2 ||
 				loc.Predicate == "" || strings.HasPrefix(loc.Predicate, candidatePredicate)) {
 				continue
@@ -1746,20 +2069,30 @@ func (r *actorBoundedGraphReader) indexedLocatorEntityIDs(
 	return out
 }
 
-func (r *actorBoundedGraphReader) visibleNeighborLocatorGroups(
-	entityIDs []string,
-) map[string]*locatorGroup {
-	return r.locatorGroups(entityIDs, true)
-}
-
 func (r *actorBoundedGraphReader) locatorGroups(
 	entityIDs []string,
 	neighborsOnly bool,
+) map[string]*locatorGroup {
+	return r.locatorGroupsMode(entityIDs, neighborsOnly, false)
+}
+
+func (r *actorBoundedGraphReader) businessLocatorGroups(
+	entityIDs []string,
+) map[string]*locatorGroup {
+	return r.locatorGroupsMode(entityIDs, false, true)
+}
+
+func (r *actorBoundedGraphReader) locatorGroupsMode(
+	entityIDs []string,
+	neighborsOnly, businessOnly bool,
 ) map[string]*locatorGroup {
 	groups := make(map[string]*locatorGroup)
 	entitySeen := make(map[string]map[string]bool)
 	for _, entityID := range entityIDs {
 		for _, loc := range r.cat.EntityFactIndex[entityID] {
+			if businessOnly && isSchemaBindingLocatorPredicate(loc.Predicate) {
+				continue
+			}
 			if neighborsOnly && (len(loc.EntityArgIDs) < 2 ||
 				loc.Predicate == "" || strings.HasPrefix(loc.Predicate, candidatePredicate)) {
 				continue
@@ -1786,6 +2119,15 @@ func (r *actorBoundedGraphReader) locatorGroups(
 		sort.Strings(group.entityIDs)
 	}
 	return groups
+}
+
+func isSchemaBindingLocatorPredicate(predicate string) bool {
+	switch predicate {
+	case "instance_of", "subtype_of", "process_bind":
+		return true
+	default:
+		return false
+	}
 }
 
 func (r *actorBoundedGraphReader) locatorReadable(loc domain.FactLocator) bool {
@@ -2045,8 +2387,29 @@ func (s *groupClaimFetch) appendGroundedFacts(facts []domain.SignedFactRecord) {
 		s.seen[fact.ClaimID] = true
 		s.seenFacts[fact.ClaimID] = true
 		fact.PeerLinkID = loc.PeerLinkID
+		fact.EntityArgIndexes = groundedEntityArgIndexes(fact, loc)
 		s.facts = append(s.facts, fact)
 	}
+}
+
+func groundedEntityArgIndexes(fact domain.SignedFactRecord, loc domain.FactLocator) []int {
+	if len(loc.EntityArgIDs) == 0 {
+		return fact.EntityArgIndexes
+	}
+	entityArgs := make(map[string]bool, len(loc.EntityArgIDs))
+	for _, id := range loc.EntityArgIDs {
+		entityArgs[id] = true
+	}
+	indexes := make([]int, 0, len(loc.EntityArgIDs))
+	for i, arg := range fact.Args {
+		if entityArgs[arg] {
+			indexes = append(indexes, i)
+		}
+	}
+	if len(indexes) == 0 {
+		return fact.EntityArgIndexes
+	}
+	return indexes
 }
 
 type entityFactRead struct {
@@ -2063,6 +2426,24 @@ func (r *actorBoundedGraphReader) BatchReadEntityFactsBounded(
 	entityIDs []string,
 	limits domain.ReadLimits,
 ) ([]domain.SignedFactRecord, int, int, bool, error) {
+	return r.readEntityFactsBounded(entityIDs, limits, false)
+}
+
+// ReadBusinessEntityFactsBounded fetches active non-schema fact slices for
+// selected entities. Schema bindings are excluded before storage I/O so Phase
+// 1 of the two-phase scope collector cannot pull reverse type postings.
+func (r *actorBoundedGraphReader) ReadBusinessEntityFactsBounded(
+	entityIDs []string,
+	limits domain.ReadLimits,
+) ([]domain.SignedFactRecord, int, int, bool, error) {
+	return r.readEntityFactsBounded(entityIDs, limits, true)
+}
+
+func (r *actorBoundedGraphReader) readEntityFactsBounded(
+	entityIDs []string,
+	limits domain.ReadLimits,
+	businessOnly bool,
+) ([]domain.SignedFactRecord, int, int, bool, error) {
 	if err := r.checkContext(); err != nil {
 		return nil, 0, 0, false, err
 	}
@@ -2077,10 +2458,13 @@ func (r *actorBoundedGraphReader) BatchReadEntityFactsBounded(
 	if err := r.ensureCatalogEntities(entityIDs); err != nil {
 		return nil, 0, 0, false, err
 	}
-	if err := r.ensureCatalogEntities(r.indexedLocatorEntityIDs(entityIDs, false)); err != nil {
+	if err := r.ensureCatalogEntities(r.indexedLocatorEntityIDsMode(entityIDs, false, businessOnly)); err != nil {
 		return nil, 0, 0, false, err
 	}
 	groups := r.visibleLocatorGroups(entityIDs)
+	if businessOnly {
+		groups = r.businessLocatorGroups(entityIDs)
+	}
 	if err := r.ensureCatalogEntities(locatorGroupEndpointIDs(groups)); err != nil {
 		return nil, 0, 0, false, err
 	}
@@ -2105,6 +2489,554 @@ func (r *actorBoundedGraphReader) BatchReadEntityFactsBounded(
 		return nil, acc.rows, acc.payload, false, err
 	}
 	return acc.facts, acc.rows, acc.payload, acc.truncated, nil
+}
+
+// LookupBusinessFactLocators returns readable non-schema locators for entityIDs.
+func (r *actorBoundedGraphReader) LookupBusinessFactLocators(entityIDs []string) []domain.FactLocator {
+	if r == nil || len(entityIDs) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool)
+	out := make([]domain.FactLocator, 0)
+	for _, entityID := range uniqueSortedStrings(entityIDs) {
+		for _, loc := range r.cat.EntityFactIndex[entityID] {
+			if isSchemaBindingLocatorPredicate(loc.Predicate) || !r.locatorReadable(loc) {
+				continue
+			}
+			key := loc.OriginSpacePath + "\x00" + loc.ClaimID + "\x00" + loc.Predicate + "\x00" + string(loc.Polarity)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, loc)
+		}
+	}
+	return out
+}
+
+// ReadBusinessSpaceFactsBounded reads bounded non-schema space facts.
+func (r *actorBoundedGraphReader) ReadBusinessSpaceFactsBounded(
+	spacePath, caseID string,
+	limits domain.ReadLimits,
+) ([]domain.SignedFactRecord, int, int, bool, error) {
+	return r.readSpaceFactsBoundedMode(spacePath, caseID, limits, true)
+}
+
+// ReadBusinessFactsByLocatorsBounded reads the exact business locators within
+// ReadLimits, grouped by origin space.
+func (r *actorBoundedGraphReader) ReadBusinessFactsByLocatorsBounded(
+	locators []domain.FactLocator,
+	caseID string,
+	limits domain.ReadLimits,
+) ([]domain.SignedFactRecord, int, int, bool, error) {
+	if err := r.checkContext(); err != nil {
+		return nil, 0, 0, false, err
+	}
+	if len(locators) == 0 {
+		return nil, 0, 0, false, nil
+	}
+	clipped, exhausted := r.clipLimits(limits)
+	if exhausted {
+		return nil, 0, 0, true, nil
+	}
+	limits = clipped
+	groups := make(map[string]*locatorGroup)
+	for _, loc := range locators {
+		if isSchemaBindingLocatorPredicate(loc.Predicate) || !r.locatorReadable(loc) {
+			continue
+		}
+		group := groups[loc.OriginSpacePath]
+		if group == nil {
+			group = &locatorGroup{locators: make(map[string]domain.FactLocator)}
+			groups[loc.OriginSpacePath] = group
+		}
+		group.locators[loc.ClaimID] = loc
+		for _, id := range loc.EntityArgIDs {
+			if id != "" && !slices.Contains(group.entityIDs, id) {
+				group.entityIDs = append(group.entityIDs, id)
+			}
+		}
+	}
+	for _, group := range groups {
+		sort.Strings(group.entityIDs)
+	}
+	acc := &entityFactRead{
+		reader: r,
+		limits: limits,
+		facts:  make([]domain.SignedFactRecord, 0),
+	}
+	for _, sp := range sortedGroups(groups) {
+		if budgetExhausted(len(acc.facts), acc.rows, acc.payload, limits) {
+			acc.truncated = true
+			break
+		}
+		if err := acc.readGroup(sp, groups[sp]); err != nil {
+			return nil, acc.rows, acc.payload, false, err
+		}
+		if acc.truncated {
+			break
+		}
+	}
+	return acc.facts, acc.rows, acc.payload, acc.truncated, nil
+}
+
+// LoadSchemaDependenciesBounded implements domain.BoundedSchemaDependencyReader.
+// It queries SpaceActor.QuerySchemaDependencies for selected business entities
+// and follows discovered forward schema targets (types, parents, process
+// definitions) without re-enqueueing them into business traversal.
+func (r *actorBoundedGraphReader) LoadSchemaDependenciesBounded(
+	entityIDs []string,
+	limits domain.ReadLimits,
+) ([]domain.SignedFactRecord, int, int, bool, error) {
+	if err := r.checkContext(); err != nil {
+		return nil, 0, 0, false, err
+	}
+	if len(entityIDs) == 0 {
+		return nil, 0, 0, false, nil
+	}
+	if limits.MaxRows <= 0 || limits.MaxRecords <= 0 {
+		return nil, 0, 0, true, nil
+	}
+	state := schemaDependencyReadState{
+		limits: limits, queried: make(map[string]bool), seenFacts: make(map[string]bool),
+	}
+	frontier := uniqueSortedStrings(entityIDs)
+	originSpaces := make(map[string]map[string]bool)
+	for len(frontier) > 0 {
+		batches := r.schemaBatchesForFrontier(frontier, originSpaces, state.queried)
+		if len(batches) == 0 {
+			break
+		}
+		nextFrontier, nextOrigins, stop, err := r.loadSchemaBatches(batches, &state)
+		if err != nil || stop {
+			return state.facts, state.rowsRead, state.payload, state.truncated, err
+		}
+		frontier = uniqueSortedStrings(nextFrontier)
+		originSpaces = nextOrigins
+	}
+	return state.facts, state.rowsRead, state.payload, state.truncated, nil
+}
+
+type schemaDependencyReadState struct {
+	limits    domain.ReadLimits
+	queried   map[string]bool
+	seenFacts map[string]bool
+	facts     []domain.SignedFactRecord
+	rowsRead  int
+	payload   int
+	truncated bool
+}
+
+func (r *actorBoundedGraphReader) loadSchemaBatches(
+	batches map[string][]string,
+	state *schemaDependencyReadState,
+) ([]string, map[string]map[string]bool, bool, error) {
+	nextFrontier := make([]string, 0)
+	nextOrigins := make(map[string]map[string]bool)
+	for _, spacePath := range sortedMapKeys(batches) {
+		frontier, origins, stop, err := r.loadSchemaBatch(spacePath, batches[spacePath], state)
+		if err != nil || stop {
+			return frontier, origins, stop, err
+		}
+		nextFrontier = append(nextFrontier, frontier...)
+		mergeSchemaOrigins(nextOrigins, origins)
+	}
+	return nextFrontier, nextOrigins, false, nil
+}
+
+func (r *actorBoundedGraphReader) loadSchemaBatch(
+	spacePath string,
+	batch []string,
+	state *schemaDependencyReadState,
+) ([]string, map[string]map[string]bool, bool, error) {
+	if len(batch) == 0 {
+		return nil, nil, false, nil
+	}
+	for _, id := range batch {
+		state.queried[spacePath+"\x00"+id] = true
+	}
+	if !r.spaceHasSchemaOntology(spacePath) {
+		return nil, nil, false, nil
+	}
+	limit := r.schemaBatchLimit(state)
+	if limit <= 0 {
+		state.truncated = true
+		return nil, nil, true, nil
+	}
+	resp, payload, err := r.querySchemaDepsMeasured(spacePath, space.QuerySchemaDepsReq{EntityIDs: batch, Limit: limit})
+	state.payload += payload
+	if err != nil {
+		if errors.Is(err, errQueryBudgetExhausted) {
+			state.truncated = true
+			return nil, nil, true, nil
+		}
+		return nil, nil, false, err
+	}
+	r.recordSchemaTargetFootprints(resp.Facts, spacePath)
+	state.rowsRead += resp.RowsRead
+	nextFrontier, nextOrigins := state.ingestSchemaFacts(resp.Facts, spacePath)
+	if resp.Truncated || resp.NextCursor != "" {
+		state.truncated = true
+	}
+	if !state.exhausted() {
+		return nextFrontier, nextOrigins, false, nil
+	}
+	if len(nextFrontier) > 0 || alreadyQueuedTargets(nextOrigins, state.queried) {
+		state.truncated = true
+	}
+	return nil, nil, true, nil
+}
+
+func (r *actorBoundedGraphReader) schemaBatchLimit(state *schemaDependencyReadState) int {
+	limit := state.limits.MaxRows - state.rowsRead
+	if remainingRecords := state.limits.MaxRecords - len(state.facts); remainingRecords < limit {
+		limit = remainingRecords
+	}
+	if r.budget != nil {
+		if schemaRemaining := r.budget.schemaRemaining(); schemaRemaining < limit {
+			limit = schemaRemaining
+		}
+	}
+	return limit
+}
+
+// spaceHasSchemaOntology reports whether the cached ontology for a space (or
+// any of its imported ontologies) declares a schema-binding predicate. Spaces
+// without one cannot hold valid instance_of, subtype_of or process_bind claims,
+// so Phase 2 can skip a schema RPC that would only scan and return no rows.
+func (r *actorBoundedGraphReader) spaceHasSchemaOntology(spacePath string) bool {
+	seen := make(map[string]bool)
+	queue := []string{spacePath}
+	for len(queue) > 0 {
+		path := queue[0]
+		queue = queue[1:]
+		if path == "" || seen[path] {
+			continue
+		}
+		seen[path] = true
+		if r.cachedOntologyHasSchemaPredicate(path) {
+			return true
+		}
+		if node, ok := r.cat.Spaces[path]; ok {
+			for _, imp := range node.Imports {
+				queue = append(queue, imp.SpacePath)
+			}
+		}
+	}
+	return false
+}
+
+func (r *actorBoundedGraphReader) cachedOntologyHasSchemaPredicate(spacePath string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	prefix := spacePath + "\x1f"
+	for key, meta := range r.metaMemo {
+		if key != spacePath && !strings.HasPrefix(key, prefix) {
+			continue
+		}
+		if ontologyHasSchemaPredicate(meta.layer) {
+			return true
+		}
+	}
+	return false
+}
+
+func ontologyHasSchemaPredicate(layer domain.OntologyLayer) bool {
+	for _, predicate := range []string{"instance_of", "subtype_of", "process_bind"} {
+		if _, ok := layer.Terms[predicate]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *schemaDependencyReadState) exhausted() bool {
+	return s.rowsRead >= s.limits.MaxRows || len(s.facts) >= s.limits.MaxRecords
+}
+
+func (s *schemaDependencyReadState) ingestSchemaFacts(
+	source []domain.SignedFactRecord,
+	spacePath string,
+) ([]string, map[string]map[string]bool) {
+	nextFrontier := make([]string, 0)
+	nextOrigins := make(map[string]map[string]bool)
+	for _, fact := range source {
+		key := fact.Predicate + "\x00" + strings.Join(fact.Args, "\x00") + "\x00" + string(fact.Polarity)
+		if s.seenFacts[key] {
+			continue
+		}
+		if len(s.facts) >= s.limits.MaxRecords {
+			s.truncated = true
+			break
+		}
+		s.seenFacts[key] = true
+		s.facts = append(s.facts, fact)
+		s.recordSchemaTargets(fact, spacePath, &nextFrontier, nextOrigins)
+	}
+	return nextFrontier, nextOrigins
+}
+
+func (s *schemaDependencyReadState) recordSchemaTargets(
+	fact domain.SignedFactRecord,
+	spacePath string,
+	nextFrontier *[]string,
+	nextOrigins map[string]map[string]bool,
+) {
+	for _, target := range schemaDependencyTargets(fact) {
+		if target == "" {
+			continue
+		}
+		if nextOrigins[target] == nil {
+			nextOrigins[target] = make(map[string]bool)
+		}
+		if fact.OriginSpacePath != "" {
+			nextOrigins[target][fact.OriginSpacePath] = true
+		}
+		nextOrigins[target][spacePath] = true
+		if !slices.Contains(*nextFrontier, target) {
+			*nextFrontier = append(*nextFrontier, target)
+		}
+	}
+}
+
+func mergeSchemaOrigins(dst, src map[string]map[string]bool) {
+	for target, spaces := range src {
+		if dst[target] == nil {
+			dst[target] = make(map[string]bool)
+		}
+		for spacePath := range spaces {
+			dst[target][spacePath] = true
+		}
+	}
+}
+
+// recordSchemaTargetFootprints makes schema targets discovered in Phase 2
+// visible to the domain collector's package/ACL checks without issuing a
+// catalog read that would pull reverse instance_of postings for a type.
+func (r *actorBoundedGraphReader) recordSchemaTargetFootprints(
+	facts []domain.SignedFactRecord,
+	fallbackSpace string,
+) {
+	if r == nil || len(facts) == 0 {
+		return
+	}
+	r.catMu.Lock()
+	defer r.catMu.Unlock()
+	if r.cat.EntityFootprints == nil {
+		r.cat.EntityFootprints = make(map[string][]domain.FootprintEntry)
+	}
+	for _, fact := range facts {
+		if !isSchemaBindingLocatorPredicate(fact.Predicate) {
+			continue
+		}
+		origin := strings.TrimSpace(fact.OriginSpacePath)
+		if origin == "" {
+			origin = fallbackSpace
+		}
+		if origin == "" {
+			continue
+		}
+		for _, id := range schemaFactEntityIDs(fact) {
+			if id == "" {
+				continue
+			}
+			if _, ok := r.cat.EntityRegistry[id]; ok {
+				continue
+			}
+			if hasFootprintSpace(r.cat.EntityFootprints[id], origin) {
+				continue
+			}
+			r.cat.EntityFootprints[id] = append(r.cat.EntityFootprints[id], domain.FootprintEntry{
+				SpacePath: origin,
+				LinkKind:  domain.FootprintNative,
+				EdgeCount: 1,
+			})
+		}
+	}
+}
+
+func schemaFactEntityIDs(fact domain.SignedFactRecord) []string {
+	if len(fact.EntityArgIndexes) == 0 {
+		if len(fact.Args) < 2 {
+			return nil
+		}
+		return []string{strings.TrimSpace(fact.Args[0]), strings.TrimSpace(fact.Args[1])}
+	}
+	out := make([]string, 0, len(fact.EntityArgIndexes))
+	for _, idx := range fact.EntityArgIndexes {
+		if idx < 0 || idx >= len(fact.Args) {
+			continue
+		}
+		if id := strings.TrimSpace(fact.Args[idx]); id != "" {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func hasFootprintSpace(entries []domain.FootprintEntry, spacePath string) bool {
+	for _, entry := range entries {
+		if entry.SpacePath == spacePath {
+			return true
+		}
+	}
+	return false
+}
+
+func alreadyQueuedTargets(origins map[string]map[string]bool, queried map[string]bool) bool {
+	for target, spaces := range origins {
+		for spacePath := range spaces {
+			if !queried[spacePath+"\x00"+target] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (r *actorBoundedGraphReader) schemaBatchesForFrontier(
+	frontier []string,
+	originSpaces map[string]map[string]bool,
+	queried map[string]bool,
+) map[string][]string {
+	batches := make(map[string][]string)
+	for _, entityID := range frontier {
+		for _, spacePath := range r.schemaSpacesForEntity(entityID, originSpaces[entityID]) {
+			if queried[spacePath+"\x00"+entityID] {
+				continue
+			}
+			batches[spacePath] = append(batches[spacePath], entityID)
+		}
+	}
+	for spacePath, batch := range batches {
+		batches[spacePath] = uniqueSortedStrings(batch)
+	}
+	return batches
+}
+
+func (r *actorBoundedGraphReader) schemaSpacesForEntity(entityID string, origins map[string]bool) []string {
+	seen := make(map[string]bool)
+	spaces := make([]string, 0)
+	add := func(path string) {
+		if path == "" || seen[path] {
+			return
+		}
+		seen[path] = true
+		spaces = append(spaces, path)
+	}
+	for _, loc := range r.cat.EntityFactIndex[entityID] {
+		if !isSchemaBindingLocatorPredicate(loc.Predicate) || !r.locatorReadable(loc) {
+			continue
+		}
+		if len(loc.EntityArgIDs) > 0 && loc.EntityArgIDs[0] != entityID {
+			continue
+		}
+		add(loc.OriginSpacePath)
+	}
+	for path := range origins {
+		add(path)
+	}
+	if meta, ok := r.cat.EntityRegistry[entityID]; ok {
+		add(meta.OwnerSpacePath)
+	}
+	base := slices.Clone(spaces)
+	for _, path := range base {
+		if node, ok := r.cat.Spaces[path]; ok {
+			for _, imp := range node.Imports {
+				add(imp.SpacePath)
+			}
+		}
+	}
+	if len(spaces) == 0 {
+		for path := range r.cat.Spaces {
+			add(path)
+		}
+	}
+	sort.Strings(spaces)
+	return spaces
+}
+
+func sortedMapKeys[V any](m map[string]V) []string {
+	if len(m) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(m))
+	for key := range m {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func schemaDependencyTargets(fact domain.SignedFactRecord) []string {
+	if !isSchemaBindingLocatorPredicate(fact.Predicate) || len(fact.Args) < 2 {
+		return nil
+	}
+	if len(fact.EntityArgIndexes) > 0 && !slices.Contains(fact.EntityArgIndexes, 1) {
+		return nil
+	}
+	target := strings.TrimSpace(fact.Args[1])
+	if target == "" {
+		return nil
+	}
+	return []string{target}
+}
+
+func (r *actorBoundedGraphReader) querySchemaDepsMeasured(
+	spacePath string,
+	req space.QuerySchemaDepsReq,
+) (*space.QuerySchemaDepsResp, int, error) {
+	if err := r.checkContext(); err != nil {
+		return nil, 0, err
+	}
+	if len(req.EntityIDs) == 0 || req.Limit <= 0 {
+		return &space.QuerySchemaDepsResp{}, 0, nil
+	}
+	reqRaw, err := json.Marshal(req)
+	if err != nil {
+		return nil, 0, fmt.Errorf("server: marshal schema dependency request: %w", err)
+	}
+	if r.budget != nil {
+		rows, payload := r.budget.remaining()
+		if rows < 1 || r.budget.schemaRemaining() < 1 || payload < len(reqRaw) {
+			return nil, 0, errQueryBudgetExhausted
+		}
+	}
+	var rpcID int64
+	if r.cost != nil {
+		rpcID = r.cost.beginRPC()
+	}
+	resp, acct, err := r.client.QuerySchemaDependenciesMeasured(r.ctx, spacePath, req)
+	if r.cost != nil {
+		r.cost.endRPC(rpcID, 0, acct.WireBytes, acct.Wait)
+	}
+	if r.budget != nil {
+		r.budget.consume(0, acct.WireBytes)
+	}
+	if err != nil {
+		if r.budget != nil && r.budget.exceeded() {
+			return nil, acct.WireBytes, errQueryBudgetExhausted
+		}
+		return nil, acct.WireBytes, err
+	}
+	if resp == nil {
+		return &space.QuerySchemaDepsResp{}, acct.WireBytes, nil
+	}
+	if resp.RowsRead > 0 {
+		if r.cost != nil {
+			r.cost.add(resp.RowsRead, 0, 0)
+			r.cost.addSchemaRows(resp.RowsRead)
+		}
+		if r.budget != nil {
+			r.budget.consume(resp.RowsRead, 0)
+			r.budget.consumeSchema(resp.RowsRead)
+		}
+	}
+	if r.budget != nil && r.budget.exceeded() {
+		return nil, acct.WireBytes, errQueryBudgetExhausted
+	}
+	r.runAfterTransport()
+	return resp, acct.WireBytes, nil
 }
 
 func (s *entityFactRead) readGroup(sp string, group *locatorGroup) error {
@@ -2244,10 +3176,10 @@ func (r *actorBoundedGraphReader) preloadNeighborEntities(entityIDs []string) (m
 	if err := r.ensureCatalogEntities(entityIDs); err != nil {
 		return nil, err
 	}
-	if err := r.ensureCatalogEntities(r.indexedLocatorEntityIDs(entityIDs, true)); err != nil {
+	if err := r.ensureCatalogEntities(r.indexedLocatorEntityIDsMode(entityIDs, true, true)); err != nil {
 		return nil, err
 	}
-	groups := r.visibleNeighborLocatorGroups(entityIDs)
+	groups := r.locatorGroupsMode(entityIDs, true, true)
 	if err := r.ensureCatalogEntities(locatorGroupEndpointIDs(groups)); err != nil {
 		return nil, err
 	}
@@ -2600,13 +3532,17 @@ func peerLinkPairs(link domain.PeerLink, requested map[string]bool) []peerPair {
 	return pairs
 }
 
-func (r *actorBoundedGraphReader) readableLocatorsForOrigin(
+func (r *actorBoundedGraphReader) readableLocatorsForOriginMode(
 	spacePath string,
+	businessOnly bool,
 ) map[string]domain.FactLocator {
 	out := make(map[string]domain.FactLocator)
 	for _, locators := range r.cat.EntityFactIndex {
 		for _, loc := range locators {
 			if loc.OriginSpacePath != spacePath {
+				continue
+			}
+			if businessOnly && isSchemaBindingLocatorPredicate(loc.Predicate) {
 				continue
 			}
 			if _, exists := out[loc.ClaimID]; exists {
@@ -2622,20 +3558,29 @@ func (r *actorBoundedGraphReader) readableLocatorsForOrigin(
 
 // ReadSpaceFactsBounded reads bounded space-level claims and baselines.
 type spaceFactRead struct {
-	reader    *actorBoundedGraphReader
-	spacePath string
-	caseID    string
-	limits    domain.ReadLimits
-	locators  map[string]domain.FactLocator
-	facts     []domain.SignedFactRecord
-	rows      int
-	payload   int
-	truncated bool
+	reader       *actorBoundedGraphReader
+	spacePath    string
+	caseID       string
+	businessOnly bool
+	limits       domain.ReadLimits
+	locators     map[string]domain.FactLocator
+	facts        []domain.SignedFactRecord
+	rows         int
+	payload      int
+	truncated    bool
 }
 
 func (r *actorBoundedGraphReader) ReadSpaceFactsBounded(
 	spacePath, caseID string,
 	limits domain.ReadLimits,
+) ([]domain.SignedFactRecord, int, int, bool, error) {
+	return r.readSpaceFactsBoundedMode(spacePath, caseID, limits, false)
+}
+
+func (r *actorBoundedGraphReader) readSpaceFactsBoundedMode(
+	spacePath, caseID string,
+	limits domain.ReadLimits,
+	businessOnly bool,
 ) ([]domain.SignedFactRecord, int, int, bool, error) {
 	if err := r.checkContext(); err != nil {
 		return nil, 0, 0, false, err
@@ -2646,12 +3591,13 @@ func (r *actorBoundedGraphReader) ReadSpaceFactsBounded(
 	}
 	limits = clipped
 	acc := &spaceFactRead{
-		reader:    r,
-		spacePath: spacePath,
-		caseID:    caseID,
-		limits:    limits,
-		locators:  r.readableLocatorsForOrigin(spacePath),
-		facts:     make([]domain.SignedFactRecord, 0),
+		reader:       r,
+		spacePath:    spacePath,
+		caseID:       caseID,
+		businessOnly: businessOnly,
+		limits:       limits,
+		locators:     r.readableLocatorsForOriginMode(spacePath, businessOnly),
+		facts:        make([]domain.SignedFactRecord, 0),
 	}
 	if err := acc.readClaimPages(); err != nil {
 		return nil, acc.rows, acc.payload, false, err
@@ -2682,12 +3628,20 @@ func (s *spaceFactRead) readClaimPages() error {
 			s.truncated = true
 			return nil
 		}
-		resp, acct, err := s.reader.querySpaceMeasured(s.spacePath, space.QuerySpaceReq{
+		query := space.QuerySpaceReq{
 			Kind:                 space.QueryActiveClaims,
 			IncludeGroundedFacts: true,
 			Offset:               offset,
 			Limit:                limit,
-		})
+		}
+		var resp *space.QuerySpaceResp
+		var acct SpaceQueryAccounting
+		var err error
+		if s.businessOnly {
+			resp, acct, err = s.reader.queryBusinessClaimsMeasured(s.spacePath, query)
+		} else {
+			resp, acct, err = s.reader.querySpaceMeasured(s.spacePath, query)
+		}
 		if err != nil {
 			if errors.Is(err, errQueryBudgetExhausted) {
 				s.truncated = true
@@ -2700,7 +3654,7 @@ func (s *spaceFactRead) readClaimPages() error {
 		if err := s.reader.ensureCatalogEntities(factEntityArgIDs(resp.GroundedFacts)); err != nil {
 			return err
 		}
-		s.locators = s.reader.readableLocatorsForOrigin(s.spacePath)
+		s.locators = s.reader.readableLocatorsForOriginMode(s.spacePath, s.businessOnly)
 		var pageTruncated bool
 		s.facts, pageTruncated = s.reader.appendSpaceGroundedFacts(
 			s.facts, resp.GroundedFacts, s.spacePath, s.locators, s.limits,
@@ -2819,4 +3773,21 @@ func linkReadableBy(
 		}
 	}
 	return true
+}
+
+func uniqueSortedStrings(values []string) []string {
+	if len(values) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(values))
+	seen := make(map[string]bool, len(values))
+	for _, value := range values {
+		if value == "" || seen[value] {
+			continue
+		}
+		seen[value] = true
+		out = append(out, value)
+	}
+	sort.Strings(out)
+	return out
 }

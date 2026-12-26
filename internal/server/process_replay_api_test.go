@@ -20,6 +20,7 @@ import (
 	"github.com/lonegunmanb/erya/internal/actor/space"
 	"github.com/lonegunmanb/erya/internal/actorhost"
 	"github.com/lonegunmanb/erya/internal/domain"
+	"github.com/lonegunmanb/erya/internal/protocol"
 	"github.com/lonegunmanb/erya/internal/server"
 )
 
@@ -78,7 +79,7 @@ func requireReplay061(t *testing.T, f *wikiFixture, id string, status int, invar
 	t.Helper()
 	// Never hide a 404 produced by a mounted replay handler.
 	if status == http.StatusNotFound && !replayMounted061(f.handler, id) {
-		t.Skip("PENDING_IMPL: " + invariant)
+		t.Fatalf("replay route is not mounted for %s: %s", id, invariant)
 	}
 }
 
@@ -206,6 +207,13 @@ func TestProcessReplayAPI(t *testing.T) {
 	t.Run("two_phase_eval_high_fanout_row_count_bounded", testReplayFanout061)
 	t.Run("missing_historical_manifest_dependency_returns_explicit_error", testReplayMissingDependency061)
 	t.Run("unlocatable_cross_space_snapshot_returns_422", testReplayCrossSpace061)
+	t.Run("replay_ledger_bounded_under_unrelated_growth", testReplayLedgerBounded061)
+	t.Run("replay_dapr_host_dispatch_parity", testReplayDaprHostDispatch061)
+	t.Run("replay_historical_cut_ignores_later_withdrawals", testReplayHistoricalCut061)
+	t.Run("replay_tombstone_restore_and_truncation", testReplayTombstoneRestore061)
+	t.Run("replay_saved_snapshot_survives_later_directory", testReplaySavedSnapshotLaterDirectory061)
+	t.Run("replay_cross_directory_claim_identity", testReplayCrossDirectoryClaimIdentity061)
+	t.Run("replay_inaccessible_root_same_not_found", testReplayInaccessibleRoot061)
 }
 
 func testReplayBounded061(t *testing.T) {
@@ -514,10 +522,13 @@ const (
 
 type replayRead061 struct {
 	method                       string
+	space                        string
 	ids, claimIDs                []string
 	broad                        bool
+	truncated                    bool
 	rows, limit, records         int
 	catalogKeys, catalogPostings int
+	payloadBytes                 int
 	noise                        string
 }
 
@@ -585,8 +596,9 @@ func replayReadScope061(reads []replayRead061) error {
 
 type replayTrace061 struct {
 	relayInvoker
-	mu    sync.Mutex
-	reads []replayRead061
+	mu        sync.Mutex
+	reads     []replayRead061
+	wireBytes int
 }
 
 func replayDecodeRead061[Req, Resp any](body, raw []byte) (Req, Resp, error) {
@@ -600,6 +612,10 @@ func replayDecodeRead061[Req, Resp any](body, raw []byte) (Req, Resp, error) {
 
 func (w *replayTrace061) InvokeActor(ctx context.Context, actor, id, method string, body []byte) ([]byte, error) {
 	raw, err := w.relayInvoker.InvokeActor(ctx, actor, id, method, body)
+	wire := len(body) + len(raw)
+	w.mu.Lock()
+	w.wireBytes += wire
+	w.mu.Unlock()
 	if err != nil {
 		return raw, err
 	}
@@ -610,8 +626,8 @@ func (w *replayTrace061) InvokeActor(ctx context.Context, actor, id, method stri
 		if decodeErr != nil {
 			return nil, decodeErr
 		}
-		rec = replayRead061{method: method, ids: req.EntityIDs, broad: len(req.EntityIDs) == 0 || req.Limit <= 0,
-			rows: resp.RowsRead, limit: req.Limit, records: len(resp.Facts)}
+		rec = replayRead061{method: method, space: id, ids: req.EntityIDs, broad: len(req.EntityIDs) == 0 || req.Limit <= 0,
+			rows: resp.RowsRead, limit: req.Limit, records: len(resp.Facts), truncated: resp.Truncated, payloadBytes: wire}
 		rec.trackFacts(resp.Facts)
 	case actor == "SpaceActor" && method == "QuerySpace":
 		req, resp, decodeErr := replayDecodeRead061[space.QuerySpaceReq, space.QuerySpaceResp](body, raw)
@@ -619,12 +635,15 @@ func (w *replayTrace061) InvokeActor(ctx context.Context, actor, id, method stri
 			return nil, decodeErr
 		}
 		broad := req.Kind == space.QueryRawState || req.Kind == space.QueryEvalSnapshot || req.Kind == space.QueryReplayRule ||
-			req.Kind == space.QueryActiveClaims || resp.State != nil || resp.Snapshot != nil
+			resp.State != nil || resp.Snapshot != nil
+		if req.Kind == space.QueryActiveClaims {
+			broad = broad || !req.IncludeGroundedFacts || req.Limit <= 0
+		}
 		if req.Kind == space.QueryEntitySlice {
 			broad = broad || req.AllowedClaimIDs == nil || req.MaxRows <= 0 || len(req.EntityIDs) == 0
 		}
-		rec = replayRead061{method: string(req.Kind), ids: req.EntityIDs, broad: broad, rows: resp.RowsRead, limit: req.MaxRows,
-			records: len(resp.Claims) + len(resp.GroundedFacts)}
+		rec = replayRead061{method: string(req.Kind), space: id, ids: req.EntityIDs, broad: broad, rows: resp.RowsRead, limit: req.MaxRows,
+			records: len(resp.Claims) + len(resp.GroundedFacts), payloadBytes: wire}
 		rec.trackIDs(req.AllowedClaimIDs...)
 		rec.trackFacts(resp.GroundedFacts)
 		for _, claim := range resp.Claims {
@@ -632,12 +651,46 @@ func (w *replayTrace061) InvokeActor(ctx context.Context, actor, id, method stri
 			rec.trackIDs(claim.ID)
 			rec.trackIDs(claim.ArgMentionIDs...)
 		}
+	case actor == "SpaceActor" && method == "QueryBusinessClaims":
+		req, resp, decodeErr := replayDecodeRead061[space.QuerySpaceReq, space.QuerySpaceResp](body, raw)
+		if decodeErr != nil {
+			return nil, decodeErr
+		}
+		broad := req.Kind == space.QueryRawState || req.Kind == space.QueryEvalSnapshot || req.Kind == space.QueryReplayRule ||
+			resp.State != nil || resp.Snapshot != nil || req.Limit <= 0
+		rec = replayRead061{method: method, space: id, ids: req.EntityIDs, broad: broad, rows: resp.RowsRead, limit: req.Limit,
+			records: len(resp.Claims) + len(resp.GroundedFacts), payloadBytes: wire}
+		rec.trackFacts(resp.GroundedFacts)
+		for _, claim := range resp.Claims {
+			rec.claimIDs = append(rec.claimIDs, claim.ID)
+			rec.trackIDs(claim.ID)
+			rec.trackIDs(claim.ArgMentionIDs...)
+		}
+	case actor == "SpaceActor" && method == "QueryReplayLedger":
+		req, resp, decodeErr := replayDecodeRead061[server.ReplayLedgerReq, server.ReplayLedgerResp](body, raw)
+		if decodeErr != nil {
+			return nil, decodeErr
+		}
+		broad := req.MaxRows <= 0 || req.MaxRecords <= 0 || req.MaxPayloadBytes <= 0
+		rec = replayRead061{method: method, space: id, ids: req.EntityIDs, broad: broad, rows: resp.RowsRead,
+			limit: req.MaxRows, records: len(resp.Ledger.Claims) + len(resp.Ledger.Observations) + len(resp.Ledger.Mentions) + len(resp.Ledger.Tombstones),
+			truncated: resp.Truncated, payloadBytes: wire}
+		for claimID := range resp.Ledger.Claims {
+			rec.claimIDs = append(rec.claimIDs, claimID)
+		}
 	case actor == "SpaceCatalogActor" && method == catalogRead061:
 		req, resp, decodeErr := replayDecodeRead061[catalog.GetCatalogReq, catalog.GetCatalogResp](body, raw)
 		if decodeErr != nil {
 			return nil, decodeErr
 		}
-		rec = replayRead061{method: method, ids: req.EntityIDs, broad: !req.GenerationOnly && !req.Scoped}
+		rec = replayRead061{method: method, ids: req.EntityIDs, broad: !req.GenerationOnly && !req.Scoped, payloadBytes: wire}
+		rec.trackCatalog(resp)
+	case actor == "SpaceCatalogActor" && method == "GetEvaluationCatalogSnapshot":
+		req, resp, decodeErr := replayDecodeRead061[catalog.GetCatalogReq, catalog.GetCatalogResp](body, raw)
+		if decodeErr != nil {
+			return nil, decodeErr
+		}
+		rec = replayRead061{method: catalogRead061, ids: req.EntityIDs, broad: !req.GenerationOnly && !req.Scoped, payloadBytes: wire}
 		rec.trackCatalog(resp)
 	default:
 		return raw, nil
@@ -655,6 +708,14 @@ func (w *replayTrace061) takeReads() []replayRead061 {
 	reads := w.reads
 	w.reads = nil
 	return reads
+}
+
+func (w *replayTrace061) takeWireBytes() int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	total := w.wireBytes
+	w.wireBytes = 0
+	return total
 }
 
 func replayFanoutFixture061(t *testing.T) (*testAPI, *replayTrace061) {
@@ -737,8 +798,8 @@ func replayEval061(t *testing.T, api *testAPI, trace *replayTrace061, extra map[
 
 func requireSchemaPhase061(t *testing.T, api *testAPI, reads []replayRead061, invariant string) {
 	t.Helper()
-	if !replayMounted061(api.handler, leasingInstance) && !slices.ContainsFunc(reads, func(r replayRead061) bool { return r.method == schemaRead061 }) {
-		t.Skip("PENDING_IMPL: " + invariant)
+	if !slices.ContainsFunc(reads, func(r replayRead061) bool { return r.method == schemaRead061 }) {
+		t.Fatalf("schema phase read missing: %s", invariant)
 	}
 }
 
@@ -903,6 +964,13 @@ func TestProcessReplayAPI_Adversarial(t *testing.T) {
 	t.Run("permission_redaction", testReplayRedaction061)
 	t.Run("schema_budget_exhaustion", testReplayBudget061)
 	t.Run("shared_record_budget", testReplaySharedRecordBudget061)
+	t.Run("schema_physical_scan_budget", testReplaySchemaPhysicalBudget061)
+	t.Run("imported_schema_parent_without_fanout", testReplayImportedSchemaParent061)
+	t.Run("explicit_type_root_without_member_fanout", testReplayExplicitTypeRoot061)
+	t.Run("directory_phase_one_excludes_schema", testReplayDirectoryPhaseOne061)
+	t.Run("persistent_phase_one_business_page_parity", testReplayPersistentBusinessPage061)
+	t.Run("schema_wire_payload_budget", testReplaySchemaWirePayload061)
+	t.Run("negative_schema_budget_rejected", testReplayNegativeSchemaBudget061)
 }
 
 func testReplaySibling061(t *testing.T) {
@@ -1192,5 +1260,1074 @@ func assertReplayMatrix061(t *testing.T, got replayResponse061, tc replayMatrixC
 		}
 	} else if got.State != "pending" || len(got.Projections) > 0 {
 		t.Fatalf("case %s unexpectedly advanced: %+v", tc.outcome, got)
+	}
+}
+
+func replayBackingRows061(ledger domain.SpaceLedger) int {
+	return len(ledger.Claims) + len(ledger.Observations) + len(ledger.Mentions) + len(ledger.MentionLinks) + len(ledger.Tombstones)
+}
+
+type replayEvidenceStats061 struct {
+	calls        int
+	rows         int
+	records      int
+	payloadBytes int
+	overLimit    bool
+}
+
+func replayEvidenceReads061(reads []replayRead061) replayEvidenceStats061 {
+	var stats replayEvidenceStats061
+	for _, read := range reads {
+		if read.method != "QueryReplayLedger" {
+			continue
+		}
+		stats.calls++
+		stats.rows += read.rows
+		stats.records += read.records
+		stats.payloadBytes += read.payloadBytes
+		if read.limit <= 0 || read.rows > read.limit {
+			stats.overLimit = true
+		}
+	}
+	return stats
+}
+
+func replayReadSummary061(reads []replayRead061) []string {
+	out := make([]string, 0, len(reads))
+	for _, read := range reads {
+		out = append(out, fmt.Sprintf("%s(%s) rows=%d records=%d payload=%d", read.method, read.space, read.rows, read.records, read.payloadBytes))
+	}
+	return out
+}
+
+func replayReadShape061(reads []replayRead061) []replayRead061 {
+	out := make([]replayRead061, len(reads))
+	for i, read := range reads {
+		read.payloadBytes = 0
+		out[i] = read
+	}
+	return out
+}
+
+func replayReadVolumeInvariant061(
+	t *testing.T,
+	small, large replayCost061,
+	smallReads, largeReads []replayRead061,
+	label string,
+) {
+	t.Helper()
+	if small.RowsRead != large.RowsRead || small.SchemaRowsRead != large.SchemaRowsRead {
+		t.Fatalf("%s read volume changed: small=%+v large=%+v smallReads=%v largeReads=%v",
+			label, small, large, replayReadSummary061(smallReads), replayReadSummary061(largeReads))
+	}
+	if !reflect.DeepEqual(replayReadShape061(smallReads), replayReadShape061(largeReads)) {
+		t.Fatalf("%s read shape changed with unrelated members: smallReads=%v largeReads=%v",
+			label, replayReadSummary061(smallReads), replayReadSummary061(largeReads))
+	}
+	for i := range smallReads {
+		if diff := largeReads[i].payloadBytes - smallReads[i].payloadBytes; diff < -4 || diff > 4 {
+			t.Fatalf("%s read payload grew beyond epoch metadata digits: small=%v large=%v",
+				label, replayReadSummary061(smallReads), replayReadSummary061(largeReads))
+		}
+	}
+}
+
+func replayProjection061(projections []domain.TransitionProjection, eventID, ruleID string) (domain.TransitionProjection, bool) {
+	for _, projection := range projections {
+		if projection.EventID == eventID && projection.RuleID == ruleID {
+			return projection, true
+		}
+	}
+	return domain.TransitionProjection{}, false
+}
+
+func replayRecordBulkNoise061(t *testing.T, f *wikiFixture, n int) {
+	t.Helper()
+	const obs = "obs-061-bulk-noise"
+	m := domain.WriteMutation{Observations: []domain.Observation{spaceTestObservation(obs, leasingSpace, "Unrelated bulk evidence", adminPrincipal)}}
+	claimIDs := make([]string, 0, n)
+	for i := range n {
+		entity := fmt.Sprintf("person:061-bulk-%04d", i)
+		claimID := fmt.Sprintf("claim-061-bulk-%04d", i)
+		m.Mentions = append(m.Mentions, spaceTestMention(entity, obs, "person", entity))
+		m.Claims = append(m.Claims, spaceTestClaim(claimID, obs, "flagged", []string{entity}, domain.PolarityPositive, adminPrincipal))
+		claimIDs = append(claimIDs, claimID)
+	}
+	replayPersist061(t, f, leasingSpace, m)
+	tombstones := domain.WriteMutation{}
+	for i, claimID := range claimIDs {
+		tombstones.Tombstones = append(tombstones.Tombstones, domain.Tombstone{
+			ID:         fmt.Sprintf("tomb-061-bulk-%04d", i),
+			TargetID:   claimID,
+			TargetKind: domain.TargetClaim,
+			Reason:     "unrelated withdrawal",
+			Author:     adminPrincipal,
+		})
+	}
+	replayPersist061(t, f, leasingSpace, tombstones)
+}
+
+type replayLedgerBudget061 struct {
+	relayInvoker
+	maxRows   int
+	calls     int
+	overLimit bool
+}
+
+func (w *replayLedgerBudget061) InvokeActor(ctx context.Context, actor, id, method string, body []byte) ([]byte, error) {
+	if actor != "SpaceActor" || method != "QueryReplayLedger" {
+		return w.relayInvoker.InvokeActor(ctx, actor, id, method, body)
+	}
+	var req server.ReplayLedgerReq
+	if err := json.Unmarshal(body, &req); err != nil {
+		return nil, err
+	}
+	req.MaxRows = w.maxRows
+	req.MaxRecords = w.maxRows
+	forwarded, err := json.Marshal(req)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := w.relayInvoker.InvokeActor(ctx, actor, id, method, forwarded)
+	if err != nil {
+		return raw, err
+	}
+	var resp server.ReplayLedgerResp
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return nil, err
+	}
+	w.calls++
+	if resp.RowsRead > w.maxRows {
+		w.overLimit = true
+	}
+	return raw, nil
+}
+
+func testReplayLedgerBounded061(t *testing.T) {
+	f := newProcessPublishFixture(t)
+	replayBooking061(t, f)
+	replayViewing061(t, f, leasingSpace, domain.VisibilityPublic)
+	if err := f.cluster.WaitOutboxDrained(testOutboxDrainTimeout); err != nil {
+		t.Fatal(err)
+	}
+	baselineRows := replayBackingRows061(f.ledger(t, leasingSpace))
+	baseHandler := f.handler
+	trace := &replayTrace061{relayInvoker: f.cluster.Invoker()}
+	srv, err := server.NewServer(trace, server.Options{CollabStore: f.store})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.handler = srv.Handler()
+	req := replayRequest061{replayBusiness, replayReported, "", "state"}
+	status, raw := replayPost061(t, f, leasingInstance, adminHeaders(), req)
+	baseline := replayOK061(t, status, raw)
+	baselineReads := trace.takeReads()
+	baselineWire := trace.takeWireBytes()
+	baselineEvidence := replayEvidenceReads061(baselineReads)
+	if baseline.State != "viewed" || baselineEvidence.calls == 0 || baselineEvidence.overLimit || baselineEvidence.rows <= 0 || baselineEvidence.payloadBytes <= 0 {
+		t.Fatalf("baseline replay must select bounded evidence: state=%s evidence=%+v reads=%+v", baseline.State, baselineEvidence, baselineReads)
+	}
+	if err := replayReadScope061(baselineReads); err != nil {
+		t.Fatal(err)
+	}
+	assertReplayProjection061(t, baseline.Projections, "view", leasingInstance, leasingEvent, "pending_viewing", "viewed", replayRoom)
+
+	f.handler = baseHandler
+	replayRecordBulkNoise061(t, f, 1024)
+	f.handler = srv.Handler()
+	if err := f.cluster.WaitOutboxDrained(testOutboxDrainTimeout); err != nil {
+		t.Fatal(err)
+	}
+	grownRows := replayBackingRows061(f.ledger(t, leasingSpace))
+	if grownRows < baselineRows+2048 {
+		t.Fatalf("fixture did not grow backing rows by at least 2048: before=%d after=%d", baselineRows, grownRows)
+	}
+	status, raw = replayPost061(t, f, leasingInstance, adminHeaders(), req)
+	grown := replayOK061(t, status, raw)
+	grownReads := trace.takeReads()
+	grownWire := trace.takeWireBytes()
+	grownEvidence := replayEvidenceReads061(grownReads)
+	if grown.State != "viewed" || !reflect.DeepEqual(grown.Projections, baseline.Projections) {
+		t.Fatalf("unrelated growth changed replay: %s", raw)
+	}
+	if grownEvidence != baselineEvidence || grownWire != baselineWire {
+		t.Fatalf("unrelated growth changed selected evidence reads or wire bytes: baseline=%+v/%d grown=%+v/%d baselineReads=%v grownReads=%v",
+			baselineEvidence, baselineWire, grownEvidence, grownWire, replayReadSummary061(baselineReads), replayReadSummary061(grownReads))
+	}
+	if err := replayReadScope061(grownReads); err != nil {
+		t.Fatal(err)
+	}
+	for _, canary := range []string{"061-bulk", personNoise061, replayNoise061} {
+		if bytes.Contains(raw, []byte(canary)) {
+			t.Fatalf("replay response leaked unrelated evidence %q: %s", canary, raw)
+		}
+	}
+	if baseline.CostMetrics == nil || grown.CostMetrics == nil || grown.CostMetrics.RowsRead != baseline.CostMetrics.RowsRead ||
+		grown.CostMetrics.PayloadBytes != baseline.CostMetrics.PayloadBytes {
+		t.Fatalf("unrelated growth changed CostMetrics: baseline=%+v grown=%+v", baseline.CostMetrics, grown.CostMetrics)
+	}
+	if grown.CostMetrics.PayloadBytes < grownEvidence.payloadBytes {
+		t.Fatalf("CostMetrics omitted evidence payload: cost=%+v evidence=%+v", grown.CostMetrics, grownEvidence)
+	}
+
+	clamp := &replayLedgerBudget061{relayInvoker: f.cluster.Invoker(), maxRows: 1}
+	tightTrace := &replayTrace061{relayInvoker: clamp}
+	tightSrv, err := server.NewServer(tightTrace, server.Options{CollabStore: f.store})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.handler = tightSrv.Handler()
+	status, raw = replayPost061(t, f, leasingInstance, adminHeaders(), req)
+	tight := replayOK061(t, status, raw)
+	tightReads := tightTrace.takeReads()
+	tightEvidence := replayEvidenceReads061(tightReads)
+	if tight.InputCoverage == nil || tight.InputCoverage.Complete || tight.InputCoverage.Outcome != domain.CoverageOutcomeInsufficientCoverage ||
+		tight.CoverageProof == nil || tight.CoverageProof.Complete() || tight.CoverageProof.NotTruncated {
+		t.Fatalf("exhausted replay ledger budget must be incomplete and non-publishable: %s", raw)
+	}
+	if clamp.calls == 0 || clamp.overLimit || tightEvidence.overLimit || tightEvidence.rows > 1 || tightEvidence.records > 1 ||
+		!slices.ContainsFunc(tightReads, func(r replayRead061) bool { return r.method == "QueryReplayLedger" && r.truncated }) {
+		t.Fatalf("tight replay ledger exceeded its allowance or failed to signal truncation: clamp=%+v evidence=%+v reads=%+v", clamp, tightEvidence, tightReads)
+	}
+}
+
+type replayDaprHost061 struct {
+	relayInvoker
+	cluster *actorhost.MemCluster
+	mu      sync.Mutex
+	servers map[string]*actorhost.PersistentSpaceActorServerForTest
+	calls   int
+}
+
+func (w *replayDaprHost061) InvokeActor(ctx context.Context, actor, id, method string, body []byte) ([]byte, error) {
+	if actor != "SpaceActor" || method != "QueryReplayLedger" {
+		return w.relayInvoker.InvokeActor(ctx, actor, id, method, body)
+	}
+	w.mu.Lock()
+	srv := w.servers[id]
+	if srv == nil {
+		srv = actorhost.NewPersistentSpaceActorServerForTest(w.cluster.Space(id), id)
+		w.servers[id] = srv
+	}
+	w.calls++
+	w.mu.Unlock()
+	return actorhost.DispatchPersistentSpaceActorMethodForTest(ctx, srv, method, body)
+}
+
+func testReplayDaprHostDispatch061(t *testing.T) {
+	f := newProcessPublishFixture(t)
+	manifest := replayBooking061(t, f)
+	replayViewing061(t, f, leasingSpace, domain.VisibilityPublic)
+	snap := replaySnapshot061(t, f, manifest, "snapshot-061-dapr-parity", replayReported, map[string]uint64{leasingSpace: replayCut061(t, f, leasingSpace)})
+	if err := f.cluster.WaitOutboxDrained(testOutboxDrainTimeout); err != nil {
+		t.Fatal(err)
+	}
+	req := replayRequest061{replayBusiness, replayReported, snap.SnapshotID, "state"}
+	memStatus, memRaw := replayPost061(t, f, leasingInstance, adminHeaders(), req)
+	mem := replayOK061(t, memStatus, memRaw)
+
+	host := &replayDaprHost061{relayInvoker: f.cluster.Invoker(), cluster: f.cluster, servers: make(map[string]*actorhost.PersistentSpaceActorServerForTest)}
+	trace := &replayTrace061{relayInvoker: host}
+	srv, err := server.NewServer(trace, server.Options{CollabStore: f.store})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.handler = srv.Handler()
+	status, raw := replayPost061(t, f, leasingInstance, adminHeaders(), req)
+	got := replayOK061(t, status, raw)
+	reads := trace.takeReads()
+	if host.calls == 0 {
+		t.Fatal("replay did not dispatch QueryReplayLedger through the registered persistent SpaceActorServer")
+	}
+	if got.State != "viewed" || !reflect.DeepEqual(got.Projections, mem.Projections) {
+		t.Fatalf("persistent Dapr host replay diverged from the mem host: %s", raw)
+	}
+	assertReplayProjection061(t, got.Projections, "view", leasingInstance, leasingEvent, "pending_viewing", "viewed", replayRoom)
+	if got.CostMetrics == nil || mem.CostMetrics == nil || got.CostMetrics.RowsRead != mem.CostMetrics.RowsRead ||
+		got.CostMetrics.PayloadBytes != mem.CostMetrics.PayloadBytes {
+		t.Fatalf("host paths reported different measured cost: mem=%+v dapr=%+v", mem.CostMetrics, got.CostMetrics)
+	}
+	if !slices.ContainsFunc(reads, func(r replayRead061) bool { return r.method == "QueryReplayLedger" && r.rows > 0 && r.payloadBytes > 0 }) {
+		t.Fatalf("Dapr dispatch did not record bounded replay evidence: %+v", reads)
+	}
+}
+
+func testReplayHistoricalCut061(t *testing.T) {
+	t.Run("verified_cut_ignores_later_part_of_withdrawal", func(t *testing.T) {
+		f := newProcessPublishFixture(t)
+		manifest := replayBooking061(t, f)
+		replayViewing061(t, f, leasingSpace, domain.VisibilityPublic)
+		if err := f.cluster.WaitOutboxDrained(testOutboxDrainTimeout); err != nil {
+			t.Fatal(err)
+		}
+		cut := replayCut061(t, f, leasingSpace)
+		snap := replaySnapshot061(t, f, manifest, "snapshot-061-before-part-of-withdrawal", replayReported, map[string]uint64{leasingSpace: cut})
+		req := replayRequest061{replayBusiness, replayReported, snap.SnapshotID, "state"}
+		status, raw := replayPost061(t, f, leasingInstance, adminHeaders(), req)
+		before := replayOK061(t, status, raw)
+		beforeProjection, ok := replayProjection061(before.Projections, leasingEvent, "view")
+		if before.State != "viewed" || !ok {
+			t.Fatalf("pre-withdrawal control did not include the viewing projection: %s", raw)
+		}
+		stage6Retract(t, f.testAPI, leasingSpace, domain.TargetClaim, replayViewObs+"-part")
+		if err := f.cluster.WaitOutboxDrained(testOutboxDrainTimeout); err != nil {
+			t.Fatal(err)
+		}
+		status, raw = replayPost061(t, f, leasingInstance, adminHeaders(), req)
+		after := replayOK061(t, status, raw)
+		afterProjection, ok := replayProjection061(after.Projections, leasingEvent, "view")
+		if after.State != "viewed" || !ok || !reflect.DeepEqual(afterProjection, beforeProjection) {
+			t.Fatalf("later part_of withdrawal changed the verified cut's viewing provenance: before=%+v after=%+v raw=%s", beforeProjection, afterProjection, raw)
+		}
+	})
+	t.Run("snapshotless_next_day_correction_respects_knowledge_cut", func(t *testing.T) {
+		f := newProcessPublishFixture(t)
+		replayBooking061(t, f)
+		replayViewing061(t, f, leasingSpace, domain.VisibilityPublic)
+		earlyReq := replayRequest061{replayBusiness, replayReported, "", "state"}
+		status, raw := replayPost061(t, f, leasingInstance, adminHeaders(), earlyReq)
+		early := replayOK061(t, status, raw)
+		earlyProjection, ok := replayProjection061(early.Projections, leasingEvent, "view")
+		if early.State != "viewed" || !ok || !slices.Contains(earlyProjection.SupportingClaimIDs, replayRoom) {
+			t.Fatalf("pre-correction snapshotless cut must show room-301 support: %s", raw)
+		}
+		const fixObs = "obs-061-next-day-room-fix"
+		const fixClaim = "claim-061-next-day-room-302"
+		const fixTombstone = "tomb-061-next-day-room-301"
+		ledger := replayPersist061(t, f, leasingSpace, domain.WriteMutation{
+			Observations: []domain.Observation{spaceTestObservation(fixObs, leasingSpace, "Next-day correction: room 302", adminPrincipal)},
+			Claims:       []domain.Claim{replayRoomClaim061(fixClaim, fixObs, leasingEvent, "302", domain.PolarityPositive)},
+			Tombstones:   []domain.Tombstone{{ID: fixTombstone, TargetID: replayRoom, TargetKind: domain.TargetClaim, Reason: "wrong room", Author: adminPrincipal}},
+		})
+		replayTimestamp061(t, f, leasingSpace, ledger, fixObs, replayBusiness, replayFixed)
+		if err := f.cluster.WaitOutboxDrained(testOutboxDrainTimeout); err != nil {
+			t.Fatal(err)
+		}
+		status, raw = replayPost061(t, f, leasingInstance, adminHeaders(), earlyReq)
+		repeat := replayOK061(t, status, raw)
+		repeatProjection, ok := replayProjection061(repeat.Projections, leasingEvent, "view")
+		if repeat.State != "viewed" || !ok || !reflect.DeepEqual(repeatProjection, earlyProjection) {
+			t.Fatalf("later correction changed the earlier snapshotless cut: %s", raw)
+		}
+		status, raw = replayPost061(t, f, leasingInstance, adminHeaders(), replayRequest061{replayBusiness, replayFixed, "", "state"})
+		late := replayOK061(t, status, raw)
+		_, hasView := replayProjection061(late.Projections, leasingEvent, "view")
+		if late.State == "viewed" || hasView || bytes.Contains(raw, []byte(replayRoom)) {
+			t.Fatalf("later cut did not remove room-301 support: %s", raw)
+		}
+	})
+}
+
+type replayLedgerClamp061 struct {
+	relayInvoker
+	maxRows     int
+	maxRowsRead int
+	calls       int
+}
+
+func (w *replayLedgerClamp061) InvokeActor(ctx context.Context, actor, id, method string, body []byte) ([]byte, error) {
+	if actor != "SpaceActor" || method != "QueryReplayLedger" {
+		return w.relayInvoker.InvokeActor(ctx, actor, id, method, body)
+	}
+	var req server.ReplayLedgerReq
+	if err := json.Unmarshal(body, &req); err != nil {
+		return nil, err
+	}
+	req.MaxRows = w.maxRows
+	req.MaxRecords = w.maxRows
+	forwarded, err := json.Marshal(req)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := w.relayInvoker.InvokeActor(ctx, actor, id, method, forwarded)
+	if err != nil {
+		return raw, err
+	}
+	var resp server.ReplayLedgerResp
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return nil, err
+	}
+	w.calls++
+	if resp.RowsRead > w.maxRowsRead {
+		w.maxRowsRead = resp.RowsRead
+	}
+	return raw, nil
+}
+
+func replayRestoreCut061(t *testing.T, f *wikiFixture, req replayRequest061, clamp *replayLedgerClamp061, maxRows int) (replayResponse061, []byte) {
+	t.Helper()
+	clamp.maxRows = maxRows
+	status, raw := replayPost061(t, f, leasingInstance, adminHeaders(), req)
+	return replayOK061(t, status, raw), raw
+}
+
+func testReplayTombstoneRestore061(t *testing.T) {
+	f := newProcessPublishFixture(t)
+	manifest := replayBooking061(t, f)
+	replayViewing061(t, f, leasingSpace, domain.VisibilityPublic)
+	stage6Retract(t, f.testAPI, leasingSpace, domain.TargetClaim, replayRoom)
+	if domain.IsClaimActive(f.ledger(t, leasingSpace), replayRoom, 0) {
+		t.Fatal("withdrawal did not commit")
+	}
+	withdrawn := replaySnapshot061(t, f, manifest, "qc-r2-withdrawn", replayFixed, map[string]uint64{leasingSpace: replayCut061(t, f, leasingSpace)})
+	stage6Retract(t, f.testAPI, leasingSpace, domain.TargetTombstone, "tomb-"+replayRoom)
+	if !domain.IsClaimActive(f.ledger(t, leasingSpace), replayRoom, 0) {
+		t.Fatal("second withdrawal did not restore the claim")
+	}
+	restored := replaySnapshot061(t, f, manifest, "qc-r2-restored", replayFixed, map[string]uint64{leasingSpace: replayCut061(t, f, leasingSpace)})
+	if err := f.cluster.WaitOutboxDrained(testOutboxDrainTimeout); err != nil {
+		t.Fatal(err)
+	}
+
+	status, raw := replayPost061(t, f, leasingInstance, adminHeaders(), replayRequest061{replayBusiness, replayFixed, withdrawn.SnapshotID, "state"})
+	before := replayOK061(t, status, raw)
+	if before.State == "viewed" {
+		t.Fatalf("earlier cut must still show the withdrawal: %s", raw)
+	}
+	if projection, ok := replayProjection061(before.Projections, leasingEvent, "view"); ok && projection.NextStateID == "viewed" {
+		t.Fatalf("withdrawn cut must not project the viewing: %+v", projection)
+	}
+	if bytes.Contains(raw, []byte(replayRoom)) {
+		t.Fatalf("withdrawn cut leaked room-301 provenance: %s", raw)
+	}
+
+	restoredReq := replayRequest061{replayBusiness, replayFixed, restored.SnapshotID, "state"}
+	status, raw = replayPost061(t, f, leasingInstance, adminHeaders(), restoredReq)
+	after := replayOK061(t, status, raw)
+	if after.State != "viewed" {
+		t.Fatalf("later verified cut must restore room 301: state=%s coverage=%+v truth=%v", after.State, after.InputCoverage, after.GuardTruth)
+	}
+	assertReplayProjection061(t, after.Projections, "view", leasingInstance, leasingEvent, "pending_viewing", "viewed", replayRoom)
+	if !bytes.Contains(raw, []byte(replayRoom)) {
+		t.Fatalf("restored cut must carry room-301 provenance: %s", raw)
+	}
+
+	baseHandler := f.handler
+	clamp := &replayLedgerClamp061{relayInvoker: f.cluster.Invoker(), maxRows: 4096}
+	clampSrv, err := server.NewServer(clamp, server.Options{CollabStore: f.store})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.handler = clampSrv.Handler()
+	defer func() { f.handler = baseHandler }()
+
+	full, fullRaw := replayRestoreCut061(t, f, restoredReq, clamp, 4096)
+	if full.State != "viewed" || full.InputCoverage == nil || !full.InputCoverage.Complete || full.CoverageProof == nil || !full.CoverageProof.Complete() {
+		t.Fatalf("roomy clamp must reproduce the restored replay: %s", fullRaw)
+	}
+	roomyRows := clamp.maxRowsRead
+	if roomyRows <= 1 {
+		t.Fatalf("restored replay must read more than one row: %d", roomyRows)
+	}
+	low, high := 1, roomyRows
+	for low < high {
+		mid := (low + high) / 2
+		got, _ := replayRestoreCut061(t, f, restoredReq, clamp, mid)
+		if got.State == "viewed" && got.InputCoverage != nil && got.InputCoverage.Complete && got.CoverageProof != nil && got.CoverageProof.Complete() {
+			high = mid
+		} else {
+			low = mid + 1
+		}
+	}
+	threshold := low
+	if threshold <= 1 {
+		t.Fatalf("tombstone restoration completed within one row; chain not exercised: %d", threshold)
+	}
+	tight, tightRaw := replayRestoreCut061(t, f, restoredReq, clamp, threshold-1)
+	if tight.InputCoverage == nil || tight.InputCoverage.Complete || tight.InputCoverage.Outcome != domain.CoverageOutcomeInsufficientCoverage ||
+		tight.CoverageProof == nil || tight.CoverageProof.Complete() || tight.CoverageProof.NotTruncated {
+		t.Fatalf("truncated tombstone chain must report incomplete coverage: %s", tightRaw)
+	}
+	if tight.State == "viewed" {
+		t.Fatalf("truncated tombstone chain must not report the restored viewing: %s", tightRaw)
+	}
+}
+
+func testReplaySavedSnapshotLaterDirectory061(t *testing.T) {
+	f := newProcessPublishFixture(t)
+	manifest := replayBooking061(t, f)
+	saved := replaySnapshot061(t, f, manifest, "snapshot-061-saved-1435", replayBusiness, map[string]uint64{leasingSpace: replayCut061(t, f, leasingSpace)})
+	savedReq := replayRequest061{replayBusiness, replayBusiness, saved.SnapshotID, "state"}
+	status, raw := replayPost061(t, f, leasingInstance, adminHeaders(), savedReq)
+	before := replayOK061(t, status, raw)
+	if before.State != "pending_viewing" || len(before.Projections) != 1 {
+		t.Fatalf("saved 14:35 booking cut control failed: %s", raw)
+	}
+	replayViewing061(t, f, "/vault", domain.VisibilityPublic)
+	if err := f.cluster.WaitOutboxDrained(testOutboxDrainTimeout); err != nil {
+		t.Fatal(err)
+	}
+	status, raw = replayPost061(t, f, leasingInstance, adminHeaders(), savedReq)
+	after := replayOK061(t, status, raw)
+	if after.State != "pending_viewing" || !reflect.DeepEqual(after.Projections, before.Projections) || bytes.Contains(raw, []byte(leasingEvent)) {
+		t.Fatalf("later remote report invalidated the saved 14:35 snapshot: %s", raw)
+	}
+	partial := replaySnapshot061(t, f, manifest, "snapshot-061-partial-1440", replayReported, map[string]uint64{leasingSpace: replayCut061(t, f, leasingSpace)})
+	status, raw = replayPost061(t, f, leasingInstance, adminHeaders(), replayRequest061{replayBusiness, replayReported, partial.SnapshotID, "state"})
+	errEnv := stage6Decode[v2ErrorEnvelope](t, raw)
+	if status != http.StatusUnprocessableEntity || errEnv.Code != domain.ErrSnapshotUnlocatable.Error() {
+		t.Fatalf("14:40 cut missing the remote directory must be 422: %d %s", status, raw)
+	}
+	full := replaySnapshot061(t, f, manifest, "snapshot-061-full-1440", replayReported, map[string]uint64{leasingSpace: replayCut061(t, f, leasingSpace), "/vault": replayCut061(t, f, "/vault")})
+	status, raw = replayPost061(t, f, leasingInstance, adminHeaders(), replayRequest061{replayBusiness, replayReported, full.SnapshotID, "state"})
+	gotFull := replayOK061(t, status, raw)
+	if gotFull.State != "viewed" {
+		t.Fatalf("fully located 14:40 cross-directory snapshot failed: %s", raw)
+	}
+	assertReplayProjection061(t, gotFull.Projections, "view", leasingInstance, leasingEvent, "pending_viewing", "viewed", replayRoom)
+}
+
+func testReplayCrossDirectoryClaimIdentity061(t *testing.T) {
+	f := newProcessPublishFixture(t)
+	manifest := replayBooking061(t, f)
+	replayViewing061(t, f, leasingSpace, domain.VisibilityPublic)
+	const remote = "/vault"
+	const remoteEvent = "event:061-remote-other-room"
+	const remoteObs = "obs-061-remote-other-room"
+	processPublishRegister(t, f, remoteEvent, remote, domain.ObjectKindEvent, domain.VisibilityPublic)
+	mutation := domain.WriteMutation{Terms: processPublishReplayBaseTerms()}
+	appendProcessPublishReplayEvent(&mutation, remote, remoteObs, remoteEvent, leasingInstance, leasingType, replayFixed, nil,
+		[]domain.Claim{replayRoomClaim061(replayRoom, remoteObs, remoteEvent, "302", domain.PolarityPositive)})
+	ledger := replayPersist061(t, f, remote, mutation)
+	replayTimestamp061(t, f, remote, ledger, remoteObs, replayFixed, replayFixed)
+	if err := f.cluster.WaitOutboxDrained(testOutboxDrainTimeout); err != nil {
+		t.Fatal(err)
+	}
+	snap := replaySnapshot061(t, f, manifest, "snapshot-061-cross-directory-ids", replayFixed, map[string]uint64{
+		leasingSpace: replayCut061(t, f, leasingSpace), remote: replayCut061(t, f, remote),
+	})
+	req := replayRequest061{replayFixed, replayFixed, snap.SnapshotID, "state"}
+	status, raw := replayPost061(t, f, leasingInstance, adminHeaders(), req)
+	before := replayOK061(t, status, raw)
+	beforeView, ok := replayProjection061(before.Projections, leasingEvent, "view")
+	if before.State != "viewed" || !ok || !slices.Contains(beforeView.SupportingClaimIDs, replayRoom) {
+		t.Fatalf("remote claim with the same space-local ID displaced local room-301 support: %s", raw)
+	}
+	stage6Retract(t, f.testAPI, remote, domain.TargetClaim, replayRoom)
+	if err := f.cluster.WaitOutboxDrained(testOutboxDrainTimeout); err != nil {
+		t.Fatal(err)
+	}
+	afterSnap := replaySnapshot061(t, f, manifest, "snapshot-061-cross-directory-ids-after-tombstone", replayFixed, map[string]uint64{
+		leasingSpace: replayCut061(t, f, leasingSpace), remote: replayCut061(t, f, remote),
+	})
+	status, raw = replayPost061(t, f, leasingInstance, adminHeaders(), replayRequest061{replayFixed, replayFixed, afterSnap.SnapshotID, "state"})
+	after := replayOK061(t, status, raw)
+	afterView, ok := replayProjection061(after.Projections, leasingEvent, "view")
+	if after.State != "viewed" || !ok || !slices.Contains(afterView.SupportingClaimIDs, replayRoom) {
+		t.Fatalf("remote tombstone in %s affected local claim identity: %s", remote, raw)
+	}
+}
+
+func testReplayInaccessibleRoot061(t *testing.T) {
+	f := newProcessPublishFixture(t)
+	manifest := replayBooking061(t, f)
+	const hidden = "process:061-hidden-instance"
+	const hiddenUnbound = "process:061-hidden-unbound"
+	const hiddenBadBinding = "process:061-hidden-bad-binding"
+	processPublishRegister(t, f, hidden, leasingSpace, domain.ObjectKindProcessInstance, domain.VisibilityPrivate)
+	f.publish(t, hidden, 0, leasingBinding)
+	processPublishRegister(t, f, hiddenUnbound, leasingSpace, domain.ObjectKindProcessInstance, domain.VisibilityPrivate)
+	processPublishRegister(t, f, hiddenBadBinding, leasingSpace, domain.ObjectKindProcessInstance, domain.VisibilityPrivate)
+	f.publish(t, hiddenBadBinding, 0, "# Not a process binding")
+	snap := replaySnapshot061(t, f, manifest, "snapshot-061-hidden", replayReported, map[string]uint64{leasingSpace: replayCut061(t, f, leasingSpace)})
+	if err := f.cluster.WaitOutboxDrained(testOutboxDrainTimeout); err != nil {
+		t.Fatal(err)
+	}
+	adminStatus, adminRaw := replayPost061(t, f, hidden, adminHeaders(), replayRequest061{replayBusiness, replayReported, snap.SnapshotID, "state"})
+	if adminStatus != http.StatusOK {
+		t.Fatalf("admin control for private root failed: %d %s", adminStatus, adminRaw)
+	}
+	type restrictedCase struct {
+		name string
+		id   string
+		req  replayRequest061
+	}
+	cases := []restrictedCase{
+		{"private_binding_and_snapshot", hidden, replayRequest061{replayBusiness, replayReported, snap.SnapshotID, "state"}},
+		{"no_binding_or_snapshot", hiddenUnbound, replayRequest061{replayBusiness, replayReported, "snapshot-061-does-not-exist", "state"}},
+		{"invalid_binding_and_snapshot", hiddenBadBinding, replayRequest061{replayBusiness, replayReported, "snapshot-061-does-not-exist", "state"}},
+	}
+	var firstErr v2ErrorEnvelope
+	for i, tc := range cases {
+		status, raw := replayPost061(t, f, tc.id, headersFor(protocol.PrincipalUser, "user:bob"), tc.req)
+		if status != http.StatusNotFound {
+			t.Fatalf("inaccessible root %s must return 404, got %d %s", tc.name, status, raw)
+		}
+		got := stage6Decode[v2ErrorEnvelope](t, raw)
+		if got.Code != "NOT_FOUND" || (i > 0 && (got.Code != firstErr.Code || got.Message != firstErr.Message)) {
+			t.Fatalf("inaccessible root outcome depends on private binding/snapshot state: first=%+v got=%+v raw=%s", firstErr, got, raw)
+		}
+		if i == 0 {
+			firstErr = got
+		}
+		for _, canary := range []string{tc.id, leasingBinding, manifest.SemanticDigest, snap.SnapshotID, "process_def:leasing"} {
+			if bytes.Contains(raw, []byte(canary)) {
+				t.Fatalf("inaccessible root response leaked private state %q: %s", canary, raw)
+			}
+		}
+	}
+}
+
+func testReplaySchemaPhysicalBudget061(t *testing.T) {
+	api, trace := replayFanoutFixture061(t)
+	f := &wikiFixture{testAPI: api}
+	stage6Retract(t, api, fanoutDir061, domain.TargetClaim, "claim-061-target-type")
+	const obs = "obs-061-schema-physical"
+	m := domain.WriteMutation{Observations: []domain.Observation{spaceTestObservation(obs, fanoutDir061, "Reclassification after three withdrawn postings", adminPrincipal)}}
+	for i := range 3 {
+		m.Claims = append(m.Claims, spaceTestClaim(fmt.Sprintf("claim-061-schema-physical-%d", i), obs, "instance_of", []string{fanoutRoot061, fanoutType061}, domain.PolarityPositive, adminPrincipal))
+	}
+	replayPersist061(t, f, fanoutDir061, m)
+	for i := range 2 {
+		stage6Retract(t, api, fanoutDir061, domain.TargetClaim, fmt.Sprintf("claim-061-schema-physical-%d", i))
+	}
+	if err := api.cluster.WaitOutboxDrained(testOutboxDrainTimeout); err != nil {
+		t.Fatal(err)
+	}
+	ledger := f.ledger(t, fanoutDir061)
+	active := 0
+	for id, claim := range ledger.Claims {
+		if claim.Predicate == "instance_of" && domain.IsClaimActive(ledger, id, 0) {
+			active++
+		}
+	}
+	if active != 1 {
+		t.Fatalf("fixture must have three withdrawn and one active instance_of posting, active=%d", active)
+	}
+	trace.takeReads()
+	tight, cost, reads := replayEval061(t, api, trace, map[string]any{"max_schema_rows_read": 1})
+	var schemaRows, schemaLimit int
+	var schemaTruncated bool
+	for _, r := range reads {
+		if r.method == schemaRead061 {
+			schemaRows += r.rows
+			schemaLimit = r.limit
+			schemaTruncated = schemaTruncated || r.truncated
+		}
+	}
+	if tight.Status != domain.EvalIncompleteBudgetExceeded || tight.Publishable || tight.Manifest.Complete || !tight.Usage.Truncated ||
+		tight.Usage.TruncationReason != "max_schema_rows_read" || cost.SchemaRowsRead != schemaRows || cost.SchemaRowsRead > 1 || schemaRows > 1 ||
+		schemaLimit > 1 || !schemaTruncated {
+		t.Fatalf("schema physical scan exceeded max_schema_rows_read=1: eval=%+v cost=%+v schemaRows=%d limit=%d truncated=%t reads=%+v",
+			tight, cost, schemaRows, schemaLimit, schemaTruncated, reads)
+	}
+	roomy, roomyCost, roomyReads := replayEval061(t, api, trace, map[string]any{"max_schema_rows_read": 8})
+	snap := stage6Snapshot(t, roomy)
+	stage6AssertGrounded(t, snap, `instance_of("person:061-root","type:Person")`, domain.StatusSupported, obs)
+	if roomyCost.SchemaRowsRead < 4 {
+		t.Fatalf("roomy schema budget must scan all three withdrawn postings and reach the active posting: cost=%+v reads=%+v", roomyCost, roomyReads)
+	}
+	if !slices.ContainsFunc(roomyReads, func(r replayRead061) bool {
+		return r.method == schemaRead061 && slices.Contains(r.claimIDs, "claim-061-schema-physical-2")
+	}) {
+		t.Fatalf("roomy schema query did not reach the active posting after three withdrawn postings: %+v", roomyReads)
+	}
+}
+
+func testReplayDirectoryPhaseOne061(t *testing.T) {
+	api, trace := replayFanoutFixture061(t)
+	replayGrowFanout061(t, api, 12)
+	const imported = "/facts-qc"
+	stage6Setup(t, api, imported)
+	f := &wikiFixture{testAPI: api}
+	const importedRoot = "person:061-imported-fact"
+	const importedType = "type:ImportedFact061"
+	const importedParent = "type:ImportedFactParent061"
+	processPublishRegister(t, f, importedType, imported, domain.ObjectKindType, domain.VisibilityPublic)
+	processPublishRegister(t, f, importedParent, imported, domain.ObjectKindType, domain.VisibilityPublic)
+	v2Call(t, api, http.MethodPut, "/api/v1/spaces/visibility", adminHeaders(), map[string]any{
+		"space_path": imported, "package_visibility": "PUBLIC", "default_object_visibility": "PUBLIC",
+	}, http.StatusOK)
+	const importedObs = "obs-061-imported-fact"
+	replayPersist061(t, f, imported, domain.WriteMutation{
+		Observations: []domain.Observation{spaceTestObservation(importedObs, imported, "Imported fact directory", adminPrincipal)},
+		Mentions: []domain.ScopedMention{
+			spaceTestMention(importedRoot, importedObs, "person", "Imported"),
+			spaceTestMention(importedType, importedObs, "type", "ImportedType"),
+			spaceTestMention(importedParent, importedObs, "type", "ImportedParent"),
+		},
+		Terms: []domain.TermDef{
+			spaceTerm("type", domain.TermEntityKind, nil, false),
+			spaceTerm("instance_of", domain.TermPredicate, []domain.RoleDef{{Name: "member", EntityKind: "person"}, {Name: "type", EntityKind: "type"}}, false),
+			spaceTerm("subtype_of", domain.TermPredicate, []domain.RoleDef{{Name: "child", EntityKind: "type"}, {Name: "parent", EntityKind: "type"}}, false),
+		},
+		Claims: []domain.Claim{
+			spaceTestClaim("claim-061-imported-instance", importedObs, "instance_of", []string{importedRoot, importedType}, domain.PolarityPositive, adminPrincipal),
+			spaceTestClaim("claim-061-imported-parent", importedObs, "subtype_of", []string{importedType, importedParent}, domain.PolarityPositive, adminPrincipal),
+			spaceTestClaim("claim-061-imported-flag", importedObs, "flagged", []string{importedRoot}, domain.PolarityPositive, adminPrincipal),
+		},
+	})
+	v2SetImports(t, api, adminHeaders(), fanoutDir061, append(v2RootImports(), map[string]any{
+		"space_path": imported, "mode": "ONTOLOGY_RULES_AND_FACTS",
+	}), http.StatusOK)
+	if err := api.cluster.WaitOutboxDrained(testOutboxDrainTimeout); err != nil {
+		t.Fatal(err)
+	}
+	trace.takeReads()
+	trace.takeWireBytes()
+	raw := v2Call(t, api, http.MethodPost, "/api/v1/eval", adminHeaders(), v2EvalReq("DIRECTORY", fanoutDir061, []string{}, map[string]any{"max_hops": 0}), http.StatusOK)
+	got := stage6Decode[v2EvalEnvelope](t, raw)
+	reads := trace.takeReads()
+	schemaClaims := map[string]bool{
+		"claim-061-target-type": true, "claim-061-parent-type": true,
+		"claim-061-imported-instance": true, "claim-061-imported-parent": true,
+	}
+	sawImportedBusiness := false
+	firstSchema := -1
+	for i, r := range reads {
+		if r.method == schemaRead061 {
+			if firstSchema < 0 {
+				firstSchema = i
+			}
+			continue
+		}
+		for _, claimID := range r.claimIDs {
+			if schemaClaims[claimID] {
+				t.Fatalf("Phase 1 read %s shipped schema claim %s: %+v", r.method, claimID, r)
+			}
+			if claimID == "claim-061-imported-flag" {
+				sawImportedBusiness = true
+			}
+		}
+		if firstSchema < 0 {
+			for _, id := range r.ids {
+				if id == fanoutType061 || id == fanoutParent061 || id == importedType || id == importedParent {
+					t.Fatalf("Phase 1 read %s touched schema entity %s: %+v", r.method, id, r)
+				}
+			}
+		}
+	}
+	if firstSchema < 0 {
+		t.Fatalf("Phase 2 schema dependency read did not run after Phase 1 business collection: %+v", reads)
+	}
+	if !sawImportedBusiness {
+		t.Fatalf("DIRECTORY eval did not read imported business facts from %s: %+v", imported, reads)
+	}
+	var schemaIDs []string
+	for _, r := range reads {
+		if r.method == schemaRead061 {
+			schemaIDs = append(schemaIDs, r.ids...)
+			schemaIDs = append(schemaIDs, r.claimIDs...)
+		}
+	}
+	if !slices.Contains(schemaIDs, fanoutRoot061) || !slices.Contains(schemaIDs, fanoutType061) {
+		t.Fatalf("Phase 2 did not derive selected local types: %v", schemaIDs)
+	}
+	snap := stage6Snapshot(t, got)
+	stage6AssertGrounded(t, snap, `flagged("person:061-imported-fact")`, domain.StatusSupported, importedObs)
+}
+
+type replayPersistentSpaceHost061 struct {
+	relayInvoker
+	cluster *actorhost.MemCluster
+	mu      sync.Mutex
+	servers map[string]*actorhost.PersistentSpaceActorServerForTest
+	calls   map[string]int
+}
+
+func (w *replayPersistentSpaceHost061) InvokeActor(ctx context.Context, actor, id, method string, body []byte) ([]byte, error) {
+	if actor != "SpaceActor" {
+		return w.relayInvoker.InvokeActor(ctx, actor, id, method, body)
+	}
+	w.mu.Lock()
+	srv := w.servers[id]
+	if srv == nil {
+		srv = actorhost.NewPersistentSpaceActorServerForTest(w.cluster.Space(id), id)
+		w.servers[id] = srv
+	}
+	w.calls[method]++
+	w.mu.Unlock()
+	return actorhost.DispatchPersistentSpaceActorMethodForTest(ctx, srv, method, body)
+}
+
+func (w *replayPersistentSpaceHost061) callCount(method string) int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.calls[method]
+}
+
+func assertReplayPersistentPhase061(t *testing.T, reads []replayRead061, label string) {
+	t.Helper()
+	schemaClaims := map[string]bool{
+		"claim-061-target-type":       true,
+		"claim-061-parent-type":       true,
+		"claim-061-imported-instance": true,
+		"claim-061-imported-parent":   true,
+	}
+	firstSchema := -1
+	sawBusiness := map[string]bool{}
+	for i, r := range reads {
+		if r.method == schemaRead061 {
+			if firstSchema < 0 {
+				firstSchema = i
+			}
+			continue
+		}
+		for _, claimID := range r.claimIDs {
+			if schemaClaims[claimID] {
+				t.Fatalf("%s Phase 1 read %s shipped schema claim %s: %+v", label, r.method, claimID, r)
+			}
+			if claimID == "claim-061-target-flag" || claimID == "claim-061-imported-flag" {
+				sawBusiness[claimID] = true
+			}
+		}
+		if firstSchema < 0 {
+			for _, id := range r.ids {
+				if id == fanoutType061 || id == fanoutParent061 || id == "type:ImportedFact061" || id == "type:ImportedFactParent061" {
+					t.Fatalf("%s Phase 1 read %s touched schema entity %s: %+v", label, r.method, id, r)
+				}
+			}
+		}
+	}
+	if firstSchema < 0 {
+		t.Fatalf("%s Phase 2 schema dependency read did not run: %+v", label, reads)
+	}
+	if !sawBusiness["claim-061-target-flag"] || !sawBusiness["claim-061-imported-flag"] {
+		t.Fatalf("%s Phase 1 did not read both business flags: %v reads=%+v", label, sawBusiness, reads)
+	}
+	if !slices.ContainsFunc(reads, func(r replayRead061) bool { return r.method == "QueryBusinessClaims" }) {
+		t.Fatalf("%s Phase 1 did not use the dedicated QueryBusinessClaims contract: %+v", label, reads)
+	}
+	var schemaIDs []string
+	for _, r := range reads {
+		if r.method == schemaRead061 {
+			schemaIDs = append(schemaIDs, r.ids...)
+			schemaIDs = append(schemaIDs, r.claimIDs...)
+		}
+	}
+	if !slices.Contains(schemaIDs, fanoutRoot061) || !slices.Contains(schemaIDs, fanoutType061) {
+		t.Fatalf("%s Phase 2 did not derive selected local types: %v", label, schemaIDs)
+	}
+	if !slices.Contains(schemaIDs, "type:ImportedFact061") && !slices.Contains(schemaIDs, "claim-061-imported-parent") {
+		t.Fatalf("%s Phase 2 did not derive the imported type parent: %v", label, schemaIDs)
+	}
+}
+
+func testReplayPersistentBusinessPage061(t *testing.T) {
+	api, memoryTrace := replayFanoutFixture061(t)
+	f := &wikiFixture{testAPI: api}
+	const imported = "/facts-qc"
+	stage6Setup(t, api, imported)
+	const importedRoot = "person:061-imported-fact"
+	const importedType = "type:ImportedFact061"
+	const importedParent = "type:ImportedFactParent061"
+	processPublishRegister(t, f, importedType, imported, domain.ObjectKindType, domain.VisibilityPublic)
+	processPublishRegister(t, f, importedParent, imported, domain.ObjectKindType, domain.VisibilityPublic)
+	v2Call(t, api, http.MethodPut, "/api/v1/spaces/visibility", adminHeaders(), map[string]any{
+		"space_path": imported, "package_visibility": "PUBLIC", "default_object_visibility": "PUBLIC",
+	}, http.StatusOK)
+	const importedObs = "obs-061-imported-fact"
+	replayPersist061(t, f, imported, domain.WriteMutation{
+		Observations: []domain.Observation{spaceTestObservation(importedObs, imported, "Imported fact directory", adminPrincipal)},
+		Mentions: []domain.ScopedMention{
+			spaceTestMention(importedRoot, importedObs, "person", "Imported"),
+			spaceTestMention(importedType, importedObs, "type", "ImportedType"),
+			spaceTestMention(importedParent, importedObs, "type", "ImportedParent"),
+		},
+		Terms: []domain.TermDef{
+			spaceTerm("type", domain.TermEntityKind, nil, false),
+			spaceTerm("instance_of", domain.TermPredicate, []domain.RoleDef{{Name: "member", EntityKind: "person"}, {Name: "type", EntityKind: "type"}}, false),
+			spaceTerm("subtype_of", domain.TermPredicate, []domain.RoleDef{{Name: "child", EntityKind: "type"}, {Name: "parent", EntityKind: "type"}}, false),
+		},
+		Claims: []domain.Claim{
+			spaceTestClaim("claim-061-imported-instance", importedObs, "instance_of", []string{importedRoot, importedType}, domain.PolarityPositive, adminPrincipal),
+			spaceTestClaim("claim-061-imported-parent", importedObs, "subtype_of", []string{importedType, importedParent}, domain.PolarityPositive, adminPrincipal),
+			spaceTestClaim("claim-061-imported-flag", importedObs, "flagged", []string{importedRoot}, domain.PolarityPositive, adminPrincipal),
+		},
+	})
+	v2SetImports(t, api, adminHeaders(), fanoutDir061, append(v2RootImports(), map[string]any{
+		"space_path": imported, "mode": "ONTOLOGY_RULES_AND_FACTS",
+	}), http.StatusOK)
+	replayPersist061(t, f, fanoutDir061, domain.WriteMutation{
+		Terms: []domain.TermDef{
+			spaceTerm("noted", domain.TermPredicate, []domain.RoleDef{{Name: "subject", EntityKind: "person"}}, false),
+		},
+	})
+	const localImportedObs = "obs-061-local-imported-fact"
+	replayPersist061(t, f, fanoutDir061, domain.WriteMutation{
+		Observations: []domain.Observation{spaceTestObservation(localImportedObs, fanoutDir061, "Local business reference to the imported entity", adminPrincipal)},
+		Mentions:     []domain.ScopedMention{spaceTestMention(importedRoot, localImportedObs, "person", "Imported")},
+		Claims:       []domain.Claim{spaceTestClaim("claim-061-local-imported-note", localImportedObs, "noted", []string{importedRoot}, domain.PolarityPositive, adminPrincipal)},
+	})
+	if err := api.cluster.WaitOutboxDrained(testOutboxDrainTimeout); err != nil {
+		t.Fatal(err)
+	}
+
+	memoryTrace.takeReads()
+	memRaw := v2Call(t, api, http.MethodPost, "/api/v1/eval", adminHeaders(), v2EvalReq("DIRECTORY", fanoutDir061, []string{}, map[string]any{"max_hops": 2}), http.StatusOK)
+	memGot := stage6Decode[v2EvalEnvelope](t, memRaw)
+	memReads := memoryTrace.takeReads()
+	assertReplayPersistentPhase061(t, memReads, "memory")
+
+	host := &replayPersistentSpaceHost061{
+		relayInvoker: api.cluster.Invoker(),
+		cluster:      api.cluster,
+		servers:      make(map[string]*actorhost.PersistentSpaceActorServerForTest),
+		calls:        make(map[string]int),
+	}
+	persistentTrace := &replayTrace061{relayInvoker: host}
+	persistentSrv, err := server.NewServer(persistentTrace, server.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	persistentAPI := &testAPI{cluster: api.cluster, handler: persistentSrv.Handler()}
+	persistentTrace.takeReads()
+	persistRaw := v2Call(t, persistentAPI, http.MethodPost, "/api/v1/eval", adminHeaders(), v2EvalReq("DIRECTORY", fanoutDir061, []string{}, map[string]any{"max_hops": 2}), http.StatusOK)
+	persistGot := stage6Decode[v2EvalEnvelope](t, persistRaw)
+	persistReads := persistentTrace.takeReads()
+	assertReplayPersistentPhase061(t, persistReads, "persistent")
+	if host.callCount("QueryBusinessClaims") == 0 {
+		t.Fatalf("persistent dispatch did not invoke QueryBusinessClaims: calls=%v reads=%+v", host.calls, persistReads)
+	}
+
+	for label, got := range map[string]v2EvalEnvelope{"memory": memGot, "persistent": persistGot} {
+		snap := stage6Snapshot(t, got)
+		stage6AssertGrounded(t, snap, `flagged("person:061-root")`, domain.StatusSupported, "obs-061-person-schema")
+		stage6AssertGrounded(t, snap, `flagged("person:061-imported-fact")`, domain.StatusSupported, importedObs)
+		stage6AssertGrounded(t, snap, `instance_of("person:061-root","type:Person")`, domain.StatusSupported, "obs-061-person-schema")
+		stage6AssertGrounded(t, snap, `subtype_of("type:Person","type:Agent")`, domain.StatusSupported, "obs-061-person-schema")
+		stage6AssertGrounded(t, snap, `instance_of("person:061-imported-fact","type:ImportedFact061")`, domain.StatusSupported, importedObs)
+		stage6AssertGrounded(t, snap, `subtype_of("type:ImportedFact061","type:ImportedFactParent061")`, domain.StatusSupported, importedObs)
+		if got.Status != domain.EvalComplete || !got.Publishable {
+			t.Fatalf("%s DIRECTORY eval must be complete and publishable: %+v", label, got)
+		}
+	}
+}
+
+func testReplaySchemaWirePayload061(t *testing.T) {
+	api, trace := replayFanoutFixture061(t)
+	roomy, cost, reads := replayEval061(t, api, trace, nil)
+	stage6Snapshot(t, roomy)
+	var totalWire, schemaWire int
+	for _, r := range reads {
+		totalWire += r.payloadBytes
+		if r.method == schemaRead061 {
+			schemaWire += r.payloadBytes
+		}
+	}
+	if schemaWire <= 0 || cost.PayloadBytes < schemaWire {
+		t.Fatalf("schema response bytes were not included in CostMetrics: schema=%d cost=%+v reads=%+v", schemaWire, cost, reads)
+	}
+	if totalWire != cost.PayloadBytes {
+		t.Fatalf("measured payload bytes do not match actor wire traffic: wire=%d cost=%+v reads=%+v", totalWire, cost, reads)
+	}
+	tight, tightCost, tightReads := replayEval061(t, api, trace, map[string]any{"max_payload_bytes": cost.PayloadBytes - 1})
+	if tight.Status != domain.EvalIncompleteBudgetExceeded || tight.Publishable || tight.Manifest.Complete || !tight.Usage.Truncated {
+		t.Fatalf("payload budget below full traffic must stop non-publishably: eval=%+v cost=%+v reads=%+v", tight, tightCost, tightReads)
+	}
+}
+
+func replayGrowTypeMembers061(t *testing.T, api *testAPI, typ string, n int) {
+	t.Helper()
+	const obs = "obs-061-imported-type-noise"
+	m := domain.WriteMutation{Observations: []domain.Observation{spaceTestObservation(obs, fanoutDir061, "Unrelated members of imported type", adminPrincipal)}}
+	for i := range n {
+		id := fmt.Sprintf("%s%04d", personNoise061, i)
+		m.Mentions = append(m.Mentions, spaceTestMention(id, obs, "person", id))
+		m.Claims = append(m.Claims, spaceTestClaim("import-member-"+id, obs, "instance_of", []string{id, typ}, domain.PolarityPositive, adminPrincipal))
+	}
+	replayPersist061(t, &wikiFixture{testAPI: api}, fanoutDir061, m)
+	if err := api.cluster.WaitOutboxDrained(testOutboxDrainTimeout); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func testReplayImportedSchemaParent061(t *testing.T) {
+	api, trace := replayFanoutFixture061(t)
+	f := &wikiFixture{testAPI: api}
+	const schema = "/schema-qc"
+	const typ = "type:ImportedQC"
+	const parent = "type:ImportedParentQC"
+	stage6Setup(t, api, schema)
+	processPublishRegister(t, f, typ, schema, domain.ObjectKindType, domain.VisibilityPublic)
+	processPublishRegister(t, f, parent, schema, domain.ObjectKindType, domain.VisibilityPublic)
+	v2SetImports(t, api, adminHeaders(), fanoutDir061, append(v2RootImports(), map[string]any{
+		"space_path": schema, "mode": "ONTOLOGY_AND_RULES",
+	}), http.StatusOK)
+	const localObs = "obs-061-import-member"
+	replayPersist061(t, f, fanoutDir061, domain.WriteMutation{
+		Observations: []domain.Observation{spaceTestObservation(localObs, fanoutDir061, "Member of imported type", adminPrincipal)},
+		Mentions:     []domain.ScopedMention{spaceTestMention(typ, localObs, "type", "ImportedQC")},
+		Claims:       []domain.Claim{spaceTestClaim("claim-061-import-member", localObs, "instance_of", []string{fanoutRoot061, typ}, domain.PolarityPositive, adminPrincipal)},
+	})
+	const remoteObs = "obs-061-import-parent"
+	replayPersist061(t, f, schema, domain.WriteMutation{
+		Observations: []domain.Observation{spaceTestObservation(remoteObs, schema, "Imported parent", adminPrincipal)},
+		Mentions:     []domain.ScopedMention{spaceTestMention(typ, remoteObs, "type", "ImportedQC"), spaceTestMention(parent, remoteObs, "type", "ImportedParentQC")},
+		Terms: []domain.TermDef{
+			spaceTerm("type", domain.TermEntityKind, nil, false),
+			spaceTerm("subtype_of", domain.TermPredicate, []domain.RoleDef{{Name: "child", EntityKind: "type"}, {Name: "parent", EntityKind: "type"}}, false),
+		},
+		Claims: []domain.Claim{spaceTestClaim("claim-061-import-parent", remoteObs, "subtype_of", []string{typ, parent}, domain.PolarityPositive, adminPrincipal)},
+	})
+	if err := api.cluster.WaitOutboxDrained(testOutboxDrainTimeout); err != nil {
+		t.Fatal(err)
+	}
+	small, smallCost, smallReads := replayEval061(t, api, trace, nil)
+	smallSnap := stage6Snapshot(t, small)
+	stage6AssertGrounded(t, smallSnap, `instance_of("person:061-root","type:ImportedQC")`, domain.StatusSupported, localObs)
+	stage6AssertGrounded(t, smallSnap, `subtype_of("type:ImportedQC","type:ImportedParentQC")`, domain.StatusSupported, remoteObs)
+	sawForward := slices.ContainsFunc(smallReads, func(r replayRead061) bool {
+		return r.method == schemaRead061 && r.space == schema && slices.Contains(r.claimIDs, "claim-061-import-parent")
+	})
+	if !sawForward {
+		t.Fatalf("root eval did not issue a forward schema query in %s for the imported type: %+v", schema, smallReads)
+	}
+	if err := replayReadScope061(smallReads); err != nil {
+		t.Fatal(err)
+	}
+	replayGrowTypeMembers061(t, api, typ, 1024)
+	large, largeCost, largeReads := replayEval061(t, api, trace, nil)
+	largeSnap := stage6Snapshot(t, large)
+	stage6AssertGrounded(t, largeSnap, `instance_of("person:061-root","type:ImportedQC")`, domain.StatusSupported, localObs)
+	stage6AssertGrounded(t, largeSnap, `subtype_of("type:ImportedQC","type:ImportedParentQC")`, domain.StatusSupported, remoteObs)
+	if err := replayReadScope061(largeReads); err != nil {
+		t.Fatal(err)
+	}
+	replayReadVolumeInvariant061(t, smallCost, largeCost, smallReads, largeReads, "imported schema parent")
+}
+
+func testReplayExplicitTypeRoot061(t *testing.T) {
+	api, trace := replayFanoutFixture061(t)
+	run := func() (v2EvalEnvelope, replayCost061, []replayRead061) {
+		trace.takeReads()
+		raw := v2Call(t, api, http.MethodPost, "/api/v1/eval", adminHeaders(), v2EvalReq("ROOTS", fanoutDir061, []string{fanoutType061}, map[string]any{"max_hops": 2}), http.StatusOK)
+		return stage6Decode[v2EvalEnvelope](t, raw), stage6Decode[replayCost061](t, rawJSONObject(t, raw)["cost_metrics"]), trace.takeReads()
+	}
+	small, smallCost, smallReads := run()
+	smallSnap := stage6Snapshot(t, small)
+	if fact := domain.QueryFactStatus(*smallSnap, "subtype_of", fanoutType061, fanoutParent061); fact.Status != domain.StatusSupported {
+		t.Fatalf("explicit type root did not derive parent subtype_of: %+v reads=%+v", fact, smallReads)
+	}
+	if err := replayReadScope061(smallReads); err != nil {
+		t.Fatal(err)
+	}
+	replayGrowFanout061(t, api, 1024)
+	large, largeCost, largeReads := run()
+	largeSnap := stage6Snapshot(t, large)
+	if fact := domain.QueryFactStatus(*largeSnap, "subtype_of", fanoutType061, fanoutParent061); fact.Status != domain.StatusSupported {
+		t.Fatalf("explicit type root lost parent subtype_of after member growth: %+v reads=%+v", fact, largeReads)
+	}
+	if err := replayReadScope061(largeReads); err != nil {
+		t.Fatal(err)
+	}
+	replayReadVolumeInvariant061(t, smallCost, largeCost, smallReads, largeReads, "explicit type root")
+}
+
+func testReplayNegativeSchemaBudget061(t *testing.T) {
+	api, _ := replayFanoutFixture061(t)
+	raw := v2Call(t, api, http.MethodPost, "/api/v1/eval", adminHeaders(),
+		v2EvalReq("ROOTS", fanoutDir061, []string{fanoutRoot061}, map[string]any{"max_schema_rows_read": -1}), http.StatusBadRequest)
+	got := stage6Decode[v2ErrorEnvelope](t, raw)
+	if got.Code != "INVALID_INPUT" {
+		t.Fatalf("negative max_schema_rows_read must return INVALID_INPUT: %s", raw)
+	}
+	zero := v2RootsEval(t, api, adminHeaders(), fanoutDir061, []string{fanoutRoot061}, map[string]any{"max_schema_rows_read": 0})
+	if !zero.Publishable || !zero.Manifest.Complete {
+		t.Fatalf("zero max_schema_rows_read must use the default budget: %+v", zero)
+	}
+	omitted := v2RootsEval(t, api, adminHeaders(), fanoutDir061, []string{fanoutRoot061}, map[string]any{"max_hops": 2})
+	if !omitted.Publishable || !omitted.Manifest.Complete {
+		t.Fatalf("omitted max_schema_rows_read must use the default budget: %+v", omitted)
 	}
 }
