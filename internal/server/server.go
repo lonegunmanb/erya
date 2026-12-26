@@ -51,6 +51,7 @@ type Server struct {
 	client      *ActorClient
 	draftAuthz  *draftAuthzHandlers
 	spawnSaga   *SpawnSagaCoordinator
+	spawnGov    *SpawnGovernance
 }
 
 // NewServer builds the HTTP control plane over relay.ActorInvoker.
@@ -89,8 +90,7 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 	authzCollabStore := newDraftAuthzStore(opts.CollabStore, client, opts.Now)
 	wikiStore := newWikiManifestCommitStore(authzCollabStore, client)
 	registerWikiStoreForClient(client, wikiStore)
-	spawnSaga := attachNewSpawnSaga(client, wikiStore, coordinator, strings.TrimSpace(opts.StateDir) != "" && !opts.EphemeralBackend)
-	wiki := newWikiHandlers(client, wikiStore)
+	spawnSaga, spawnGov, wiki := initSpawnAndWiki(client, wikiStore, coordinator, opts)
 	draftAuthz := newDraftAuthzHandlers(client, opts.CollabStore, delegationStore, origins, opts.Now)
 	wiki.draftAuthz = draftAuthz
 	draftCollab := newDraftCollabHandlers(draftAuthz, opts.CollabStore)
@@ -131,10 +131,27 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 			r.Get("/events/poll", events.handlePoll)
 			r.Get("/events/stream", events.handleStream)
 			r.Get("/search", searchHandlers.handleSearch)
-			registerV2AndCollabRoutes(r, v2, sessionHandlers, blobHandlers, wiki, draftAuthz, draftCollab, replay, spawnSaga)
+			registerV2AndCollabRoutes(r, v2, sessionHandlers, blobHandlers, wiki, draftAuthz, draftCollab, replay, spawnSaga, spawnGov)
 		})
 	})
-	return &Server{handler: router, coordinator: coordinator, client: client, draftAuthz: draftAuthz, spawnSaga: spawnSaga}, nil
+	return &Server{handler: router, coordinator: coordinator, client: client, draftAuthz: draftAuthz, spawnSaga: spawnSaga, spawnGov: spawnGov}, nil
+}
+
+func initSpawnAndWiki(
+	client *ActorClient,
+	wikiStore collab.Store,
+	coordinator *EvalCoordinator,
+	opts Options,
+) (*SpawnSagaCoordinator, *SpawnGovernance, *wikiHandlers) {
+	durable := strings.TrimSpace(opts.StateDir) != "" && !opts.EphemeralBackend
+	spawnSaga := attachNewSpawnSaga(client, wikiStore, coordinator, durable)
+	// Route post-commit auto-spawns through SpawnGovernance instead of raw
+	// wikiManifestCommitStore so 3-way conjunctive policy & strict mode apply.
+	attachSpawnSaga(wikiStore, nil)
+	spawnGov := newSpawnGovernance(client, wikiStore, spawnSaga)
+	wiki := newWikiHandlers(client, wikiStore)
+	wiki.spawnGov = spawnGov
+	return spawnSaga, spawnGov, wiki
 }
 
 func registerV2AndCollabRoutes(
@@ -147,9 +164,13 @@ func registerV2AndCollabRoutes(
 	draftCollab *draftCollabHandlers,
 	replay *processReplayHandler,
 	spawnSaga *SpawnSagaCoordinator,
+	spawnGov *SpawnGovernance,
 ) {
 	r.Put("/spaces/visibility", v2.handleSetVisibility)
 	r.Put("/spaces/imports", v2.handleSetImports)
+	r.Get("/spaces/spawn-policy", spawnGov.handleGetSpaceSpawnPolicy)
+	r.Put("/spaces/spawn-policy", spawnGov.handleSetSpaceSpawnPolicy)
+	r.Post("/events/{entityID}/recompute-spawns", spawnGov.handleRecomputeEventSpawns)
 	r.Post("/links", v2.handleProposePeerLink)
 	r.Post("/links/{linkID}/modify", v2.handleModifyPeerLink)
 	r.Post("/links/{linkID}/review", v2.handleReviewPeerLink)
@@ -168,6 +189,8 @@ func registerV2AndCollabRoutes(
 	r.Get("/blobs/{blobID}/meta", blobHandlers.handleMeta)
 	r.Get("/wiki/proposals", wiki.handleListProposals)
 	r.Post("/wiki/proposals/{proposalID}/review", wiki.handleReviewProposal)
+	r.Get("/wiki/proposals/{proposalID}/spawn-preview", spawnGov.handleGetProposalSpawnPreview)
+	r.Post("/wiki/proposals/{proposalID}/repreview", spawnGov.handleRepreviewProposal)
 	r.Get("/wiki/{entityID}", spawnSaga.wrapEntityVisibility(draftAuthz.wrapGetWiki(wiki.handleGetWiki)))
 	r.Put("/wiki/{entityID}", draftAuthz.wrapPutWiki(wiki.handlePutWiki))
 	r.Post("/wiki/{entityID}/publish-draft", wiki.handlePublishDraft)
@@ -257,6 +280,14 @@ func (s *Server) SpawnSaga() *SpawnSagaCoordinator {
 		return nil
 	}
 	return s.spawnSaga
+}
+
+// SpawnGovernance returns the server's auto-spawn governance coordinator.
+func (s *Server) SpawnGovernance() *SpawnGovernance {
+	if s == nil {
+		return nil
+	}
+	return s.spawnGov
 }
 
 // RecoverPendingSpawns resumes any persisted PENDING_ACTIVATION process spawns

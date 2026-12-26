@@ -24,6 +24,7 @@ type wikiHandlers struct {
 	client          *ActorClient
 	store           collab.Store
 	draftAuthz      *draftAuthzHandlers
+	spawnGov        *SpawnGovernance
 	locks           sync.Map
 	abandonedLeases sync.Map
 }
@@ -504,7 +505,7 @@ func (h *wikiHandlers) handlePutWiki(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	entityID := chi.URLParam(r, "entityID")
-	var req WikiPutReq
+	var req wikiPutWithSpawnReq
 	if !decodeV2OrFail(w, r, &req, "base_version", "content_markdown") {
 		return
 	}
@@ -567,29 +568,17 @@ func (h *wikiHandlers) handlePutWiki(w http.ResponseWriter, r *http.Request) {
 		copied := latest
 		baseDoc = &copied
 	}
+	if werr := h.spawnGov.validateAgentEvidence(ctx, meta, view, req.ContentMarkdown, nil); werr != nil {
+		writeWikiFailure(w, werr)
+		return
+	}
 	plan, werr := buildWikiPlan(ctx, h.client, snap, meta, principal, req.ContentMarkdown, req.RetractLinks, req.BaseVersion, baseDoc)
 	if werr != nil {
 		writeWikiFailure(w, werr)
 		return
 	}
 	if decision.Outcome == domain.WriteGatePending {
-		proposal := collab.WikiProposal{
-			ProposalID:        nextWikiProposalID(),
-			EntityID:          entityID,
-			BaseVersion:       req.BaseVersion,
-			ProposedMarkdown:  req.ContentMarkdown,
-			RetractLinks:      cloneRetractLinks(req.RetractLinks),
-			PendingLedgerAdds: clonePendingAdds(plan.PendingAdds),
-			Summary:           req.Summary,
-			AuthorPrincipal:   principal,
-			Status:            collab.ProposalPending,
-		}
-		stored, err := h.store.CreateWikiProposal(ctx, proposal)
-		if err != nil {
-			writeWikiFailure(w, wikiStoreError(err, "proposal not found"))
-			return
-		}
-		WriteJSON(w, http.StatusAccepted, WikiPutResp{Proposal: &stored})
+		h.createGovernedProposal(w, ctx, snap.Catalog, meta, req.BaseVersion, req.ContentMarkdown, req.Summary, req.RetractLinks, plan, principal, req.StrictNoAutoSpawn)
 		return
 	}
 	mu := h.lockFor(entityID)
@@ -606,6 +595,10 @@ func (h *wikiHandlers) handlePutWiki(w http.ResponseWriter, r *http.Request) {
 	}
 	if lockedVersion != req.BaseVersion {
 		WriteError(w, http.StatusConflict, ErrCodeStaleWikiVersion, "stale wiki version")
+		return
+	}
+	if werr := h.spawnGov.persistStrictBeforeCommit(ctx, meta, req.StrictNoAutoSpawn); werr != nil {
+		writeWikiFailure(w, werr)
 		return
 	}
 	summary := strings.TrimSpace(req.Summary)
@@ -632,7 +625,7 @@ func (h *wikiHandlers) handlePutWiki(w http.ResponseWriter, r *http.Request) {
 		writeWikiFailure(w, wikiStoreError(err, "wiki not found"))
 		return
 	}
-	WriteJSON(w, http.StatusOK, WikiPutResp{Document: &stored})
+	h.spawnGov.writeDirectCommitResponse(w, ctx, principal, meta, stored, req.StrictNoAutoSpawn)
 }
 
 //nolint:gocognit // Proposal redaction filters nested structured fields deterministically.
@@ -888,7 +881,7 @@ func (h *wikiHandlers) handleReviewProposal(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	proposalID := chi.URLParam(r, "proposalID")
-	var req WikiReviewReq
+	var req wikiReviewWithSpawnReq
 	if !decodeV2OrFail(w, r, &req, "approve") {
 		return
 	}
@@ -928,7 +921,7 @@ func (h *wikiHandlers) handleReviewProposal(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
-	h.executeApprovedProposal(w, ctx, principal, proposal, plan, req.Comment)
+	h.executeApprovedProposal(w, ctx, snap.Catalog, principal, meta, proposal, plan, req)
 }
 
 func (h *wikiHandlers) prepareReviewPlan(
@@ -1024,10 +1017,12 @@ func (h *wikiHandlers) rejectWikiProposal(
 func (h *wikiHandlers) executeApprovedProposal(
 	w http.ResponseWriter,
 	ctx context.Context,
+	cat domain.CatalogState,
 	principal protocol.CallerPrincipal,
+	meta domain.EntityMeta,
 	proposal collab.WikiProposal,
 	plan *wikiPlan,
-	comment string,
+	req wikiReviewWithSpawnReq,
 ) {
 	mu := h.lockFor(proposal.EntityID)
 	mu.Lock()
@@ -1037,6 +1032,11 @@ func (h *wikiHandlers) executeApprovedProposal(
 		writeWikiFailure(w, wikiStoreError(err, "proposal not found"))
 		return
 	}
+	if werr := h.spawnGov.checkApprovalDriftError(ctx, cat, meta, acquired, plan, req); werr != nil {
+		h.failApprovedProposal(w, lease, werr)
+		return
+	}
+	preserveProposalClaimProvenance(meta, acquired, plan)
 	summary := fmt.Sprintf("Approve wiki proposal %s submitted by %s", acquired.ProposalID, acquired.AuthorPrincipal.IdentityID)
 	operation := wikiOperationRef{
 		store:       h.store,
@@ -1054,12 +1054,27 @@ func (h *wikiHandlers) executeApprovedProposal(
 		AuthorPrincipal: principal,
 		Summary:         summary,
 	}
-	storedDoc, committed, err := h.store.CommitProposalApproval(ctx, lease, doc, principal, comment)
+	storedDoc, committed, err := h.store.CommitProposalApproval(ctx, lease, doc, principal, req.Comment)
 	if err != nil {
 		h.failApprovedProposal(w, lease, wikiStoreError(err, "proposal not found"))
 		return
 	}
-	WriteJSON(w, http.StatusOK, WikiReviewResp{Proposal: committed, Document: &storedDoc})
+	spawnResults, spawnErr := h.spawnGov.onProposalCommitted(ctx, committed, meta, principal)
+	if spawnErr != nil {
+		WriteErrorWithDetails(w, http.StatusServiceUnavailable, ErrCodeSpawnExecutionIncomplete,
+			"proposal approved but spawn execution failed; retry recompute to recover",
+			SpawnExecutionIncompleteDetails{
+				ProposalID:  committed.ProposalID,
+				EntityID:    committed.EntityID,
+				Approved:    true,
+				Recoverable: true,
+				Error:       spawnErr.Error(),
+				Completed:   spawnResults,
+			},
+		)
+		return
+	}
+	WriteJSON(w, http.StatusOK, wikiReviewSpawnResp{Proposal: committed, Document: &storedDoc, SpawnResults: spawnResults})
 }
 
 func (h *wikiHandlers) failApprovedProposal(w http.ResponseWriter, lease collab.ProposalApprovalLease, cause *wikiError) {
@@ -1205,7 +1220,7 @@ func (h *wikiHandlers) handlePublishDraft(w http.ResponseWriter, r *http.Request
 		return
 	}
 	entityID := strings.TrimSpace(chi.URLParam(r, "entityID"))
-	var req WikiPublishDraftReq
+	var req wikiPublishDraftWithSpawnReq
 	if !decodeV2OrFail(w, r, &req, "draft_id", "expected_draft_rev", "expected_document_version") {
 		return
 	}
@@ -1286,7 +1301,7 @@ func (h *wikiHandlers) executeDualCASPublish(
 	meta domain.EntityMeta,
 	acting protocol.CallerPrincipal,
 	draftID string,
-	req WikiPublishDraftReq,
+	req wikiPublishDraftWithSpawnReq,
 ) {
 	draft, ok := h.checkLockedDraftRev(w, ctx, draftID, req.ExpectedDraftRev)
 	if !ok {
@@ -1331,6 +1346,9 @@ func (h *wikiHandlers) executeDualCASPublish(
 		copied := latest
 		baseDoc = &copied
 	}
+	if !h.checkAgentEvidenceForPublish(w, ctx, snap.Catalog, acting, meta, frozenMarkdown) {
+		return
+	}
 	plan, werr := buildWikiPlan(ctx, h.client, snap, meta, acting, frozenMarkdown, req.RetractLinks, req.ExpectedDocumentVersion, baseDoc)
 	if werr != nil {
 		writeWikiFailure(w, werr)
@@ -1355,7 +1373,33 @@ func (h *wikiHandlers) executeDualCASPublish(
 		WriteError(w, http.StatusConflict, ErrCodeStaleWikiVersion, "stale wiki version")
 		return
 	}
-	h.commitDualCASPublish(w, ctx, decision.Outcome, meta.EntityID, acting, frozenMarkdown, summary, req, plan)
+	h.commitDualCASPublish(w, ctx, snap.Catalog, decision.Outcome, meta, acting, frozenMarkdown, summary, req, plan)
+}
+
+func (h *wikiHandlers) checkAgentEvidenceForPublish(
+	w http.ResponseWriter,
+	ctx context.Context,
+	cat domain.CatalogState,
+	acting protocol.CallerPrincipal,
+	meta domain.EntityMeta,
+	markdown string,
+) bool {
+	if h.spawnGov == nil || wikiObjectKind(meta) != domain.ObjectKindEvent {
+		return true
+	}
+	refs := newWikiViewRefs()
+	refs.addEntity(cat, meta.EntityID)
+	refs.addMarkdown(cat, markdown)
+	view, werr := h.loadView(ctx, cat, acting, refs)
+	if werr != nil {
+		writeWikiFailure(w, werr)
+		return false
+	}
+	if werr := h.spawnGov.validateAgentEvidence(ctx, meta, view, markdown, nil); werr != nil {
+		writeWikiFailure(w, werr)
+		return false
+	}
+	return true
 }
 
 func (h *wikiHandlers) checkPartialVisibilityForPublish(
@@ -1389,31 +1433,21 @@ func (h *wikiHandlers) checkPartialVisibilityForPublish(
 func (h *wikiHandlers) commitDualCASPublish(
 	w http.ResponseWriter,
 	ctx context.Context,
+	cat domain.CatalogState,
 	outcome domain.WriteGateOutcome,
-	entityID string,
+	meta domain.EntityMeta,
 	acting protocol.CallerPrincipal,
 	frozenMarkdown, summary string,
-	req WikiPublishDraftReq,
+	req wikiPublishDraftWithSpawnReq,
 	plan *wikiPlan,
 ) {
+	entityID := meta.EntityID
 	if outcome == domain.WriteGatePending {
-		proposal := collab.WikiProposal{
-			ProposalID:        nextWikiProposalID(),
-			EntityID:          entityID,
-			BaseVersion:       req.ExpectedDocumentVersion,
-			ProposedMarkdown:  frozenMarkdown,
-			RetractLinks:      cloneRetractLinks(req.RetractLinks),
-			PendingLedgerAdds: clonePendingAdds(plan.PendingAdds),
-			Summary:           summary,
-			AuthorPrincipal:   acting,
-			Status:            collab.ProposalPending,
-		}
-		stored, err := h.store.CreateWikiProposal(ctx, proposal)
-		if err != nil {
-			writeWikiFailure(w, wikiStoreError(err, "proposal not found"))
-			return
-		}
-		WriteJSON(w, http.StatusAccepted, WikiPutResp{Proposal: &stored})
+		h.createGovernedProposal(w, ctx, cat, meta, req.ExpectedDocumentVersion, frozenMarkdown, summary, req.RetractLinks, plan, acting, req.StrictNoAutoSpawn)
+		return
+	}
+	if werr := h.spawnGov.persistStrictBeforeCommit(ctx, meta, req.StrictNoAutoSpawn); werr != nil {
+		writeWikiFailure(w, werr)
 		return
 	}
 	commitSummary := summary
@@ -1440,5 +1474,5 @@ func (h *wikiHandlers) commitDualCASPublish(
 		writeWikiFailure(w, wikiStoreError(err, "wiki not found"))
 		return
 	}
-	WriteJSON(w, http.StatusOK, WikiPutResp{Document: &stored})
+	h.spawnGov.writeDirectCommitResponse(w, ctx, acting, meta, stored, req.StrictNoAutoSpawn)
 }
