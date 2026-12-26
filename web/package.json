@@ -11,6 +11,10 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@codemirror/collab": "^6.1.1",
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.5",
     "markdown-it": "^15.2.1",
     "vue": "^3.5.0",
     "vue-router": "^4.5.0"
