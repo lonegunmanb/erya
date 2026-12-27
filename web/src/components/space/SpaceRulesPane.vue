@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import type { RuleDefDto, SpaceExplorerApi } from '../../api/spaceApi'
 import { normalizeErrorMessage } from '../../api/spaceApi'
 import { visibilityLabel } from '../../api/wiki'
+import { onEryaBroadcast } from '../../stores/telemetry'
 
 const props = defineProps<{
   spacePath: string
@@ -264,6 +265,37 @@ function lifecycleLabel(lifecycle: string): string {
       return lifecycle || '未知'
   }
 }
+
+let unsubscribeBroadcast: (() => void) | null = null
+let rulesRefreshTimer: ReturnType<typeof setTimeout> | null = null
+
+onMounted(() => {
+  unsubscribeBroadcast = onEryaBroadcast((message) => {
+    const event = message.record?.event as unknown as Record<string, unknown> | undefined
+    if (!event) return
+    const evSpace = typeof event.space_path === 'string' ? event.space_path.trim() : ''
+    const matches =
+      evSpace === props.spacePath ||
+      (evSpace === '' &&
+        typeof event.type === 'string' &&
+        (event.type.toLowerCase().includes('rule') ||
+          event.type.toLowerCase().includes('revision') ||
+          event.type.toLowerCase().includes('ontology')))
+    if (!matches || rulesRefreshTimer !== null) return
+    rulesRefreshTimer = setTimeout(() => {
+      rulesRefreshTimer = null
+      void loadRules()
+    }, 150)
+  })
+})
+
+onBeforeUnmount(() => {
+  unsubscribeBroadcast?.()
+  if (rulesRefreshTimer !== null) {
+    clearTimeout(rulesRefreshTimer)
+    rulesRefreshTimer = null
+  }
+})
 
 watch(
   () => props.spacePath,

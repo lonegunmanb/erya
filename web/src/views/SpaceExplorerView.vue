@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { setSharedCatalog } from '../stores/catalog'
+import { onEryaBroadcast, type EryaBroadcast } from '../stores/telemetry'
 import {
   ERYA_SHELL_SIDEBAR_KEY,
   setSelectedSpacePath,
@@ -2054,12 +2055,61 @@ watch(activeTab, (tab) => {
   }
 })
 
+let unsubscribeBroadcast: (() => void) | null = null
+let liveRefreshTimer: ReturnType<typeof setTimeout> | null = null
+
+function eventAffectsSpace(message: EryaBroadcast, spacePath: string): boolean {
+  const event = message.record?.event as unknown as Record<string, unknown> | undefined
+  if (!event) return false
+  const evSpace = typeof event.space_path === 'string' ? event.space_path.trim() : ''
+  if (evSpace === spacePath) return true
+  if (spacePath === '/' && evSpace.startsWith('/')) return true
+  if (evSpace !== '' && evSpace.startsWith(`${spacePath}/`)) return true
+  const rawType = typeof event.type === 'string' ? event.type.toLowerCase() : ''
+  return (
+    evSpace === '' &&
+    (rawType.includes('space') ||
+      rawType.includes('entity') ||
+      rawType.includes('claim') ||
+      rawType.includes('rule') ||
+      rawType.includes('revision') ||
+      rawType.includes('archive') ||
+      rawType.includes('move'))
+  )
+}
+
+function scheduleSpaceContentRefresh(): void {
+  if (liveRefreshTimer !== null) return
+  liveRefreshTimer = setTimeout(() => {
+    liveRefreshTimer = null
+    if (!sessionState.authenticated) return
+    void loadCatalog()
+    if (archiveView.value) {
+      void loadArchiveBin()
+      void loadArchiveCount()
+    } else if (activeTab.value === 'claims') {
+      void loadClaims(claimOffset.value)
+    }
+  }, 150)
+}
+
 onMounted(() => {
   window.addEventListener('keydown', handleKeydown)
+  unsubscribeBroadcast = onEryaBroadcast((message) => {
+    if (!sessionState.authenticated) return
+    if (eventAffectsSpace(message, activeSpacePath.value)) {
+      scheduleSpaceContentRefresh()
+    }
+  })
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', handleKeydown)
+  unsubscribeBroadcast?.()
+  if (liveRefreshTimer !== null) {
+    clearTimeout(liveRefreshTimer)
+    liveRefreshTimer = null
+  }
   abortAllRequests()
 })
 </script>
