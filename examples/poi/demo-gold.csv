@@ -1,0 +1,5 @@
+case,target,earliest,deadline,kind
+20_mixed,n:p21,299,320,person
+20_mixed,n:p21,290,320,clue
+17_sparse,n:a,15,30,clue
+15_stable,,,,none

@@ -1,0 +1,13 @@
+id,known,at,end,source,op,x,r,y,ref
+type,0,,,registry,kind,n:a,,person,
+p0,10,,,history,edge,n:a,uses,n:b,
+p1,70,,,history,edge,n:a,uses,n:b,
+p2,130,,,history,edge,n:a,uses,n:b,
+p3,190,,,history,edge,n:a,uses,n:b,
+pc,298,0,298,archive,coverage,,uses,,
+fresh,299,,,feed_a,edge,n:a,uses,n:c,
+u,304,0,304,archive,coverage,,contacts,,
+m0,304,,,feed_b,edge,n:v0,contacts,n:a,
+m1,304,,,feed_b,edge,n:v1,contacts,n:a,
+m2,304,,,feed_b,edge,n:v2,contacts,n:a,
+later,364,,,clock,tick,,,,

@@ -1,0 +1,95 @@
+anon_id,kind,label_internal,first_seen_min,is_poi_or_role,notes
+n:001,person,Scott Powell,0,POI_primary,Unemployed former NYC DDC construction PM; framed as patsy for Congressman Delancey assassination
+n:002,person,Leslie Powell,0,family,Scott Powell's wife; unaware of his 8-month unemployment until phone call during manhunt
+n:003,person,Congressman Michael Delancey,0,POI_victim,NY Congressman whose budget cuts laid off Scott; assassinated at campaign fundraiser at t=332
+n:004,person,Peter Matheson,0,POI_conspirator_victim,Delancey's campaign manager and business partner; hired Root and hitman; murdered by Root (staged suicide) at t=485
+n:005,person,Zoe Morgan,15,ally_fixer,Corporate fixer enlisted by Reese/Finch to investigate Matheson and contracting scandal
+n:006,person,Det. Joss Carter,10,law_enforcement,NYPD Homicide detective investigating Delancey assassination and man in a suit
+n:007,person,Det. Lionel Fusco,10,law_enforcement,NYPD detective
+n:008,person,Agent Nicholas Donnelly,10,law_enforcement,FBI Special Agent leading Delancey assassination investigation and manhunt
+n:009,person,Unidentified Hitman,295,culprit_shooter,Professional assassin hired to kill Delancey; never formally named in public records; subdued in subway at t=435
+n:010,person,John Reese,280,vigilante_unidentified,Unidentified man in a suit on city CCTV; rescues Scott from FBI transport and neutralizes hitman
+n:011,person,Harold Finch,10,vigilante_tech,Reclusive tech operator; mostly off-camera in library until forced mobile onto street CCTV at t=395
+n:012,unknown,Root (Remote Hacker Persona),248,culprit_mastermind,Elusive hacker observable only via remote ISP DPI intrusions/IRC/VoIP; never physically identified on NYC CCTV
+n:013,person,Fundraiser Event Coordinator,15,campaign_staff,Delancey campaign staffer managing fundraiser logistics
+n:014,unknown,Fake Temp Agency Recruiter,258,front_persona,Fraudulent temp-agency contact used to place Scott Powell at Delancey's fundraiser
+n:015,person,BG DDC Engineer A,0,background,Former colleague of Scott still employed at NYC DDC; normal daily badge/transit/telecom baseline
+n:016,person,BG DDC Engineer B,0,background,Former colleague of Scott still employed at NYC DDC; normal daily routine
+n:017,person,BG Campaign Press Aide,0,background,Delancey campaign press aide; routine office badge and communications
+n:018,person,BG Security Detail Officer,0,background,Assigned security officer for Congressman Delancey
+n:019,person,BG NYPD Desk Sergeant,0,background,Precinct desk sergeant handling routine CAD and detective calls
+n:020,person,BG FBI Field Agent,0,background,Agent Donnelly's FBI partner
+n:021,person,BG Ordinary Commuter A,0,background,Unrelated NYC office worker with regular subway/coffee/telecom routine
+n:022,person,BG Ordinary Commuter B,0,background,Spouse of Commuter A; routine calls and transit
+n:023,person,BG Hotel Temp Caterer,0,background,Legitimate temporary event worker at Grand Hotel Ballroom (contrast control for Scott)
+n:024,person,BG Pawn/Electronics Clerk,0,background,Neighborhood shop clerk visible on storefront CCTV and card terminal
+n:025,person,BG Political Reporter,0,background,City journalist covering Delancey campaign and filing news reports
+n:026,group,Delancey Congressional Campaign,0,org,Political campaign organization
+n:027,group,NY Congressional District Office,0,org,Public congressional office
+n:028,group,Delancey-Matheson Contracting Firm,0,org,Private contracting firm tied to Delancey and Matheson under DA ethics inquiry
+n:029,group,NYC Dept of Design and Construction,0,org,City agency that laid off Scott Powell 8 months prior
+n:030,group,NYPD,0,org,New York City Police Department
+n:031,group,FBI New York Field Office,0,org,Federal Bureau of Investigation NY Field Office
+n:032,place,Powell Family Residence,0,location,Residential block in Queens/Brooklyn
+n:033,place,Public Park and Coffee Shop,10,location,Public location where Scott spends days during fake commute
+n:034,place,NYC DDC Office Building,0,location,Badge-gated city office (Scott's badge revoked prior to episode)
+n:035,place,Delancey Campaign HQ,0,location,Badge-gated campaign headquarters
+n:036,place,Grand Hotel Ballroom,258,location,Venue of Congressman Delancey's campaign fundraiser
+n:037,place,Ballroom Upper Balcony,326,location,Upper balcony inside Grand Hotel Ballroom where Scott is stationed
+n:038,place,Ballroom Opposite Mezzanine,328,location,Opposite vantage point inside/adjacent to venue used by real shooter
+n:039,place,Grand Hotel Rear Service Alley,333,location,Service exit alley covered by exterior city CCTV
+n:040,place,Neighborhood Pawn Shop,242,location,Local pawn/electronics shop visited by Scott
+n:041,place,Midtown Ambush Intersection,370,location,Street intersection where FBI prisoner transport van is intercepted
+n:042,place,Library Exterior Street Block,395,location,Public street outside Finch's base where he exits on foot
+n:043,place,Midtown Hotel Lounge,405,location,Upscale hotel bar where Zoe Morgan meets Peter Matheson
+n:044,place,Safe House Payphone Block,420,location,Street block with payphone used by Scott to call Leslie
+n:045,place,Midtown Subway Station,435,location,Subway station where Reese neutralizes the real hitman
+n:046,place,Peter Matheson Townhouse,485,location,Matheson's private residence where his body is found
+n:047,place,NYPD/FBI Law Enforcement Complex,0,location,Badge-gated law enforcement offices
+n:048,artifact,Scott Powell Personal Laptop,0,device,Personal laptop compromised remotely by Root at t=248
+n:049,artifact,Scott Powell Bank/Credit Account,0,financial,Personal credit/bank account in severe financial distress
+n:050,artifact,Matheson Shell Escrow Account,0,financial,Escrow/shell account controlled by Peter Matheson
+n:051,artifact,Opaque Intermediary Account,270,financial,Destination account receiving covert wire from Matheson
+n:052,artifact,Reese Burner Phone,280,device,Prepaid burner phone used by unidentified man in a suit
+n:053,artifact,Hitman Equipment Case,295,object,Long black case carried by unidentified male near fundraiser venue
+n:054,artifact,Hitman Rental Sedan,295,vehicle,Vehicle license plate captured by LPR near Grand Hotel Ballroom
+n:055,artifact,Confetti Cannon Prop,326,object,Event prop handed to Scott on upper balcony
+n:056,artifact,FBI Prisoner Transport Van,342,vehicle,Federal transport van carrying Scott Powell
+n:057,artifact,Street Payphone,420,device,Public payphone used by fugitive Scott to call Leslie
+n:058,artifact,Commuter A Transit/Debit Card,0,background_device,Ordinary commuter card used in baseline and episode noise
+n:059,system,Online Job Board Portal,0,web_service,Public job-search website accessed regularly by Scott
+n:060,system,Delancey Campaign Email Server,0,web_service,Official campaign email server
+n:061,system,Scott Home/Personal ISP & Email,0,web_service,Personal email/ISP session used by Scott
+n:062,system,Web Search & Firearms Info Portal,248,web_service,Public search/firearms spec pages queried from Scott's laptop
+n:063,system,NY State Firearm Licensing Portal,248,web_service,Online firearm license application portal
+n:064,system,Finch Private Library Gateway,0,network_system,Private ISP gateway serving Finch's library setup
+n:065,system,NY Corporate Registry & Docket Portal,0,web_service,Public corporate filings and court docket portal
+n:066,system,NYPD Precinct Comms Terminal,0,network_system,Precinct electronic inbox/terminal used by Det. Carter
+n:067,system,Finch Mobile Laptop Terminal,395,network_system,Mobile encrypted laptop/IRC terminal used by Finch after leaving library
+n:068,system,NYC Metro Transit Fare System,0,transit_system,Subway metrocard swipe system
+n:069,value,near_limit,0,status_value,Credit account status: near limit
+n:070,value,maxed_out,242,status_value,Credit account status: maxed out / declined
+n:071,value,deceased,332,status_value,Person status: deceased
+n:072,value,compromised,385,status_value,System status: compromised / taken offline
+n:073,value,normal,0,status_value,System status: normal operation
+n:074,value,large_wire,270,amount_tier,Financial transfer tier: large wire
+n:075,value,active_warrant,342,legal_status,Active arrest warrant / manhunt status
+n:076,value,unconscious_armed,435,incident_status,Subject found unconscious with concealed firearm
+n:077,record,DA Ethics Inquiry Docket,0,public_record,Public docket regarding ethics/kickback inquiry into Contracting Firm
+n:078,record,Threatening Encrypted Email,248,dpi_record,Threatening email sent from Scott's account to Delancey campaign server
+n:079,record,Online Rifle License Application,248,filing_record,Firearm license application submitted under Scott's credentials
+n:080,record,Fake Temp Agency Job Offer,258,dpi_record,Job offer message hiring Scott for Delancey fundraiser
+n:081,record,Delancey Fundraiser Schedule,258,event_record,Official public schedule for Grand Hotel Ballroom fundraiser
+n:082,record,Covert Wire Transfer,270,financial_record,Large wire from Matheson shell account to opaque intermediary
+n:083,record,911 Active Shooter CAD Dispatch,332,police_record,Emergency dispatch for shooting at Grand Hotel Ballroom
+n:084,record,Breaking News Assassination Filing,335,news_record,Journalist report on Delancey assassination (later reprinted via copy)
+n:085,record,Scott Powell Arrest Record,342,police_record,FBI/NYPD arrest record at Grand Hotel Ballroom
+n:086,record,Citywide Manhunt BOLO,372,police_record,FBI/NYPD BOLO for escaped detainee Scott Powell and unidentified accomplice
+n:087,record,Cyber Intrusion Payload,385,dpi_record,High-volume counter-hack payload from Root targeting Finch's gateway
+n:088,record,Subway Altercation CAD Incident,438,police_record,Transit police CAD log of armed unconscious male in subway restroom
+n:089,record,Anonymous Audio Evidence Drop,470,dpi_record,Encrypted audio recording implicating Matheson sent to Det. Carter
+n:090,record,Matheson Death CAD Incident,485,police_record,NYPD death investigation at Matheson townhouse (staged suicide)
+n:091,record,News Exoneration Report,502,news_record,Public news report clearing Scott Powell and citing Matheson scandal
+n:092,record,Root Final IRC Taunt,515,dpi_record,Direct IRC/VoIP message from Root handle to Finch's mobile terminal
+n:093,record,Routine Daily News Article,30,background_record,Routine city news article published by reporter during baseline
+n:094,record,Routine Small Card Purchase,25,background_record,Routine coffee/deli card purchase by ordinary commuter

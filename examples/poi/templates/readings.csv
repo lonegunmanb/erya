@@ -1,0 +1,5 @@
+id,received,observed,through,family,code,subject,object
+a1,5,5,,device,read,a,u
+b1,12,12,,device,read,b,u
+a2,19,19,,sensor,position,a,site
+b2,20,20,,sensor,position,b,site

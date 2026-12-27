@@ -1,0 +1,81 @@
+anon_id,kind,label_internal,first_seen_min,is_poi_or_role,notes
+n:001,person,Elementary school teacher (tries new bistro at t=305),0,benign_resident,Routine school/cafe/metro commuter; tries new lunch spot n:041 once at t=305
+n:002,person,Elementary school colleague teacher,0,benign_resident,Routine coworker of n:001 at n:035
+n:003,person,Software engineer resident (one-off large rent/tuition wire at t=330),0,benign_resident,Works at n:036; sends one-off legitimate large tuition/rent transfer n:069 to n:022
+n:004,person,Graphic designer resident (spouse of n:003),0,benign_resident,Routine neighborhood resident and spouse of n:003
+n:005,person,Downtown office coworker A (visits new bookstore/gym with n:006),0,benign_resident,Works at n:036; visits newly opened n:042 with n:006 at t=390
+n:006,person,Downtown office coworker B (visits new bookstore/gym with n:005),0,benign_resident,Works at n:036; visits newly opened n:042 with n:005 at t=390
+n:007,person,Downtown office manager,0,benign_resident,Routine manager at n:036
+n:008,person,Community clinic nurse (arrives slightly late to scheduled shift),0,benign_resident,"Expected at n:037 at t=360..375; delayed by transit, badges in at t=382"
+n:009,person,Community clinic physician,0,benign_resident,Routine staff at n:037
+n:010,person,Community clinic receptionist,0,benign_resident,Routine front-desk staff at n:037
+n:011,person,Corner grocery shopkeeper,0,benign_resident,Runs n:038
+n:012,person,Main Street bakery owner,0,benign_resident,Runs n:039
+n:013,person,Usual neighborhood coffee shop barista,0,benign_resident,Works at n:040
+n:014,person,New bookstore and fitness annex owner,0,benign_resident,Runs newly opened n:042
+n:015,person,Local police patrol officer A,0,benign_police,Patrols neighborhood; responds to minor fender-bender and false-alarm noise tip
+n:016,person,Local police patrol officer B,0,benign_police,Patrol partner of n:015
+n:017,person,Commuter motorist A (minor fender-bender),0,benign_resident,Drives n:056; minor no-injury parking fender-bender at n:043 at t=280
+n:018,person,Commuter motorist B (minor fender-bender),0,benign_resident,Drives n:057; minor no-injury parking fender-bender at n:043 at t=280
+n:019,person,Elderly neighborhood resident (false-alarm noise tip),0,benign_resident,Reports noise near n:045 at t=425; tip withdrawn at t=445
+n:020,person,Municipal tree-trimming utility worker,0,benign_worker,Routine city maintenance at n:045; subject of mistaken noise tip n:072
+n:021,person,Local civic newsletter editor,0,benign_resident,"Publishes street-fair notice n:073 at t=260, reprinted at t=460"
+n:022,person,University bursar / landlord representative,0,benign_resident,Legitimate payee of n:003's wire transfer n:069
+n:023,person,Neighborhood shopper / resident,0,benign_resident,"Routine shopper at grocery, bakery, and cafe"
+n:024,person,Parcel delivery courier,0,benign_worker,Drives n:059 making routine daytime deliveries
+n:025,group,Neighborhood Public School District,0,benign_org,Employer of n:001 and n:002
+n:026,group,Downtown Tech and Design Firm,0,benign_org,"Employer of n:003, n:005, n:006, n:007"
+n:027,group,Community Health Clinic Organization,0,benign_org,"Employer of n:008, n:009, n:010"
+n:028,group,Municipal Police Precinct,0,benign_org,Employer of n:015 and n:016
+n:029,group,Local Small Business Association,0,benign_org,"Association of n:011, n:012, n:013, n:014"
+n:030,group,City Civic News and Registry Desk,0,benign_org,Publishes municipal notices and local news wire
+n:031,place,Maple Street Residential Block,0,place,Residential neighborhood block
+n:032,place,Elm Avenue Residential Block,0,place,Residential neighborhood block
+n:033,place,Central Metro Station,0,place,Primary commuter subway station
+n:034,place,Eastside Metro Station,0,place,Neighborhood subway station
+n:035,place,Neighborhood Elementary School,0,place,Workplace of n:001 and n:002
+n:036,place,Downtown Office Building,0,place,Closed badge-gated office facility
+n:037,place,Community Health Clinic Building,0,place,Closed badge-gated clinic facility
+n:038,place,Corner Grocery Store,0,place,Neighborhood grocery
+n:039,place,Main Street Bakery,0,place,Neighborhood bakery
+n:040,place,Usual Neighborhood Coffee Shop,0,place,Regular morning coffee shop
+n:041,place,New Bistro and Coffee Roastery,0,place,New lunch/coffee spot tried by n:001 at t=305
+n:042,place,Newly Opened Bookstore and Fitness Annex,0,place,New venue visited by coworkers n:005 and n:006 at t=390
+n:043,place,Main Street Intersection and Parking Plaza,0,place,Public street plaza; minor fender-bender site at t=280
+n:044,place,Local Police Precinct Station,0,place,Precinct headquarters
+n:045,place,Neighborhood Park and Cell Sector,0,place,Public park where tree-trimming occurs
+n:046,place,Downtown ATM and Bank Vestibule,0,place,Public bank vestibule
+n:047,system,Office Building Badge Access Controller,0,system,Closed badge access system for n:036
+n:048,system,Clinic Badge and EHR Terminal,0,system,Closed badge/terminal system for n:037
+n:049,system,Retail Bank Online Wire Portal,0,system,Clearing-house bank portal
+n:050,system,Corner Grocery POS Terminal,0,system,Retail payment terminal
+n:051,system,Metro Transit Faregate System,0,system,Transit turnstile system
+n:052,system,Public Web Search and News Portal,0,system,Routine web browsing portal
+n:053,system,Workplace Email and Calendar Gateway,0,system,Routine office email/calendar
+n:054,system,Municipal 911 CAD Dispatch Console,0,system,Police dispatch system
+n:055,system,Neighborhood ATM Terminal,0,system,Routine cash ATM
+n:056,artifact,Commuter Sedan Plate A,0,artifact,Vehicle driven by n:017
+n:057,artifact,Commuter Hatchback Plate B,0,artifact,Vehicle driven by n:018
+n:058,artifact,Police Patrol Cruiser Unit 12,0,artifact,Patrol vehicle used by n:015 and n:016
+n:059,artifact,Parcel Delivery Van,0,artifact,Delivery vehicle driven by n:024
+n:060,artifact,Metro Transit Smartcard A,0,artifact,Transit card used by n:001
+n:061,artifact,Metro Transit Smartcard B,0,artifact,Transit card used by n:003
+n:062,artifact,Office Employee Badge A,0,artifact,Access badge used by n:005
+n:063,artifact,Clinic Staff Badge A,0,artifact,Access badge used by n:008
+n:064,record,Routine morning coffee POS receipt,0,record,Small baseline coffee charge
+n:065,record,Routine grocery POS receipt,0,record,Small baseline grocery charge
+n:066,record,Routine bakery POS receipt,0,record,Small baseline bakery charge
+n:067,record,Routine utility bill payment record,0,record,Small baseline utility payment
+n:068,record,Minor fender-bender 911 CAD incident record,0,record,"No-injury parking bump at n:043, resolved normally"
+n:069,record,One-off large rent/tuition bank wire record,0,record,Legitimate large transfer from n:003 to n:022 at t=330
+n:070,record,New bistro lunch POS receipt,0,record,Routine lunch payment by n:001 at n:041
+n:071,record,Bookstore/gym membership and book receipt,0,record,Routine purchase by n:005 and n:006 at n:042
+n:072,record,False-alarm noise 911 tip record,0,record,"Mistaken noise tip by n:019, withdrawn at t=445"
+n:073,record,Community street-fair public notice filing,0,record,"Published by n:021 at t=260, reprinted via copy at t=460"
+n:074,record,Routine workplace schedule memo,0,record,Ordinary office email memo
+n:075,record,Routine afternoon cafe/grocery POS receipt,0,record,Small afternoon retail charge
+n:076,value,Spend tier: routine small,0,value,Normal small transaction tier
+n:077,value,Spend tier: one-off large,0,value,Large transfer tier for rent/tuition wire
+n:078,value,CAD status: open dispatched,0,value,Initial CAD incident status
+n:079,value,CAD status: resolved closed,0,value,Normal closed CAD status
+n:080,value,Account status: normal verified,0,value,Verified normal bank account state

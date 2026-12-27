@@ -1,0 +1,88 @@
+anon_id,kind,label_internal,first_seen_min,is_poi_or_role,notes
+n:001,person,"Darren McGrady (14yo student, Travis's younger brother)",0,POI_target,Main POI of S01E14; seeks vengeance after brother's murder
+n:002,person,"Travis McGrady (Darren's older brother & guardian, diner worker)",0,victim,Murdered in Crown Heights apartment after ejecting thugs from diner
+n:003,person,Lisa (Crown Heights diner waitress),0,witness_civilian,Harassed by Brick/Curtis/Trim at diner; defended by Travis
+n:004,person,Brick (Gang enforcer under Andre Wilcox),0,perpetrator_clue,Killed Travis and stole his cap; arrested then released via corrupt cops
+n:005,person,Curtis (Gang enforcer under Andre Wilcox),0,perpetrator_gang,Runs street cash pickups for Wilcox's illegal lottery
+n:006,person,Trim (Gang enforcer under Andre Wilcox),0,perpetrator_gang,Drives black SUV with Curtis for Wilcox's crew
+n:007,person,Andre Wilcox (Owner of Noble Comics / illegal lottery boss),0,antagonist_boss,Publicly friendly comic shop owner; secretly runs numbers ring with HR protection
+n:008,person,Detective Joss Carter (NYPD Homicide),0,law_enforcement,Investigates Travis McGrady's murder and arrests Brick
+n:009,person,Detective Lionel Fusco (NYPD 8th Precinct),0,law_enforcement,"Assists with Darren's placement, queries Harold Wren, injured at Noble Comics climax"
+n:010,person,Corrupt NYPD Captain (HR contact / Capt. Lynch),0,corrupt_official,Orders Brick's release from custody after call from Andre Wilcox
+n:011,person,ACS Social Worker (Child Services),0,civilian_official,Assigned to Darren McGrady's emergency group-home & foster placement
+n:012,person,Crown Heights Street Gun Seller (Unidentified contact),302,minor_criminal,Meets Darren briefly near alley; supplies handgun (handoff in CCTV blind spot)
+n:013,person,Unidentified Man in Suit (John Reese),326,vigilante_unidentified,"Observed on CCTV intervening at basketball court, SUV crash, and Noble Comics; never ID'd by sensors"
+n:014,person,Harold Wren (Harold Finch cover identity at insurance firm),0,subplot_main,Works at Midtown Insurance Office while library is offline
+n:015,person,Will Ingram (Son of late Nathan Ingram / IFT),338,subplot_investigator,"Visits Harold Wren, searches IFT/Corwin public records, drives to Green Bank WV"
+n:016,person,Alicia Corwin (Former government official),360,subplot_hidden,Referenced in public/government docket lookup; living off-grid in Green Bank NRQZ
+n:017,person,Sam (Crown Heights Diner Manager),0,background_civilian,"Routine diner shifts, payroll/supplier activity, calls with staff"
+n:018,person,Mateo (Crown Heights Diner Line Cook),0,background_civilian,"Routine subway commute, diner shifts, normal calls and bodega purchases"
+n:019,person,Devon (Local teen & Noble Comics regular customer),0,background_civilian,Routine school/subway/comic-shop visits and web browsing
+n:020,person,Maya (Brooklyn college student & Noble Comics customer),0,background_civilian,"Routine subway commute, comic shop visits, card purchases, phone calls"
+n:021,person,Mrs. Alvarez (McGrady apartment building neighbor),0,background_civilian,"Routine grocery/bodega errands, phone calls, present outside building during police response"
+n:022,person,Sgt. Miller (NYPD Precinct Desk Sergeant),0,background_police,"Routine precinct badge swipes, shift attendance, CAD dispatches"
+n:023,person,Claire (Midtown Insurance Office coworker),0,background_civilian,"Routine subway commute, office badge swipes, intranet access, work calls"
+n:024,person,David (Midtown Insurance Office coworker),0,background_civilian,"Routine subway commute, office badge swipes, intranet access, lunch charges"
+n:025,person,Ms. Brooks (Crown Heights Public School attendance clerk),0,background_civilian,Logs daily school attendance and Darren's unexcused absence
+n:026,place,"McGrady Apartment Building (Crown Heights, Brooklyn)",0,location_home,Residence of Travis and Darren McGrady; murder scene
+n:027,place,Crown Heights Local Diner,0,location_work,"Workplace of Travis McGrady, Lisa, Sam, Mateo"
+n:028,place,Noble Comics (Crown Heights storefront),0,location_front,Comic shop owned by Andre Wilcox; front for illegal lottery and climax scene
+n:029,place,Crown Heights Public School,0,location_school,Darren McGrady's school
+n:030,place,Crown Heights Basketball Court & Park,0,location_public,Hangout for Brick/Curtis/Trim; site of Darren's first gun confrontation
+n:031,place,NYPD Precinct (Brooklyn),0,location_police,"Workplace of Carter, Fusco, Sgt. Miller, and corrupt Captain"
+n:032,place,ACS Youth Group Home (Brooklyn),0,location_facility,Scheduled temporary placement for Darren McGrady
+n:033,place,Midtown Insurance Office (Manhattan),0,location_work,"Badge-gated cover office for Harold Wren, Claire, and David"
+n:034,place,Crown Heights Subway Station,0,location_transit,Local Brooklyn subway hub
+n:035,place,Midtown Subway Station,0,location_transit,Manhattan commuter subway hub
+n:036,place,Crown Heights Street Corner & Alley,0,location_public,Public intersection near Noble Comics; alley gun meet & SUV collision site
+n:037,place,Brooklyn Bridge / Outbound Highway Toll Gate,0,location_transit,LPR traffic camera checkpoint
+n:038,place,"Green Bank, West Virginia (NRQZ destination)",395,location_remote,National Radio Quiet Zone; destination on Will Ingram's rental itinerary
+n:039,place,Crown Heights Corner Bodega,0,location_public,Everyday neighborhood store for background noise
+n:040,group,Crown Heights Diner Staff,0,org_civilian,Employer group for diner workers
+n:041,group,NYPD (New York Police Department),0,org_police,Law enforcement agency
+n:042,group,Midtown Insurance Firm,0,org_civilian,"Corporate employer for Harold Wren, Claire, and David"
+n:043,group,Noble Comics LLC,0,org_business,Registered comic book business controlled by Andre Wilcox
+n:044,group,IFT (Ingram Financial Technologies),0,org_defunct,Defunct tech corporation in public records
+n:045,group,NYC Administration for Children's Services (ACS),0,org_gov,City child welfare agency
+n:046,system,NYC Public School Attendance Portal,0,sys_edu,Tracks daily student attendance
+n:047,system,Midtown Insurance Badge & Intranet System,0,sys_corp,Closed badge-gated access and corporate network
+n:048,system,NYPD Case & Booking Database,0,sys_police,"Police arrest, booking, release, and background query terminal"
+n:049,system,Public Search Engine & NYC Corporate/Court Portal,0,sys_web,ISP-visible web search and public docket portal
+n:050,system,Retail Banking & ATM Clearing Network,0,sys_finance,"Processes ATM withdrawals, debit/credit charges, and deposits"
+n:051,system,NYC Subway Turnstile System,0,sys_transit,MetroCard entry swipe feed
+n:052,system,Brooklyn Local Power Grid Substation,468,sys_infra,Utility substation serving Noble Comics block
+n:053,artifact,Black SUV (Crew vehicle),0,vehicle_gang,Vehicle used by Curtis and Trim for cash pickups
+n:054,artifact,Rental Sedan (Will Ingram),395,vehicle_rental,Car rented by Will Ingram for trip toward West Virginia
+n:055,artifact,Concealed Handgun (visual object),308,weapon,Handgun carried by Darren at basketball court and Noble Comics
+n:057,artifact,Travis's Distinctive Baseball Cap,0,item_clue,"Worn by Travis in baseline, later seen on Brick at basketball court"
+n:058,artifact,Heavy Cash Duffel Bag,375,item_gang,Large bag carried by Curtis and Trim into Noble Comics
+n:059,value,normal_status_or_small_tier,0,val_normal,Routine status or small retail transaction tier
+n:060,value,anomalous_or_critical_status,252,val_critical,Deceased/truant/high-withdrawal/release-override/outage status
+n:061,person,Unidentified Hooded Figure #1 fleeing McGrady Apt,250,unverified_suspect,Face obscured on street CCTV; kept distinct per Red Line #2
+n:062,person,Unidentified Hooded Figure #2 fleeing McGrady Apt,250,unverified_suspect,Face obscured on street CCTV; kept distinct per Red Line #2
+n:063,person,Unidentified Hooded Figure #3 fleeing McGrady Apt,250,unverified_suspect,Face obscured on street CCTV; kept distinct per Red Line #2
+n:070,record,911 Emergency Call from McGrady Apt (Darren),252,rec_incident,Darren reports brother Travis shot
+n:071,record,NYPD Homicide CAD Dispatch (McGrady Apt),254,rec_police,Homicide response to Travis McGrady shooting
+n:072,record,Diner Disturbance Non-Emergency Log,228,rec_incident,Pre-murder altercation where Travis ejects Brick/Curtis/Trim
+n:073,record,School Unexcused Absence Record (Darren),278,rec_edu,Darren misses expected school attendance
+n:074,record,Anomalous Full-Savings ATM Withdrawal (Darren),288,rec_finance,Darren empties savings account at ATM
+n:075,record,NYPD Arrest & Booking Record (Brick),330,rec_police,Detective Carter arrests Brick at basketball court
+n:076,record,ACS Youth Group Home Intake & Runaway Report,342,rec_gov,Darren checked into group home then reported missing
+n:077,record,Web Docket Query on IFT & Alicia Corwin (Will Ingram),360,rec_web,Will Ingram searches public records for IFT and Alicia Corwin
+n:078,record,Car Rental & Itinerary Record (Will Ingram),395,rec_travel,Will Ingram rents sedan heading to Green Bank WV
+n:079,record,NYPD Background Query on Harold Wren (Fusco),372,rec_police,Fusco queries police database for Harold Wren
+n:080,record,NYPD Custody Release Order (Brick),398,rec_police,Corrupt Captain orders Brick released
+n:081,record,Local News Blotter Report on Crown Heights Homicide,270,rec_news,Published shooting report; later reprinted via op=copy
+n:082,record,911 Traffic Collision Report (Black SUV T-boned),415,rec_incident,SUV T-boned at Crown Heights intersection
+n:083,record,911 Shots Fired & Mass Arrest Dispatch (Noble Comics),472,rec_police,"Climax shooting, Fusco injured, Wilcox/Brick/Curtis/Trim arrested"
+n:084,record,Darren Web Search Record (Local Crime & Weapon Queries),294,rec_web,ISP DPI logs Darren querying local shooting/handgun info
+n:085,record,Routine Diner Payroll / Bodega Card Txn (w0),35,rec_routine,Everyday financial transaction in baseline
+n:086,record,Routine Comic Shop Retail Deposit (w1),95,rec_routine,Everyday Noble Comics bank deposit in baseline
+n:087,record,Routine Insurance Office Intranet Report (w1),105,rec_routine,Everyday corporate report by Claire/David
+n:088,record,Routine College Web Search by Maya (w2),150,rec_routine,Everyday internet browsing noise
+n:089,record,Routine NYPD Traffic Citation Dispatch (w2),162,rec_routine,Everyday police CAD noise by Sgt. Miller
+n:090,record,Routine Bodega Grocery Purchase by Mrs. Alvarez (w3),205,rec_routine,Everyday retail card swipe
+n:091,record,Routine Insurance Office Filing by David (episode),312,rec_routine,Everyday corporate activity during episode
+n:092,record,Routine Comic Purchase by Devon (episode),350,rec_routine,Everyday retail activity during episode
+n:093,record,Routine NYPD Noise Complaint Dispatch (episode),425,rec_routine,Everyday police CAD noise during episode
+n:094,record,Routine Evening Grocery Purchase by Maya (episode),505,rec_routine,Everyday retail card swipe post-climax

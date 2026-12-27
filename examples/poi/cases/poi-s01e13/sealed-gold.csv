@@ -1,0 +1,6 @@
+case,target,earliest,deadline,kind
+episode,n:001,248,332,person
+episode,n:003,248,332,person
+episode,n:004,270,485,person
+episode,n:009,295,332,clue
+episode,n:012,248,385,clue

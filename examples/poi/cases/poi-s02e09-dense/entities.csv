@@ -1,0 +1,130 @@
+anon_id,kind,label_internal,first_seen_min,is_poi_or_role,notes
+n:001,person,Background Cab Driver B (Queens TLC Garage),0,background_driver,"Ordinary yellow cab driver at same TLC garage; routine shifts, fuel, coffee, family calls"
+n:002,person,Background Commuter D (Midtown Office Analyst),2,background_citizen,"Ordinary office worker; subway commute, badge swipes, lunch, routine web searches"
+n:003,person,"Fermin Ordonez (NYC Cab Driver, Cuban Defector)",0,POI_primary,Episode S02E09 POI; cab driver draining savings to smuggle wife and son from Cuba; inadvertently acquires Pushkov's laptop
+n:004,person,Background NYPD Patrol Officer G (8th Precinct),1,background_police,"Ordinary NYPD patrol officer; routine 8th Precinct shifts, traffic CAD logs, diner stops"
+n:005,person,Background Diner Cashier F (Midtown Diner),4,background_merchant,"Ordinary diner employee; routine shift clock-ins, POS activity, subway commute"
+n:006,person,"Det. Joss Carter (NYPD Homicide, 8th Precinct)",1,regular_police,NYPD detective investigating bridge homicide and brokering Fermin's deal with Secret Service
+n:007,person,Background Commuter E (Midtown Marketing Staff),2,background_citizen,"Ordinary office worker; subway commute, badge swipes, grocery card swipes, routine calls"
+n:008,person,Aziz (Lower East Side Electronics Shop Owner),2,victim_clue,Buys Pushkov's laptop from Fermin; boots/lists it online; murdered by Estonian crew
+n:009,person,Det. Lionel Fusco (NYPD 8th Precinct / HR),1,regular_police_bplot,NYPD detective pressured by HR (Simmons) to act as liaison to Elias/Mafia
+n:010,person,Background Cab Driver C (Queens TLC Garage),0,background_driver,"Ordinary yellow cab driver; bridge LPR crossings, fuel/diner swipes, dispatch calls"
+n:011,person,Vadim Pushkov (Russian Hacker / Passenger),118,victim_clue,Stole H-SAID database onto laptop; leaves laptop in Fermin's cab; murdered and dumped off bridge
+n:012,person,Officer Patrick Simmons (NYPD / HR Enforcer),1,antagonist_bplot,HR enforcer coordinating with Fusco and reaching out to Scarface/Elias
+n:013,person,Agent Regina Vickers (U.S. Secret Service),1,federal_agent,Secret Service agent hunting stolen H-SAID database; assumes federal jurisdiction over Pushkov case
+n:014,person,Mendoza (Cuban Community Bar Owner / Smuggler),2,supporting_antagonist,Runs local bar/restaurant; secretly demands double price to smuggle Fermin's family
+n:015,person,Background NYPD Patrol Officer H (8th Precinct),1,background_police,"Ordinary patrol officer; routine CAD calls, precinct badge swipes, coffee stops"
+n:016,person,Det. Cal Beecher (NYPD Narcotics),1,supporting_police,NYPD detective; routine precinct shifts and personal calls with Carter
+n:017,person,Background Shop Customer I (Electronics Repair Client),52,background_citizen,Ordinary customer picking up repaired phone at Aziz's shop; normal POS swipe and subway ride
+n:018,person,Background Hotel Guest J (Midtown Business Traveler),53,background_citizen,"Ordinary hotel guest; keycard swipes, cab fare swipe, restaurant charge, routine calls"
+n:019,person,Former Cuban MLB Teammate (Pro Baseball Player),2,supporting_civilian,Former Cuban teammate of Fermin; seen at upscale Manhattan restaurant/club
+n:020,person,Anthony 'Scarface' Marconi (Elias Lieutenant),325,supporting_bplot,Carl Elias's outside lieutenant; visits Rikers Island and communicates with HR
+n:021,person,"Carl Elias (Incarcerated Mob Boss, Rikers Island)",4,supporting_bplot,Imprisoned at Rikers Island; receives visitor Scarface
+n:022,person,Background TLC Cab Garage Dispatcher K,0,background_staff,Routine cab fleet dispatcher coordinating shifts and radio/phone check-ins
+n:023,person,Unidentified Man in Suit (John Reese on Street CCTV),309,unverified_visual,Unidentified male spotted on street CCTV tailing Fermin's cab and near dead-end shooting; never formally ID'd by sensors
+n:024,person,Unidentified Man with Glasses (Harold Finch on Street CCTV),349,unverified_visual,Unidentified male spotted near midtown cafe/plaza during laptop recovery; never formally ID'd by sensors
+n:025,person,"Irina Kapp (Estonian Mob Operative, initially unID'd woman)",313,antagonist_main,Estonian operative hunting Pushkov's laptop; captured on storefront CCTV at Aziz's shop and later arrested
+n:026,person,Estonian Enforcer #1 (Fake Cab Passenger / Gunman),334,antagonist_main,Poses as cab passenger to lure Fermin into dead-end street ambush
+n:027,person,Estonian Enforcer #2 (Storefront / Ambush Gunman),313,antagonist_main,Accompanies Irina Kapp to Aziz's shop and final confrontation
+n:028,person,Online Buyer / Hacker Handle 'D3mn8',305,supporting_antagonist,Black-market buyer communicating over DPI-monitored forum/chat about the laptop
+n:029,person,Luciano Grifoni / Mafia Social Club Associate,330,supporting_bplot,Rival Mafia figure in Brooklyn social club involved in HR double-cross shootout
+n:030,person,Fermin's International Family Contact Line (Cuba),46,supporting_civilian,Overseas family phone endpoint receiving Fermin's routine calls
+n:031,place,Queens TLC Yellow Cab Garage,6,place_work,Cab fleet depot and shift dispatch lot
+n:032,place,NYPD 8th Precinct Stationhouse,21,place_police,Badge-gated NYPD precinct building
+n:033,place,Midtown Manhattan Office Tower,11,place_work,Badge-gated commercial office building for commuters D and E
+n:034,place,Midtown 24-Hour Diner & Coffee Shop,4,place_commercial,"Frequent coffee/meal stop for cab drivers, commuters, and officers"
+n:036,place,Aziz's Lower East Side Electronics & Repair Shop,2,place_commercial,Local electronics shop where Fermin sells the laptop and Aziz is later murdered
+n:037,place,Manhattan Retail Bank Branch,242,place_financial,"Retail bank branch where Fermin withdraws $40,000 savings"
+n:038,place,Mendoza's Cuban Restaurant & Bar (Washington Heights),2,place_commercial,Mendoza's bar where Fermin goes after withdrawing cash
+n:039,place,Midtown Manhattan Hotel,53,place_commercial,Badge/keycard-gated hotel where Guest J and Vadim Pushkov stay
+n:040,place,East River Bridge & Toll Approach,38,place_transit,LPR-monitored bridge; Pushkov's body is later found dumped below
+n:041,place,Midtown Subway Station,14,place_transit,MetroCard turnstile station used by commuters and staff
+n:042,place,Queens Plaza Subway Station,10,place_transit,MetroCard turnstile station
+n:044,place,Upscale Manhattan Steakhouse / Club,285,place_commercial,Venue where Fermin's former MLB teammate is sighted
+n:045,place,Red Hook Industrial Dead-End Street,336,place_crime,Isolated industrial street where Estonian enforcer lures Fermin's cab
+n:046,place,Rikers Island Correctional Facility,4,place_police,Badge/visitor-gated correctional facility holding Carl Elias
+n:047,place,Brooklyn Mafia Social Club,329,place_crime,Location of HR/Grifoni confrontation and shooting
+n:048,place,Lower Manhattan Federal Building (Secret Service Field Office),26,place_police,Badge-gated federal office where Vickers works and Fermin hands over laptop
+n:049,place,Midtown Public Plaza & Cafe,308,place_public,Public plaza with street CCTV where laptop recovery meetup occurs
+n:050,artifact,Yellow Cab Medallion #4F82 (Fermin's Taxi),0,artifact_vehicle,Fermin's assigned yellow cab with LPR plate and TLC meter
+n:051,artifact,Yellow Cab Medallion #2B19 (Driver B's Taxi),0,artifact_vehicle,Background cab B
+n:052,artifact,Yellow Cab Medallion #7C44 (Driver C's Taxi),0,artifact_vehicle,Background cab C
+n:053,artifact,Silver Laptop (Containing Stolen H-SAID Database),259,artifact_macguffin,"Left in Fermin's cab by Pushkov, sold to Aziz, hunted by Estonians and Secret Service"
+n:054,artifact,Dark Sedan / SUV (Estonian Crew Vehicle),268,artifact_vehicle,Captured on bridge LPR and industrial street cameras
+n:055,group,Queens Yellow Cab Fleet LLC,0,org_commercial,Licensed NYC taxi garage
+n:056,group,NYPD 8th Precinct,1,org_police,Municipal police precinct
+n:057,group,U.S. Secret Service NY Field Office,1,org_federal,Federal law enforcement agency
+n:058,group,Midtown Analytics Corp,2,org_commercial,Employer of background commuters D and E
+n:059,group,Professional Baseball League Registry,2,org_public,Public athletic roster archive
+n:060,system,Fermin's Retail Bank Savings Account,3,sys_financial,"Personal savings account holding $40,000 prior to t=242"
+n:061,system,Driver B's Checking Account,3,sys_financial,Routine checking account
+n:062,system,Commuter D's Debit/Credit Account,3,sys_financial,Routine personal card account
+n:063,system,Commuter E's Debit/Credit Account,3,sys_financial,Routine personal card account
+n:064,system,Midtown Diner POS Payment Terminal,12,sys_financial,Card payment terminal
+n:065,system,Queens Blvd Gas Station POS Terminal,28,sys_financial,Fuel card terminal
+n:066,system,Aziz Electronics Shop POS & Intake Terminal,52,sys_financial,Shop payment and used-device intake terminal
+n:067,system,Neighborhood Grocery POS Terminal,16,sys_financial,Grocery checkout terminal
+n:068,system,NYC TLC Cab Dispatch & Meter System,5,sys_transit,Taxi GPS/fare/dispatch backend
+n:069,system,Public Web Search & News Portal,55,sys_internet,Routine consumer internet traffic
+n:070,system,Underground Tech / Black-Market Forum,302,sys_internet,DPI-flagged illicit electronics/data marketplace
+n:071,system,DHS H-SAID Border Identification Database,280,sys_federal,Classified Homeland Security database (compromised copy on laptop)
+n:073,value,Status: normal / active / routine,3,value_status,Routine operational or account state
+n:074,value,Status: on_duty / shift_active,6,value_status,Standard active work shift status
+n:075,value,Amount Tier: small_retail ($5-$60),12,value_amount,Routine daily consumer purchase tier
+n:076,value,Amount Tier: medium_retail ($100-$500),290,value_amount,Routine repair/hotel/supply transaction tier
+n:077,value,"Amount Tier: large_cash_drain ($40,000)",243,value_amount,Anomalous full-balance cash withdrawal tier
+n:078,value,Status: account_drained / zero_balance,244,value_status,Bank account state after full savings liquidation
+n:079,value,Status: fare_voided_unpaid,263,value_status,Cab meter status when passenger stiffs fare
+n:080,value,Incident Status: homicide_active,271,value_cad,NYPD CAD violent felony dispatch status
+n:081,value,Incident Status: federal_jurisdiction_hold,278,value_cad,Secret Service federal takeover status
+n:082,value,Incident Status: shots_fired_emergency,339,value_cad,911 shots-fired dispatch status
+n:083,value,Incident Status: suspects_in_custody,380,value_cad,Arrest / custody status
+n:084,value,Status: federal_humanitarian_parole_approved,404,value_public,Immigration parole clearance status
+n:085,record,Commuter D coffee/snack W0,12,background_txn,POS/bank ledger transaction record
+n:086,record,Commuter E snack/grocery W0,16,background_txn,POS/bank ledger transaction record
+n:087,record,Driver B fuel swipe W0,28,background_txn,POS/bank ledger transaction record
+n:088,record,Fermin fuel swipe W0,32,background_txn,POS/bank ledger transaction record
+n:089,record,Officer G coffee swipe W0,34,background_txn,POS/bank ledger transaction record
+n:090,record,Customer I accessory/repair W0,52,background_txn,POS/bank ledger transaction record
+n:091,record,Commuter D coffee/snack W1,72,background_txn,POS/bank ledger transaction record
+n:092,record,Commuter E snack/grocery W1,76,background_txn,POS/bank ledger transaction record
+n:093,record,Driver C diner meal W1,90,background_txn,POS/bank ledger transaction record
+n:094,record,Fermin fuel swipe W1,92,background_txn,POS/bank ledger transaction record
+n:095,record,Fusco coffee/sandwich swipe W1,96,background_txn,POS/bank ledger transaction record
+n:096,record,Hotel Guest J meal W1,114,background_txn,POS/bank ledger transaction record
+n:097,record,Commuter D coffee/snack W2,132,background_txn,POS/bank ledger transaction record
+n:098,record,Commuter E snack/grocery W2,136,background_txn,POS/bank ledger transaction record
+n:099,record,Driver B fuel swipe W2,148,background_txn,POS/bank ledger transaction record
+n:100,record,Fermin fuel swipe W2,152,background_txn,POS/bank ledger transaction record
+n:101,record,Officer G coffee swipe W2,154,background_txn,POS/bank ledger transaction record
+n:102,record,Customer I accessory/repair W2,172,background_txn,POS/bank ledger transaction record
+n:103,record,Commuter D coffee/snack W3,192,background_txn,POS/bank ledger transaction record
+n:104,record,Commuter E snack/grocery W3,196,background_txn,POS/bank ledger transaction record
+n:105,record,Driver C diner meal W3,210,background_txn,POS/bank ledger transaction record
+n:106,record,Fermin fuel swipe W3,212,background_txn,POS/bank ledger transaction record
+n:107,record,Fusco coffee/sandwich swipe W3,216,background_txn,POS/bank ledger transaction record
+n:108,record,Hotel Guest J meal W3,234,background_txn,POS/bank ledger transaction record
+n:109,record,Commuter D afternoon coffee,241,background_txn,POS/bank ledger transaction record
+n:110,record,"Fermin $40,000 cash savings withdrawal",243,poi_anomaly_txn,POS/bank ledger transaction record
+n:111,record,Driver C afternoon fuel,248,background_txn,POS/bank ledger transaction record
+n:112,record,Hotel Guest J afternoon snack,255,background_txn,POS/bank ledger transaction record
+n:113,record,Unpaid/voided cab fare record for Fermin's cab,263,plot_event,Passenger fled without completing payment
+n:114,record,Commuter E grocery run,265,background_txn,POS/bank ledger transaction record
+n:115,record,NYPD CAD Homicide #1: Body found below East River Bridge (Pushkov),271,crime_cad,911 dispatch and homicide scene log
+n:116,record,Officer H coffee stop,282,background_txn,POS/bank ledger transaction record
+n:117,record,Aziz cash/POS intake payout for used laptop,290,clue_txn,POS/bank ledger transaction record
+n:118,record,Driver B dinner swipe,296,background_txn,POS/bank ledger transaction record
+n:119,record,Customer I coffee swipe,301,background_txn,POS/bank ledger transaction record
+n:120,record,DPI-captured underground forum listing/query from Aziz's shop,304,clue_dpi,Laptop data/hardware listing seen by buyer D3mn8
+n:121,record,Commuter D evening groceries,310,background_txn,POS/bank ledger transaction record
+n:122,record,NYPD CAD Homicide #2: Shooting at Aziz Electronics Shop,316,crime_cad,911 call reporting shop owner shot dead
+n:123,record,Hotel Guest J evening dinner,332,background_txn,POS/bank ledger transaction record
+n:124,record,NYPD CAD Shots Fired: Red Hook Industrial Dead-End,339,crime_cad,911 report of gunfire near yellow cab
+n:125,record,DPI-captured chat message from D3mn8 confirming meetup,345,clue_dpi,Underground forum/chat payload
+n:126,record,Driver B late-shift fuel,355,background_txn,POS/bank ledger transaction record
+n:127,record,NYPD CAD Shooting at Brooklyn Mafia Social Club,363,crime_cad,911 report of shooting at social club
+n:128,record,NYPD/USSS Joint Arrest Record: Estonian Operatives,380,resolution_cad,Estonian operatives taken into custody
+n:129,record,Driver C late coffee,385,background_txn,POS/bank ledger transaction record
+n:130,record,USSS Evidence Custody Log: Recovered H-SAID Laptop,395,resolution_cad,Vickers takes formal custody of laptop
+n:131,record,Federal Humanitarian Parole / Arrival Clearance Record,404,resolution_public,Vickers-brokered passage for Fermin's family
+n:132,record,Officer G end-of-shift coffee,410,background_txn,POS/bank ledger transaction record

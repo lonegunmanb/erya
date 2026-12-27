@@ -1,0 +1,74 @@
+anon_id,kind,label_internal,first_seen_min,is_poi_or_role,notes
+n:001,group,Brighton Beach High School,0,background_org,Public high school in Brighton Beach
+n:002,place,Brighton Beach High School Campus,0,background_place,Badge-gated school building
+n:003,place,Brighton Beach Bodega,0,scene_place,Neighborhood bodega where homicide occurs at t=247
+n:004,place,Brighton Beach Ave & 6th St,0,scene_place,Major street intersection with CCTV and LPR
+n:005,place,Brighton Beach Q/B Subway Station,0,background_place,Local transit station
+n:006,group,NYPD 8th Precinct,0,police_org,Local NYPD precinct
+n:007,place,NYPD 8th Precinct Stationhouse,0,police_place,Badge-gated precinct building
+n:008,system,High School Badge & Attendance Terminal,0,background_system,Closed facility badge log
+n:009,system,NYPD Precinct Badge & CAD Terminal,0,police_system,Police dispatch and terminal system
+n:010,system,MTA MetroCard Turnstile System,0,background_system,Public transit fare gate
+n:011,system,Neighborhood POS & ATM Clearing Network,0,background_system,Retail card/ATM ledger
+n:012,system,ISP Web & Public Directory Gateway,0,background_system,Internet DPI gateway
+n:013,person,Principal Robert Halpern,0,background_person,Brighton Beach HS principal
+n:014,person,Charlie Burton (alias of Carl Elias),0,POI,Machine target; HS history teacher persona; true identity Carl Elias never verified by sensors in S01E07
+n:015,person,Sarah Lind,0,background_person,HS math teacher
+n:016,person,David Morales,0,background_person,HS English teacher
+n:017,person,Will,0,supporting_person,HS student of Charlie Burton; shelters Charlie/Reese in Act 3
+n:018,person,Maya Chen,0,background_person,HS student
+n:019,person,Tomasz Nowak,0,background_person,HS student
+n:020,person,Mikhail Volkov,0,background_person,Brighton Beach bodega owner/clerk
+n:021,person,Elena Petrova,0,background_person,Brighton Beach neighborhood resident
+n:022,person,Arthur Gold,0,background_person,Brighton Beach neighborhood resident
+n:023,person,Nadia Koval,0,background_person,Brighton Beach neighborhood resident
+n:024,person,Det. Joss Carter,0,main_police,NYPD homicide detective
+n:025,person,Det. Lionel Fusco,0,main_police,NYPD detective
+n:026,person,Det. Bill Szymanski,0,supporting_police,NYPD Organized Crime detective
+n:027,person,Officer Dan Kelly,0,background_police,NYPD patrol officer
+n:028,person,Officer Maria Ruiz,0,background_police,NYPD precinct officer/dispatcher
+n:029,person,Ivan Yogorov,0,antagonist_mob,Russian Bratva patriarch in Brighton Beach
+n:030,person,Peter Yogorov,0,antagonist_mob,Ivan Yogorov's son; leads hunt for witness
+n:031,person,Laszlo Yogorov,0,antagonist_mob,Ivan Yogorov's brother; Russian mob enforcer
+n:032,person,Viktor,0,antagonist_mob,Russian mob driver/enforcer
+n:033,person,Benny D'Agostino,0,victim,Italian mob lieutenant killed in bodega at t=247
+n:034,person,Patti D'Agostino,0,supporting_person,Benny D'Agostino's widow
+n:035,person,Bulgarian Crew Leader,0,supporting_mob,Leads drug crew at Double Bs housing complex
+n:036,person,Dimitar,0,background_person,Ordinary resident at Double Bs housing complex
+n:037,group,Yogorov Social Club & Restaurant,0,mob_org,Russian mob front organization
+n:038,place,Yogorov Russian Restaurant & Club,0,scene_place,Brighton Beach restaurant/club
+n:039,place,Charlie Burton Apartment Block,0,scene_place,Exterior street outside Charlie's apartment
+n:040,place,Double Bs Housing Complex,0,scene_place,Bulgarian-controlled housing project exterior
+n:041,place,Will Apartment Building,0,scene_place,Exterior street outside Will's apartment
+n:042,place,Brooklyn East River Ferry Pier,0,scene_place,Ferry boarding pier
+n:043,place,Manhattan Ferry Landing Pier,0,scene_place,Destination ferry pier
+n:044,artifact,Dark Sedan Plate A,0,mob_vehicle,Vehicle operated by Peter/Laszlo Yogorov crew
+n:045,artifact,Bodega Delivery Van,0,background_vehicle,Regular neighborhood delivery van
+n:046,artifact,NYPD Patrol Cruiser 412,0,police_vehicle,Assigned patrol cruiser
+n:047,artifact,East River Ferry Vessel,0,transit_vehicle,Scheduled commuter ferry
+n:048,artifact,Black Town Car,494,mob_vehicle,Vehicle waiting at Manhattan pier for Elias
+n:049,value,Status: Routine/Normal,0,status_value,Routine operational status
+n:050,value,Status: Homicide/Emergency,248,status_value,Emergency crime dispatch status
+n:051,person,Unidentified Suited Male (John Reese),280,main_protector,Never identified by name in public sensors
+n:052,person,Unidentified Male in Uniform/Coat (Anthony Scarface Marconi),355,antagonist_enforcer,Elias enforcer; never linked to Charlie until t=495
+n:053,person,Unidentified External Caller (Harold Finch relay),316,main_handler,Burner/relay phone calling Fusco; never identified
+n:054,group,Brooklyn Metro News Wire,320,background_org,Local news syndicate
+n:055,value,Tier: Small Retail Purchase,18,finance_value,Small grocery/retail amount tier
+n:056,value,Status: Missing Check-in,402,status_value,Officer missed radio check-in status
+n:060,record,Baseline Retail POS Txn (Charlie),18,background_record,Routine grocery card purchase
+n:061,record,Baseline Retail POS Txn (Elena),76,background_record,Routine grocery card purchase
+n:062,record,Baseline Retail POS Txn (Arthur),138,background_record,Routine grocery card purchase
+n:063,record,Baseline Web Query (Charlie syllabus),32,background_record,Routine history curriculum lookup
+n:064,record,Baseline Web Query (Sarah math),92,background_record,Routine math curriculum lookup
+n:065,record,Baseline CAD Noise Complaint,150,background_record,Routine neighborhood noise dispatch
+n:066,record,Bodega Homicide Incident,247,crime_record,Execution of Benny D'Agostino at Brighton Beach bodega
+n:067,record,Brighton Beach Directory Lookup,262,intel_record,Web lookup of Brighton Beach school/resident directory
+n:068,record,Apartment Block Shootout CAD Incident,287,crime_record,911 shots-fired dispatch outside Charlie's apartment
+n:069,record,NYPD Plate Lookup Query,315,police_record,Fusco queries Dark Sedan Plate A
+n:070,record,Missed Radio Check-in Log,402,police_record,Fusco misses scheduled radio check-in
+n:071,record,Waterfront Pier Police Dispatch,435,police_record,NYPD dispatch to Brooklyn ferry pier
+n:072,record,Ferry Boarding Gate Record,460,transit_record,Boarding of East River ferry
+n:073,record,Manhattan Pier EMS/NYPD Recovery,496,police_record,Injured Laszlo Yogorov recovered at Manhattan pier
+n:074,record,Yogorov Club Homicide CAD Incident,512,crime_record,911 homicide dispatch for Ivan Yogorov at club
+n:075,record,Evening Retail POS Txn (Nadia),450,background_record,Routine grocery card purchase
+n:076,record,Evening CAD Fender-Bender,522,background_record,Routine minor traffic dispatch

@@ -1,0 +1,11 @@
+id,source_locator,what_was_observable,ambiguity,unmapped_reason
+note01,t=0..239 (W0..W3),前序日常基线（B组设定）：为剧中出场人物及普通背景市民/司机/商户/警员铺设4个60分钟窗口的常规考勤、小额刷卡消费、通勤、桥梁LPR、常规通话与日常状态记录；剧集可见流自 t=240 起展开，且 t=240..420 期间继续混入城市常规背景流水。,低（合成基线严格遵守剧中人物职业设定，未引入任何异常或剧透）,baseline_injection_disclosure
+note02,t=250..253 (Mendoza's Bar interior),街面监控与基站仅可见 Fermin 的出租车抵达并停留在 Mendoza 酒吧外，以及两人处于同一基站扇区。,高（无法从传感器得知 Mendoza 将偷渡费从 4 万美元翻倍至仅够带一人、以及 Fermin 走私妻儿的动机）,private_unmonitored_room_speech
+note03,t=260..263 (Inside Fermin's Yellow Cab),酒店外监控可见 Pushkov 携带笔记本上车，计价器终端记录到一笔未支付/作废车费；车内撕半张百元钞票与遗落笔记本的细节不可见。,中（仅通过后续 t=289 监控拍到 Fermin 携带同一笔记本进入 Aziz 店铺才间接关联）,no_in_cab_audio_or_interior_camera
+note04,t=268..270 (Pushkov Murder on/under Bridge),桥梁 LPR 仅拍到爱沙尼亚黑帮车辆经过，随后 911 报警发现尸体；行凶过程与凶手面部在监控盲区内。,高（LPR 无法识别车内驾驶员或行凶者身份，故未签发 controls/affects 归因）,cctv_blind_spot_and_unverified_identity
+note05,t=276..280 (Vickers & Carter Briefing),联邦特勤局探员 Vickers 接管案件并加注联邦管辖标记；但其私下向 Carter 透露 H-SAID 边境数据库被盗细节的口头对话无监听记录。,中（仅记录案件记录与 H-SAID 系统的联邦关联标记）,private_verbal_briefing_off_sensor
+note06,t=285..286 (Upscale Club / Former Teammate),街面监控仅拍到 Fermin 与前古巴棒球队友在同一餐厅外出现；车内/店内借钱被拒的私人对话不可见。,高（无法从监控得知借钱事由与古巴叛逃/肩伤往事）,private_conversation_and_backstory
+note07,t=308..350 (Unidentified Suit & Glasses Men),街面监控在广场与死胡同附近分别拍到穿西装男子（Reese）与戴眼镜男子（Finch），但两人均未经过身份核实，亦无图书馆内密谋与黑入出租车系统的日志。,高（严格按反作弊红线保持独立匿名节点，未用结局身份合并，亦未录入图书馆内私密对话）,unverified_visual_identity_and_covert_ops
+note08,t=322..368 (HR / Simmons / Fusco / Elias / Grifoni B-Plot),可观测到 Simmons 与 Fusco 通话及餐厅会面、Scarface 探视 Rikers 监狱的 Elias、Fusco 出现在布鲁克林黑帮俱乐部附近及随后的枪击 911 报警；但 HR 财务困境、出卖 Grifoni 位置及黑帮与 HR 决裂的口头警告均为无监控密室对话。,高（仅保留客观通信/门禁/监控/警务调度轨迹）,private_criminal_negotiation_off_sensor
+note09,t=240..334 (Estonian Mob Pre-Arrival Planning),爱沙尼亚黑帮（Irina Kapp 等）在 t=312 现身 Aziz 店铺前，本地传感器无其事前入境或密谋记录（仅 t=268 桥梁 LPR 拍到车辆）。,高（境外/加密通信绕过本地 DPI 与 CDR）,encrypted_or_out_of_jurisdiction_channel
+note10,t=0..420 (Privileged Ops Discipline),全片未对街面监控或公共互联网签发 coverage，未滥用 forbidden/functional/expected，新闻转载严格使用 op=copy 引用原警务记录。,无,contract_compliance_audit

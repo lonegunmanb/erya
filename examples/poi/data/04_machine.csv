@@ -1,0 +1,8 @@
+id,known,at,end,source,op,x,r,y,ref
+f,0,,,schema,functional,,state,,
+d,0,,,registry,different,n:red,,n:blue,
+a,12,10,12,probe_a,edge,n:valve,state,n:red,
+b,14,11,14,probe_b,edge,n:valve,state,n:blue,
+c,15,15,50,spec,forbidden,n:valve,sends,n:line,
+z,25,,,meter,edge,n:valve,sends,n:line,
+t,90,,,clock,tick,,,,

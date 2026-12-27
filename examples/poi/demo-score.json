@@ -1,0 +1,51 @@
+[
+  {
+    "case": "15_stable",
+    "wake_calls": 0,
+    "person_alerts": 0,
+    "matched_person_alerts": 0,
+    "unmatched_person_alerts": [],
+    "targets": []
+  },
+  {
+    "case": "17_sparse",
+    "wake_calls": 0,
+    "person_alerts": 0,
+    "matched_person_alerts": 0,
+    "unmatched_person_alerts": [],
+    "targets": [
+      {
+        "target": "n:a",
+        "kind": "clue",
+        "first": 20,
+        "lead_minutes": 10
+      }
+    ]
+  },
+  {
+    "case": "20_mixed",
+    "wake_calls": 2,
+    "person_alerts": 2,
+    "matched_person_alerts": 1,
+    "unmatched_person_alerts": [
+      [
+        304,
+        "n:p67"
+      ]
+    ],
+    "targets": [
+      {
+        "target": "n:p21",
+        "kind": "person",
+        "first": 304,
+        "lead_minutes": 16
+      },
+      {
+        "target": "n:p21",
+        "kind": "clue",
+        "first": 299,
+        "lead_minutes": 21
+      }
+    ]
+  }
+]

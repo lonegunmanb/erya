@@ -1,0 +1,10 @@
+id,source_locator,what_was_observable,ambiguity,unmapped_reason
+note01,t=0..239,4x60m synthetic routine baseline across 80 anonymous entities covering all 9 source_family feeds,none,Synthetic B-group daily baseline injected so statistical baselines (stable/bond/rates) are populated before t=240
+note02,"t=260,460",Civic street-fair public notice n:073 published by n:021 and reprinted via op=copy at t=460,none,Benign variation: news wire reprint tests copy deduplication without creating a second independent alert
+note03,t=278..300,Minor no-injury parking fender-bender between n:017 and n:018 at n:043; 911 CAD n:068 dispatched and closed,none,Benign variation: routine traffic/CAD incident that resolves cleanly without violent threat or crime
+note04,t=305..325,Elementary school teacher n:001 tries a new coffee/lunch bistro n:041 instead of usual n:040,none,Benign variation: single-channel novel location visit (at new place) with routine small spend
+note05,t=330..342,Resident n:003 makes a one-off large tuition/rent wire transfer n:069 to n:022 (state=n:077),none,Benign variation: single-channel large spend tier with zero corroborating anomalies on other feeds
+note06,"t=245,360..384","Clinic nurse n:008 has formal shift expected(at,n:037) for 360..375, delayed on metro, calls in and badges at 382",minor transit delay,Benign variation: slight schedule lateness on an ordinary shift without unauthorized access
+note07,t=388..402,Coworkers n:005 and n:006 visit newly opened bookstore/gym n:042 together and make routine purchase n:071,none,Benign variation: co-location of two known coworkers at a new public venue
+note08,t=425..446,Resident n:019 calls in mistaken noise tip n:072 pointing at municipal tree worker n:020; patrol verifies and tip is withdrawn via op=withdraw,mistaken caller report,Benign variation: false-alarm 911 tip cleanly retracted via withdraw
+note09,t=0..520,"Private conversations indoors, unmonitored street blind spots, and cash transactions omitted",sensor blind spots,"Preserves realistic sensor coverage limits; coverage certificates emitted only for closed badge (n:036,n:037) and HR attendance (n:027) domains"

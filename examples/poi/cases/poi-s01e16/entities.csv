@@ -1,0 +1,96 @@
+anon_id,kind,label_internal,first_seen_min,is_poi_or_role,notes
+n:001,person,Adam Saunders,0,POI_PRIMARY,Proprietary trader at Baylor Zimm; S01E16 Machine number
+n:002,person,Sydney Baylor,0,VICTIM_COLLATERAL,Senior partner at Baylor Zimm; Adam's boss and secret partner; murdered at t=318..324
+n:003,person,Paul Ashton,0,PERPETRATOR,Baylor Zimm trader and Adam's friend; co-conspirator in Tritak short scheme
+n:004,person,Victor,0,SUPPORTING_COLLEAGUE,Baylor Zimm trader; professional rival to Adam
+n:005,person,Doug Rasmussen,0,PERPETRATOR_LATER_VICTIM,Corrupt SEC Inspector investigating Baylor Zimm; killed near end by Elias's operative
+n:006,person,Bob Sowoski,0,SUPPORTING_FAMILY,Adam's uncle and former guardian; operates Wall Street food truck; invests in Tritak
+n:007,person,Det. Joss Carter,0,LAW_ENFORCEMENT,NYPD Homicide Detective investigating Sydney Baylor and Rasmussen murders
+n:008,person,Det. Lionel Fusco,0,LAW_ENFORCEMENT,NYPD Detective working precinct cases alongside Carter
+n:009,person,Sarah Chen (BG Trader 1),0,BACKGROUND_NOISE,Ordinary Baylor Zimm prop trader on standard workday routine
+n:010,person,Marcus Vance (BG Trader 2),0,BACKGROUND_NOISE,Ordinary Baylor Zimm prop trader on standard workday routine
+n:011,person,Linda Morales (BG Compliance),0,BACKGROUND_NOISE,Baylor Zimm internal compliance officer running routine audits
+n:012,person,David Park (BG Lobby Desk),0,BACKGROUND_NOISE,Baylor Zimm lobby reception / visitor sign-in staff
+n:013,person,Kevin Brooks (BG SEC Analyst),0,BACKGROUND_NOISE,Junior SEC analyst working routine filings at NY regional office
+n:014,person,John Reese (alias John Rooney),262,PROTAGONIST_UNDERCOVER,Appears on Wall Street as asset manager 'John Rooney'; protects Adam
+n:015,person,Harold Finch (alias Harold Crane),261,PROTAGONIST_REMOTE,Anonymous wealthy client funding Rooney and later Tritak short squeeze; no street CCTV
+n:016,person,Elena Rostova (BG Commuter 1),10,BACKGROUND_NOISE,Ordinary Wall Street commuter and food truck customer
+n:017,person,Greg Miller (BG Commuter 2),12,BACKGROUND_NOISE,Ordinary Wall Street office worker and food truck customer
+n:018,person,Officer Morales (BG NYPD Patrol),0,BACKGROUND_NOISE,Routine NYPD 8th Precinct patrol officer on CAD dispatch
+n:019,person,NY Energy Committee Aide (BG),45,BACKGROUND_NOISE,Public legislative staffer on upstate energy bill docket
+n:020,person,Joan (Homeless Camp Caretaker),352,SUPPORTING_BYSTANDER,Resident at Manhattan Bridge encampment; minimal sensor footprint
+n:028,person,Unidentified SUV Driver,282,UNIDENTIFIED_ASSAILANT,Drives dark SUV in FDR Drive ramming attempt; face never verified on CCTV
+n:029,person,Unidentified Rooftop Assailant,297,UNIDENTIFIED_ASSAILANT,Obscured individual on Baylor Zimm rooftop/stairwell; distinct unverified ID
+n:030,person,Unidentified Gunman 1,405,UNIDENTIFIED_ASSAILANT,Armed intruder seen at Manhattan Bridge underpass perimeter; unverified ID
+n:031,person,Unidentified Gunman 2,405,UNIDENTIFIED_ASSAILANT,Second armed intruder at Manhattan Bridge underpass perimeter; unverified ID
+n:032,person,Unidentified Visitor at Sydney Apt,318,UNIDENTIFIED_SUSPECT,Hooded individual tailgating into Sydney Baylor's building lobby; never merged with Paul/Scarface
+n:033,person,Unidentified Prepaid Caller (Carl Elias),276,UNIDENTIFIED_MASTERMIND,Unregistered prepaid line contacted by conspirators and later dialed by Reese; identity unverified by sensors
+n:040,group,Baylor Zimm,0,ORG,Wall Street proprietary trading and investment firm
+n:041,group,SEC NY Regional Office,0,ORG,U.S. Securities and Exchange Commission regional office
+n:042,group,NYPD 8th Precinct,0,ORG,New York Police Department precinct
+n:043,group,Tritak Energy,0,ORG,Publicly traded natural gas pipeline company at center of short scheme
+n:044,group,Virtanen Pharmaceuticals,0,ORG,Publicly traded pharma company Adam shorts at episode start
+n:045,group,Offshore Short Syndicate (Cayman Shell),255,ORG_SHELL,Masked offshore brokerage entity holding massive Tritak short position
+n:046,group,NY State Energy Committee,45,ORG_GOV,Legislative committee voting on upstate fracking bill
+n:050,place,Baylor Zimm Trading Floor,0,PLACE_BADGED,Closed badge-gated office floor; supports conditional physical access coverage
+n:051,place,Baylor Zimm Lobby & Wall St Plaza,0,PLACE_PUBLIC,Public lobby and street plaza with city CCTV (no coverage proof)
+n:052,place,Baylor Zimm Rooftop Mechanical Door,0,PLACE_RESTRICTED,Badge-gated rooftop mechanical access zone
+n:053,place,Broad & Exchange Food Truck Corner,0,PLACE_PUBLIC,Street corner where Bob Sowoski parks his food truck
+n:054,place,Wall Street Subway Station,0,PLACE_TRANSIT,Subway turnstiles and entrance cameras
+n:055,place,Adam Saunders Apartment Building,0,PLACE_RESIDENTIAL,Lower Manhattan apartment lobby and cell sector
+n:056,place,Sydney Baylor Apartment Building,0,PLACE_RESIDENTIAL,Upper East Side apartment building lobby and keycard elevator
+n:057,place,SEC NY Regional Office (Brookfield),0,PLACE_BADGED,Federal office badge zone
+n:058,place,NYPD 8th Precinct Stationhouse,0,PLACE_PRECINCT,Police precinct headquarters
+n:059,place,FDR Drive Lower Manhattan Intersection,282,PLACE_ROAD,Traffic LPR and street camera corridor where car ambush occurs
+n:060,place,Manhattan Bridge Underpass Perimeter,352,PLACE_PUBLIC_EDGE,Outer street cam near homeless encampment (interior is a CCTV blind spot)
+n:061,place,Waterfront Alley / Battery Garage,455,PLACE_PUBLIC,Crime scene where Rasmussen's body and burner phone are found
+n:070,system,Baylor Zimm Trading Terminal,0,SYSTEM,Order management and proprietary execution platform
+n:071,system,Baylor Zimm Compliance & Audit Vault,0,SYSTEM_RESTRICTED,Internal compliance portal with restricted order-book audit logs
+n:072,system,SEC EDGAR & Surveillance Portal,0,SYSTEM,Regulatory filing and inquiry system
+n:073,system,Public Financial News Wire,0,SYSTEM,Market news and research feed observable via ISP DPI
+n:074,system,Clearinghouse & Prime Margin Ledger,0,SYSTEM_LEDGER,Institutional clearing and short-margin ledger
+n:080,artifact,Adam Saunders Sports Car,0,VEHICLE,Registered vehicle tracked via traffic LPR
+n:081,artifact,Unregistered Dark SUV,282,VEHICLE_SUSPECT,Stolen/cloned-plate SUV involved in FDR Drive ramming
+n:082,artifact,Bob Sowoski Food Truck,0,VEHICLE,Licensed street food truck at Broad & Exchange
+n:083,artifact,Champagne Bottle (Forensic Exhibit),342,EVIDENCE,Murder weapon recovered at Sydney Baylor's apartment with Adam's prints
+n:084,artifact,Prepaid Burner Phone,455,EVIDENCE,Unregistered handset recovered at Rasmussen's death scene
+n:085,artifact,Tritak Energy Common Stock,0,SECURITY,Public equity ticker subject to pump-and-dump short manipulation
+n:086,artifact,Virtanen Pharma Common Stock,0,SECURITY,Public equity ticker shorted by Adam
+n:090,value,Normal / Active / Compliant,0,VALUE,Baseline normal account or compliance status
+n:091,value,Flagged / SEC Inquiry / Margin Alert,246,VALUE,Regulatory review or margin warning state
+n:092,value,Revoked / Frozen / Suspended,342,VALUE,Access revoked or brokerage account frozen
+n:093,value,Routine Trade / Standard Volume,0,VALUE,Normal proprietary or retail trade size
+n:094,value,Anomalous Block / Concentrated Short,255,VALUE,Abnormal institutional block or concentrated short exposure
+n:095,value,Homicide / Active APB Warrant,338,VALUE,Police homicide dispatch / arrest warrant state
+n:096,value,Short Squeeze / Emergency Margin Call,420,VALUE,Forced buy-in / acute liquidity squeeze state
+n:100,record,Baseline routine equity trade (Adam),30,BG_TRADE,Normal morning prop trade
+n:101,record,Baseline routine equity trade (Paul),32,BG_TRADE,Normal morning prop trade
+n:102,record,Baseline routine equity trade (Sarah),34,BG_TRADE,Normal morning prop trade
+n:103,record,Baseline routine trade Adam W2,73,BG_TRADE,Normal prop desk execution
+n:104,record,Baseline routine trade Paul W2,75,BG_TRADE,Normal prop desk execution
+n:105,record,Baseline routine trade Victor W2,77,BG_TRADE,Normal prop desk execution
+n:106,record,Baseline routine trade Marcus W2,79,BG_TRADE,Normal prop desk execution
+n:107,record,Baseline routine trade Adam W3,133,BG_TRADE,Normal prop desk execution
+n:108,record,Baseline routine trade Paul W3,135,BG_TRADE,Normal prop desk execution
+n:109,record,Baseline routine trade Victor W3,137,BG_TRADE,Normal prop desk execution
+n:110,record,Baseline routine trade Marcus W3,139,BG_TRADE,Normal prop desk execution
+n:111,record,Baseline routine trade Adam W4,193,BG_TRADE,Normal prop desk execution
+n:112,record,Baseline routine trade Paul W4,195,BG_TRADE,Normal prop desk execution
+n:113,record,Baseline routine trade Victor W4,197,BG_TRADE,Normal prop desk execution
+n:114,record,Baseline routine trade Marcus W4,199,BG_TRADE,Normal prop desk execution
+n:115,record,Virtanen clinical trial failure release,242,EPISODE_NEWS,Public pharma trial ruling
+n:116,record,Adam Virtanen short-cover execution,243,EPISODE_TRADE,High-profit short trade on Virtanen
+n:117,record,SEC inquiry docket on Baylor Zimm / Adam,246,EPISODE_SEC,Formal SEC trading inquiry
+n:118,record,Retail/Bob Tritak buy-in transfer,255,EPISODE_FIN,Bob Sowoski invests life savings into Tritak via Baylor Zimm
+n:119,record,Offshore syndicate concentrated Tritak short,256,EPISODE_FIN,Anomalous block short on Tritak through clearinghouse
+n:120,record,Tritak Energy bullish analyst note,258,EPISODE_NEWS,Public analyst hype ahead of fracking vote
+n:121,record,Seed capital wire to Rooney client account,261,EPISODE_FIN,Anonymous wealthy client funds undercover Wall Street entry
+n:122,record,FDR Drive hit-and-run traffic incident,285,EPISODE_CAD,911 dispatch for aggressive SUV collision targeting Adam's car
+n:123,record,Sydney Baylor homicide CAD incident,338,EPISODE_CAD,911 call and homicide dispatch at Upper East Side apartment
+n:124,record,NYPD APB & arrest warrant for Adam Saunders,342,EPISODE_CAD,Issued after prints on champagne bottle n:083
+n:125,record,NY State Energy Committee fracking vote,365,EPISODE_NEWS,Official legislative vote collapsing Tritak pipeline monopoly
+n:126,record,Shots-fired 911 call near Manhattan Bridge,409,EPISODE_CAD,Bystander 911 report from underpass perimeter
+n:127,record,Massive Tritak float buyout & short squeeze,420,EPISODE_FIN,"Anonymous client buys all available Tritak shares, trapping shorts"
+n:128,record,Securities fraud & conspiracy arrest of Paul Ashton,445,EPISODE_CAD,Joint federal/NYPD arrest at Baylor Zimm lobby
+n:129,record,Doug Rasmussen homicide CAD incident,455,EPISODE_CAD,SEC Inspector found dead at waterfront alley with prepaid burner phone
+n:130,record,Settlement restoration to Bob Sowoski account,470,EPISODE_FIN,Funds restored to Bob's account after squeeze

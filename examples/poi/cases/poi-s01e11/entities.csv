@@ -1,0 +1,91 @@
+anon_id,kind,label_internal,first_seen_min,is_poi_or_role,notes
+n:001,group,Upper West Side Residential Management Corp,0,background_org,Management company operating The Apthorp-style apartment building
+n:002,place,Upper West Side Apartment Building (Lobby & Exterior),0,scene_place,Upscale apartment building where Ernie Trask is superintendent and Mr. Hayes recovers
+n:003,group,Bistro Aurelia LLC,0,background_org,Upscale Manhattan restaurant where Lily Thornton is chef and Rick Morris is investor
+n:004,place,Bistro Aurelia Restaurant,0,scene_place,Restaurant premises in Midtown West
+n:005,place,Broadway & W 79th St Intersection,0,scene_place,Public street intersection outside apartment building with city CCTV and LPR
+n:006,place,79th St IRT Subway Station,0,background_place,Local Manhattan subway station used by tenants
+n:007,system,Apartment Building Keycard & Door Terminal,0,scene_system,Closed badge/keycard access system for building lobby and residential units
+n:008,system,MTA MetroCard Turnstile System,0,background_system,Public transit fare gate at 79th St station
+n:009,group,NYPD 8th Precinct,0,police_org,Local NYPD precinct for Det. Carter and Det. Fusco
+n:010,place,NYPD 8th Precinct Stationhouse,0,police_place,Badge-gated precinct building
+n:011,system,NYPD Precinct Badge & CAD Terminal,0,police_system,Police badge and 911/CAD dispatch terminal
+n:012,system,NYC Retail POS & ATM Clearing Network,0,background_system,Commercial bank clearing and ATM/POS network
+n:013,person,Ernie Trask (Ernesto Machado),0,POI_primary,Primary Machine POI; building superintendent; secret 1996 WITSEC witness never revealed to sensors
+n:014,person,Lily Thornton,0,supporting_victim,Apartment 4B tenant and rising-star chef at Bistro Aurelia; stalked by Rick Morris
+n:015,person,Rick Morris,0,antagonist_clue,Wealthy restaurant investor and obsessive stalker/attacker of Lily Thornton
+n:016,person,Carlos Mendez,0,background_person,Apartment building lobby doorman/concierge
+n:017,person,Mrs. Helen Meyer,0,background_person,Elderly tenant living in the apartment building
+n:018,person,Dr. Arthur Vance,0,background_person,Physician tenant living in the apartment building
+n:019,person,Clara Miller,0,background_person,Married tenant living in the apartment building
+n:020,person,Ben Miller,0,background_person,Married tenant living in the apartment building (Clara's husband)
+n:021,person,Sophie Lin,0,background_person,Graphic designer tenant working remotely/at cafes
+n:022,person,Chef Marco Bellini,0,background_person,Head chef at Bistro Aurelia
+n:023,person,Det. Joss Carter,0,main_police,NYPD homicide detective; tailed by CIA and given Derek Watson lead by Finch
+n:024,person,Det. Lionel Fusco,0,main_police,NYPD detective; plants Connecticut decoy trail for CIA
+n:025,person,Det. Bill Szymanski,0,background_police,NYPD detective colleague at 8th Precinct
+n:026,person,Officer Rachel Kim,0,background_police,NYPD patrol officer and dispatcher
+n:027,person,Derek Watson,0,POI_secondary,Secondary Machine POI; foreclosed homeowner who stalks mortgage executive John Dalton
+n:028,person,John Dalton,0,supporting_victim,Meridian Mortgage executive who foreclosed on Derek Watson
+n:029,group,Meridian Mortgage & Trust Bank,0,background_org,Financial institution employing John Dalton
+n:030,place,Meridian Mortgage Midtown Office Tower,0,background_place,Badge-gated office building in Midtown
+n:031,place,Park Ave Bistro (Midtown Lunch Restaurant),0,scene_place,Restaurant where John Dalton eats lunch and Derek Watson confronts him
+n:032,person,Dr. Farooq Madani,0,supporting_person,Unlicensed Iraqi surgeon working as NYC morgue pathologist; secretly stitches up Reese
+n:033,group,NYC Medical Examiner Annex,0,background_org,Municipal morgue facility
+n:034,place,NYC Medical Examiner Annex & Service Alley,0,scene_place,Morgue building and rear alley
+n:035,system,ISP Web & E-Commerce DPI Gateway,0,background_system,Commercial ISP deep-packet inspection gateway
+n:036,system,Meridian Bank Office Badge Terminal,0,background_system,Closed office badge system at Meridian Mortgage
+n:037,person,Sal (Midtown Pawn & Surplus Gun Broker),0,supporting_criminal,Pawnshop operator dealing untraceable firearms
+n:038,place,Midtown Pawn & Surplus Storefront,0,scene_place,Pawnshop exterior on city CCTV
+n:039,group,Midtown Pawn & Surplus Shop,0,background_org,Commercial pawnshop business
+n:040,place,Apartment 4A (Mr. Hayes Unit),0,scene_place,Unit temporarily leased for recovering John Reese
+n:041,place,Apartment 4B (Lily Thornton Unit),0,scene_place,Lily Thornton's residential unit inside n:002
+n:042,place,Basement Superintendent Quarters,0,scene_place,Ernie Trask's maintenance room and residence inside n:002
+n:043,place,I-95 Greenwich CT Toll Plaza,0,scene_place,Highway toll gate with LPR where Fusco leads CIA astray
+n:044,system,Morgue Annex Badge Access Terminal,0,scene_system,Closed badge access system at NYC Medical Examiner Annex
+n:045,artifact,Building Master Keycard,0,scene_artifact,Master maintenance keycard assigned to Ernie Trask
+n:046,artifact,NYPD Patrol Cruiser 418,0,police_vehicle,Patrol vehicle assigned to Officer Kim
+n:047,artifact,Dark Service Van,242,scene_vehicle,Unmarked van seen at morgue alley and apartment loading dock
+n:048,artifact,Black Sedan Plate CT-Decoy,410,scene_vehicle,Sedan driven north on I-95 by Fusco as CIA decoy
+n:049,artifact,Gray Federal SUV,255,scene_vehicle,Vehicle used by federal inquiry agents Snow and Evans
+n:050,artifact,Luxury Black Coupe,0,scene_vehicle,Vehicle operated by Rick Morris
+n:051,person,Unidentified Wheelchair Male (John Reese / Mr. Hayes),265,main_protector,Recovering John Reese under alias Mr. Hayes; never linked to Reese by sensors
+n:052,person,Unidentified Bespectacled Male (Harold Finch),264,main_handler,Harold Finch in field leasing Apt 4A and visiting Bistro Aurelia; never named by sensors
+n:053,person,Unidentified External Relay Caller (Finch Burner),338,main_handler,Burner/payphone calling Carter and Fusco; kept strictly separate from n:052
+n:054,person,Unidentified Federal Inquiry Agent A (Mark Snow),255,antagonist_cia,CIA Agent Mark Snow; appears only as external federal visitor/surveillant
+n:055,person,Unidentified Federal Inquiry Agent B (Tyrell Evans),255,antagonist_cia,CIA Operative Tyrell Evans; tails Carter and pursues CT decoy
+n:056,group,Metro Daily Wire,495,background_org,Local NYC news syndicate
+n:057,value,Status: Routine/Normal,0,status_value,Routine operational status
+n:058,value,Tier: Small Retail Purchase,16,finance_value,Ordinary grocery/hardware/coffee card spend
+n:059,value,Tier: Large Cash Withdrawal / Unusual Spend,272,finance_value,Unusually large ATM cash withdrawal or specialty equipment order
+n:060,value,Status: Foreclosure / Delinquent,120,status_value,Public mortgage foreclosure docket status
+n:061,value,Status: Armed Disturbance / Arrest,382,status_value,911/CAD armed confrontation and arrest dispatch status
+n:062,value,Status: Fall / Critical Trauma Emergency,471,status_value,911/CAD emergency dispatch for 4th-floor window fall
+n:063,record,Baseline Hardware POS Txn (Trask),16,background_record,Routine building supplies card purchase
+n:064,record,Baseline Grocery POS Txn (Meyer),32,background_record,Routine neighborhood grocery purchase
+n:065,record,Baseline Cafe POS Txn (Lin),48,background_record,Routine coffee shop purchase
+n:066,record,Baseline Grocery POS Txn (Miller),88,background_record,Routine family grocery purchase
+n:067,record,Baseline Pharmacy POS Txn (Vance),104,background_record,Routine pharmacy purchase
+n:068,record,Public Foreclosure Filing (Watson vs Meridian),120,background_record,Public court docket notice of mortgage foreclosure on Derek Watson
+n:069,record,Baseline Hardware POS Txn 2 (Trask),144,background_record,Routine building maintenance supply purchase
+n:070,record,Baseline Restaurant Supply Order (Bellini),162,background_record,Routine kitchen wholesale invoice
+n:071,record,Baseline Lunch POS Txn (Dalton),195,background_record,Routine business lunch charge at Park Ave Bistro
+n:072,record,Baseline Web Browsing Session (Lin),210,background_record,Routine design portfolio web access
+n:073,record,Short-Term Lease Filing (Apt 4A),264,scene_record,Property management lease record for Apt 4A under alias
+n:074,record,Large ATM Cash Withdrawal (Trask),272,anomaly_record,Unusual high-tier ATM cash withdrawal by Ernie Trask
+n:075,record,Covert Micro-Camera DPI Query & Order (Trask),282,anomaly_record,ISP DPI search and e-commerce order for miniature wireless camera
+n:076,record,DPI People-Search Query on John Dalton (Watson),285,anomaly_record,ISP DPI search for John Dalton's office and lunch address
+n:077,record,DPI Firearm Dealer Search (Watson),286,anomaly_record,ISP DPI search for pawnshops and unlicensed firearm listings
+n:078,record,Harassment SMS Burst 1 (Morris to Thornton),312,anomaly_record,Repeated unwanted text messages from Rick Morris to Lily Thornton
+n:079,record,Harassment SMS Burst 2 (Morris to Thornton),314,anomaly_record,Follow-up threatening text message from Rick Morris to Lily Thornton
+n:080,record,DPI Background Search on Rick Morris (Trask),326,anomaly_record,Ernie Trask searches online records for Rick Morris and Bistro Aurelia
+n:081,record,Large ATM Cash Withdrawal (Watson),332,anomaly_record,Unusual cash withdrawal by Derek Watson prior to pawnshop visit
+n:082,record,Relay Tip Call Record (Burner to Carter),338,scene_record,Intercepted CDR metadata of unidentified caller contacting Det. Carter
+n:083,record,Restaurant Dinner POS Txn (Unidentified Male),344,scene_record,Card payment by n:052 at Bistro Aurelia
+n:084,record,NYPD CAD Armed Disturbance & Arrest (Park Ave Bistro),382,scene_record,911 dispatch and arrest log for Derek Watson weapon incident
+n:085,record,Routine Grocery POS Txn (Meyer Afternoon),402,background_record,Routine afternoon grocery purchase
+n:086,record,Routine Design Upload (Lin Afternoon),406,background_record,Routine web upload by tenant Sophie Lin
+n:087,record,Escalating Harassment SMS Burst 3 (Morris to Thornton),436,anomaly_record,Hostile SMS messages from Rick Morris to Lily Thornton before break-in
+n:088,record,Door Forced / Unauthorized Entry Log (Apt 4B),460,anomaly_record,Building access terminal alert for unauthorized entry to Apt 4B
+n:089,record,NYPD CAD Critical Trauma Fall Dispatch (Apt Building),471,scene_record,911 dispatch for male fallen from 4th-floor window at n:002/n:005
+n:090,record,News Wire Reprint of Hero Super & Break-In,495,scene_record,Metro Daily Wire report reprinting NYPD public blotter on the incident

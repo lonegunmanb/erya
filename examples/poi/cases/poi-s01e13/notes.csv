@@ -1,0 +1,12 @@
+id,source_locator,what_was_observable,ambiguity,unmapped_reason
+note01,baseline_t0_t239,"前序日常基线（B组设定）：t=0..239 共4个60分钟窗口，按剧中人物既有日常设定铺设 Scott 假上班通勤/查招聘/联系妻子、Delancey 与 Matheson 竞选办公室日常、Carter/Fusco/Donnelly 警务日常及 11 名背景路人/同事的常规活动；剧集主线自 t=240 起展开。",时间轴为压缩的4个60分钟参照窗口而非真实跨日挂钟时间,基线窗口对齐说明（非缺失）
+note02,s01e13_opening_scene,"开场 Reese 与 Finch 收尾前一个家暴前夫的小案子，属于独立过场桥段，未与主线实体交集。",与本集主线无传感器实体关联,按单集主世界范围略去无关过场微案件
+note03,s01e13_powell_home_private,"Scott Powell 在家中向妻子 Leslie 隐瞒失业8个月的心理压力与私密对话，室内无监控无监听。",仅外部金融流水与街面/地铁通勤可见，室内情绪与口头谎言完全不可见,反作弊红线1：无监控密室私密对话与心理活动
+note04,s01e13_matheson_conspiracy_private,"Peter Matheson 私下雇佣黑客 Root 与职业杀手谋杀 Delancey 以掩盖工程回扣的密谈内容。",仅客观金融大额壳公司转账（t=270）与公开伦理调查卷宗可见，密谋口头内容不可见,反作弊红线1：无监听密室口头密谋
+note05,s01e13_dpi_attribution_ambiguity,"t=248 ISP/DPI 同时截获外部未知节点 n:012 接入 Scott 笔记本 n:048 以及随后从 n:048 发出的恐吓邮件/购枪检索/持枪申请。",传感器客观上无法直接断定是本人操作还是木马远程伪造，仅如实记录双边网络边,传感器归因天然歧义（不提前剧透栽赃结论）
+note06,s01e13_library_interior,"Finch 与 Reese 在废弃图书馆内部的全部交谈、机器吐号码过程、代码追踪细节均在室内无监控盲区。",仅 t=385 网关遭大流量入侵离线及 t=395 Finch 携笔记本走出街面摄像头可见,反作弊红线1：私密室内盲区与机器内部机制不可见
+note07,s01e13_balcony_confetti_detail,"阳台上 Reese 扑倒 Scott 后发现其手中只是礼花炮（confetti cannon）而非狙击步枪，以及实弹来自对面夹层的弹道物理细节。",监控仅见 Scott 持有道具 n:055、与 n:010 扭打以及另侧 n:009 携长箱进出，无法在14关系中表达弹道与道具内部构造,14受控关系表达粒度限制与物理视角盲区
+note08,s01e13_zoe_matheson_conversation,"Zoe Morgan 在酒店酒吧与 Matheson 周旋套话的具体对话内容及她与 Reese 之间的私下互动。",仅酒店大堂/酒吧外围监控与 Zoe 检索公开工商/法庭档案可见，口头套话不可见,反作弊红线1：无监听口头对话
+note09,s01e13_subway_fight_interior,"地铁站洗手间内 Reese 与职业杀手 n:009 的近身格斗过程处于摄像头盲区。",仅地铁刷卡/站台监控与随后警务 CAD 发现昏迷持枪男子 n:009 可见,公共监控盲区（洗手间无摄像头）
+note10,s01e13_matheson_murder_by_root,"Root 潜入 Matheson 住宅将其杀害并伪装成自杀的作案过程处于室内无监控盲区，Root 的真实物理身份全程未被纽约公共摄像头捕获。",仅 t=485 警务 CAD 接报 Matheson 住宅死亡事件可见，n:012 与现场物理凶手之间无传感器可证等价边,反作弊红线1与红线2：室内无监控盲区且严禁拿结局倒推合并身份
+note11,s01e13_root_final_taunt_content,"t=515 Root 通过 IRC/VoIP 联系 Finch 并直呼其名 Harold 的具体语义威慑内容。",DPI/通信仅见远程节点 n:012 向移动终端 n:067 发送消息记录 n:092，无法在受控关系中编码自然语言挑衅语义,14受控关系不包含自由文本语义字段

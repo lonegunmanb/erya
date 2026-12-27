@@ -1,0 +1,8 @@
+id,known,at,end,source,op,x,r,y,ref
+k0,10,,,history,edge,n:pump,sends,n:reader,
+k1,70,,,history,edge,n:pump,sends,n:reader,
+k2,130,,,history,edge,n:pump,sends,n:reader,
+k3,190,,,history,edge,n:pump,sends,n:reader,
+kc,298,0,298,archive,coverage,,sends,,
+t,298,,,clock,tick,,,,
+cv,299,240,299,meter,coverage,,sends,,

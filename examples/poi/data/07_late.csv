@@ -1,0 +1,5 @@
+id,known,at,end,source,op,x,r,y,ref
+expect,0,15,18,plan,expected,n:bus,at,n:stop,
+t,23,,,clock,tick,,,,
+cov,25,15,23,reader,coverage,,at,,
+late,30,17,,log,edge,n:bus,at,n:stop,

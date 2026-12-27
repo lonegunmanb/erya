@@ -1,0 +1,86 @@
+anon_id,kind,label_internal,first_seen_min,is_poi_or_role,notes
+n:001,person,Background Office Worker A,0,background,Routine Midtown commuter and payroll/web baseline
+n:002,person,Background Cab Driver B,0,background,Routine colleague at Queens taxi garage
+n:003,person,Background Office Worker C,0,background,Routine Midtown commuter and colleague of n:001
+n:004,person,Background Cab Driver D,0,background,Routine colleague at Queens taxi garage
+n:005,person,Background Shop Customer E,72,background,Routine retail customer at Aziz electronics shop
+n:006,person,Background NYPD Patrol Officer F,0,background,Clean 8th Precinct patrol officer handling routine CAD
+n:007,person,Background NYPD Desk Sergeant G,0,background,Clean 8th Precinct desk supervisor
+n:008,person,Background Midtown Hotel Guest H,115,background,Ordinary hotel guest at Midtown hotel
+n:009,person,Background Remittance Client I,135,background,Routine remittance customer at Mendoza storefront
+n:010,person,Background Restaurant Patron J,88,background,Ordinary diner at Grifoni Brooklyn restaurant
+n:011,person,Detective Lionel Fusco,0,subplot_nypd_hr,8th Precinct detective blackmailed by HR; survives ambush and cuts ties
+n:012,person,Detective Joss Carter,0,subplot_nypd,8th Precinct detective investigating Pushkov and later Davidson tip
+n:013,person,Vadim Pushkov,240,victim_catalyst,Russian hacker carrying H-SAID laptop; Fermin JFK fare; murdered at hotel
+n:014,person,Fermin Ordonez,0,poi,S02E09 official POI; Cuban defector NYC cab driver targeted by Estonian mob
+n:015,person,Detective Bowman,0,subplot_hr_victim,Corrupt HR detective executed by Grifoni button man at Brooklyn restaurant
+n:016,person,Officer Patrick Simmons,0,subplot_hr_enforcer,HR leader orchestrating alliance pitch and blackmail
+n:017,person,Aziz Mansoor,0,secondary_victim,Electronics shop owner and Fermin friend; buys and lists laptop; murdered
+n:018,person,Mendoza,0,antagonist_smuggler,Human smuggler running Queens travel/remittance front
+n:019,person,Irina Kapp,278,antagonist_mob,Estonian mob operative hunting Pushkov laptop and targeting Aziz and Fermin
+n:020,person,Estonian Mob Enforcer 1,353,antagonist_mob,Estonian mob gunman tracking Aziz and Fermin
+n:021,person,D3mn8,60,cyber_buyer,Dark-web hacker bidding on H-SAID laptop listing
+n:022,person,Luciano Grifoni,0,subplot_mafia,Mafia boss representing Elias rejection of HR alliance
+n:023,person,Grifoni Button Man,92,subplot_mafia_hitman,Mafia enforcer who executes Bowman at n:046
+n:024,person,Agent Regina Vickers,0,federal_usss,U.S. Secret Service agent leading H-SAID investigation and family parole deal
+n:025,person,Maria Ordonez,0,poi_family,Fermin wife in Cuba; regular international phone contact
+n:026,person,Jorge Ordonez,508,poi_family,Fermin young son in Cuba; cleared via federal parole at resolution
+n:027,person,Unidentified Male in Dark Coat,292,unverified_mob,CCTV subject entering Midtown hotel with Irina Kapp; kept distinct per no-retroactive-merge rule
+n:028,person,Unidentified Tall Man in Suit,422,unverified_intervener,John Reese briefly caught on street CCTV near warehouse ambush; kept unverified
+n:029,person,Anonymous Dark-Web Outbidder,425,unverified_intervener,Harold Finch proxy outbidding D3mn8 on dark-web forum; kept unverified
+n:030,person,Unidentified Burner Sender,355,unverified_hr,Burner device blackmailing Fusco and tipping Carter; kept unmerged with Simmons
+n:031,person,Ian Davidson,490,subplot_cold_case,Deceased IAB detective referenced in anonymous tip and NYPD archive
+n:035,group,Queens Yellow Cab Medallion Garage Co,0,org,Taxi fleet employer of Fermin and background drivers
+n:036,group,NYPD 8th Precinct,0,org,Police precinct for Carter Fusco Bowman Simmons and clean officers
+n:037,group,U.S. Secret Service NY Field Office,0,org,Federal agency overseeing H-SAID breach investigation
+n:038,group,Midtown Financial Corp,0,org,Background corporate employer for n:001 and n:003
+n:041,place,Queens Taxi Garage,0,place,Fleet dispatch and shift changeover garage
+n:042,place,Mendoza Queens Storefront,0,place,Travel and remittance front used by smuggler Mendoza
+n:043,place,Aziz Electronics Shop,0,place,Local electronics repair and resale shop where laptop is sold and Aziz is killed
+n:044,place,NYPD 8th Precinct Stationhouse,0,place,Badge-gated NYPD precinct building
+n:045,place,Midtown Commercial Office Tower,0,place,Badge-gated office tower for background commuters
+n:046,place,Grifoni Brooklyn Restaurant,0,place,Mafia social club/restaurant where Bowman is executed
+n:047,place,USSS Federal Field Office,0,place,Badge-gated federal office where laptop is handed over
+n:048,place,JFK International Airport,0,place,Arrival terminal and taxi stand where Fermin picks up Pushkov
+n:049,place,Midtown Manhattan Hotel,0,place,Keycard-gated hotel where Pushkov checks in and is murdered
+n:050,place,Queensboro Bridge and Midtown Corridor,0,place,Major LPR and street CCTV transit corridor
+n:051,place,Industrial Warehouse Lot,0,place,Site of Estonian mob ambush on Fermin cab
+n:055,artifact,Yellow Cab Medallion 4G19,0,artifact,Fermin assigned taxi cab
+n:056,artifact,Yellow Cab Medallion 7B22,0,artifact,Background driver n:002 taxi cab
+n:057,artifact,Yellow Cab Medallion 9K04,0,artifact,Background driver n:004 taxi cab
+n:058,artifact,Pushkov Encrypted Laptop,248,artifact,Laptop containing H-SAID database left in Fermin cab
+n:059,artifact,Unmarked NYPD Sedan,0,artifact,Vehicle assigned to Fusco and Bowman
+n:061,system,Retail Bank Clearing System,0,system,Consumer banking and ATM ledger
+n:062,system,Public News and Weather Web Portal,0,system,Mundane internet browsing target for baseline noise
+n:063,system,Underground Dark-Web Forum,0,system,Black-market cybercrime marketplace used by D3mn8 and Aziz
+n:064,system,Remote Laptop Tracking Service,284,system,Device beacon/ping service queried by Pushkov and Irina Kapp
+n:065,system,DHS H-SAID Credential Database,338,system,Sensitive Homeland Security database stored on laptop n:058
+n:066,system,NYPD Case Management Archive,0,system,Police case records system accessed by Carter and Vickers
+n:067,system,NYC Subway Transit System,0,system,Public metro swipe network for background commuters
+n:071,value,Normal Bank Balance Tier,0,value,Baseline healthy savings status for Fermin
+n:072,value,Depleted Large Cash Withdrawal Tier,285,value,Sudden full savings cash-out state
+n:073,value,Homicide Open Status,325,value,NYPD CAD homicide case status
+n:074,value,Federal Takeover Status,335,value,USSS federal jurisdiction takeover status
+n:075,record,Background Payroll Deposit,30,record,Routine salary deposit for n:001
+n:076,record,Fermin Routine Savings Deposit,65,record,Baseline small savings deposit by Fermin
+n:077,record,Background Retail Card Purchase,110,record,Routine card sale at Aziz shop
+n:078,record,Background Remittance Transfer,140,record,Routine wire at Mendoza storefront
+n:079,record,Background 911 Dispatch,165,record,Routine street incident assigned to clean officer n:006
+n:080,record,Pushkov JFK Flight and Border Manifest,240,record,International arrival manifest for Vadim Pushkov
+n:081,record,JFK to Midtown Taxi Trip Record,250,record,TLC meter/dispatch trip from JFK to Midtown hotel
+n:082,record,Fermin Full Savings Cash Withdrawal,285,record,Sudden emptying of Fermin bank account
+n:083,record,Pushkov Remote Device Ping Query,284,record,DPI-observed remote tracking ping for missing laptop
+n:084,record,Pushkov Homicide 911 CAD Report,325,record,Homicide dispatch at Midtown hotel n:049
+n:085,record,USSS Federal Takeover Record,335,record,Secret Service assumption of Pushkov investigation
+n:086,record,Dark-Web H-SAID Listing Post,342,record,Forum listing posted by Aziz referencing H-SAID data
+n:087,record,D3mn8 Escrow Bid Record,350,record,Initial black-market bid by D3mn8 to Aziz
+n:088,record,Burner Blackmail Attachment to Fusco,355,record,Unregistered burner SMS/video sent to Fusco
+n:089,record,Aziz Homicide 911 CAD Report,378,record,Homicide dispatch at Aziz electronics shop n:043
+n:090,record,News Wire Homicide Reprint,395,record,Public news copy of Pushkov homicide filing
+n:091,record,Warehouse Ambush 911 CAD Report,420,record,Shots-fired dispatch at industrial lot n:051
+n:092,record,Anonymous Outbid Wire Settlement,425,record,Proxy buyer wire outbidding D3mn8 on dark web
+n:093,record,Bowman Officer-Down Homicide CAD Report,470,record,Homicide dispatch at Grifoni Brooklyn restaurant n:046
+n:094,record,Anonymous Tip SMS to Carter,486,record,Burner tip pointing Carter to Davidson murder
+n:095,record,Federal Evidence Custody Intake,498,record,Official USSS evidence log for recovered laptop n:058
+n:096,record,Immigration Parole Clearance Filing,508,record,Official U.S. entry clearance for Maria and Jorge Ordonez
+n:097,record,Arrest Warrant for Irina Kapp,512,record,NYPD/USSS warrant issued for Irina Kapp

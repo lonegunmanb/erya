@@ -1,0 +1,5 @@
+id,known,at,end,source,op,x,r,y,ref
+a1,5,,,device,edge,n:a,accesses,n:u,
+b1,12,,,device,edge,n:b,accesses,n:u,
+a2,19,,,sensor,edge,n:a,at,n:site,
+b2,20,,,sensor,edge,n:b,at,n:site,

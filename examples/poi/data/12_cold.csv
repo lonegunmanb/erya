@@ -1,0 +1,6 @@
+id,known,at,end,source,op,x,r,y,ref
+x,1,,,s1,edge,n:a,uses,n:b,
+y,10,,,s2,edge,n:a,uses,n:c,
+m0,30,,,feed_b,edge,n:v0,contacts,n:a,
+m1,30,,,feed_b,edge,n:v1,contacts,n:a,
+m2,30,,,feed_b,edge,n:v2,contacts,n:a,

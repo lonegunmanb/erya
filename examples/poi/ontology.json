@@ -1,0 +1,929 @@
+{
+  "terms": [
+    {
+      "name": "node",
+      "kind": "ENTITY_KIND",
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "name": "sample",
+      "kind": "ENTITY_KIND",
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "name": "kind",
+      "kind": "PREDICATE",
+      "roles": [
+        {
+          "name": "arg0",
+          "entity_kind": "node"
+        },
+        {
+          "name": "arg1",
+          "entity_kind": "string"
+        }
+      ],
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "name": "functional",
+      "kind": "PREDICATE",
+      "roles": [
+        {
+          "name": "arg0",
+          "entity_kind": "string"
+        }
+      ],
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "name": "different",
+      "kind": "PREDICATE",
+      "roles": [
+        {
+          "name": "arg0",
+          "entity_kind": "node"
+        },
+        {
+          "name": "arg1",
+          "entity_kind": "node"
+        }
+      ],
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "name": "edge",
+      "kind": "PREDICATE",
+      "roles": [
+        {
+          "name": "arg0",
+          "entity_kind": "sample"
+        },
+        {
+          "name": "arg1",
+          "entity_kind": "node"
+        },
+        {
+          "name": "arg2",
+          "entity_kind": "string"
+        },
+        {
+          "name": "arg3",
+          "entity_kind": "node"
+        }
+      ],
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "name": "forbidden",
+      "kind": "PREDICATE",
+      "roles": [
+        {
+          "name": "arg0",
+          "entity_kind": "sample"
+        },
+        {
+          "name": "arg1",
+          "entity_kind": "node"
+        },
+        {
+          "name": "arg2",
+          "entity_kind": "string"
+        },
+        {
+          "name": "arg3",
+          "entity_kind": "node"
+        }
+      ],
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "name": "expected",
+      "kind": "PREDICATE",
+      "roles": [
+        {
+          "name": "arg0",
+          "entity_kind": "sample"
+        },
+        {
+          "name": "arg1",
+          "entity_kind": "node"
+        },
+        {
+          "name": "arg2",
+          "entity_kind": "string"
+        },
+        {
+          "name": "arg3",
+          "entity_kind": "node"
+        }
+      ],
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "name": "coverage",
+      "kind": "PREDICATE",
+      "roles": [
+        {
+          "name": "arg0",
+          "entity_kind": "sample"
+        },
+        {
+          "name": "arg1",
+          "entity_kind": "string"
+        }
+      ],
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "name": "small_in",
+      "kind": "PREDICATE",
+      "roles": [
+        {
+          "name": "arg0",
+          "entity_kind": "node"
+        },
+        {
+          "name": "arg1",
+          "entity_kind": "string"
+        }
+      ],
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "name": "live",
+      "kind": "PREDICATE",
+      "roles": [
+        {
+          "name": "arg0",
+          "entity_kind": "sample"
+        }
+      ],
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "name": "overlap",
+      "kind": "PREDICATE",
+      "roles": [
+        {
+          "name": "arg0",
+          "entity_kind": "sample"
+        },
+        {
+          "name": "arg1",
+          "entity_kind": "sample"
+        }
+      ],
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "name": "stable",
+      "kind": "PREDICATE",
+      "roles": [
+        {
+          "name": "arg0",
+          "entity_kind": "node"
+        },
+        {
+          "name": "arg1",
+          "entity_kind": "string"
+        },
+        {
+          "name": "arg2",
+          "entity_kind": "node"
+        }
+      ],
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "name": "unseen",
+      "kind": "PREDICATE",
+      "roles": [
+        {
+          "name": "arg0",
+          "entity_kind": "sample"
+        }
+      ],
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "name": "high_in",
+      "kind": "PREDICATE",
+      "roles": [
+        {
+          "name": "arg0",
+          "entity_kind": "node"
+        },
+        {
+          "name": "arg1",
+          "entity_kind": "string"
+        }
+      ],
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "name": "high_out",
+      "kind": "PREDICATE",
+      "roles": [
+        {
+          "name": "arg0",
+          "entity_kind": "node"
+        },
+        {
+          "name": "arg1",
+          "entity_kind": "string"
+        }
+      ],
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "name": "missing",
+      "kind": "PREDICATE",
+      "roles": [
+        {
+          "name": "arg0",
+          "entity_kind": "sample"
+        },
+        {
+          "name": "arg1",
+          "entity_kind": "node"
+        },
+        {
+          "name": "arg2",
+          "entity_kind": "string"
+        },
+        {
+          "name": "arg3",
+          "entity_kind": "node"
+        }
+      ],
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "name": "elapsed",
+      "kind": "PREDICATE",
+      "roles": [
+        {
+          "name": "arg0",
+          "entity_kind": "sample"
+        },
+        {
+          "name": "arg1",
+          "entity_kind": "sample"
+        }
+      ],
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "name": "unfilled",
+      "kind": "PREDICATE",
+      "roles": [
+        {
+          "name": "arg0",
+          "entity_kind": "sample"
+        },
+        {
+          "name": "arg1",
+          "entity_kind": "sample"
+        }
+      ],
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "name": "bond",
+      "kind": "PREDICATE",
+      "roles": [
+        {
+          "name": "arg0",
+          "entity_kind": "node"
+        },
+        {
+          "name": "arg1",
+          "entity_kind": "string"
+        },
+        {
+          "name": "arg2",
+          "entity_kind": "node"
+        }
+      ],
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "name": "distinct_node",
+      "kind": "PREDICATE",
+      "roles": [
+        {
+          "name": "arg0",
+          "entity_kind": "node"
+        },
+        {
+          "name": "arg1",
+          "entity_kind": "node"
+        }
+      ],
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "name": "current",
+      "kind": "PREDICATE",
+      "roles": [
+        {
+          "name": "arg0",
+          "entity_kind": "sample"
+        },
+        {
+          "name": "arg1",
+          "entity_kind": "node"
+        },
+        {
+          "name": "arg2",
+          "entity_kind": "string"
+        },
+        {
+          "name": "arg3",
+          "entity_kind": "node"
+        }
+      ],
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "name": "clash",
+      "kind": "PREDICATE",
+      "roles": [
+        {
+          "name": "arg0",
+          "entity_kind": "node"
+        },
+        {
+          "name": "arg1",
+          "entity_kind": "string"
+        },
+        {
+          "name": "arg2",
+          "entity_kind": "sample"
+        },
+        {
+          "name": "arg3",
+          "entity_kind": "sample"
+        }
+      ],
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "name": "violation",
+      "kind": "PREDICATE",
+      "roles": [
+        {
+          "name": "arg0",
+          "entity_kind": "node"
+        },
+        {
+          "name": "arg1",
+          "entity_kind": "string"
+        },
+        {
+          "name": "arg2",
+          "entity_kind": "sample"
+        },
+        {
+          "name": "arg3",
+          "entity_kind": "sample"
+        }
+      ],
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "name": "deviation",
+      "kind": "PREDICATE",
+      "roles": [
+        {
+          "name": "arg0",
+          "entity_kind": "node"
+        },
+        {
+          "name": "arg1",
+          "entity_kind": "string"
+        },
+        {
+          "name": "arg2",
+          "entity_kind": "sample"
+        }
+      ],
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "name": "influx",
+      "kind": "PREDICATE",
+      "roles": [
+        {
+          "name": "arg0",
+          "entity_kind": "node"
+        },
+        {
+          "name": "arg1",
+          "entity_kind": "string"
+        },
+        {
+          "name": "arg2",
+          "entity_kind": "sample"
+        }
+      ],
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "name": "spread",
+      "kind": "PREDICATE",
+      "roles": [
+        {
+          "name": "arg0",
+          "entity_kind": "node"
+        },
+        {
+          "name": "arg1",
+          "entity_kind": "string"
+        },
+        {
+          "name": "arg2",
+          "entity_kind": "sample"
+        }
+      ],
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "name": "gap",
+      "kind": "PREDICATE",
+      "roles": [
+        {
+          "name": "arg0",
+          "entity_kind": "node"
+        },
+        {
+          "name": "arg1",
+          "entity_kind": "string"
+        },
+        {
+          "name": "arg2",
+          "entity_kind": "sample"
+        }
+      ],
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "name": "unmet",
+      "kind": "PREDICATE",
+      "roles": [
+        {
+          "name": "arg0",
+          "entity_kind": "node"
+        },
+        {
+          "name": "arg1",
+          "entity_kind": "string"
+        },
+        {
+          "name": "arg2",
+          "entity_kind": "sample"
+        }
+      ],
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "name": "shared",
+      "kind": "PREDICATE",
+      "roles": [
+        {
+          "name": "arg0",
+          "entity_kind": "node"
+        },
+        {
+          "name": "arg1",
+          "entity_kind": "node"
+        },
+        {
+          "name": "arg2",
+          "entity_kind": "string"
+        },
+        {
+          "name": "arg3",
+          "entity_kind": "node"
+        },
+        {
+          "name": "arg4",
+          "entity_kind": "sample"
+        },
+        {
+          "name": "arg5",
+          "entity_kind": "sample"
+        }
+      ],
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "name": "hint",
+      "kind": "PREDICATE",
+      "roles": [
+        {
+          "name": "arg0",
+          "entity_kind": "node"
+        },
+        {
+          "name": "arg1",
+          "entity_kind": "node"
+        },
+        {
+          "name": "arg2",
+          "entity_kind": "string"
+        },
+        {
+          "name": "arg3",
+          "entity_kind": "string"
+        },
+        {
+          "name": "arg4",
+          "entity_kind": "node"
+        },
+        {
+          "name": "arg5",
+          "entity_kind": "node"
+        },
+        {
+          "name": "arg6",
+          "entity_kind": "sample"
+        },
+        {
+          "name": "arg7",
+          "entity_kind": "sample"
+        },
+        {
+          "name": "arg8",
+          "entity_kind": "sample"
+        },
+        {
+          "name": "arg9",
+          "entity_kind": "sample"
+        }
+      ],
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "name": "lead",
+      "kind": "PREDICATE",
+      "roles": [
+        {
+          "name": "arg0",
+          "entity_kind": "node"
+        },
+        {
+          "name": "arg1",
+          "entity_kind": "string"
+        },
+        {
+          "name": "arg2",
+          "entity_kind": "string"
+        },
+        {
+          "name": "arg3",
+          "entity_kind": "sample"
+        }
+      ],
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "name": "candidate",
+      "kind": "PREDICATE",
+      "roles": [
+        {
+          "name": "arg0",
+          "entity_kind": "node"
+        },
+        {
+          "name": "arg1",
+          "entity_kind": "string"
+        },
+        {
+          "name": "arg2",
+          "entity_kind": "string"
+        },
+        {
+          "name": "arg3",
+          "entity_kind": "sample"
+        },
+        {
+          "name": "arg4",
+          "entity_kind": "string"
+        },
+        {
+          "name": "arg5",
+          "entity_kind": "string"
+        },
+        {
+          "name": "arg6",
+          "entity_kind": "sample"
+        }
+      ],
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "name": "bridge",
+      "kind": "PREDICATE",
+      "roles": [
+        {
+          "name": "arg0",
+          "entity_kind": "node"
+        },
+        {
+          "name": "arg1",
+          "entity_kind": "node"
+        },
+        {
+          "name": "arg2",
+          "entity_kind": "string"
+        },
+        {
+          "name": "arg3",
+          "entity_kind": "string"
+        },
+        {
+          "name": "arg4",
+          "entity_kind": "string"
+        },
+        {
+          "name": "arg5",
+          "entity_kind": "sample"
+        },
+        {
+          "name": "arg6",
+          "entity_kind": "string"
+        },
+        {
+          "name": "arg7",
+          "entity_kind": "string"
+        },
+        {
+          "name": "arg8",
+          "entity_kind": "sample"
+        }
+      ],
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    }
+  ],
+  "rules": [
+    {
+      "id": "poi01",
+      "head_predicate": "distinct_node",
+      "head_arity": 2,
+      "mangle_clause": "distinct_node(Y,Z) :- different(Y,Z), Y != Z.",
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "id": "poi02",
+      "head_predicate": "distinct_node",
+      "head_arity": 2,
+      "mangle_clause": "distinct_node(Z,Y) :- different(Y,Z), Y != Z.",
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "id": "poi03",
+      "head_predicate": "current",
+      "head_arity": 4,
+      "mangle_clause": "current(E,X,R,Y) :- live(E), edge(E,X,R,Y).",
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "id": "poi04",
+      "head_predicate": "clash",
+      "head_arity": 4,
+      "mangle_clause": "clash(X,R,E,F) :- current(E,X,R,Y), functional(R), current(F,X,R,Z), overlap(E,F), distinct_node(Y,Z).",
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "id": "poi05",
+      "head_predicate": "violation",
+      "head_arity": 4,
+      "mangle_clause": "violation(X,R,E,F) :- current(E,X,R,Y), forbidden(F,X,R,Y), overlap(E,F).",
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "id": "poi06",
+      "head_predicate": "deviation",
+      "head_arity": 3,
+      "mangle_clause": "deviation(X,R,E) :- current(E,X,R,Y), stable(X,R,Z), unseen(E), Y != Z.",
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "id": "poi07",
+      "head_predicate": "influx",
+      "head_arity": 3,
+      "mangle_clause": "influx(Y,R,E) :- high_in(Y,R), current(E,X,R,Y).",
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "id": "poi08",
+      "head_predicate": "spread",
+      "head_arity": 3,
+      "mangle_clause": "spread(X,R,E) :- high_out(X,R), current(E,X,R,Y).",
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "id": "poi09",
+      "head_predicate": "gap",
+      "head_arity": 3,
+      "mangle_clause": "gap(X,R,C) :- stable(X,R,Y), missing(C,X,R,Y).",
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "id": "poi10",
+      "head_predicate": "unmet",
+      "head_arity": 3,
+      "mangle_clause": "unmet(X,R,C) :- expected(F,X,R,Y), elapsed(C,F), unfilled(C,F).",
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "id": "poi11",
+      "head_predicate": "shared",
+      "head_arity": 6,
+      "mangle_clause": "shared(X,Y,R,Z,E,F) :- small_in(Z,R), current(E,X,R,Z), current(F,Y,R,Z), X != Y, X != Z, Y != Z.",
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "id": "poi12",
+      "head_predicate": "hint",
+      "head_arity": 10,
+      "mangle_clause": "hint(X,Y,R,S,Z,U,E,F,G,H) :- shared(X,Y,R,Z,E,F), shared(X,Y,S,U,G,H), R != S, Z != U, X != U, Y != U.",
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "id": "poi13",
+      "head_predicate": "lead",
+      "head_arity": 4,
+      "mangle_clause": "lead(X,\"conflict\",R,E) :- clash(X,R,E,F).",
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "id": "poi14",
+      "head_predicate": "lead",
+      "head_arity": 4,
+      "mangle_clause": "lead(X,\"constraint\",R,E) :- violation(X,R,E,F).",
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "id": "poi15",
+      "head_predicate": "lead",
+      "head_arity": 4,
+      "mangle_clause": "lead(X,\"change\",R,E) :- deviation(X,R,E).",
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "id": "poi16",
+      "head_predicate": "lead",
+      "head_arity": 4,
+      "mangle_clause": "lead(X,\"volume\",R,E) :- influx(X,R,E).",
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "id": "poi17",
+      "head_predicate": "lead",
+      "head_arity": 4,
+      "mangle_clause": "lead(X,\"volume\",R,E) :- spread(X,R,E).",
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "id": "poi18",
+      "head_predicate": "lead",
+      "head_arity": 4,
+      "mangle_clause": "lead(X,\"absence\",R,C) :- gap(X,R,C).",
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "id": "poi19",
+      "head_predicate": "lead",
+      "head_arity": 4,
+      "mangle_clause": "lead(X,\"absence\",R,C) :- unmet(X,R,C).",
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "id": "poi20",
+      "head_predicate": "candidate",
+      "head_arity": 7,
+      "mangle_clause": "candidate(X,A,R,E,B,S,F) :- lead(X,A,R,E), lead(X,B,S,F), A != B, R != S, E != F.",
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    },
+    {
+      "id": "poi21",
+      "head_predicate": "bridge",
+      "head_arity": 9,
+      "mangle_clause": "bridge(X,Y,T,A,R,E,B,S,F) :- bond(X,T,Y), lead(X,A,R,E), lead(Y,B,S,F), A != B, R != S, R != T, S != T, E != F.",
+      "origin_space": "/lab",
+      "version": 1,
+      "lifecycle": "ACTIVE"
+    }
+  ]
+}
