@@ -334,8 +334,25 @@ function nodeTransform(node: LayoutNode): string {
 
 
 let skipNextClickNodeId: string | null = null
+let focusDismissTimer: ReturnType<typeof setTimeout> | null = null
 
-function onNodeClick(node: LayoutNode): void {
+function scheduleFocusDismiss(target: EventTarget | null): void {
+  if (focusDismissTimer !== null) {
+    clearTimeout(focusDismissTimer)
+    focusDismissTimer = null
+  }
+  const focusable = target as { blur?: () => void } | null
+  if (!focusable || typeof focusable.blur !== 'function') return
+  focusDismissTimer = setTimeout(() => {
+    focusDismissTimer = null
+    if (document.activeElement === (focusable as unknown as Element)) {
+      focusable.blur?.()
+    }
+  }, 3000)
+}
+
+function onNodeClick(node: LayoutNode, event?: MouseEvent): void {
+  scheduleFocusDismiss(event?.currentTarget ?? null)
   if (didDrag) {
     didDrag = false
     return
@@ -347,7 +364,8 @@ function onNodeClick(node: LayoutNode): void {
   emit('select', node.id)
 }
 
-function onToggle(node: LayoutNode): void {
+function onToggle(node: LayoutNode, event?: Event): void {
+  scheduleFocusDismiss(event?.currentTarget ?? null)
   if (!canExpandNode(node)) return
   if (isExpanded(node)) {
     emit('collapse', node.id)
@@ -421,6 +439,7 @@ function releasePointer(pointerId: number | undefined): void {
 
 function beginNodeDrag(event: PointerEvent, node: LayoutNode): void {
   if (event.button !== undefined && event.button !== 0) return
+  scheduleFocusDismiss(event.currentTarget)
   didDrag = false
   skipNextClickNodeId = null
   const world = clientToWorld(event.clientX, event.clientY)
@@ -569,6 +588,10 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  if (focusDismissTimer !== null) {
+    clearTimeout(focusDismissTimer)
+    focusDismissTimer = null
+  }
   resizeObserver?.disconnect()
   resizeObserver = null
   window.removeEventListener('pointermove', handlePointerMove)
@@ -688,7 +711,7 @@ defineExpose({
               role="button"
               :tabindex="0"
               :aria-label="node.kind === 'opaque' ? '[无权查看]' : nodeLabel(node)"
-              @click.stop="onNodeClick(node)"
+              @click.stop="onNodeClick(node, $event)"
               @keydown="onNodeKeydown($event, node)"
               @pointerdown.stop="beginNodeDrag($event, node)"
             >
@@ -1071,9 +1094,9 @@ defineExpose({
                 tabindex="0"
                 :aria-label="isExpanded(node) ? '收起子树' : '展开相邻节点'"
                 :transform="`translate(${(node.radius * 0.72).toFixed(2)}, ${(-node.radius * 0.78).toFixed(2)})`"
-                @click.stop="onToggle(node)"
-                @keydown.enter.stop.prevent="onToggle(node)"
-                @keydown.space.stop.prevent="onToggle(node)"
+                @click.stop="onToggle(node, $event)"
+                @keydown.enter.stop.prevent="onToggle(node, $event)"
+                @keydown.space.stop.prevent="onToggle(node, $event)"
                 @pointerdown.stop
               >
                 <circle
