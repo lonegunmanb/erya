@@ -181,8 +181,8 @@ async function submitLogout(): Promise<void> {
       >
         知识库
       </RouterLink>
-      <RouterLink to="/inbox" class="hud-nav__tab">审查与待办</RouterLink>
       <RouterLink to="/graph" class="hud-nav__tab">关联图谱</RouterLink>
+      <RouterLink to="/inbox" class="hud-nav__tab">审查与待办</RouterLink>
     </nav>
 
     <div class="hud-right">
