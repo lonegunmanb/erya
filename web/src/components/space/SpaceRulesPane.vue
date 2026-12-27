@@ -63,6 +63,21 @@ function onClauseInput(): void {
   }
 }
 
+function extractRulesFromQueryResp(resp: Record<string, unknown> | undefined): RuleDefDto[] {
+  if (!resp || typeof resp !== 'object') return []
+  const stateObj = resp.state as Record<string, unknown> | undefined
+  const ontology = (resp.ontology ?? stateObj?.ontology ?? resp) as
+    | Record<string, unknown>
+    | undefined
+  const rawRules = (ontology?.rules ?? resp.rules) as
+    | Record<string, RuleDefDto>
+    | RuleDefDto[]
+    | undefined
+  if (Array.isArray(rawRules)) return rawRules
+  if (rawRules && typeof rawRules === 'object') return Object.values(rawRules)
+  return []
+}
+
 async function loadRules(): Promise<void> {
   if (!props.spacePath) {
     rules.value = []
@@ -71,19 +86,19 @@ async function loadRules(): Promise<void> {
   loading.value = true
   loadError.value = ''
   try {
-    const resp = (await props.api.querySpace({
-      space_path: props.spacePath,
-      kind: 'ONTOLOGY',
-    })) as Record<string, unknown>
-    const ontology = (resp?.ontology ?? resp) as Record<string, unknown> | undefined
-    const rawRules = ontology?.rules as Record<string, RuleDefDto> | RuleDefDto[] | undefined
-    if (Array.isArray(rawRules)) {
-      rules.value = rawRules
-    } else if (rawRules && typeof rawRules === 'object') {
-      rules.value = Object.values(rawRules)
-    } else {
-      rules.value = []
+    let resp: Record<string, unknown>
+    try {
+      resp = (await props.api.querySpace({
+        space_path: props.spacePath,
+        kind: 'ONTOLOGY',
+      })) as Record<string, unknown>
+    } catch {
+      resp = (await props.api.querySpace({
+        space_path: props.spacePath,
+        kind: 'RAW_STATE',
+      })) as Record<string, unknown>
     }
+    rules.value = extractRulesFromQueryResp(resp)
   } catch (err) {
     loadError.value = normalizeErrorMessage(err)
     rules.value = []

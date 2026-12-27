@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRoute } from 'vue-router'
 import { ApiError } from '../api/client'
 import {
   clearBrowserSession,
@@ -26,6 +26,12 @@ const emit = defineEmits<{
   (e: 'open-create'): void
   (e: 'toggle-delegation'): void
 }>()
+
+const route = useRoute()
+const isKnowledgeBaseActive = computed(() => {
+  const name = String(route.name ?? '')
+  return name === 'wiki' || name === 'object' || name === 'wiki-pending' || name === 'spaces'
+})
 
 const sessionPanelOpen = ref(false)
 const loginError = ref('')
@@ -133,10 +139,15 @@ async function submitLogout(): Promise<void> {
     </button>
 
     <nav class="hud-nav" aria-label="工作区导航">
-      <RouterLink to="/wiki" class="hud-nav__tab">词条百科</RouterLink>
+      <RouterLink
+        to="/spaces"
+        class="hud-nav__tab"
+        :class="{ 'router-link-active': isKnowledgeBaseActive }"
+      >
+        知识库
+      </RouterLink>
       <RouterLink to="/inbox" class="hud-nav__tab">审查与待办</RouterLink>
       <RouterLink to="/graph" class="hud-nav__tab">关联图谱</RouterLink>
-      <RouterLink to="/spaces" class="hud-nav__tab">目录管理</RouterLink>
     </nav>
 
     <div class="hud-right">

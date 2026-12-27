@@ -647,7 +647,7 @@ func activeClaimProjectionReadable(
 
 func validQueryKind(kind space.QueryKind) bool {
 	switch kind {
-	case space.QueryEvalSnapshot, space.QueryRevisionDiff, space.QueryReplayRule,
+	case space.QueryEvalSnapshot, space.QueryOntology, space.QueryRevisionDiff, space.QueryReplayRule,
 		space.QueryRawState, space.QueryRevisions, space.QueryActiveClaims:
 		return true
 	default:

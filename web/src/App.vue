@@ -43,6 +43,9 @@ function handleShellSelectSpace(spacePath: string): void {
     void router.push({ name: 'graph', query: { space: spacePath } })
   } else if (route.name === 'inbox') {
     void router.push({ name: 'inbox', query: { ...route.query, space: spacePath } })
+  } else if (route.name === 'wiki' || route.name === 'object' || route.name === 'wiki-pending') {
+    // Windows Explorer behavior: clicking a folder switches right pane to directory view.
+    void router.push({ name: 'spaces' })
   }
 }
 

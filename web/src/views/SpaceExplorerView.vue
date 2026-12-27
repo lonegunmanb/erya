@@ -2059,7 +2059,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="explorer" data-testid="space-explorer">
+  <div class="explorer" :class="{ 'explorer--no-tree': hasShellSidebar }" data-testid="space-explorer">
     <aside
       v-if="!hasShellSidebar"
       class="explorer__tree"
@@ -2670,6 +2670,7 @@ onBeforeUnmount(() => {
 .multi-restore-pane__hint { margin: 0; line-height: 1.5; }
 .multi-restore-pane__list { margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 6px; }
 .multi-restore-pane__blocked { color: #e4b6b8; }
+.explorer--no-tree { grid-template-columns: minmax(0, 1fr); }
 .multi-restore-pane__outcome { margin: 0; color: #9fc7b7; }
 .multi-restore-pane__actions { display: flex; gap: 8px; }
 .tree__header-right { display: flex; align-items: center; gap: 6px; }

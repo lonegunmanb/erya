@@ -75,7 +75,7 @@ describe('App HUD shell', () => {
     expect(wrapper.find('.hud-search').text()).toContain('⌘K')
 
     const tabs = wrapper.findAll('.hud-nav__tab').map((tab) => tab.text())
-    expect(tabs).toEqual(['词条百科', '审查与待办', '关联图谱', '目录管理'])
+    expect(tabs).toEqual(['知识库', '审查与待办', '关联图谱'])
     expect(wrapper.find('[data-testid="wiki-no-selection"]').text()).toContain('选择词条开始阅读')
 
     await wrapper.find('.hud-nav__tab[href="/inbox"]').trigger('click')
