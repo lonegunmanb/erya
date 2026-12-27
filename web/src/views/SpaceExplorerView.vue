@@ -440,6 +440,10 @@ const spaceBadges = computed(() => {
 
 function ensureActiveSpace(): void {
   if (activeSpacePathsSet.value.has(activeSpacePath.value)) return
+  if (hasShellSidebar && activeSpacePathsSet.value.has(workspaceState.selectedSpacePath)) {
+    activeSpacePath.value = workspaceState.selectedSpacePath
+    return
+  }
   if (activeSpacePathsSet.value.has(props.initialSpacePath || '/')) {
     activeSpacePath.value = props.initialSpacePath || '/'
     return
@@ -1934,7 +1938,9 @@ function resetViewForSession(): void {
   catalog.value = null
   catalogLoading.value = false
   catalogError.value = ''
-  activeSpacePath.value = props.initialSpacePath || '/'
+  activeSpacePath.value = hasShellSidebar
+    ? workspaceState.selectedSpacePath || '/'
+    : props.initialSpacePath || '/'
   activeTab.value = 'entities'
   selectedObjectKind.value = 'all'
   notice.value = ''
