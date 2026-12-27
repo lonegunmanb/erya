@@ -123,10 +123,48 @@ export interface ExplorerEntity {
   owner_space_path?: string
 }
 
+export interface RuleTelemetryDto {
+  eval_runs?: number
+  derived_fact_count?: number
+  wake_trigger_count?: number
+}
+
+export interface RuleDefDto {
+  id: string
+  mangle_clause: string
+  head_predicate: string
+  head_arity: number
+  watches_inquiry?: boolean
+  lifecycle: 'ACTIVE' | 'DRAFT_LOCAL' | 'DEPRECATED' | string
+  origin_space?: string
+  bound_case_id?: string
+  version?: number
+  telemetry?: RuleTelemetryDto
+  visibility?: 'PUBLIC' | 'INTERNAL' | 'PRIVATE' | string
+}
+
+export interface ApplySpaceMutationReq {
+  space_path: string
+  summary: string
+  idempotency_key?: string
+  mutation: {
+    rules?: RuleDefDto[]
+  }
+}
+
+export interface ApplySpaceMutationResp {
+  accepted?: boolean
+  pending_id?: string
+  revision?: number
+  status?: string
+  [key: string]: unknown
+}
+
 export interface SpaceExplorerApi {
   getCatalog(options?: { signal?: AbortSignal }): Promise<CatalogResp>
   createSpace?(req: CreateSpaceReq): Promise<unknown>
   querySpace(req: SpaceQueryRequest, options?: { signal?: AbortSignal }): Promise<QuerySpaceResp>
+  applySpaceMutation?(req: ApplySpaceMutationReq): Promise<ApplySpaceMutationResp>
   moveEntity(req: MoveEntityReq): Promise<unknown>
   archiveSpace(req: ArchiveSpaceReq): Promise<unknown>
   archiveEntities(req: ArchiveEntitiesReq): Promise<unknown>
@@ -174,6 +212,12 @@ export class HttpSpaceApi implements SpaceExplorerApi {
     return this.client.request<QuerySpaceResp>('POST', '/api/v1/spaces/query', {
       body: req,
       signal: options.signal,
+    })
+  }
+
+  applySpaceMutation(req: ApplySpaceMutationReq): Promise<ApplySpaceMutationResp> {
+    return this.client.request<ApplySpaceMutationResp>('POST', '/api/v1/spaces/mutations', {
+      body: req,
     })
   }
 

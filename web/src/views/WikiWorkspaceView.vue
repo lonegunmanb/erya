@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, inject, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import type {
   AsyncEvalResult,
@@ -24,6 +24,7 @@ import { createDraftCollabApi } from '../api/draftCollab'
 import { sessionState } from '../api/session'
 import { setSharedCatalog, sharedCatalogState } from '../stores/catalog'
 import { onEryaBroadcast, type EryaBroadcast } from '../stores/telemetry'
+import { ERYA_SHELL_SIDEBAR_KEY, setSelectedSpacePath } from '../stores/workspace'
 import DirectoryNavSidebar from '../components/common/DirectoryNavSidebar.vue'
 import WikiTocSidebar from '../components/wiki/WikiTocSidebar.vue'
 import WikiReadPane from '../components/wiki/WikiReadPane.vue'
@@ -46,6 +47,7 @@ const props = withDefaults(
 
 const route = useRoute()
 const router = useRouter()
+const hasShellSidebar = inject(ERYA_SHELL_SIDEBAR_KEY, false)
 const fallbackApi = new HttpWikiApi()
 const apiClient = computed<WikiApi>(() => props.api ?? fallbackApi)
 const draftCollabClient = createDraftCollabApi()
@@ -2103,6 +2105,12 @@ async function resolvePendingRoute(id: string): Promise<void> {
   }
 }
 
+watch(ownerSpacePath, (path) => {
+  if (path) {
+    setSelectedSpacePath(path)
+  }
+})
+
 watch(
   pendingRouteId,
   (id) => {
@@ -2161,6 +2169,7 @@ onUnmounted(() => {
 <template>
   <main class="wiki-workspace" data-testid="wiki-workspace">
     <DirectoryNavSidebar
+      v-if="!hasShellSidebar"
       mode="wiki"
       title="目录导航"
       subtitle="SPACES"

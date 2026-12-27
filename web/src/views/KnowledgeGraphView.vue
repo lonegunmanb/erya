@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { isApiError } from '../api/wiki'
 import type {
@@ -14,6 +14,11 @@ import type {
 import { sessionState } from '../api/session'
 import { setSharedCatalog, sharedCatalogState } from '../stores/catalog'
 import { onEryaBroadcast, type EryaBroadcast } from '../stores/telemetry'
+import {
+  ERYA_SHELL_SIDEBAR_KEY,
+  setSelectedSpacePath,
+  workspaceState,
+} from '../stores/workspace'
 import DirectoryNavSidebar from '../components/common/DirectoryNavSidebar.vue'
 import GraphCanvas, {
   type GraphGlyphKind,
@@ -58,6 +63,7 @@ const props = withDefaults(
 
 const route = useRoute()
 const router = useRouter()
+const hasShellSidebar = inject(ERYA_SHELL_SIDEBAR_KEY, false)
 
 const BUDGET = {
   max_facts_read: 2000,
@@ -93,7 +99,12 @@ const activeSpacePath = computed(() => {
   if (entityId.value !== '') return ''
   const rawQuery = route.query?.space
   const fromQuery = typeof rawQuery === 'string' ? rawQuery.trim() : ''
-  return fromQuery || selectedSpaceFilter.value.trim()
+  if (fromQuery) return fromQuery
+  if (selectedSpaceFilter.value.trim()) return selectedSpaceFilter.value.trim()
+  if (hasShellSidebar && sessionState.authenticated && workspaceState.selectedSpacePath) {
+    return workspaceState.selectedSpacePath
+  }
+  return ''
 })
 
 const navSpaces = computed<Record<string, CatalogSpaceNode> | null>(() => {
@@ -1484,6 +1495,12 @@ onMounted(() => {
   }
 })
 
+watch(activeSpacePath, (path) => {
+  if (hasShellSidebar && path) {
+    setSelectedSpacePath(path)
+  }
+})
+
 watch(
   () => [sessionState.authenticated, sessionState.generation] as const,
   ([authed]) => {
@@ -1594,6 +1611,7 @@ onBeforeUnmount(() => {
 
     <div v-if="!entityId && !activeSpacePath" class="kg-view__empty-layout">
       <DirectoryNavSidebar
+        v-if="!hasShellSidebar"
         mode="graph"
         title="目录包足迹"
         subtitle="PACKAGES"
@@ -1800,6 +1818,7 @@ onBeforeUnmount(() => {
 
       <div class="kg-view__body">
         <DirectoryNavSidebar
+          v-if="!hasShellSidebar"
           mode="graph"
           title="目录包足迹"
           subtitle="PACKAGES"

@@ -1,7 +1,13 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { setSharedCatalog } from '../stores/catalog'
+import {
+  ERYA_SHELL_SIDEBAR_KEY,
+  setSelectedSpacePath,
+  workspaceState,
+} from '../stores/workspace'
 import SpaceSettingsPanel from '../components/space/SpaceSettingsPanel.vue'
+import SpaceRulesPane from '../components/space/SpaceRulesPane.vue'
 import EntityExplorerTable from '../components/space/EntityExplorerTable.vue'
 import SpaceObjectKindFilter, {
   type ObjectKindFilterValue,
@@ -36,7 +42,7 @@ import type {
 } from '../api/wiki'
 import { sessionState } from '../api/session'
 
-type CenterTab = 'entities' | 'claims' | 'humans' | 'agents' | 'settings'
+type CenterTab = 'entities' | 'claims' | 'rules' | 'humans' | 'agents' | 'settings'
 type InspectorNotice = string
 
 const props = withDefaults(
@@ -51,7 +57,10 @@ const props = withDefaults(
 const catalog = ref<CatalogResp | null>(null)
 const catalogLoading = ref(false)
 const catalogError = ref('')
-const activeSpacePath = ref(props.initialSpacePath || '/')
+const hasShellSidebar = inject(ERYA_SHELL_SIDEBAR_KEY, false)
+const activeSpacePath = ref(
+  hasShellSidebar ? workspaceState.selectedSpacePath : props.initialSpacePath || '/',
+)
 const activeTab = ref<CenterTab>('entities')
 const selectedObjectKind = ref<ObjectKindFilterValue>('all')
 const notice = ref<InspectorNotice>('')
@@ -2009,7 +2018,10 @@ watch(filteredEntities, (visible) => {
   }
 })
 
-watch(activeSpacePath, () => {
+watch(activeSpacePath, (path) => {
+  if (hasShellSidebar && path) {
+    setSelectedSpacePath(path)
+  }
   selectedIds.value = []
   lastSelectedIndex.value = -1
   movePreview.value = null
@@ -2019,6 +2031,16 @@ watch(activeSpacePath, () => {
     void loadClaims(0)
   }
 })
+
+watch(
+  () => workspaceState.selectedSpacePath,
+  (path) => {
+    if (hasShellSidebar && path && path !== activeSpacePath.value) {
+      activeSpacePath.value = path
+      archiveView.value = false
+    }
+  },
+)
 
 watch(activeTab, (tab) => {
   if (!archiveView.value && tab === 'claims') {
@@ -2038,7 +2060,12 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="explorer" data-testid="space-explorer">
-    <aside class="explorer__tree" data-testid="space-tree" aria-label="活跃目录树">
+    <aside
+      v-if="!hasShellSidebar"
+      class="explorer__tree"
+      data-testid="space-tree"
+      aria-label="活跃目录树"
+    >
       <div class="tree__header">
         <span class="tree__title">⬡ 活跃目录</span>
         <div class="tree__header-right">
@@ -2210,6 +2237,17 @@ onBeforeUnmount(() => {
             type="button"
             role="tab"
             class="explorer__tab"
+            :class="{ 'explorer__tab--active': activeTab === 'rules' }"
+            data-testid="tab-rules"
+            :aria-selected="activeTab === 'rules'"
+            @click="activeTab = 'rules'"
+          >
+            λ 推理规则
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="explorer__tab"
             :class="{ 'explorer__tab--active': activeTab === 'humans' }"
             data-testid="tab-humans"
             :aria-selected="activeTab === 'humans'"
@@ -2238,6 +2276,15 @@ onBeforeUnmount(() => {
             @click="activeTab = 'settings'"
           >
             ⚙ 目录设置
+          </button>
+          <button
+            v-if="hasShellSidebar"
+            type="button"
+            class="explorer__tab"
+            data-testid="shell-archive-bin-btn"
+            @click="enterArchiveBin"
+          >
+            🗑 回收站 ({{ archiveCount }}{{ archiveCountCapped ? '+' : '' }})
           </button>
         </nav>
 
@@ -2420,6 +2467,13 @@ onBeforeUnmount(() => {
                 </table>
               </section>
             </section>
+
+            <SpaceRulesPane
+              v-else-if="activeTab === 'rules'"
+              :space-path="activeSpacePath"
+              :api="api()"
+              :can-govern="canGovernSpace(activeSpacePath)"
+            />
 
             <MemberPermissionsPane
               v-else-if="activeTab === 'humans'"

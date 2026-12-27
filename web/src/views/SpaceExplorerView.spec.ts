@@ -372,6 +372,7 @@ describe('SpaceExplorerView', () => {
     expect(wrapper.findAll('[data-testid^="tab-"]').map((tab) => tab.text())).toEqual([
       '⬡ 实体列表',
       '◇ 声明与关系',
+      'λ 推理规则',
       '■ 人类用户权限',
       '▲ AI 助手权限',
       '⚙ 目录设置',

@@ -1,20 +1,82 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, onBeforeUnmount, onMounted, provide, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import CommandSearchModal from './components/CommandSearchModal.vue'
 import CreateObjectModal from './components/common/CreateObjectModal.vue'
 import DelegationDrawer from './components/common/DelegationDrawer.vue'
+import DirectoryNavSidebar from './components/common/DirectoryNavSidebar.vue'
 import EventTelemetryDrawer from './components/EventTelemetryDrawer.vue'
 import GlobalTopHud from './components/GlobalTopHud.vue'
 import { sessionState } from './api/session'
+import { HttpSpaceApi, normalizeErrorMessage } from './api/spaceApi'
 import type { CreatedObjectResult } from './api/stage7'
+import { refreshSharedCatalog, sharedCatalogState } from './stores/catalog'
 import { telemetryState } from './stores/telemetry'
+import {
+  ERYA_SHELL_SIDEBAR_KEY,
+  setSelectedSpacePath,
+  workspaceState,
+} from './stores/workspace'
 
+provide(ERYA_SHELL_SIDEBAR_KEY, true)
+
+const route = useRoute()
 const router = useRouter()
+const spaceApi = new HttpSpaceApi()
 const searchOpen = ref(false)
 const createModalOpen = ref(false)
 const delegationDrawerOpen = ref(false)
 const drawerRef = ref<{ toggle: () => void } | null>(null)
+const shellCreatingSpace = ref(false)
+const shellCreateSpaceError = ref('')
+
+const activeRouteEntityId = computed(() => {
+  const raw = route.params.entityId
+  if (Array.isArray(raw)) return raw[0] ?? ''
+  return typeof raw === 'string' ? raw : ''
+})
+
+function handleShellSelectSpace(spacePath: string): void {
+  if (!spacePath) return
+  setSelectedSpacePath(spacePath)
+  if (route.name === 'graph') {
+    void router.push({ name: 'graph', query: { space: spacePath } })
+  } else if (route.name === 'inbox') {
+    void router.push({ name: 'inbox', query: { ...route.query, space: spacePath } })
+  }
+}
+
+function handleShellSelectEntity(entityId: string): void {
+  if (!entityId) return
+  if (route.name === 'graph') {
+    void router.push({ name: 'graph', params: { entityId } })
+  } else {
+    void router.push({ name: 'wiki', params: { entityId } })
+  }
+}
+
+async function handleShellCreateSpace(payload: {
+  space_path: string
+  explicit_mode?: string
+  vault_fence?: boolean
+}): Promise<void> {
+  if (shellCreatingSpace.value) return
+  shellCreatingSpace.value = true
+  shellCreateSpaceError.value = ''
+  try {
+    await spaceApi.createSpace(payload)
+    await refreshSharedCatalog()
+    handleShellSelectSpace(payload.space_path)
+  } catch (err) {
+    shellCreateSpaceError.value = normalizeErrorMessage(err)
+  } finally {
+    shellCreatingSpace.value = false
+  }
+}
+
+function handleShellRefreshCatalog(): void {
+  void refreshSharedCatalog()
+}
 
 function openSearch(): void {
   searchOpen.value = true
@@ -95,8 +157,27 @@ onBeforeUnmount(() => {
       @open-create="openCreateModal"
       @toggle-delegation="toggleDelegationDrawer"
     />
-    <div class="erya-shell__workspace">
-      <RouterView />
+    <div class="erya-shell__workspace erya-shell__workspace--split">
+      <DirectoryNavSidebar
+        mode="shell"
+        title="目录空间"
+        subtitle="SPACES"
+        :spaces="sharedCatalogState.catalog?.catalog?.spaces ?? null"
+        :entity-registry="sharedCatalogState.catalog?.catalog?.entity_registry ?? null"
+        :active-entity-id="activeRouteEntityId"
+        :active-space-path="workspaceState.selectedSpacePath"
+        :loading="sharedCatalogState.loading"
+        :allow-create-space="sessionState.authenticated"
+        :creating-space="shellCreatingSpace"
+        :create-space-error="shellCreateSpaceError"
+        @select-space="handleShellSelectSpace"
+        @select-entity="handleShellSelectEntity"
+        @refresh-catalog="handleShellRefreshCatalog"
+        @create-space="handleShellCreateSpace"
+      />
+      <div class="erya-shell__main">
+        <RouterView />
+      </div>
     </div>
     <EventTelemetryDrawer
       ref="drawerRef"
@@ -120,3 +201,22 @@ onBeforeUnmount(() => {
     />
   </div>
 </template>
+
+<style scoped>
+.erya-shell__workspace--split {
+  display: flex;
+  flex-direction: row;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.erya-shell__main {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+</style>
