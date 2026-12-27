@@ -24,7 +24,11 @@ import { createDraftCollabApi } from '../api/draftCollab'
 import { sessionState } from '../api/session'
 import { setSharedCatalog, sharedCatalogState } from '../stores/catalog'
 import { onEryaBroadcast, type EryaBroadcast } from '../stores/telemetry'
-import { ERYA_SHELL_SIDEBAR_KEY, setSelectedSpacePath } from '../stores/workspace'
+import {
+  ERYA_SHELL_SIDEBAR_KEY,
+  navigateBack,
+  setSelectedSpacePath,
+} from '../stores/workspace'
 import DirectoryNavSidebar from '../components/common/DirectoryNavSidebar.vue'
 import WikiTocSidebar from '../components/wiki/WikiTocSidebar.vue'
 import WikiReadPane from '../components/wiki/WikiReadPane.vue'
@@ -2250,6 +2254,14 @@ onUnmounted(() => {
             <span class="wiki-header__visibility">{{ visibility }}</span>
           </div>
           <nav class="wiki-header__breadcrumb" aria-label="面包屑">
+            <button
+              type="button"
+              class="wiki-header__back-btn"
+              data-testid="wiki-back-btn"
+              @click="navigateBack(router, '/spaces')"
+            >
+              ← 返回上一页
+            </button>
             <RouterLink to="/spaces">目录</RouterLink>
             <span aria-hidden="true"> / </span>
             <span>{{ ownerSpacePath }}</span>
@@ -2741,7 +2753,21 @@ onUnmounted(() => {
   color: var(--erya-text-muted);
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
+}
+
+.wiki-header__back-btn {
+  border: 1px solid var(--erya-border-strong);
+  background: var(--erya-bg-elevated);
+  color: var(--erya-text-primary);
+  font-size: 11.5px;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+
+.wiki-header__back-btn:hover {
+  border-color: var(--erya-signal-ice);
+  color: var(--erya-sig-ice-hi);
 }
 
 .wiki-header__breadcrumb a {

@@ -14,6 +14,7 @@ import { refreshSharedCatalog, sharedCatalogState } from './stores/catalog'
 import { telemetryState } from './stores/telemetry'
 import {
   ERYA_SHELL_SIDEBAR_KEY,
+  recordRouteNavigation,
   setSelectedSpacePath,
   workspaceState,
 } from './stores/workspace'
@@ -137,13 +138,21 @@ function handleOpenDelegationEvent(): void {
   delegationDrawerOpen.value = true
 }
 
+let unregisterAfterEach: (() => void) | null = null
+
 onMounted(() => {
+  recordRouteNavigation(route.fullPath)
+  unregisterAfterEach = router.afterEach((to) => {
+    recordRouteNavigation(to.fullPath)
+  })
   window.addEventListener('keydown', handleGlobalKeydown)
   window.addEventListener('erya:open-create-modal', handleOpenCreateEvent)
   window.addEventListener('erya:open-delegation-drawer', handleOpenDelegationEvent)
 })
 
 onBeforeUnmount(() => {
+  unregisterAfterEach?.()
+  unregisterAfterEach = null
   window.removeEventListener('keydown', handleGlobalKeydown)
   window.removeEventListener('erya:open-create-modal', handleOpenCreateEvent)
   window.removeEventListener('erya:open-delegation-drawer', handleOpenDelegationEvent)

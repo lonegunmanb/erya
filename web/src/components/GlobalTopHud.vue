@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { ApiError } from '../api/client'
 import {
   clearBrowserSession,
@@ -10,6 +10,7 @@ import {
 } from '../api/session'
 import type { PrincipalKind } from '../api/types'
 import type { TelemetryStatus } from '../api/ws'
+import { canGoBack, canGoForward, navigateBack, navigateForward } from '../stores/workspace'
 import ShapeIcon from './ShapeIcon.vue'
 
 const props = withDefaults(
@@ -28,10 +29,19 @@ const emit = defineEmits<{
 }>()
 
 const route = useRoute()
+const router = useRouter()
 const isKnowledgeBaseActive = computed(() => {
   const name = String(route.name ?? '')
   return name === 'wiki' || name === 'object' || name === 'wiki-pending' || name === 'spaces'
 })
+
+function handleGoBack(): void {
+  navigateBack(router)
+}
+
+function handleGoForward(): void {
+  navigateForward(router)
+}
 
 const sessionPanelOpen = ref(false)
 const loginError = ref('')
@@ -126,6 +136,31 @@ async function submitLogout(): Promise<void> {
       <span class="hud-brand__mark" aria-hidden="true">▲</span>
       <span class="hud-brand__text">ERYA // 尔雅</span>
     </RouterLink>
+
+    <div class="hud-history" role="group" aria-label="页面历史导航">
+      <button
+        type="button"
+        class="hud-history__btn"
+        data-testid="hud-nav-back"
+        title="上一页"
+        aria-label="上一页"
+        :disabled="!canGoBack"
+        @click="handleGoBack"
+      >
+        ←
+      </button>
+      <button
+        type="button"
+        class="hud-history__btn"
+        data-testid="hud-nav-forward"
+        title="下一页"
+        aria-label="下一页"
+        :disabled="!canGoForward"
+        @click="handleGoForward"
+      >
+        →
+      </button>
+    </div>
 
     <button
       type="button"
@@ -317,6 +352,36 @@ async function submitLogout(): Promise<void> {
   color: var(--erya-signal-crimson);
   font-size: 14px;
   animation: erya-samaritan-pulse 3s ease-in-out infinite;
+}
+
+.hud-history {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.hud-history__btn {
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--erya-border-subtle);
+  background: var(--erya-bg-inset);
+  color: var(--erya-text-secondary);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.hud-history__btn:hover:not(:disabled) {
+  border-color: var(--erya-signal-ice);
+  color: var(--erya-sig-ice-hi);
+}
+
+.hud-history__btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
 }
 
 .hud-search {

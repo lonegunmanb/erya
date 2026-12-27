@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { routerKey } from 'vue-router'
 import { setSharedCatalog } from '../stores/catalog'
 import { onEryaBroadcast, type EryaBroadcast } from '../stores/telemetry'
 import {
@@ -59,6 +60,14 @@ const catalog = ref<CatalogResp | null>(null)
 const catalogLoading = ref(false)
 const catalogError = ref('')
 const hasShellSidebar = inject(ERYA_SHELL_SIDEBAR_KEY, false)
+const injectedRouter = inject(routerKey, null)
+
+function openEntityWiki(entityId: string): void {
+  if (!entityId) return
+  if (injectedRouter) {
+    void injectedRouter.push({ name: 'wiki', params: { entityId } })
+  }
+}
 const activeSpacePath = ref(
   hasShellSidebar ? workspaceState.selectedSpacePath : props.initialSpacePath || '/',
 )
@@ -2452,6 +2461,7 @@ onBeforeUnmount(() => {
                 :current-space-path="activeSpacePath"
                 :busy="moving || archiving"
                 @row-click="applySelection"
+                @open-entity="openEntityWiki"
                 @toggle-select="toggleSelection"
                 @cut="cutSelection"
                 @paste="pasteClipboard"

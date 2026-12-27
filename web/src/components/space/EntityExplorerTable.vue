@@ -16,6 +16,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   (e: 'row-click', entityId: string, modifiers: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }): void
+  (e: 'open-entity', entityId: string): void
   (e: 'cut'): void
   (e: 'paste'): void
   (e: 'archive-selected'): void
@@ -84,6 +85,15 @@ function visibilityLabel(value: string | undefined): string {
       </span>
       <div class="entity-table__actions">
         <button
+          v-if="selectedIds.length === 1"
+          type="button"
+          class="tool-btn tool-btn--open"
+          data-testid="entity-open-selected-button"
+          @click="emit('open-entity', selectedIds[0])"
+        >
+          ↗ 打开词条百科
+        </button>
+        <button
           type="button"
           class="tool-btn"
           data-testid="entity-cut-button"
@@ -116,7 +126,7 @@ function visibilityLabel(value: string | undefined): string {
     </header>
 
     <p class="entity-table__hint">
-      点击选择 · Ctrl/⌘ 多选 · Shift 连选 · Ctrl+A 全选 · Ctrl+X 剪切 · Ctrl+V 粘贴 · 可拖拽至左侧目录或回收站
+      单击选择 · 双击打开词条百科 · Ctrl/⌘ 多选 · Shift 连选 · Ctrl+A 全选 · Ctrl+X 剪切 · Ctrl+V 粘贴 · 可拖拽至左侧目录或回收站
     </p>
 
     <p v-if="entities.length === 0" class="entity-table__empty" data-testid="entity-table-empty">
@@ -130,6 +140,7 @@ function visibilityLabel(value: string | undefined): string {
           <th>实体</th>
           <th>可见性</th>
           <th>自动同意外部关联</th>
+          <th>操作</th>
         </tr>
       </thead>
       <tbody>
@@ -144,6 +155,7 @@ function visibilityLabel(value: string | undefined): string {
           }"
           draggable="true"
           @click="onRowClick($event, entity.entity_id)"
+          @dblclick="emit('open-entity', entity.entity_id)"
           @dragstart="onDragStart($event, entity.entity_id)"
           @dragend="onDragEnd"
         >
@@ -171,6 +183,16 @@ function visibilityLabel(value: string | undefined): string {
             </span>
           </td>
           <td>{{ entity.auto_accept_links ? '已开启' : '需手工确认' }}</td>
+          <td>
+            <button
+              type="button"
+              class="entity-row__open-link"
+              :data-testid="`entity-open-${entity.entity_id}`"
+              @click.stop="emit('open-entity', entity.entity_id)"
+            >
+              打开词条 →
+            </button>
+          </td>
         </tr>
       </tbody>
     </table>
@@ -194,7 +216,10 @@ function visibilityLabel(value: string | undefined): string {
 .entity-row__name { display: block; font-weight: 500; }
 .entity-row__id { display: block; font-family: var(--erya-font-mono); font-size: 11px; color: var(--erya-text-muted); }
 .tool-btn { border: 1px solid var(--erya-border-strong); background: var(--erya-bg-elevated); color: var(--erya-text-primary); font-family: var(--erya-font-body); font-size: 12px; padding: 6px 12px; cursor: pointer; }
+.tool-btn--open { border-color: var(--erya-signal-ice); background: var(--erya-signal-ice-tint); color: var(--erya-sig-ice-hi, #8db4d6); font-weight: 600; }
 .tool-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.entity-row__open-link { border: 1px solid var(--erya-border-strong); background: transparent; color: var(--erya-sig-ice-hi, #8db4d6); font-size: 11.5px; padding: 2px 8px; cursor: pointer; white-space: nowrap; }
+.entity-row__open-link:hover { border-color: var(--erya-signal-ice); background: var(--erya-signal-ice-tint); }
 .tool-btn--danger:not(:disabled) { border-color: var(--erya-signal-crimson); color: #e4b6b8; }
 .vis-badge { display: inline-block; border: 1px solid var(--erya-border-strong); padding: 1px 6px; font-size: 11px; }
 .vis-badge--public { border-color: var(--erya-signal-sage); color: #9fc7b7; }
