@@ -723,15 +723,312 @@ function placeBetweenEndpoints(
   }
 }
 
+interface NodeAABB {
+  halfW: number
+  halfH: number
+}
+
+function realNodeAABB(node: LayoutNode): NodeAABB {
+  if (node.kind === 'entity' || node.kind === 'opaque') {
+    // Hexagon + '+' badge + wide horizontal Chinese label underneath.
+    return { halfW: 86, halfH: 50 }
+  }
+  if (node.kind === 'claim') {
+    return { halfW: 54, halfH: 26 }
+  }
+  return { halfW: 48, halfH: 20 }
+}
+
+function allPairsShortestPaths(
+  compIds: string[],
+  adj: Map<string, Set<string>>,
+): number[][] {
+  const n = compIds.length
+  const indexOf = new Map<string, number>()
+  compIds.forEach((id, i) => indexOf.set(id, i))
+  const dist: number[][] = Array.from({ length: n }, () => Array<number>(n).fill(n))
+  for (let s = 0; s < n; s += 1) {
+    dist[s][s] = 0
+    const q: number[] = [s]
+    let head = 0
+    while (head < q.length) {
+      const u = q[head++]
+      const d = dist[s][u]
+      for (const nbrId of adj.get(compIds[u]) ?? []) {
+        const v = indexOf.get(nbrId)
+        if (v !== undefined && dist[s][v] > d + 1) {
+          dist[s][v] = d + 1
+          q.push(v)
+        }
+      }
+    }
+  }
+  return dist
+}
+
 /**
- * Entity-first network layout for multi-entity space graphs:
- * 1. Lays out connected entities with deterministic force-directed spacing +
- *    crossing-reduction swaps + node-to-edge clearance pushing.
- * 2. Places isolated entities (degree 0) in a clean outer column.
- * 3. Places every 2-entity relation diamond directly at the midpoint between
- *    its two entities (fanning parallel relations perpendicularly).
- * 4. Places standalone claims and observations in the clearest open direction
- *    away from all entities, diamonds, and relation segments.
+ * Deterministic Stress Majorization (Gansner–Koren–North 2004):
+ * Maps graph-theoretic shortest-path distances to target geometric distances
+ * with monotonic energy descent, unfolding triangles/rings cleanly without
+ * spring oscillation.
+ */
+function layoutComponentStressMajorization(
+  compIds: string[],
+  compPairs: Array<[string, string]>,
+  adj: Map<string, Set<string>>,
+  pairClaims: Map<string, LayoutNode[]>,
+): Record<string, { x: number; y: number }> {
+  const n = compIds.length
+  const pos: Record<string, { x: number; y: number }> = {}
+  const idealEdge = 215
+
+  if (n === 1) {
+    pos[compIds[0]] = { x: 0, y: 0 }
+    return pos
+  }
+  if (n === 2) {
+    const [a, b] = compIds
+    const [lo, hi] = a < b ? [a, b] : [b, a]
+    const parallel = pairClaims.get(`${lo}||${hi}`)?.length ?? 1
+    const span = idealEdge + Math.max(0, parallel - 1) * 28
+    pos[a] = { x: -span / 2, y: 0 }
+    pos[b] = { x: span / 2, y: 0 }
+    return pos
+  }
+  if (n === 3) {
+    // 3-node triangle or 3-node chain: crisp symmetric geometry.
+    const isTriangle = compPairs.length >= 3
+    if (isTriangle) {
+      const r = idealEdge / Math.sqrt(3)
+      compIds.forEach((id, i) => {
+        const angle = -Math.PI / 2 + (i * Math.PI * 2) / 3
+        pos[id] = { x: Math.cos(angle) * r, y: Math.sin(angle) * r }
+      })
+    } else {
+      const center = compIds.find((id) => (adj.get(id)?.size ?? 0) === 2) ?? compIds[1]
+      const ends = compIds.filter((id) => id !== center)
+      pos[ends[0]] = { x: -idealEdge, y: 0 }
+      pos[center] = { x: 0, y: 0 }
+      pos[ends[1]] = { x: idealEdge, y: 0 }
+    }
+    return pos
+  }
+
+  // Deterministic BFS ordering on an initial ellipse to start near planar.
+  const ordered: string[] = []
+  const seen = new Set<string>()
+  const seed = [...compIds].sort(
+    (a, b) => (adj.get(b)?.size ?? 0) - (adj.get(a)?.size ?? 0) || a.localeCompare(b),
+  )[0]
+  seen.add(seed)
+  const queue = [seed]
+  while (queue.length > 0) {
+    const cur = queue.shift() as string
+    ordered.push(cur)
+    const nbrs = [...(adj.get(cur) ?? [])].sort()
+    for (const nbr of nbrs) {
+      if (!seen.has(nbr)) {
+        seen.add(nbr)
+        queue.push(nbr)
+      }
+    }
+  }
+
+  const initR = Math.max(idealEdge * 0.75, (n * 95) / (Math.PI * 2))
+  const xs = new Array<number>(n)
+  const ys = new Array<number>(n)
+  ordered.forEach((_, i) => {
+    const angle = -Math.PI / 2 + (i * Math.PI * 2) / n
+    xs[i] = Math.cos(angle) * initR * 1.15
+    ys[i] = Math.sin(angle) * initR * 0.85
+  })
+
+  const graphDist = allPairsShortestPaths(ordered, adj)
+
+  // Compute target distances D[i][j] and weights W[i][j] = 1 / D^2.
+  const targetD: number[][] = Array.from({ length: n }, () => Array<number>(n).fill(0))
+  const weightW: number[][] = Array.from({ length: n }, () => Array<number>(n).fill(0))
+  for (let i = 0; i < n; i += 1) {
+    for (let j = i + 1; j < n; j += 1) {
+      const hops = graphDist[i][j]
+      let baseLen = idealEdge
+      if (hops === 1) {
+        const [lo, hi] = ordered[i] < ordered[j] ? [ordered[i], ordered[j]] : [ordered[j], ordered[i]]
+        const parallel = pairClaims.get(`${lo}||${hi}`)?.length ?? 1
+        baseLen = idealEdge + Math.max(0, parallel - 1) * 28
+      }
+      const d = hops * baseLen
+      const w = 1 / (d * d)
+      targetD[i][j] = d
+      targetD[j][i] = d
+      weightW[i][j] = w
+      weightW[j][i] = w
+    }
+  }
+
+  // Monotonic Stress Majorization (45 iterations).
+  for (let iter = 0; iter < 45; iter += 1) {
+    for (let i = 0; i < n; i += 1) {
+      let sumW = 0
+      let sumX = 0
+      let sumY = 0
+      for (let j = 0; j < n; j += 1) {
+        if (i === j) continue
+        const w = weightW[i][j]
+        const d = targetD[i][j]
+        const dx = xs[i] - xs[j]
+        const dy = ys[i] - ys[j]
+        const curDist = Math.hypot(dx, dy)
+        sumW += w
+        if (curDist > 1e-6) {
+          sumX += w * (xs[j] + (d * dx) / curDist)
+          sumY += w * (ys[j] + (d * dy) / curDist)
+        } else {
+          const fallbackAngle = ((i * 7 + j * 13) % 24) * ((Math.PI * 2) / 24)
+          sumX += w * (xs[j] + d * Math.cos(fallbackAngle))
+          sumY += w * (ys[j] + d * Math.sin(fallbackAngle))
+        }
+      }
+      if (sumW > 1e-12) {
+        xs[i] = sumX / sumW
+        ys[i] = sumY / sumW
+      }
+    }
+  }
+
+  ordered.forEach((id, i) => {
+    pos[id] = { x: xs[i], y: ys[i] }
+  })
+
+  // 2-opt crossing reduction on crossing edge pairs within this component.
+  let currentCrossings = countEntityEdgeCrossings(pos, compPairs)
+  for (let pass = 0; pass < 6 && currentCrossings > 0; pass += 1) {
+    let improved = false
+    for (let i = 0; i < compPairs.length && currentCrossings > 0; i += 1) {
+      for (let j = i + 1; j < compPairs.length && currentCrossings > 0; j += 1) {
+        const [a1, b1] = compPairs[i]
+        const [a2, b2] = compPairs[j]
+        if (a1 === a2 || a1 === b2 || b1 === a2 || b1 === b2) continue
+        if (!segmentsIntersect(pos[a1], pos[b1], pos[a2], pos[b2])) continue
+        const candidates: Array<[string, string]> = [
+          [b1, a2],
+          [b1, b2],
+          [a1, a2],
+          [a1, b2],
+        ]
+        for (const [u, v] of candidates) {
+          const tmp = pos[u]
+          pos[u] = pos[v]
+          pos[v] = tmp
+          const nextCrossings = countEntityEdgeCrossings(pos, compPairs)
+          if (nextCrossings < currentCrossings) {
+            currentCrossings = nextCrossings
+            improved = true
+            break
+          }
+          pos[v] = pos[u]
+          pos[u] = tmp
+        }
+      }
+    }
+    if (!improved) break
+  }
+
+  // Push entities away from unrelated edges & enforce real rectangular AABB separation
+  // (wide horizontal Chinese labels need larger horizontal clearance than vertical).
+  const entityHalfW = 92
+  const entityHalfH = 56
+  const minEdgeClearance = 68
+  for (let pass = 0; pass < 24; pass += 1) {
+    let moved = false
+    for (const id of ordered) {
+      const p = pos[id]
+      for (const [u, v] of compPairs) {
+        if (id === u || id === v) continue
+        const a = pos[u]
+        const b = pos[v]
+        const dist = pointToSegmentDistance(p.x, p.y, a.x, a.y, b.x, b.y)
+        if (dist < minEdgeClearance) {
+          const sx = b.x - a.x
+          const sy = b.y - a.y
+          const sLen = Math.max(Math.hypot(sx, sy), 1)
+          const t = Math.max(0, Math.min(1, ((p.x - a.x) * sx + (p.y - a.y) * sy) / (sLen * sLen)))
+          const projX = a.x + t * sx
+          const projY = a.y + t * sy
+          let nx = p.x - projX
+          let ny = p.y - projY
+          const nLen = Math.hypot(nx, ny)
+          if (nLen < 1e-3) {
+            nx = -sy / sLen
+            ny = sx / sLen
+          } else {
+            nx /= nLen
+            ny /= nLen
+          }
+          const push = (minEdgeClearance - dist) * 0.55
+          p.x += nx * push
+          p.y += ny * push
+          moved = true
+        }
+      }
+    }
+    for (let i = 0; i < n; i += 1) {
+      const pu = pos[ordered[i]]
+      for (let j = i + 1; j < n; j += 1) {
+        const pv = pos[ordered[j]]
+        const dx = pu.x - pv.x
+        const dy = pu.y - pv.y
+        const ox = entityHalfW * 2 - Math.abs(dx)
+        const oy = entityHalfH * 2 - Math.abs(dy)
+        if (ox > 0 && oy > 0) {
+          if (ox < oy) {
+            const sign = dx >= 0 ? 1 : -1
+            const shift = (ox + 6) * 0.5
+            pu.x += sign * shift
+            pv.x -= sign * shift
+          } else {
+            const sign = dy >= 0 ? 1 : -1
+            const shift = (oy + 6) * 0.5
+            pu.y += sign * shift
+            pv.y -= sign * shift
+          }
+          moved = true
+        }
+      }
+    }
+    if (!moved) break
+  }
+
+  return pos
+}
+
+function largestOpenSectorAngle(blockedAngles: number[], fallbackAngle = -Math.PI / 2): number {
+  if (blockedAngles.length === 0) return fallbackAngle
+  const sorted = blockedAngles.map((a) => normalizeAngle(a)).sort((a, b) => a - b)
+  let bestGap = -1
+  let bestMid = fallbackAngle
+  for (let i = 0; i < sorted.length; i += 1) {
+    const curr = sorted[i]
+    const next = i === sorted.length - 1 ? sorted[0] + Math.PI * 2 : sorted[i + 1]
+    const gap = next - curr
+    if (gap > bestGap) {
+      bestGap = gap
+      bestMid = normalizeAngle(curr + gap / 2)
+    }
+  }
+  return bestMid
+}
+
+/**
+ * 5-Stage Industrial Graph Layout Pipeline for multi-entity space graphs:
+ * Stage 1: Graph Coarsening & Satellite Pinning (strip degree-1 observations &
+ *          collapse 2-entity diamonds into virtual entity-entity edges).
+ * Stage 2: O(V+E) Connected Components Split (each component laid out in its
+ *          own local frame; isolated entities collected into a compact Orphan Grid).
+ * Stage 3: Stress Majorization + 2-opt crossing reduction + real rectangular
+ *          AABB overlap removal (hexagon + wide horizontal Chinese label).
+ * Stage 4: 16:9 Skyline / Shelf 2D Component Packing (65%+ canvas density).
+ * Stage 5: Midpoint diamond pinning + largest-open-sector satellite placement.
  */
 export function buildNetworkLayout(resp: GraphPreviewResp): LayoutState {
   const raw = extractElements(resp)
@@ -745,14 +1042,14 @@ export function buildNetworkLayout(resp: GraphPreviewResp): LayoutState {
     .map((n) => n.id)
     .sort()
 
-  // Collect unique unordered entity-entity edges from 2-entity claims.
+  // Stage 1: Coarsen 2-entity claims into virtual entity-entity edges & collect satellites.
   const pairSet = new Set<string>()
   const entityPairs: Array<[string, string]> = []
   const adj = new Map<string, Set<string>>()
   for (const id of entityIds) adj.set(id, new Set())
 
   const pairClaims = new Map<string, LayoutNode[]>()
-  const standaloneClaims: LayoutNode[] = []
+  const standaloneClaimsByOwner = new Map<string, LayoutNode[]>()
   for (const node of Object.values(nodes)) {
     if (node.kind !== 'claim') continue
     const a = node.fromEntity
@@ -770,320 +1067,242 @@ export function buildNetworkLayout(resp: GraphPreviewResp): LayoutState {
         adj.get(hi)?.add(lo)
       }
     } else {
-      standaloneClaims.push(node)
+      const owner = node.entityId ?? node.fromEntity ?? raw.rootId
+      const list = standaloneClaimsByOwner.get(owner) ?? []
+      list.push(node)
+      standaloneClaimsByOwner.set(owner, list)
     }
   }
 
-  const connectedEntities = entityIds.filter((id) => (adj.get(id)?.size ?? 0) > 0)
-  const isolatedEntities = entityIds.filter((id) => (adj.get(id)?.size ?? 0) === 0)
-
-  const pos: Record<string, { x: number; y: number }> = {}
-
-  if (connectedEntities.length === 1) {
-    pos[connectedEntities[0]] = { x: 0, y: 0 }
-  } else if (connectedEntities.length > 1) {
-    // Deterministic BFS ordering on an initial circle reduces initial crossings.
-    const bfsOrder: string[] = []
-    const seen = new Set<string>()
-    const seeds = [...connectedEntities].sort(
-      (a, b) => (adj.get(b)?.size ?? 0) - (adj.get(a)?.size ?? 0) || a.localeCompare(b),
-    )
-    for (const seed of seeds) {
-      if (seen.has(seed)) continue
-      seen.add(seed)
-      const q = [seed]
-      while (q.length > 0) {
-        const cur = q.shift() as string
-        bfsOrder.push(cur)
-        const nbrs = [...(adj.get(cur) ?? [])].sort()
-        for (const nbr of nbrs) {
-          if (!seen.has(nbr)) {
-            seen.add(nbr)
-            q.push(nbr)
-          }
-        }
-      }
-    }
-
-    const n = bfsOrder.length
-    const idealLen = 200
-    const initR = Math.max(idealLen * 0.75, (n * 95) / (Math.PI * 2))
-    bfsOrder.forEach((id, idx) => {
-      const angle = -Math.PI / 2 + (idx * Math.PI * 2) / n
-      pos[id] = { x: Math.cos(angle) * initR * 1.25, y: Math.sin(angle) * initR * 0.85 }
-    })
-
-    // Stage 1a: Compact deterministic Fruchterman-Reingold force-directed layout.
-    const iterations = 160
-    const k = idealLen
-    for (let iter = 0; iter < iterations; iter += 1) {
-      const disp: Record<string, { dx: number; dy: number }> = {}
-      for (const id of bfsOrder) disp[id] = { dx: 0, dy: 0 }
-
-      // Pairwise repulsion between all connected entities (damped long-range, firm short-range).
-      for (let i = 0; i < n; i += 1) {
-        const u = bfsOrder[i]
-        const pu = pos[u]
-        for (let j = i + 1; j < n; j += 1) {
-          const v = bfsOrder[j]
-          const pv = pos[v]
-          let dx = pu.x - pv.x
-          let dy = pu.y - pv.y
-          let dist = Math.hypot(dx, dy)
-          if (dist < 1) {
-            dx = ((i + j) % 2 === 0 ? 1 : -1) * 1.5
-            dy = 1.5
-            dist = Math.hypot(dx, dy)
-          }
-          const force = (k * k * 0.5) / dist + (dist < 170 ? (170 - dist) * 5 : 0)
-          const fx = (dx / dist) * force
-          const fy = (dy / dist) * force
-          disp[u].dx += fx
-          disp[u].dy += fy
-          disp[v].dx -= fx
-          disp[v].dy -= fy
-        }
-      }
-
-      // Spring attraction along entity edges (compact length, slight allowance for parallel claims).
-      for (const [u, v] of entityPairs) {
-        const pu = pos[u]
-        const pv = pos[v]
-        const dx = pu.x - pv.x
-        const dy = pu.y - pv.y
-        const dist = Math.max(Math.hypot(dx, dy), 1)
-        const parallelCount = pairClaims.get(`${u}||${v}`)?.length ?? 1
-        const targetLen = k + Math.max(0, parallelCount - 1) * 28
-        const force = ((dist - targetLen) * dist) / (targetLen * 0.9)
-        const fx = (dx / dist) * force
-        const fy = (dy / dist) * force
-        disp[u].dx -= fx
-        disp[u].dy -= fy
-        disp[v].dx += fx
-        disp[v].dy += fy
-      }
-
-      // Cohesive centering gravity (slightly stronger vertically for widescreen fit).
-      for (const id of bfsOrder) {
-        disp[id].dx -= pos[id].x * 0.16
-        disp[id].dy -= pos[id].y * 0.24
-      }
-
-      const temp = (1 - iter / iterations) * 70 + 3
-      for (const id of bfsOrder) {
-        const d = disp[id]
-        const mag = Math.hypot(d.dx, d.dy)
-        if (mag > 1e-6) {
-          const step = Math.min(mag, temp)
-          pos[id].x += (d.dx / mag) * step
-          pos[id].y += (d.dy / mag) * step
-        }
-      }
-    }
-
-    // Stage 1b: 2-opt swap crossing reduction on crossing edge pairs.
-    let currentCrossings = countEntityEdgeCrossings(pos, entityPairs)
-    for (let pass = 0; pass < 6 && currentCrossings > 0; pass += 1) {
-      let improved = false
-      for (let i = 0; i < entityPairs.length && currentCrossings > 0; i += 1) {
-        for (let j = i + 1; j < entityPairs.length && currentCrossings > 0; j += 1) {
-          const [a1, b1] = entityPairs[i]
-          const [a2, b2] = entityPairs[j]
-          if (a1 === a2 || a1 === b2 || b1 === a2 || b1 === b2) continue
-          if (!segmentsIntersect(pos[a1], pos[b1], pos[a2], pos[b2])) continue
-          const candidates: Array<[string, string]> = [
-            [b1, a2],
-            [b1, b2],
-            [a1, a2],
-            [a1, b2],
-          ]
-          for (const [u, v] of candidates) {
-            const tmp = pos[u]
-            pos[u] = pos[v]
-            pos[v] = tmp
-            const nextCrossings = countEntityEdgeCrossings(pos, entityPairs)
-            if (nextCrossings < currentCrossings) {
-              currentCrossings = nextCrossings
-              improved = true
-              break
-            }
-            pos[v] = pos[u]
-            pos[u] = tmp
-          }
-        }
-      }
-      if (!improved) break
-    }
-
-    // Stage 1c: Push entities away from unrelated edges & enforce compact minimum separation.
-    const minEntityEdgeClearance = 74
-    const minEntityDist = 165
-    for (let pass = 0; pass < 24; pass += 1) {
-      let moved = false
-      for (const id of bfsOrder) {
-        const p = pos[id]
-        for (const [u, v] of entityPairs) {
-          if (id === u || id === v) continue
-          const a = pos[u]
-          const b = pos[v]
-          const dist = pointToSegmentDistance(p.x, p.y, a.x, a.y, b.x, b.y)
-          if (dist < minEntityEdgeClearance) {
-            const sx = b.x - a.x
-            const sy = b.y - a.y
-            const sLen = Math.max(Math.hypot(sx, sy), 1)
-            const t = Math.max(0, Math.min(1, ((p.x - a.x) * sx + (p.y - a.y) * sy) / (sLen * sLen)))
-            const projX = a.x + t * sx
-            const projY = a.y + t * sy
-            let nx = p.x - projX
-            let ny = p.y - projY
-            const nLen = Math.hypot(nx, ny)
-            if (nLen < 1e-3) {
-              nx = -sy / sLen
-              ny = sx / sLen
-            } else {
-              nx /= nLen
-              ny /= nLen
-            }
-            const push = (minEntityEdgeClearance - dist) * 0.6
-            p.x += nx * push
-            p.y += ny * push
-            moved = true
-          }
-        }
-      }
-      for (let i = 0; i < n; i += 1) {
-        const pu = pos[bfsOrder[i]]
-        for (let j = i + 1; j < n; j += 1) {
-          const pv = pos[bfsOrder[j]]
-          const dx = pu.x - pv.x
-          const dy = pu.y - pv.y
-          const dist = Math.hypot(dx, dy)
-          if (dist < minEntityDist) {
-            const safeDist = Math.max(dist, 1)
-            const push = (minEntityDist - dist) * 0.55
-            const ux = dist < 1 ? 1 : dx / safeDist
-            const uy = dist < 1 ? 0 : dy / safeDist
-            pu.x += ux * push
-            pu.y += uy * push
-            pv.x -= ux * push
-            pv.y -= uy * push
-            moved = true
-          }
-        }
-      }
-      if (!moved) break
-    }
-
-    // Recenter connected network around origin.
-    let cx = 0
-    let cy = 0
-    for (const id of bfsOrder) {
-      cx += pos[id].x
-      cy += pos[id].y
-    }
-    cx /= n
-    cy /= n
-    for (const id of bfsOrder) {
-      pos[id].x -= cx
-      pos[id].y -= cy
-    }
+  const obsByParent = new Map<string, LayoutNode[]>()
+  for (const node of Object.values(nodes)) {
+    if (node.kind !== 'observation') continue
+    const parentId = node.parentId ?? raw.rootId
+    const list = obsByParent.get(parentId) ?? []
+    list.push(node)
+    obsByParent.set(parentId, list)
   }
 
-  // Stage 2: Place isolated entities neatly in compact left-side column(s) clear of the network.
-  if (isolatedEntities.length > 0) {
-    let minX = 0
-    for (const p of Object.values(pos)) {
-      if (p.x < minX) minX = p.x
-    }
-    const maxPerCol = 6
-    const cols = Math.ceil(isolatedEntities.length / maxPerCol)
-    const rowsPerCol = Math.ceil(isolatedEntities.length / cols)
-    const baseColX = connectedEntities.length > 0 ? minX - 165 : 0
-    const colStep = 148
-    const rowStep = 96
-    const startY = -((rowsPerCol - 1) * rowStep) / 2
-    isolatedEntities.forEach((id, idx) => {
-      const col = Math.floor(idx / rowsPerCol)
-      const row = idx % rowsPerCol
-      pos[id] = { x: baseColX - col * colStep, y: startY + row * rowStep }
-    })
-  }
-
+  // Stage 2: O(V+E) Connected Components Split.
+  const visited = new Set<string>()
+  const components: string[][] = []
+  const orphanEntities: string[] = []
   for (const id of entityIds) {
-    const p = pos[id] ?? { x: 0, y: 0 }
-    nodes[id].x = p.x
-    nodes[id].y = p.y
-    nodes[id].ring = id === raw.rootId ? 0 : 2
-  }
-
-  // Stage 3: Place 2-entity relation diamonds directly between their two entities.
-  const placedNodes: LayoutNode[] = entityIds.map((id) => nodes[id])
-  for (const [key, claims] of pairClaims.entries()) {
-    const [u, v] = key.split('||')
-    const pu = nodes[u]
-    const pv = nodes[v]
-    if (!pu || !pv) continue
-    placeBetweenEndpoints(claims, pu, pv, 52)
-    for (const claim of claims) placedNodes.push(claim)
-  }
-
-  // Helper: find clearest open position around an anchor away from nodes & entity edges.
-  const findClearestSpot = (
-    anchor: { x: number; y: number },
-    radius: number,
-    radii: number[],
-  ): { x: number; y: number } => {
-    let best = { x: anchor.x + radii[0], y: anchor.y }
-    let bestScore = Number.NEGATIVE_INFINITY
-    for (const dist of radii) {
-      for (let step = 0; step < SCAN_DIRECTIONS; step += 1) {
-        const angle = (step * Math.PI * 2) / SCAN_DIRECTIONS
-        const cx = anchor.x + Math.cos(angle) * dist
-        const cy = anchor.y + Math.sin(angle) * dist
-        let minNodeGap = Number.POSITIVE_INFINITY
-        for (const other of placedNodes) {
-          const gap = Math.hypot(cx - other.x, cy - other.y) - (radius + other.radius + COLLISION_MARGIN)
-          if (gap < minNodeGap) minNodeGap = gap
-        }
-        let minEdgeGap = Number.POSITIVE_INFINITY
-        for (const [u, v] of entityPairs) {
-          const a = nodes[u]
-          const b = nodes[v]
-          if (!a || !b) continue
-          const d = pointToSegmentDistance(cx, cy, a.x, a.y, b.x, b.y) - (radius + 14)
-          if (d < minEdgeGap) minEdgeGap = d
-        }
-        const score = Math.min(minNodeGap, minEdgeGap * 0.85) - dist * 0.08
-        if (score > bestScore) {
-          bestScore = score
-          best = { x: cx, y: cy }
+    if (visited.has(id)) continue
+    visited.add(id)
+    if ((adj.get(id)?.size ?? 0) === 0 && !(standaloneClaimsByOwner.get(id)?.length)) {
+      orphanEntities.push(id)
+      continue
+    }
+    const comp: string[] = []
+    const q = [id]
+    while (q.length > 0) {
+      const cur = q.shift() as string
+      comp.push(cur)
+      for (const nbr of [...(adj.get(cur) ?? [])].sort()) {
+        if (!visited.has(nbr)) {
+          visited.add(nbr)
+          q.push(nbr)
         }
       }
-      if (bestScore >= 6) break
     }
-    return best
+    components.push(comp)
   }
 
-  // Place standalone single-entity claims in the clearest open direction around their owner.
-  standaloneClaims.sort((a, b) => a.id.localeCompare(b.id))
-  for (const claim of standaloneClaims) {
-    const owner = nodes[claim.entityId ?? claim.fromEntity ?? raw.rootId] ?? { x: 0, y: 0 }
-    const spot = findClearestSpot(owner, claim.radius, [84, 124, 164])
-    claim.x = spot.x
-    claim.y = spot.y
-    placedNodes.push(claim)
+  interface PackedBox {
+    nodeIds: string[]
+    minX: number
+    minY: number
+    width: number
+    height: number
+    area: number
   }
 
-  // Stage 4: Place observations in the clearest open direction around their parent diamond.
-  const obsNodes = Object.values(nodes)
-    .filter((n) => n.kind === 'observation')
-    .sort((a, b) => a.id.localeCompare(b.id))
-  for (const obs of obsNodes) {
-    const parent = nodes[obs.parentId ?? raw.rootId] ?? { x: 0, y: 0 }
-    const spot = findClearestSpot(parent, obs.radius, [56, 88, 124, 160])
-    obs.x = spot.x
-    obs.y = spot.y
-    placedNodes.push(obs)
+  const boxes: PackedBox[] = []
+
+  // Stage 3: Independently lay out each connected component + pin its local diamonds & satellites.
+  for (const comp of components) {
+    const compSet = new Set(comp)
+    const compPairs = entityPairs.filter(([u, v]) => compSet.has(u) && compSet.has(v))
+    const localPos = layoutComponentStressMajorization(comp, compPairs, adj, pairClaims)
+
+    const compNodeIds: string[] = []
+    const localPlaced: LayoutNode[] = []
+    for (const id of comp) {
+      const p = localPos[id] ?? { x: 0, y: 0 }
+      nodes[id].x = p.x
+      nodes[id].y = p.y
+      nodes[id].ring = id === raw.rootId ? 0 : 2
+      compNodeIds.push(id)
+      localPlaced.push(nodes[id])
+    }
+
+    // Pin 2-entity relation diamonds directly at the midpoint (perpendicularly fanned if parallel).
+    const localDiamonds: LayoutNode[] = []
+    for (const [u, v] of compPairs) {
+      const key = `${u}||${v}`
+      const claims = pairClaims.get(key) ?? []
+      if (claims.length === 0) continue
+      placeBetweenEndpoints(claims, nodes[u], nodes[v], 50)
+      for (const claim of claims) {
+        compNodeIds.push(claim.id)
+        localPlaced.push(claim)
+        localDiamonds.push(claim)
+      }
+    }
+
+    // Pin standalone claims in the largest open angular sector around their owner entity.
+    for (const id of comp) {
+      const owner = nodes[id]
+      const scList = (standaloneClaimsByOwner.get(id) ?? []).sort((a, b) => a.id.localeCompare(b.id))
+      const incidentAngles: number[] = []
+      for (const nbr of adj.get(id) ?? []) {
+        const pn = nodes[nbr]
+        if (pn) incidentAngles.push(Math.atan2(pn.y - owner.y, pn.x - owner.x))
+      }
+      for (const claim of scList) {
+        const openAngle = largestOpenSectorAngle(incidentAngles, -Math.PI / 2)
+        claim.x = owner.x + Math.cos(openAngle) * 96
+        claim.y = owner.y + Math.sin(openAngle) * 96
+        incidentAngles.push(openAngle)
+        compNodeIds.push(claim.id)
+        localPlaced.push(claim)
+        localDiamonds.push(claim)
+      }
+    }
+
+    // Pin degree-1 observation satellites along the largest open angular sector of their parent diamond.
+    for (const diamond of localDiamonds) {
+      const obsList = (obsByParent.get(diamond.id) ?? []).sort((a, b) => a.id.localeCompare(b.id))
+      if (obsList.length === 0) continue
+      const blocked: number[] = []
+      if (diamond.fromEntity && nodes[diamond.fromEntity]) {
+        const f = nodes[diamond.fromEntity]
+        blocked.push(Math.atan2(f.y - diamond.y, f.x - diamond.x))
+      }
+      if (diamond.toEntity && nodes[diamond.toEntity]) {
+        const t = nodes[diamond.toEntity]
+        blocked.push(Math.atan2(t.y - diamond.y, t.x - diamond.x))
+      }
+      for (const other of localPlaced) {
+        if (other.id === diamond.id) continue
+        const d = Math.hypot(other.x - diamond.x, other.y - diamond.y)
+        if (d > 1 && d < 140) {
+          blocked.push(Math.atan2(other.y - diamond.y, other.x - diamond.x))
+        }
+      }
+      const baseAngle = largestOpenSectorAngle(blocked, -Math.PI / 2)
+      const count = obsList.length
+      obsList.forEach((obs, idx) => {
+        const spread = count === 1 ? 0 : (idx - (count - 1) / 2) * 0.48
+        const angle = baseAngle + spread
+        const r = 50 + (idx % 2) * 14
+        obs.x = diamond.x + Math.cos(angle) * r
+        obs.y = diamond.y + Math.sin(angle) * r
+        compNodeIds.push(obs.id)
+        localPlaced.push(obs)
+      })
+    }
+
+    // Compute real rectangular bounding box of this component (including labels).
+    let minX = Number.POSITIVE_INFINITY
+    let minY = Number.POSITIVE_INFINITY
+    let maxX = Number.NEGATIVE_INFINITY
+    let maxY = Number.NEGATIVE_INFINITY
+    for (const id of compNodeIds) {
+      const node = nodes[id]
+      const box = realNodeAABB(node)
+      minX = Math.min(minX, node.x - box.halfW)
+      minY = Math.min(minY, node.y - box.halfH)
+      maxX = Math.max(maxX, node.x + box.halfW)
+      maxY = Math.max(maxY, node.y + box.halfH)
+    }
+    const width = Math.max(maxX - minX, 160)
+    const height = Math.max(maxY - minY, 100)
+    boxes.push({ nodeIds: compNodeIds, minX, minY, width, height, area: width * height })
+  }
+
+  // Pack isolated / orphan single entities into a clean compact Orphan Grid Tray box.
+  if (orphanEntities.length > 0) {
+    const cols = Math.min(orphanEntities.length, Math.max(2, Math.ceil(Math.sqrt(orphanEntities.length * 1.6))))
+    const cellW = 190
+    const cellH = 108
+    const orphanIds: string[] = []
+    orphanEntities.forEach((id, idx) => {
+      const col = idx % cols
+      const row = Math.floor(idx / cols)
+      nodes[id].x = col * cellW
+      nodes[id].y = row * cellH
+      nodes[id].ring = id === raw.rootId ? 0 : 2
+      orphanIds.push(id)
+    })
+    let minX = Number.POSITIVE_INFINITY
+    let minY = Number.POSITIVE_INFINITY
+    let maxX = Number.NEGATIVE_INFINITY
+    let maxY = Number.NEGATIVE_INFINITY
+    for (const id of orphanIds) {
+      const node = nodes[id]
+      const box = realNodeAABB(node)
+      minX = Math.min(minX, node.x - box.halfW)
+      minY = Math.min(minY, node.y - box.halfH)
+      maxX = Math.max(maxX, node.x + box.halfW)
+      maxY = Math.max(maxY, node.y + box.halfH)
+    }
+    boxes.push({
+      nodeIds: orphanIds,
+      minX,
+      minY,
+      width: Math.max(maxX - minX, 180),
+      height: Math.max(maxY - minY, 100),
+      area: (maxX - minX) * (maxY - minY),
+    })
+  }
+
+  // Stage 4: 16:9 Shelf / Skyline 2D Component Packing (largest component first).
+  boxes.sort((a, b) => b.area - a.area)
+  const packGap = 52
+  const totalArea = boxes.reduce((sum, b) => sum + (b.width + packGap) * (b.height + packGap), 0)
+  const maxBoxWidth = boxes.reduce((m, b) => Math.max(m, b.width), 0)
+  const targetRowWidth = Math.max(maxBoxWidth, Math.sqrt(totalArea * 1.65))
+
+  let cursorX = 0
+  let cursorY = 0
+  let rowHeight = 0
+  for (const box of boxes) {
+    if (cursorX > 0 && cursorX + box.width > targetRowWidth) {
+      cursorX = 0
+      cursorY += rowHeight + packGap
+      rowHeight = 0
+    }
+    const shiftX = cursorX - box.minX
+    const shiftY = cursorY - box.minY
+    for (const id of box.nodeIds) {
+      nodes[id].x += shiftX
+      nodes[id].y += shiftY
+    }
+    cursorX += box.width + packGap
+    rowHeight = Math.max(rowHeight, box.height)
+  }
+
+  // Center the entire packed scene around (0, 0).
+  const allPlaced = Object.values(nodes)
+  if (allPlaced.length > 0) {
+    let minX = Number.POSITIVE_INFINITY
+    let minY = Number.POSITIVE_INFINITY
+    let maxX = Number.NEGATIVE_INFINITY
+    let maxY = Number.NEGATIVE_INFINITY
+    for (const node of allPlaced) {
+      minX = Math.min(minX, node.x)
+      minY = Math.min(minY, node.y)
+      maxX = Math.max(maxX, node.x)
+      maxY = Math.max(maxY, node.y)
+    }
+    const cx = (minX + maxX) / 2
+    const cy = (minY + maxY) / 2
+    for (const node of allPlaced) {
+      node.x -= cx
+      node.y -= cy
+    }
   }
 
   const baselineNodeIds: Record<string, boolean> = {}

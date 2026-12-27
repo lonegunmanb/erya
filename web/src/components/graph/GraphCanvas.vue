@@ -202,10 +202,17 @@ function boxPolygonPoints(halfW: number, halfH: number): string {
   return `${-w},${-h} ${w},${-h} ${w},${h} ${-w},${h}`
 }
 
+const hideObservationsByLod = computed(
+  () => props.layout.layoutMode === 'network' && transform.value.scale < 0.55,
+)
+
 const visibleNodes = computed<LayoutNode[]>(() => {
+  const lodHideObs = hideObservationsByLod.value
   const nodes = Object.values(props.layout.nodes).filter(
     (node) =>
-      matchesStatusFilter(node, props.statusFilter) && !hiddenKindSet.value.has(glyphKindOf(node)),
+      !(lodHideObs && node.kind === 'observation' && node.id !== props.selectedId) &&
+      matchesStatusFilter(node, props.statusFilter) &&
+      !hiddenKindSet.value.has(glyphKindOf(node)),
   )
   const priority: Record<string, number> = { claim: 0, observation: 1, entity: 2, opaque: 3 }
   return nodes.sort((a, b) => {
