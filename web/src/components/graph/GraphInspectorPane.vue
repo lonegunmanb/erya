@@ -91,6 +91,14 @@ const opaqueRef = computed(() => {
 
 const entityId = computed(() => props.node?.entityId ?? props.node?.id ?? '')
 const wikiPath = computed(() => `/wiki/${encodeURIComponent(entityId.value)}`)
+const spacesTarget = computed(() => {
+  const space = ownerSpacePath.value || props.node?.visibleSpaces?.[0] || ''
+  const id = entityId.value
+  const query: Record<string, string> = {}
+  if (space) query.space = space
+  if (id) query.entity = id
+  return Object.keys(query).length > 0 ? { path: '/spaces', query } : '/spaces'
+})
 const pendingWikiRoute = computed(() => {
   if (!props.pendingOverlay?.pendingId) return ''
   const base = `/wiki/pending/${encodeURIComponent(props.pendingOverlay.pendingId)}`
@@ -380,7 +388,11 @@ function submitRevoke(): void {
         <RouterLink class="graph-inspector__link-btn" data-testid="open-wiki-link" :to="wikiPath">
           打开词条百科 →
         </RouterLink>
-        <RouterLink class="graph-inspector__link-btn" data-testid="open-spaces-link" to="/spaces">
+        <RouterLink
+          class="graph-inspector__link-btn"
+          data-testid="open-spaces-link"
+          :to="spacesTarget"
+        >
           在目录管理中查看
         </RouterLink>
       </section>

@@ -458,7 +458,9 @@ describe('KnowledgeGraphView happy path', () => {
     expect(wrapper.find('[data-testid="open-wiki-link"]').attributes('href')).toBe(
       `/wiki/${encodeURIComponent(ROOT_ID)}`,
     )
-    expect(wrapper.find('[data-testid="open-spaces-link"]').attributes('href')).toBe('/spaces')
+    expect(wrapper.find('[data-testid="open-spaces-link"]').attributes('href')).toBe(
+      `/spaces?space=${SPACE}&entity=${ROOT_ID}`,
+    )
     expect(wrapper.text()).not.toContain('移动实体')
     expect(wrapper.text()).not.toContain('自由移动')
 

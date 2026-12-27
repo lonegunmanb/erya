@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { routerKey } from 'vue-router'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { routeLocationKey, routerKey } from 'vue-router'
 import { setSharedCatalog } from '../stores/catalog'
 import { onEryaBroadcast, type EryaBroadcast } from '../stores/telemetry'
 import {
@@ -61,6 +61,32 @@ const catalogLoading = ref(false)
 const catalogError = ref('')
 const hasShellSidebar = inject(ERYA_SHELL_SIDEBAR_KEY, false)
 const injectedRouter = inject(routerKey, null)
+const injectedRoute = inject(routeLocationKey, null)
+
+function applyRouteFocusQuery(): void {
+  if (!injectedRoute) return
+  const rawSpace = injectedRoute.query?.space
+  const qSpace = typeof rawSpace === 'string' ? rawSpace.trim() : ''
+  const rawEntity = injectedRoute.query?.entity
+  const qEntity = typeof rawEntity === 'string' ? rawEntity.trim() : ''
+  if (qSpace && qSpace.startsWith('/')) {
+    activeSpacePath.value = qSpace
+    if (hasShellSidebar) setSelectedSpacePath(qSpace)
+    archiveView.value = false
+  }
+  if (qEntity) {
+    activeTab.value = 'entities'
+    selectedObjectKind.value = 'all'
+    archiveView.value = false
+    selectedIds.value = [qEntity]
+    void nextTick(() => {
+      const row = document.querySelector(`[data-testid="entity-row-${CSS.escape(qEntity)}"]`)
+      if (row && typeof (row as HTMLElement).scrollIntoView === 'function') {
+        ;(row as HTMLElement).scrollIntoView({ block: 'center' })
+      }
+    })
+  }
+}
 
 function openEntityWiki(entityId: string): void {
   if (!entityId) return
@@ -480,6 +506,7 @@ async function loadCatalog(): Promise<void> {
     catalog.value = res
     setSharedCatalog(res)
     ensureActiveSpace()
+    applyRouteFocusQuery()
     if (!archiveView.value && activeTab.value === 'claims') {
       await loadClaims(0)
     }
@@ -2049,6 +2076,13 @@ watch(activeSpacePath, (path) => {
 })
 
 watch(
+  () => [injectedRoute?.query?.space, injectedRoute?.query?.entity] as const,
+  () => {
+    applyRouteFocusQuery()
+  },
+)
+
+watch(
   () => workspaceState.selectedSpacePath,
   (path) => {
     if (hasShellSidebar && path && path !== activeSpacePath.value) {
@@ -2104,6 +2138,7 @@ function scheduleSpaceContentRefresh(): void {
 
 onMounted(() => {
   window.addEventListener('keydown', handleKeydown)
+  applyRouteFocusQuery()
   unsubscribeBroadcast = onEryaBroadcast((message) => {
     if (!sessionState.authenticated) return
     if (eventAffectsSpace(message, activeSpacePath.value)) {
