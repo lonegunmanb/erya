@@ -33,8 +33,8 @@
 ### 怎么保证彻底没有先见之明？
 1. **双 Agent 物理隔离**：负责下载/转换公开数据和生成合成数据的独立子 Agent **被物理禁止读取** `rules.mg`、`engine.py`、`verify.py` 等任何引擎代码；
 2. **真实时间严格单调**：所有静态关系在 `t = 0` 入账，所有理赔严格按真实出院/报案日期单调推进，严禁读取 CMS 表里泄露全年汇总结果的 `IPAnnual*` / `OPAnnual*` 列，金额高/低档只用前 120 天历史基线分位数（`Q90` / `Q98`）自动冻结；
-3. **删除所有专属补丁**：删掉 `cliff_after`、把 `<= 4` 改为按活跃总人数比例自适应的上限 $K_{\text{group}}$、去掉业务二跳硬编码、并通过 [verify.py](https://github.com/lonegunmanb/erya/blob/main/examples/insurance/verify.py) 的 **11 项硬测试**（包括截断任意时刻的**严格前缀因果测试**与 **5 组随机重命名不变性测试**，规则内零出现 `person`/`org`/`claim` 字面量）；
-4. **跨领域零改动对照（`poi_v2_zeroshot`）**：每次评测都同步运行美剧《疑犯追踪》安防实验冻结的 62 条规则（[examples/poi/rules_v2.mg](https://github.com/lonegunmanb/erya/blob/main/examples/poi/rules_v2.mg)），**一字不改**直接跑保险数据。
+3. **删除所有专属补丁**：删掉 `cliff_after`、把 `<= 4` 改为按活跃总人数比例自适应的上限 $K_{\text{group}}$、去掉业务二跳硬编码、并通过 [verify.py](https://github.com/lonegunmanb/erya/blob/8cbdfdcdab4e3f4568609e661f20aa3aedcedc334e661b7eb14c4dec3273c524/examples/insurance/verify.py) 的 **11 项硬测试**（包括截断任意时刻的**严格前缀因果测试**与 **5 组随机重命名不变性测试**，规则内零出现 `person`/`org`/`claim` 字面量）；
+4. **跨领域零改动对照（`poi_v2_zeroshot`）**：每次评测都同步运行美剧《疑犯追踪》安防实验冻结的 62 条规则（[examples/poi/rules_v2.mg](https://github.com/lonegunmanb/erya/blob/8cbdfdcdab4e3f4568609e661f20aa3aedcedc334e661b7eb14c4dec3273c524/examples/poi/rules_v2.mg)），**一字不改**直接跑保险数据。
 
 ### 第一次迭代成绩单（冻结指纹 `39db3a890f...`，保留州 39 / 11 一次性闭卷考）
 
@@ -57,7 +57,7 @@
 
 ## 4. 第二次迭代：补齐多源数据后，准确率发生了什么质变？
 
-为了验证“如果现实中的 The Machine 能收到完整多源数据，不带先见之明的 `erya` 表现究竟如何”，我们保持**规则一字不改**，再次派出**完全物理隔离的独立数据子 Agent**，编写 [adapter_cms_enriched.py](https://github.com/lonegunmanb/erya/blob/main/examples/insurance/adapter_cms_enriched.py)，在保留 `State 39` 和 `State 11` 全部真实 CMS 住院记录的基础上：
+为了验证“如果现实中的 The Machine 能收到完整多源数据，不带先见之明的 `erya` 表现究竟如何”，我们保持**规则一字不改**，再次派出**完全物理隔离的独立数据子 Agent**，编写 [adapter_cms_enriched.py](https://github.com/lonegunmanb/erya/blob/8cbdfdcdab4e3f4568609e661f20aa3aedcedc334e661b7eb14c4dec3273c524/examples/insurance/adapter_cms_enriched.py)，在保留 `State 39` 和 `State 11` 全部真实 CMS 住院记录的基础上：
 - **好坏医院一视同仁**补齐银行清算账户（`src_payout_bank`）与报案终端设备（`src_channel_device`）；
 - **故意给好医院埋满 5 类现实硬干扰雷**（合法集团医院共用账户/终端、无备案的第三方 IT 报案网关共用、无备案清算通道共用、误录重症码后 24 小时 `withdraw` 红冲、合法家庭共用银行卡），严防给规则放水；
 - **给坏医院按真实比例混合多种作案手法**（空壳收款账户 + 地下终端团伙、外部黑代理 + 共用收款卡、马甲机构分身 `same_as`），并**故意留出 15%（State 39 的 6 家、State 11 的 2 家）100% 干净的“纯隐蔽虚高型”盲区**，拒绝凑 100% 假满分。
