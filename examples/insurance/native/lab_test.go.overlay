@@ -1,0 +1,133 @@
+package domain_test
+
+import (
+	"encoding/json"
+	"os"
+	"slices"
+	"testing"
+	"time"
+
+	d "github.com/lonegunmanb/erya/internal/domain"
+)
+
+type insuranceMutation struct {
+	Observations []d.Observation   `json:"observations"`
+	Mentions     []d.ScopedMention `json:"mentions"`
+	Claims       []d.Claim         `json:"claims"`
+	MentionLinks []d.MentionLink   `json:"mention_links"`
+	Tombstones   []d.Tombstone     `json:"tombstones"`
+}
+
+type insuranceLabPacket struct {
+	Ontology d.WriteMutation `json:"ontology"`
+	Derived  []string        `json:"derived"`
+	Raw      []string        `json:"raw"`
+	Steps    []struct {
+		Seq              uint64            `json:"seq"`
+		Known            int               `json:"known"`
+		Mutation         insuranceMutation `json:"mutation"`
+		Canonical        map[string]string `json:"canonical"`
+		MentionConflicts [][]string        `json:"mention_conflicts"`
+		Baseline         []d.BaselineFact  `json:"baseline"`
+		Expected         []d.BaselineFact  `json:"expected"`
+		SafeRaw          []d.BaselineFact  `json:"safe_raw"`
+	} `json:"steps"`
+}
+
+func TestEryaInsuranceLab(t *testing.T) {
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	b, err := os.ReadFile(os.Getenv("ERYA_INSURANCE_LAB_FILE"))
+	check(err)
+	var p insuranceLabPacket
+	check(json.Unmarshal(b, &p))
+	if len(p.Steps) == 0 || len(p.Ontology.Rules) == 0 {
+		t.Fatal("empty experiment")
+	}
+	layer := d.NewOntologyLayer()
+	for _, v := range p.Ontology.Terms {
+		layer, err = d.RegisterTerm(nil, layer, v)
+		check(err)
+	}
+	for _, v := range p.Ontology.Rules {
+		layer, err = d.RegisterRule(nil, layer, v)
+		check(err)
+	}
+	onto := d.ResolveEffectiveOntology(nil, layer, nil, "")
+	if len(onto.Rules) != len(p.Ontology.Rules) {
+		t.Fatalf("rules pruned: got %d want %d", len(onto.Rules), len(p.Ontology.Rules))
+	}
+	ledger := d.NewSpaceLedger()
+	for _, step := range p.Steps {
+		m := step.Mutation
+		for _, v := range m.Observations {
+			ledger, err = d.AppendObservation(ledger, v)
+			check(err)
+		}
+		for _, v := range m.Mentions {
+			ledger, err = d.RegisterMention(ledger, onto, v)
+			check(err)
+		}
+		for _, v := range m.Claims {
+			ledger, err = d.AppendClaim(ledger, onto, v)
+			check(err)
+		}
+		for _, v := range m.MentionLinks {
+			ledger, err = d.AppendMentionLink(ledger, v)
+			check(err)
+		}
+		for _, v := range m.Tombstones {
+			ledger, err = d.AppendTombstone(ledger, v)
+			check(err)
+		}
+		start := time.Now()
+		snap, err := d.EvaluateSpace(onto, step.Baseline, ledger, d.EvalOptions{AsOfSeq: step.Seq})
+		check(err)
+		took := time.Since(start)
+
+		// Verify MentionLink canonicalization & CANNOT_LINK rollback parity
+		for nodeID, wantRep := range step.Canonical {
+			gotRep := snap.Mentions.CanonicalByMention[nodeID]
+			if gotRep == "" {
+				gotRep = nodeID
+			}
+			if gotRep != wantRep {
+				t.Fatalf("t=%d mention %s canonical=%s want=%s", step.Known, nodeID, gotRep, wantRep)
+			}
+		}
+		if len(step.MentionConflicts) != len(snap.Mentions.Conflicts) {
+			t.Fatalf("t=%d mention conflicts=%d want=%d", step.Known, len(snap.Mentions.Conflicts), len(step.MentionConflicts))
+		}
+
+		want := map[string][]string{}
+		for _, group := range [][]d.BaselineFact{step.Expected, step.SafeRaw} {
+			for _, a := range group {
+				want[d.CanonicalFactKey(a.Predicate, a.Args)] = a.RootObsIDs
+			}
+		}
+		for _, a := range snap.OrderedFacts {
+			if !slices.Contains(p.Derived, a.Predicate) && !slices.Contains(p.Raw, a.Predicate) {
+				continue
+			}
+			if a.Status != d.StatusSupported || !snap.SafeFactKeys[a.FactKey] || len(a.SupportingRootObsIDs) == 0 {
+				continue
+			}
+			roots, ok := want[a.FactKey]
+			if !ok {
+				t.Fatalf("t=%d unexpected safe fact %s roots=%v", step.Known, a.FactKey, a.SupportingRootObsIDs)
+			}
+			if roots != nil && !slices.Equal(roots, a.SupportingRootObsIDs) {
+				t.Fatalf("t=%d %s roots=%v want=%v", step.Known, a.FactKey, a.SupportingRootObsIDs, roots)
+			}
+			delete(want, a.FactKey)
+		}
+		if len(want) != 0 {
+			t.Fatalf("t=%d missing safe facts: %v", step.Known, want)
+		}
+		t.Logf("t=%d matched=%d facts=%d conflicts=%d eval=%v", step.Known, len(step.Expected), len(snap.OrderedFacts), len(snap.Mentions.Conflicts), took)
+	}
+}

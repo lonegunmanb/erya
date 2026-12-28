@@ -1,0 +1,11 @@
+id,known,at,end,source,op,x,r,y,ref
+k1,0,0,0,src_policy_core,kind,n:01,,person,
+k2,0,0,0,src_policy_core,kind,n:09,,person,
+k3,0,0,0,src_policy_core,kind,n:10,,claim,
+k4,0,0,0,src_policy_core,kind,n:11,,claim,
+fn,0,0,0,src_policy_core,functional,,sends,,
+df,0,0,0,src_policy_core,different,n:10,,n:11,
+e1,250,250,250,src_claim_intake,edge,n:01,sends,n:10,
+e2,250,250,250,src_claim_intake,edge,n:09,sends,n:11,
+lk1,255,255,255,src_external_bureau,same_as,n:01,,n:09,
+lk2,258,258,258,src_external_bureau,cannot_link,n:01,,n:09,

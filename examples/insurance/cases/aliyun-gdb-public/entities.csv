@@ -1,0 +1,1438 @@
+anon_id,kind,label_internal,first_seen,role_or_ring,notes
+n:0001,person,"PI25584 (FELICE FELICE, RISK=64)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0002,org,S16233 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0003,person,"PI27747 (SVETLANA SVETLANA, RISK=7)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0004,person,"PI20319 (VITA VITA, RISK=74)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0005,claim,"C90652 ($9,895, 2015-08-24)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0006,claim,"C51929 ($769, 2013-03-15)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0007,org,S13146 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0008,claim,"C42461 ($25,980, 2015-04-06)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0009,claim,"C29245 ($6,532, 2018-09-04)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0010,person,"PI28252 (WAI WAI, RISK=18)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0011,claim,"C38502 ($2,992, 2016-06-14)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0012,org,S15590 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0013,claim,"C54980 ($2,926, 2014-12-05)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0014,person,"PI21728 (BRENT BRENT, RISK=22)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0015,org,S14184 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0016,claim,"C2687 ($23,979, 2018-01-28)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0017,org,S13125 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0018,person,"PI23343 (JAMIE JAMIE, RISK=44)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0019,person,"PI26756 (CHU CHU, RISK=27)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0020,person,"PI23591 (ALDO ALDO, RISK=61)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0021,org,S12485 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0022,person,"PI20720 (THERON THERON, RISK=5)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0023,claim,"C12001 ($986,084, 2014-10-25)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0024,claim,"C44552 ($7,672, 2013-04-29)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0025,person,"PI25286 (ANNAMARIA ANNAMARIA, RISK=86)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0026,person,"PH1375 (PHILLIP DUDACK, RISK=40, HR=0)",0,bg_policyholder,Converted from IBM/Aliyun GDB public dataset
+n:0027,claim,"C30644 ($61,218, 2016-07-20)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0028,org,S13207 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0029,org,S18210 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0030,person,"PI23499 (MARTINA MARTINA, RISK=19)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0031,person,"PI21010 (ZITA ZITA, RISK=40)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0032,person,"PI19066 (FELISHA FELISHA, RISK=26)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0033,claim,"C87256 ($8,227, 2015-06-10)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0034,person,"PI27428 (JUSTIN JUSTIN, RISK=73)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0035,person,"PH2676 (FLORENCE SAGI, RISK=18, HR=0)",0,bg_policyholder,Converted from IBM/Aliyun GDB public dataset
+n:0036,person,"PI23891 (WILLY WILLY, RISK=62)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0037,claim,"C83681 ($8,839, 2014-06-11)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0038,org,S14968 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0039,org,S15490 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0040,person,"PI22127 (MIYOKO MIYOKO, RISK=80)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0041,person,"PI23924 (YI YI, RISK=11)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0042,org,S16285 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0043,claim,"C58709 ($55,627, 2013-07-21)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0044,person,"PI25068 (ELLY ELLY, RISK=20)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0045,claim,"C68128 ($7,008, 2013-06-30)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0046,org,S16725 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0047,claim,"C48489 ($55,522, 2016-02-06)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0048,person,"PI26025 (MARGUERITE MARGUERITE, RISK=31)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0049,claim,"C27958 ($2,046, 2015-05-08)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0050,org,S15763 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0051,claim,"C84503 ($7,155, 2016-08-09)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0052,claim,"C52264 ($835, 2016-08-31)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0053,person,"PI22293 (HERB HERB, RISK=1)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0054,person,"PI20210 (JONATHAN JONATHAN, RISK=63)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0055,claim,"C34941 ($641, 2017-02-21)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0056,org,S15794 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0057,org,S18480 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0058,claim,"C25054 ($82,357, 2018-07-18)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0059,claim,"C69744 ($8,740, 2014-11-19)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0060,org,S17552 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0061,person,"PI27317 (NINA NINA, RISK=67)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0062,claim,"C15234 ($534,223, 2013-08-11)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0063,org,S17061 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0064,person,"PI20515 (LUIGI LUIGI, RISK=98)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0065,person,"PI26532 (MADGE MADGE, RISK=64)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0066,org,S18366 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0067,org,S16164 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0068,org,S15551 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0069,person,"PI19766 (CARLO CARLO, RISK=19)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0070,person,"PI23726 (TARI TARI, RISK=76)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0071,org,S14587 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0072,org,S17125 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0073,claim,"C75732 ($8,794, 2016-08-02)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0074,org,S18293 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0075,claim,"C64126 ($27,675, 2014-12-17)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0076,person,"PI25556 (GWYNETH GWYNETH, RISK=70)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0077,claim,"C7677 ($8,154, 2014-03-24)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0078,org,S14485 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0079,person,"PI24134 (KIYOKO KIYOKO, RISK=83)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0080,person,"PI23453 (TILLIE TILLIE, RISK=88)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0081,org,S18061 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0082,claim,"C5662 ($22,706, 2016-08-22)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0083,person,"PI25776 (OLYMPIA OLYMPIA, RISK=59)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0084,org,S18471 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0085,person,"PI21438 (CINTHIA CINTHIA, RISK=38)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0086,claim,"C25785 ($25,253, 2018-08-20)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0087,person,"PH1263 (ARLEEN JACKSO, RISK=7, HR=0)",0,bg_policyholder,Converted from IBM/Aliyun GDB public dataset
+n:0088,person,"PI26625 (ALLEEN ALLEEN, RISK=47)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0089,claim,"C59624 ($181,072, 2015-03-16)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0090,claim,"C68430 ($2,054, 2015-04-08)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0091,org,S18365 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0092,org,S17576 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0093,claim,"C19706 ($7,658, 2016-12-18)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0094,org,S12073 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0095,claim,"C79026 ($49,030, 2017-10-15)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0096,claim,"C7044 ($486, 2017-01-15)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0097,org,S15922 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0098,claim,"C63359 ($2,453, 2017-08-28)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0099,org,S15737 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0100,person,"PI25513 (MADELEINE MADELEINE, RISK=32)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0101,org,S13383 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0102,person,"PI21469 (ROSIE ROSIE, RISK=51)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0103,org,S18053 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0104,person,"PI28187 (DANILLE DANILLE, RISK=82)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0105,org,S13759 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0106,org,S11448 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0107,org,S15339 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0108,claim,"C20082 ($7,775, 2014-04-28)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0109,claim,"C423 ($18,141, 2014-06-05)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0110,person,"PI19493 (KATHI KATHI, RISK=69)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0111,person,"PI19923 (SHIRLENE SHIRLENE, RISK=30)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0112,person,"PI21088 (KALLIE KALLIE, RISK=45)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0113,person,"PI26024 (MISTY MISTY, RISK=14)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0114,claim,"C30512 ($8,717, 2017-04-27)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0115,claim,"C59797 ($565, 2014-12-21)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0116,person,"PI22447 (KIMBRA KIMBRA, RISK=22)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0117,person,"PI28200 (XOCHITL XOCHITL, RISK=20)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0118,org,S15173 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0119,claim,"C50613 ($20,837, 2018-06-19)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0120,org,S14200 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0121,person,"PI20245 (SHEMEKA SHEMEKA, RISK=87)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0122,person,"PI28419 (ADELAIDA ADELAIDA, RISK=10)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0123,org,S15925 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0124,claim,"C38855 ($25,837, 2015-08-30)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0125,org,S14725 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0126,claim,"C82901 ($59,633, 2014-02-11)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0127,person,"PH7917 (RAMONITA FORSMANN, RISK=23, HR=0)",0,bg_policyholder,Converted from IBM/Aliyun GDB public dataset
+n:0128,person,"PH3233 (FAUSTINA DRIESSEN, RISK=39, HR=0)",0,bg_policyholder,Converted from IBM/Aliyun GDB public dataset
+n:0129,person,"PI21584 (MAGALY MAGALY, RISK=59)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0130,org,S18422 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0131,claim,"C34068 ($610,361, 2014-03-26)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0132,org,S14882 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0133,org,S16419 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0134,person,"PH11283 (Mary Doe, RISK=5, HR=0)",0,ring_target,Converted from IBM/Aliyun GDB public dataset
+n:0135,person,"PH1178 (YASMIN LUCKE, RISK=32, HR=0)",0,bg_policyholder,Converted from IBM/Aliyun GDB public dataset
+n:0136,org,S13343 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0137,person,"PI26017 (KYOKO KYOKO, RISK=62)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0138,org,S18474 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0139,claim,"C92047 ($7,598, 2016-03-22)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0140,claim,"C2531 ($60,658, 2016-06-23)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0141,org,S13229 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0142,org,S13017 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0143,claim,"C94702 ($25,002, 2015-07-19)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0144,claim,"C59719 ($9,542,528, 2016-02-08)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0145,org,S17239 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0146,org,S14220 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0147,person,"PI20565 (JETTA JETTA, RISK=51)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0148,org,S13129 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0149,claim,"C10023 ($61,333, 2017-04-25)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0150,person,"PI25322 (URSULA URSULA, RISK=44)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0151,person,"PI20179 (FLORETTA FLORETTA, RISK=86)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0152,org,S11027 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0153,org,S17127 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0154,person,"PI22110 (MARLEN MARLEN, RISK=40)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0155,org,S10226 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0156,person,"PH100 (PEGGY SHADE, RISK=41, HR=0)",0,bg_policyholder,Converted from IBM/Aliyun GDB public dataset
+n:0157,claim,"C94867 ($543, 2016-12-19)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0158,person,"PI23686 (JOLIE JOLIE, RISK=64)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0159,claim,"C73361 ($55,785, 2017-08-23)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0160,person,"PI25818 (NANCEY NANCEY, RISK=98)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0161,claim,"C88184 ($2,647, 2016-11-13)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0162,claim,"C31273 ($604,742, 2013-01-07)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0163,person,"PH416 (EMELY SWANHART, RISK=41, HR=0)",0,bg_policyholder,Converted from IBM/Aliyun GDB public dataset
+n:0164,claim,"C562 ($9,886, 2018-03-24)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0165,org,S15034 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0166,claim,"C71968 ($7,720, 2015-06-05)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0167,person,"PI19982 (KEVIN KEVIN, RISK=0)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0168,claim,"C85702 ($58,342, 2013-07-16)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0169,claim,"C31562 ($51,130, 2017-11-18)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0170,claim,"C76810 ($60,616, 2018-02-02)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0171,claim,"C54844 ($8,820, 2015-09-11)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0172,org,S14040 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0173,person,"PI26352 (LATRINA LATRINA, RISK=48)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0174,person,"PI22347 (LATOYA LATOYA, RISK=52)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0175,claim,"C3299 ($8,520, 2018-02-05)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0176,person,"PI19188 (CARIDAD CARIDAD, RISK=40)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0177,org,S17834 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0178,org,S12737 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0179,person,"PH52532 (Mark Goldstein, RISK=85, HR=1)",0,ring_target,Converted from IBM/Aliyun GDB public dataset
+n:0180,claim,"C28244 ($2,004, 2013-03-22)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0181,claim,"C82147 ($965,026, 2018-07-16)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0182,person,"PI18996 (DONA DONA, RISK=23)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0183,person,"PI27554 (MARCY MARCY, RISK=47)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0184,org,S15798 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0185,claim,"C76062 ($85,934, 2018-10-09)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0186,claim,"C43274 ($22,813, 2017-08-07)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0187,person,"PH1098 (TRISTAN ESCHENBACH, RISK=17, HR=0)",0,bg_policyholder,Converted from IBM/Aliyun GDB public dataset
+n:0188,claim,"C70231 ($521, 2013-03-28)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0189,claim,"C60452 ($57,642, 2016-02-06)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0190,person,"PI19386 (VERNIE VERNIE, RISK=82)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0191,person,"PI19284 (LUCIUS LUCIUS, RISK=53)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0192,org,S17481 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0193,person,"PH1398 (MARCUS PADAVANO, RISK=18, HR=0)",0,bg_policyholder,Converted from IBM/Aliyun GDB public dataset
+n:0194,claim,"C64218 ($8,593, 2016-04-12)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0195,person,"PI27695 (ZOLA ZOLA, RISK=69)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0196,org,S18517 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0197,claim,"C77688 ($8,818, 2018-04-13)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0198,person,"PI28330 (DONNY DONNY, RISK=58)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0199,claim,"C32847 ($6,941, 2013-07-20)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0200,claim,"C33879 ($604,892, 2018-04-21)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0201,claim,"C3679 ($61,110, 2017-11-23)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0202,claim,"C35569 ($22,515, 2017-05-12)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0203,person,"PI26607 (CHIQUITA CHIQUITA, RISK=19)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0204,claim,"C68849 ($2,586, 2017-03-19)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0205,org,S18591 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0206,claim,"C79030 ($53,296, 2017-03-01)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0207,person,"PI24049 (PENNY PENNY, RISK=63)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0208,org,S13886 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0209,org,S13781 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0210,person,"PI24615 (ZENIA ZENIA, RISK=28)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0211,person,"PI20617 (MARIELLE MARIELLE, RISK=0)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0212,person,"PI27996 (DESIRAE DESIRAE, RISK=38)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0213,org,S16885 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0214,org,S12791 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0215,org,S16797 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0216,claim,"C75306 ($59,684, 2017-08-10)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0217,org,S13175 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0218,org,S14930 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0219,claim,"C23820 ($7,307, 2013-07-23)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0220,person,"PI21324 (KRIS KRIS, RISK=22)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0221,claim,"C25834 ($26,977, 2018-03-07)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0222,org,S13336 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0223,person,"PI20110 (TERESA TERESA, RISK=61)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0224,claim,"C57335 ($517,304, 2017-01-13)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0225,org,S13311 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0226,claim,"C75353 ($2,657, 2018-02-18)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0227,org,S13223 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0228,claim,"C41189 ($27,037, 2016-01-27)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0229,claim,"C76143 ($25,688, 2016-06-12)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0230,org,S11216 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0231,person,"PI18914 (MINDY MINDY, RISK=2)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0232,claim,"C99687 ($102, 2015-02-19)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0233,claim,"C70434 ($18,994, 2017-03-20)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0234,person,"PI27436 (AI AI, RISK=31)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0235,org,S13109 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0236,claim,"C51923 ($7,177, 2018-01-08)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0237,claim,"C86134 ($21,315, 2017-09-14)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0238,claim,"C70278 ($95,016, 2016-10-16)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0239,person,"PI19237 (LINDY LINDY, RISK=92)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0240,org,S16540 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0241,org,S18477 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0242,org,S12240 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0243,person,"PI21361 (BOOKER BOOKER, RISK=87)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0244,claim,"C77207 ($265,718, 2017-07-01)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0245,claim,"C74217 ($764, 2014-08-20)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0246,org,S13164 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0247,claim,"C15908 ($975,463, 2014-03-16)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0248,org,S16280 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0249,claim,"C88494 ($59,058, 2015-07-07)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0250,org,S17918 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0251,person,"PI26366 (GLADIS GLADIS, RISK=88)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0252,org,S17654 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0253,claim,"C59892 ($22,123, 2015-06-11)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0254,person,"PI24849 (SAVANNA SAVANNA, RISK=98)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0255,person,"PI21772 (RENA RENA, RISK=72)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0256,person,"PH4457 (SHAROLYN CALLERY, RISK=2, HR=0)",0,bg_policyholder,Converted from IBM/Aliyun GDB public dataset
+n:0257,org,S11534 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0258,person,"PI21120 (THERON THERON, RISK=22)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0259,claim,"C26002 ($25,966, 2013-10-07)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0260,org,S17959 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0261,claim,"C10837 ($746, 2017-03-02)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0262,claim,"C2797 ($25,097, 2013-10-02)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0263,person,"PI25792 (ANITRA ANITRA, RISK=80)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0264,claim,"C39245 ($6,859, 2014-04-28)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0265,person,"PI19393 (TEGAN TEGAN, RISK=55)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0266,person,"PI22444 (PETE PETE, RISK=40)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0267,claim,"C92573 ($7,381, 2015-02-16)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0268,org,S12107 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0269,claim,"C14536 ($629, 2017-04-02)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0270,person,"PH4653 (DUANE HOLMSTROM, RISK=44, HR=0)",0,bg_policyholder,Converted from IBM/Aliyun GDB public dataset
+n:0271,claim,"C78913 ($75, 2014-08-21)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0272,claim,"C79334 ($69, 2016-03-06)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0273,claim,"C40270 ($229,524, 2016-04-17)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0274,org,S16351 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0275,claim,"C21504 ($57,086, 2017-07-22)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0276,person,"PI28646 (BENEDICT BENEDICT, RISK=92)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0277,org,S17699 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0278,claim,"C54374 ($975,219, 2013-09-01)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0279,person,"PI25823 (LYDIA LYDIA, RISK=79)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0280,claim,"C17645 ($25,227, 2015-04-02)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0281,claim,"C67038 ($52,309, 2016-07-27)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0282,person,"PH1477 (ISRAEL ANDELMAN, RISK=49, HR=0)",0,bg_policyholder,Converted from IBM/Aliyun GDB public dataset
+n:0283,claim,"C59570 ($6,221, 2013-06-14)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0284,org,S18032 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0285,claim,"C68822 ($58,097, 2014-07-19)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0286,org,S14814 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0287,person,"PI23990 (NILSA NILSA, RISK=34)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0288,person,"PI26828 (RENATO RENATO, RISK=44)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0289,org,S10788 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0290,org,S18564 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0291,org,S12083 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0292,person,"PI25162 (SUSANNE SUSANNE, RISK=92)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0293,person,"PI25548 (HILTON HILTON, RISK=16)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0294,person,"PI20659 (JERALD JERALD, RISK=72)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0295,org,S11469 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0296,org,S15605 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0297,person,"PI24523 (EUNICE EUNICE, RISK=56)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0298,claim,"C3218 ($24,306, 2014-12-22)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0299,claim,"C11929 ($61,562, 2015-09-24)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0300,claim,"C76095 ($8,122, 2014-02-23)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0301,claim,"C26754 ($9,162, 2017-02-15)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0302,org,S17380 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0303,claim,"C20837 ($255,037, 2014-10-05)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0304,person,"PI20200 (PAMELA PAMELA, RISK=40)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0305,org,S15317 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0306,org,S12321 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0307,person,"PI18692 (OLEN OLEN, RISK=0)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0308,claim,"C50189 ($205,988, 2018-07-05)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0309,person,"PH4482 (MARILYNN DELLI, RISK=37, HR=0)",0,bg_policyholder,Converted from IBM/Aliyun GDB public dataset
+n:0310,claim,"C42499 ($97, 2017-08-26)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0311,claim,"C81643 ($9,419, 2014-08-08)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0312,org,S15123 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0313,org,S15277 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0314,claim,"C44755 ($260, 2015-05-29)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0315,person,"PI21686 (SHIRLENE SHIRLENE, RISK=35)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0316,person,"PI27065 (HONG HONG, RISK=71)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0317,person,"PI19593 (WANETTA WANETTA, RISK=27)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0318,person,"PI23944 (ROBERT ROBERT, RISK=69)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0319,claim,"C68770 ($279,196, 2015-12-31)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0320,org,S18051 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0321,org,S17475 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0322,person,"PI18936 (EDIE EDIE, RISK=93)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0323,org,S17588 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0324,org,S10263 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0325,person,"PI20930 (EVANGELINE EVANGELINE, RISK=24)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0326,person,"PI20306 (BURL BURL, RISK=59)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0327,person,"PI24623 (JOYCE JOYCE, RISK=81)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0328,person,"PI21480 (MARLO MARLO, RISK=14)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0329,org,S12085 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0330,person,"PH1389 (ROCHELLE DIDAMO, RISK=28, HR=0)",0,bg_policyholder,Converted from IBM/Aliyun GDB public dataset
+n:0331,person,"PI21575 (CASEY CASEY, RISK=11)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0332,org,S16100 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0333,person,"PI20485 (STEPHAINE STEPHAINE, RISK=57)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0334,org,S16709 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0335,claim,"C23523 ($29, 2016-03-12)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0336,person,"PI22734 (ELLENA ELLENA, RISK=99)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0337,claim,"C67594 ($6,313, 2018-09-18)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0338,person,"PI25194 (ANNA ANNA, RISK=83)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0339,org,S18218 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0340,org,S13261 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0341,claim,"C24534 ($51,653, 2014-10-23)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0342,claim,"C60550 ($97,183, 2015-11-16)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0343,person,"PI27929 (MARYLIN MARYLIN, RISK=7)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0344,org,S10657 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0345,org,S16206 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0346,claim,"C44808 ($188,726, 2018-05-20)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0347,org,S16610 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0348,person,"PI28025 (SHARYN SHARYN, RISK=76)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0349,person,"PI27630 (ELOIS ELOIS, RISK=46)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0350,person,"PI22536 (FRANCIS FRANCIS, RISK=37)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0351,claim,"C70355 ($23, 2018-10-11)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0352,org,S10836 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0353,org,S15564 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0354,person,"PI18701 (LEONTINE LEONTINE, RISK=4)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0355,org,S18485 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0356,claim,"C31451 ($53,576, 2013-11-06)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0357,org,S16758 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0358,org,S15306 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0359,org,S13711 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0360,person,"PH3759 (KURTIS ALKEMA, RISK=78, HR=1)",0,ring_target,Converted from IBM/Aliyun GDB public dataset
+n:0361,claim,"C28785 ($26,267, 2013-02-13)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0362,org,S17434 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0363,org,S13331 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0364,person,"PI22125 (SELINA SELINA, RISK=97)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0365,person,"PI18899 (CRYSTA CRYSTA, RISK=99)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0366,org,S16787 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0367,org,S17873 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0368,person,"PI21858 (KRYSTEN KRYSTEN, RISK=56)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0369,person,"PI23407 (EMILIO EMILIO, RISK=22)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0370,claim,"C16029 ($651, 2013-10-12)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0371,claim,"C97208 ($49,105, 2016-08-17)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0372,person,"PI21587 (FREEMAN FREEMAN, RISK=18)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0373,claim,"C83286 ($57,635, 2018-03-07)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0374,person,"PI19424 (SHELTON SHELTON, RISK=88)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0375,org,S16948 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0376,person,"PI25089 (JETTIE JETTIE, RISK=3)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0377,claim,"C89235 ($9,366, 2014-04-07)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0378,org,S14316 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0379,person,"PI23938 (KAY KAY, RISK=75)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0380,claim,"C19520 ($538,133, 2014-03-01)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0381,claim,"C18129 ($21,486, 2013-01-23)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0382,org,S13596 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0383,person,"PI20547 (JOYE JOYE, RISK=69)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0384,claim,"C79511 ($8,356, 2013-03-29)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0385,org,S10330 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0386,claim,"C10054 ($699, 2013-08-02)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0387,org,S14777 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0388,claim,"C52532 ($9,937,742, 2017-09-19)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0389,person,"PI21847 (MARCIA MARCIA, RISK=7)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0390,org,S16243 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0391,org,S11039 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0392,claim,"C48228 ($2,166, 2015-06-02)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0393,org,S17070 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0394,org,S11422 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0395,person,"PI25225 (CARMELINA CARMELINA, RISK=86)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0396,person,"PI27660 (CLEVELAND CLEVELAND, RISK=16)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0397,org,S11633 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0398,org,S17521 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0399,claim,"C13057 ($6,204, 2014-03-27)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0400,org,S11613 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0401,claim,"C56417 ($2,522, 2016-04-22)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0402,person,"PI26100 (CHARLSIE CHARLSIE, RISK=8)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0403,person,"PI25486 (AZUCENA AZUCENA, RISK=76)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0404,org,S14803 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0405,person,"PI19816 (TENISHA TENISHA, RISK=53)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0406,claim,"C16136 ($26,594, 2015-09-12)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0407,claim,"C1043 ($51,549, 2018-08-14)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0408,person,"PI22945 (TAWANA TAWANA, RISK=68)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0409,person,"PI20299 (FELICITA FELICITA, RISK=72)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0410,claim,"C4203 ($8,273, 2016-05-18)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0411,person,"PI21311 (LONDA LONDA, RISK=29)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0412,person,"PI18796 (ETTA ETTA, RISK=49)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0413,person,"PI25210 (STEPHANY STEPHANY, RISK=81)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0414,org,S17247 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0415,org,S15467 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0416,org,S14139 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0417,org,S18185 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0418,claim,"C10104 ($20,395, 2015-04-10)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0419,claim,"C85644 ($714, 2015-04-12)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0420,claim,"C24740 ($9,483, 2014-03-06)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0421,claim,"C48134 ($89,022, 2016-10-03)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0422,person,"PI24898 (MERLE MERLE, RISK=30)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0423,claim,"C78868 ($22,412, 2015-04-05)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0424,org,S13482 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0425,org,S12379 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0426,org,S11456 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0427,claim,"C17440 ($8,834, 2016-03-11)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0428,person,"PI22279 (LESLEE LESLEE, RISK=81)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0429,person,"PI27860 (TORRIE TORRIE, RISK=33)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0430,person,"PI23163 (REID REID, RISK=79)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0431,person,"PH130 (HEIDY BRADWAY, RISK=6, HR=0)",0,bg_policyholder,Converted from IBM/Aliyun GDB public dataset
+n:0432,org,S18170 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0433,person,"PI21455 (JAY JAY, RISK=94)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0434,person,"PI26487 (JEFFIE JEFFIE, RISK=18)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0435,claim,"C43514 ($511,621, 2013-07-28)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0436,claim,"C22183 ($50,124, 2014-03-09)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0437,person,"PI20344 (CLEORA CLEORA, RISK=11)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0438,person,"PI27580 (NATALIA NATALIA, RISK=40)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0439,person,"PI26231 (VIOLETA VIOLETA, RISK=16)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0440,claim,"C1530 ($9,795,221, 2017-04-14)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0441,org,S16912 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0442,org,S16696 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0443,org,S13600 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0444,person,"PI27708 (JENNI JENNI, RISK=47)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0445,person,"PI21403 (SHIRL SHIRL, RISK=94)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0446,person,"PI26634 (TOMMYE TOMMYE, RISK=9)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0447,person,"PI19272 (KATIE KATIE, RISK=60)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0448,claim,"C36725 ($20,764, 2018-12-10)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0449,person,"PI28056 (ROMANA ROMANA, RISK=24)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0450,person,"PI24915 (CLARK CLARK, RISK=2)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0451,claim,"C72378 ($2,974, 2016-05-03)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0452,person,"PI24654 (LACY LACY, RISK=43)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0453,claim,"C61285 ($6,182, 2015-05-26)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0454,claim,"C64681 ($622,709, 2014-02-21)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0455,org,S11579 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0456,claim,"C39948 ($9,592,273, 2015-03-18)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0457,org,S12483 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0458,org,S16107 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0459,org,S10631 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0460,claim,"C56696 ($25,732, 2018-09-17)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0461,person,"PI19087 (JC JC, RISK=6)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0462,claim,"C92142 ($712, 2016-03-25)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0463,org,S11784 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0464,claim,"C22098 ($508, 2014-05-30)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0465,claim,"C93749 ($2,949, 2014-05-31)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0466,claim,"C71827 ($8,783, 2016-04-16)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0467,claim,"C93129 ($240,120, 2014-12-19)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0468,person,"PI27170 (ELENI ELENI, RISK=63)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0469,claim,"C89751 ($525,251, 2014-07-15)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0470,claim,"C40389 ($584,256, 2017-04-06)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0471,person,"PI27490 (AHMAD AHMAD, RISK=56)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0472,claim,"C27446 ($20,286, 2016-11-19)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0473,org,S14114 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0474,org,S17698 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0475,person,"PI19495 (SAVANNAH SAVANNAH, RISK=60)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0476,org,S16624 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0477,claim,"C28718 ($52,858, 2015-12-04)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0478,person,"PI22897 (RUTHANN RUTHANN, RISK=38)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0479,claim,"C31366 ($732, 2015-03-22)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0480,person,"PH1247 (RACHELLE COCKMAN, RISK=29, HR=0)",0,bg_policyholder,Converted from IBM/Aliyun GDB public dataset
+n:0481,person,"PI18943 (MADALINE MADALINE, RISK=54)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0482,org,S14705 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0483,org,S14041 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0484,person,"PI20488 (LEANNA LEANNA, RISK=51)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0485,person,"PI25045 (ALIDA ALIDA, RISK=71)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0486,person,"PI27190 (FRANKIE FRANKIE, RISK=1)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0487,org,S10447 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0488,org,S16641 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0489,org,S11341 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0490,org,S16923 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0491,org,S10448 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0492,org,S16395 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0493,claim,"C81957 ($6,046, 2013-11-03)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0494,person,"PI24663 (AUNDREA AUNDREA, RISK=72)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0495,org,S13394 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0496,claim,"C20113 ($562, 2018-10-03)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0497,person,"PI25367 (TIJUANA TIJUANA, RISK=12)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0498,person,"PI21764 (GEORGEANN GEORGEANN, RISK=59)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0499,person,"PI23712 (MIRTA MIRTA, RISK=55)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0500,org,S11292 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0501,claim,"C25728 ($268,575, 2018-06-04)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0502,org,S12160 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0503,org,S16272 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0504,person,"PI20407 (SUNSHINE SUNSHINE, RISK=9)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0505,person,"PI20649 (LORIANN LORIANN, RISK=31)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0506,org,S17809 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0507,org,S14113 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0508,person,"PI25294 (IRENA IRENA, RISK=95)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0509,claim,"C4377 ($9,987,487, 2013-05-24)",0,ring_claim,Converted from IBM/Aliyun GDB public dataset
+n:0510,claim,"C37816 ($6,817, 2014-06-16)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0511,claim,"C48197 ($88, 2013-03-01)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0512,claim,"C65252 ($22,508, 2015-05-04)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0513,person,"PI21708 (KEN KEN, RISK=87)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0514,org,S12597 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0515,person,"PI20137 (CHERRYL CHERRYL, RISK=82)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0516,person,"PI25980 (TILDA TILDA, RISK=73)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0517,claim,"C96216 ($56,514, 2016-07-28)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0518,org,S11425 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0519,person,"PI26548 (LAUNA LAUNA, RISK=17)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0520,claim,"C32844 ($35, 2013-07-27)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0521,claim,"C3844 ($22,907, 2018-09-12)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0522,person,"PI21694 (KEELY KEELY, RISK=20)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0523,claim,"C64034 ($548,921, 2013-02-13)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0524,org,S14132 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0525,claim,"C31680 ($235,200, 2016-09-05)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0526,claim,"C55420 ($22,247, 2014-01-31)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0527,org,S12414 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0528,person,"PH2806 (DEVORA SCHAER, RISK=6, HR=0)",0,bg_policyholder,Converted from IBM/Aliyun GDB public dataset
+n:0529,claim,"C72183 ($9,787,286, 2014-01-31)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0530,claim,"C6696 ($538,304, 2015-11-26)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0531,person,"PI23824 (ROLLAND ROLLAND, RISK=8)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0532,person,"PI28249 (JOANNE JOANNE, RISK=42)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0533,person,"PH1 (HIEN AR, RISK=2, HR=0)",0,ring_target,Converted from IBM/Aliyun GDB public dataset
+n:0534,person,"PI19785 (MICHA MICHA, RISK=22)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0535,person,"PI22660 (IGNACIO IGNACIO, RISK=53)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0536,org,S15959 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0537,person,"PI20805 (EMA EMA, RISK=46)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0538,claim,"C17149 ($2,523, 2013-06-02)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0539,person,"PI23096 (ADRIANE ADRIANE, RISK=28)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0540,person,"PI20436 (TIMMY TIMMY, RISK=85)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0541,person,"PI26978 (MOSE MOSE, RISK=89)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0542,claim,"C50382 ($543, 2017-10-26)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0543,org,S17672 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0544,person,"PI20225 (JOYA JOYA, RISK=38)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0545,org,S16390 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0546,person,"PI28638 (THERON THERON, RISK=21)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0547,claim,"C81655 ($57,216, 2014-02-04)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0548,org,S14618 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0549,claim,"C5999 ($51,149, 2015-12-16)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0550,org,S18094 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0551,person,"PI22012 (KIMBRA KIMBRA, RISK=3)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0552,org,S18325 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0553,claim,"C72626 ($25,549, 2014-07-22)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0554,claim,"C29587 ($614, 2013-04-16)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0555,person,"PI24875 (CHANEL CHANEL, RISK=37)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0556,org,S12066 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0557,org,S17913 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0558,person,"PI24058 (AMANDA AMANDA, RISK=15)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0559,person,"PI27808 (MINA MINA, RISK=81)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0560,claim,"C96503 ($967,009, 2013-01-03)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0561,claim,"C20568 ($248,384, 2013-02-15)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0562,claim,"C3766 ($441, 2014-11-16)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0563,org,S11249 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0564,claim,"C15706 ($523,563, 2013-02-10)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0565,claim,"C22131 ($940, 2017-09-16)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0566,claim,"C33931 ($979,125, 2014-10-24)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0567,org,S18644 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0568,person,"PH9428 (SHANTEL FRUSCIANTE, RISK=6, HR=0)",0,bg_policyholder,Converted from IBM/Aliyun GDB public dataset
+n:0569,person,"PI22942 (DONNA DONNA, RISK=70)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0570,person,"PI23283 (GILMA GILMA, RISK=19)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0571,person,"PI20192 (SHARICE SHARICE, RISK=21)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0572,person,"PI19878 (SHARELL SHARELL, RISK=50)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0573,claim,"C25772 ($8,817, 2014-10-12)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0574,org,S16389 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0575,claim,"C43348 ($2,814, 2017-10-02)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0576,person,Patient 11279,0,patient,Converted from IBM/Aliyun GDB public dataset
+n:0577,person,"PI19856 (SUZY SUZY, RISK=43)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0578,person,"PI26347 (NOAH NOAH, RISK=84)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0579,person,"PI28062 (TRESSIE TRESSIE, RISK=16)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0580,person,"PI26583 (VERNICE VERNICE, RISK=48)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0581,person,"PI27088 (KARON KARON, RISK=99)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0582,person,"PH5331 (LEIGHA PINCUS, RISK=17, HR=0)",0,bg_policyholder,Converted from IBM/Aliyun GDB public dataset
+n:0583,claim,"C26586 ($189,190, 2013-12-28)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0584,person,"PI19523 (MARYROSE MARYROSE, RISK=5)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0585,org,S14733 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0586,claim,"C18533 ($766, 2018-01-12)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0587,org,S12630 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0588,org,S11326 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0589,claim,"C71461 ($17, 2014-04-11)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0590,claim,"C99923 ($18,992, 2013-09-27)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0591,org,S15619 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0592,person,"PI23725 (LONG LONG, RISK=96)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0593,claim,"C86113 ($9,946,593, 2017-09-20)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0594,claim,"C26294 ($18,790, 2014-01-25)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0595,claim,"C74316 ($25,769, 2014-12-24)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0596,claim,"C73198 ($9,837, 2017-04-05)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0597,org,S14906 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0598,org,S13153 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0599,claim,"C54898 ($57,650, 2016-11-05)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0600,person,"PI19651 (TIA TIA, RISK=56)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0601,org,S10478 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0602,person,"PI22250 (MILAGRO MILAGRO, RISK=54)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0603,claim,"C70704 ($188,903, 2017-07-17)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0604,person,"PI25080 (TANA TANA, RISK=55)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0605,claim,"C32592 ($25,852, 2018-09-07)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0606,claim,"C88613 ($378, 2016-06-08)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0607,person,"PI23008 (RANDY RANDY, RISK=96)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0608,claim,"C13906 ($27,857, 2015-10-12)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0609,claim,"C15026 ($25,538, 2013-12-19)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0610,org,S13790 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0611,person,"PI26696 (OZELLA OZELLA, RISK=58)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0612,person,"PI25877 (SONJA SONJA, RISK=51)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0613,claim,"C77986 ($27,523, 2015-02-22)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0614,claim,"C95195 ($24,292, 2017-12-10)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0615,person,"PI22049 (JANEL JANEL, RISK=0)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0616,claim,"C92180 ($917, 2018-12-12)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0617,org,S12410 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0618,claim,"C81614 ($23,531, 2015-10-26)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0619,claim,"C93609 ($980,132, 2015-10-03)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0620,org,S12604 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0621,org,S14793 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0622,claim,"C35238 ($18,310, 2015-06-11)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0623,claim,"C26700 ($2,082, 2017-10-13)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0624,claim,"C46553 ($509, 2013-09-27)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0625,claim,"C27419 ($18,268, 2014-02-03)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0626,claim,"C70759 ($212,812, 2016-08-01)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0627,person,"PH1294 (FLETCHER PACOL, RISK=28, HR=0)",0,bg_policyholder,Converted from IBM/Aliyun GDB public dataset
+n:0628,org,S18117 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0629,org,S11596 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0630,claim,"C36337 ($24,946, 2017-12-31)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0631,org,S15523 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0632,org,S14785 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0633,claim,"C67376 ($621,512, 2017-07-18)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0634,person,"PI28552 (LORALEE LORALEE, RISK=28)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0635,org,S10118 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0636,claim,"C30855 ($2, 2013-03-07)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0637,org,S14791 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0638,person,"PI27707 (ROSARIO ROSARIO, RISK=91)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0639,person,"PH11328 (Jena Bradley, RISK=7, HR=0)",0,ring_target,Converted from IBM/Aliyun GDB public dataset
+n:0640,person,"PI28611 (LAVERNE LAVERNE, RISK=79)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0641,org,S16061 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0642,org,S11868 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0643,claim,"C99830 ($51,250, 2014-01-24)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0644,claim,"C93010 ($97, 2014-03-20)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0645,org,S17656 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0646,claim,"C67326 ($756, 2014-04-06)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0647,org,S14303 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0648,person,"PI25150 (ANDRIA ANDRIA, RISK=50)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0649,org,S18405 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0650,claim,"C53113 ($257,369, 2018-02-02)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0651,claim,"C1860 ($18,030, 2016-06-18)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0652,org,S16677 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0653,org,S13520 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0654,org,S15813 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0655,claim,"C12665 ($237,861, 2015-05-10)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0656,person,"PI21917 (MYRTIE MYRTIE, RISK=18)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0657,claim,"C28794 ($51,055, 2018-03-06)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0658,person,"PI24573 (FEDERICO FEDERICO, RISK=70)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0659,org,S11700 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0660,person,"PI23490 (MERNA MERNA, RISK=81)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0661,claim,"C70917 ($84, 2018-11-23)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0662,person,"PI21421 (ALIDA ALIDA, RISK=97)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0663,person,"PI27025 (BRAIN BRAIN, RISK=80)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0664,claim,"C68380 ($722, 2013-12-15)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0665,person,"PI26371 (BRANT BRANT, RISK=18)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0666,person,"PI22199 (STEVIE STEVIE, RISK=0)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0667,person,"PI25591 (JONG JONG, RISK=63)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0668,claim,"C56450 ($6,845, 2014-10-26)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0669,claim,"C51151 ($24,581, 2016-02-06)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0670,org,S14878 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0671,org,S18371 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0672,claim,"C99444 ($7,996, 2015-06-25)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0673,person,"PI20165 (TAMEKA TAMEKA, RISK=80)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0674,person,"PI21168 (MARIS MARIS, RISK=90)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0675,claim,"C10262 ($21,209, 2017-09-23)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0676,claim,"C1281 ($7,906, 2015-10-28)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0677,org,S16807 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0678,org,S15020 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0679,person,"PI23918 (MERIDETH MERIDETH, RISK=69)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0680,org,S15822 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0681,org,S15693 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0682,claim,"C44341 ($80,154, 2018-09-10)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0683,person,"PI25422 (CHRISTAL CHRISTAL, RISK=28)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0684,person,"PH1203 (NELLE COCKERELL, RISK=20, HR=0)",0,bg_policyholder,Converted from IBM/Aliyun GDB public dataset
+n:0685,person,"PI23917 (CYNDY CYNDY, RISK=85)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0686,person,"PI21271 (DREW DREW, RISK=0)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0687,org,S15835 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0688,person,"PI25040 (VENITA VENITA, RISK=80)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0689,person,"PI22848 (LORI LORI, RISK=40)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0690,person,"PI19273 (JIMMY JIMMY, RISK=49)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0691,org,S14214 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0692,claim,"C33361 ($21,719, 2015-02-12)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0693,person,"PI20099 (DOMENIC DOMENIC, RISK=93)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0694,person,"PH5 (LONDA KA, RISK=96, HR=1)",0,ring_target,Converted from IBM/Aliyun GDB public dataset
+n:0695,person,"PI28490 (JAME JAME, RISK=15)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0696,org,S15574 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0697,org,S11189 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0698,person,"PI23311 (ANDRE ANDRE, RISK=85)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0699,org,S11228 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0700,person,"PI22934 (MICKIE MICKIE, RISK=30)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0701,org,S11399 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0702,org,S18203 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0703,org,S11384 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0704,person,"PI24813 (BRITTNI BRITTNI, RISK=33)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0705,person,"PI22890 (CORNELIA CORNELIA, RISK=44)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0706,claim,"C26455 ($61,747, 2014-05-26)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0707,person,"PI24693 (RENAY RENAY, RISK=32)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0708,claim,"C73350 ($980,956, 2016-02-08)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0709,claim,"C76684 ($75, 2014-02-19)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0710,person,"PH1410 (REGINE HODDE, RISK=48, HR=0)",0,bg_policyholder,Converted from IBM/Aliyun GDB public dataset
+n:0711,claim,"C1967 ($56,276, 2018-10-04)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0712,person,"PI19190 (IONE IONE, RISK=46)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0713,claim,"C69050 ($6,395, 2017-07-09)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0714,person,"PI27532 (BLOSSOM BLOSSOM, RISK=54)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0715,claim,"C92154 ($65,133, 2017-04-12)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0716,org,S13358 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0717,person,"PI25385 (LU LU, RISK=75)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0718,org,S14741 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0719,org,S13467 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0720,claim,"C91613 ($18,743, 2018-02-26)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0721,person,"PI28164 (EMOGENE EMOGENE, RISK=16)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0722,person,"PI25091 (EDITH EDITH, RISK=2)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0723,org,S17013 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0724,claim,"C59736 ($9,802, 2016-10-27)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0725,person,"PI18950 (ABBIE ABBIE, RISK=78)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0726,claim,"C84148 ($59,620, 2015-08-02)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0727,org,S11492 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0728,org,S12071 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0729,claim,"C18674 ($586, 2016-04-11)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0730,org,S14737 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0731,claim,"C54251 ($79,818, 2015-05-28)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0732,org,S10069 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0733,person,"PI21873 (EDMUNDO EDMUNDO, RISK=68)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0734,org,S10045 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0735,person,"PH2536 (RENATO PAFUNDI, RISK=49, HR=0)",0,bg_policyholder,Converted from IBM/Aliyun GDB public dataset
+n:0736,person,"PH4828 (LIDIA ALLWARDT, RISK=3, HR=0)",0,bg_policyholder,Converted from IBM/Aliyun GDB public dataset
+n:0737,person,"PI20642 (TWANA TWANA, RISK=15)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0738,person,"PI26847 (CATERINA CATERINA, RISK=89)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0739,org,S14468 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0740,person,"PI19986 (PANSY PANSY, RISK=97)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0741,person,"PI25884 (ALLENE ALLENE, RISK=86)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0742,person,"PH9663 (PEARLINE ROW, RISK=12, HR=0)",0,bg_policyholder,Converted from IBM/Aliyun GDB public dataset
+n:0743,org,S12585 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0744,org,S14808 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0745,claim,"C12171 ($24,158, 2017-09-08)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0746,org,S10642 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0747,org,S10961 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0748,claim,"C10160 ($652, 2018-06-04)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0749,person,"PI28495 (DARBY DARBY, RISK=66)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0750,org,S18322 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0751,claim,"C73809 ($962, 2014-03-16)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0752,person,"PI20605 (PORTER PORTER, RISK=55)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0753,claim,"C11652 ($2,046, 2014-08-25)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0754,org,S18655 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0755,person,"PI18734 (MALCOM MALCOM, RISK=85)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0756,org,S16789 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0757,person,"PI20919 (BEVERLEY BEVERLEY, RISK=3)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0758,claim,"C78111 ($719, 2017-05-10)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0759,claim,"C18999 ($79, 2018-09-15)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0760,person,"PI26714 (JANENE JANENE, RISK=17)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0761,org,S13896 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0762,claim,"C15125 ($6,780, 2017-12-25)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0763,person,"PI19085 (LOUIE LOUIE, RISK=9)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0764,org,S14585 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0765,claim,"C65617 ($9, 2016-04-15)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0766,person,"PI21066 (KAMALA KAMALA, RISK=66)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0767,person,"PI28254 (CHRISTIE CHRISTIE, RISK=23)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0768,person,"PI22156 (MARQUIS MARQUIS, RISK=58)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0769,person,"PI25463 (TAMISHA TAMISHA, RISK=44)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0770,person,"PH1426 (RICH MADDIN, RISK=12, HR=0)",0,bg_policyholder,Converted from IBM/Aliyun GDB public dataset
+n:0771,person,"PI21856 (TAWNY TAWNY, RISK=82)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0772,person,"PI28415 (MY MY, RISK=56)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0773,person,"PI24483 (SHAUNDA SHAUNDA, RISK=4)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0774,person,"PI19992 (JACQUELYNN JACQUELYNN, RISK=30)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0775,claim,"C49096 ($7,177, 2013-06-17)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0776,person,"PI27290 (CARMELINA CARMELINA, RISK=15)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0777,claim,"C28058 ($980,071, 2014-07-05)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0778,person,"PI27926 (BOYD BOYD, RISK=88)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0779,org,S14586 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0780,org,S18389 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0781,claim,"C98692 ($272,884, 2016-02-19)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0782,person,"PH1521 (MIGUELINA LEDET, RISK=16, HR=0)",0,bg_policyholder,Converted from IBM/Aliyun GDB public dataset
+n:0783,org,S11828 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0784,org,S13464 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0785,org,S14804 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0786,person,"PI26157 (VERNELL VERNELL, RISK=44)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0787,org,S15003 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0788,org,S15639 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0789,org,S10050 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0790,org,S18252 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0791,org,S18635 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0792,person,"PI25512 (EVE EVE, RISK=29)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0793,claim,"C10882 ($24, 2016-12-24)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0794,claim,"C94069 ($538, 2018-09-16)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0795,claim,"C21335 ($247,896, 2014-06-10)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0796,claim,"C27719 ($25,842, 2015-12-27)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0797,org,S15049 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0798,claim,"C57171 ($438, 2014-03-29)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0799,org,S11000 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0800,claim,"C69785 ($95,437, 2017-08-24)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0801,org,S18150 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0802,org,S14404 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0803,person,"PI20996 (PRISCILLA PRISCILLA, RISK=56)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0804,person,"PH1371 (LUCIANA HUDACH, RISK=38, HR=0)",0,bg_policyholder,Converted from IBM/Aliyun GDB public dataset
+n:0805,org,S10204 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0806,org,S12051 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0807,claim,"C13293 ($22,769, 2016-06-12)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0808,org,S15727 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0809,org,S11219 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0810,claim,"C54647 ($98,813, 2013-08-08)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0811,claim,"C81715 ($57,697, 2013-02-01)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0812,org,S16499 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0813,claim,"C44871 ($9,279, 2014-10-11)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0814,person,"PI20866 (CLETA CLETA, RISK=56)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0815,person,"PI24260 (DAYLE DAYLE, RISK=50)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0816,claim,"C8951 ($3, 2014-07-14)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0817,claim,"C37297 ($50, 2016-07-05)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0818,org,S17963 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0819,person,"PI22659 (JESICA JESICA, RISK=53)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0820,claim,"C23392 ($182,189, 2015-10-23)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0821,org,S16663 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0822,person,"PI28346 (LORRIE LORRIE, RISK=55)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0823,claim,"C11622 ($982,238, 2017-11-12)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0824,org,S13472 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0825,claim,"C14924 ($54,072, 2017-05-07)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0826,person,"PI26047 (TAMESHA TAMESHA, RISK=84)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0827,person,"PI26849 (ILEANA ILEANA, RISK=99)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0828,org,S10112 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0829,person,"PI23336 (LAVON LAVON, RISK=5)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0830,claim,"C22978 ($502,649, 2016-11-17)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0831,person,"PI22300 (LACEY LACEY, RISK=41)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0832,claim,"C28963 ($534,159, 2016-07-30)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0833,claim,"C17503 ($8,938, 2018-07-29)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0834,person,"PI25982 (KAY KAY, RISK=70)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0835,claim,"C74449 ($9,126, 2017-04-01)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0836,claim,"C40361 ($186,822, 2014-08-10)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0837,person,"PI26589 (SHELBY SHELBY, RISK=66)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0838,claim,"C3990 ($7,638, 2013-10-16)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0839,org,S12796 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0840,person,"PI27913 (ANABEL ANABEL, RISK=16)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0841,org,S16679 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0842,person,"PI20095 (JEREMIAH JEREMIAH, RISK=7)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0843,person,"PI26061 (IESHA IESHA, RISK=24)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0844,claim,"C51079 ($20,250, 2018-07-01)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0845,person,"PI20484 (MARQUETTA MARQUETTA, RISK=41)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0846,claim,"C39259 ($24,857, 2013-10-26)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0847,claim,"C80899 ($93, 2017-11-01)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0848,claim,"C98510 ($58,842, 2013-12-10)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0849,claim,"C40421 ($23,579, 2018-01-30)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0850,person,"PI20893 (BRETT BRETT, RISK=97)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0851,org,S11848 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0852,org,S12217 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0853,org,S11095 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0854,org,S17564 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0855,person,"PI24219 (CLEMENCIA CLEMENCIA, RISK=18)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0856,claim,"C31272 ($242,842, 2017-07-27)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0857,claim,"C74326 ($519,141, 2014-12-14)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0858,person,"PI19676 (PAMELLA PAMELLA, RISK=73)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0859,claim,"C69613 ($55,311, 2016-03-29)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0860,claim,"C59439 ($9,878, 2015-05-11)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0861,claim,"C89759 ($27,905, 2014-08-12)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0862,org,S10418 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0863,org,S17197 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0864,person,"PI28313 (JEREMY JEREMY, RISK=35)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0865,claim,"C25404 ($62,871, 2015-03-09)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0866,org,S14338 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0867,person,"PI22128 (SHONA SHONA, RISK=71)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0868,claim,"C83542 ($21, 2016-05-23)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0869,person,"PI19500 (ASIA ASIA, RISK=53)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0870,claim,"C28294 ($21, 2013-05-04)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0871,org,S11136 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0872,org,S18328 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0873,claim,"C2445 ($540,483, 2016-11-17)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0874,org,S14931 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0875,claim,"C35146 ($313, 2017-03-09)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0876,person,"PH9421 (SHAREN NOURY, RISK=40, HR=0)",0,bg_policyholder,Converted from IBM/Aliyun GDB public dataset
+n:0877,person,"PI22298 (SHARITA SHARITA, RISK=74)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0878,org,S18395 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0879,claim,"C62502 ($5,780, 2015-09-14)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0880,person,"PI27382 (RESSIE RESSIE, RISK=40)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0881,org,S13513 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0882,person,"PI26088 (SALLEY SALLEY, RISK=22)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0883,claim,"C98987 ($580,154, 2018-07-31)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0884,org,S11485 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0885,claim,"C41958 ($6,783, 2013-03-24)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0886,claim,"C97009 ($92,587, 2018-06-20)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0887,org,S13819 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0888,claim,"C76765 ($2,624, 2015-12-25)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0889,person,"PH1014 (WILLIE DECASTRO, RISK=13, HR=0)",0,bg_policyholder,Converted from IBM/Aliyun GDB public dataset
+n:0890,claim,"C42169 ($827, 2018-11-30)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0891,person,"PI22872 (DOLORES DOLORES, RISK=74)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0892,claim,"C69395 ($8,585, 2013-05-18)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0893,org,S12687 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0894,person,"PI21307 (EARLINE EARLINE, RISK=37)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0895,org,S17270 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0896,org,S18549 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0897,person,"PI25924 (FRANCESCA FRANCESCA, RISK=61)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0898,person,"PI19817 (TAINA TAINA, RISK=70)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0899,claim,"C67323 ($6,392, 2013-07-25)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0900,org,S11175 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0901,person,"PI25098 (JENNIFER JENNIFER, RISK=57)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0902,person,"PI20524 (YEE YEE, RISK=70)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0903,org,S11916 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0904,org,S15063 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0905,claim,"C30381 ($51,594, 2016-02-03)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0906,claim,"C85211 ($7,907, 2016-05-13)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0907,claim,"C66618 ($975,585, 2017-03-20)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0908,claim,"C48708 ($2,322, 2014-10-23)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0909,claim,"C82491 ($6,691, 2013-10-24)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0910,person,"PH7447 (SUNG BORKIN, RISK=28, HR=0)",0,bg_policyholder,Converted from IBM/Aliyun GDB public dataset
+n:0911,person,"PH1409 (MISSY RADDATZ, RISK=17, HR=0)",0,bg_policyholder,Converted from IBM/Aliyun GDB public dataset
+n:0912,org,S17264 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0913,person,"PI20738 (MORGAN MORGAN, RISK=79)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0914,person,"PI19967 (STACY STACY, RISK=60)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0915,person,"PI25430 (CECIL CECIL, RISK=34)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0916,claim,"C15760 ($203,046, 2017-09-23)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0917,claim,"C73358 ($18,160, 2015-08-03)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0918,org,S17357 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0919,person,"PI22205 (BARB BARB, RISK=4)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0920,person,"PI24291 (MONIKA MONIKA, RISK=21)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0921,org,S11639 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0922,person,"PI23851 (BRUCE BRUCE, RISK=92)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0923,person,"PI27465 (SARITA SARITA, RISK=70)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0924,claim,"C2320 ($794, 2015-06-03)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0925,person,"PI28538 (DAHLIA DAHLIA, RISK=93)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0926,org,S12577 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0927,person,"PI24145 (FRANKLYN FRANKLYN, RISK=98)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0928,org,S10928 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0929,person,"PI28505 (NANNIE NANNIE, RISK=47)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0930,person,"PI18843 (PRICILLA PRICILLA, RISK=92)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0931,claim,"C78070 ($275,338, 2015-12-13)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0932,org,S16837 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0933,org,S10627 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0934,org,S14322 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0935,claim,"C36876 ($963,347, 2017-04-12)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0936,org,S16481 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0937,person,"PI21060 (KALI KALI, RISK=88)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0938,claim,"C32215 ($2,337, 2015-08-14)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0939,person,"PI25246 (MOON MOON, RISK=68)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0940,org,S16721 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0941,person,"PI19938 (LAURAN LAURAN, RISK=9)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0942,person,"PI19285 (MARIANA MARIANA, RISK=66)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0943,claim,"C54058 ($51,538, 2015-07-19)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0944,claim,"C94693 ($7,400, 2015-05-09)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0945,claim,"C63882 ($2,560, 2015-04-04)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0946,claim,"C3466 ($751, 2016-02-19)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0947,org,S12912 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0948,person,"PI19873 (BILLY BILLY, RISK=83)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0949,person,"PI28276 (NIESHA NIESHA, RISK=84)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0950,person,"PI22742 (ALVARO ALVARO, RISK=24)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0951,value,Routine Claim Amount (< $250k),0,amount_tier,Converted from IBM/Aliyun GDB public dataset
+n:0952,person,"PI20652 (CHERISE CHERISE, RISK=8)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0953,person,"PI27671 (DOLLIE DOLLIE, RISK=97)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0954,person,"PI23450 (CARTER CARTER, RISK=70)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0955,person,"PI22411 (MAHALIA MAHALIA, RISK=5)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0956,person,"PI18968 (GUILLERMINA GUILLERMINA, RISK=12)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0957,claim,"C13367 ($9,753, 2015-05-13)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0958,claim,"C35421 ($18,030, 2013-07-04)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0959,claim,"C87005 ($18,162, 2018-02-01)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0960,person,"PI19375 (PORTIA PORTIA, RISK=42)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0961,org,S17479 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0962,org,S13186 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0963,org,S13029 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0964,claim,"C28225 ($27,240, 2016-12-07)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0965,claim,"C13696 ($519,526, 2017-04-21)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0966,claim,"C72370 ($50,874, 2013-07-23)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0967,person,"PI28297 (REGENIA REGENIA, RISK=69)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0968,person,"PI26418 (THELMA THELMA, RISK=89)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0969,person,"PI23230 (BRITTNI BRITTNI, RISK=64)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0970,person,"PI27590 (ASLEY ASLEY, RISK=1)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0971,person,"PI22821 (BLONDELL BLONDELL, RISK=56)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0972,org,S12867 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0973,org,S18046 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0974,claim,"C4347 ($27,291, 2015-07-31)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0975,person,"PI25455 (TUAN TUAN, RISK=11)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0976,claim,"C38059 ($552,617, 2014-12-17)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0977,claim,"C11508 ($25,575, 2014-02-07)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0978,org,S12451 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0979,org,S11205 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0980,claim,"C32814 ($2,250, 2013-04-23)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0981,person,"PI26294 (DEANNE DEANNE, RISK=6)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0982,claim,"C92157 ($60,419, 2015-07-29)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0983,claim,"C58559 ($5,383, 2017-02-17)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0984,claim,"C34486 ($6,224, 2018-02-04)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0985,claim,"C86177 ($993,347, 2018-02-26)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0986,org,S12695 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0987,claim,"C34050 ($971,160, 2017-04-06)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0988,claim,"C43210 ($51,617, 2016-11-13)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0989,org,S11360 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:0990,claim,"C91816 ($24,964, 2014-08-04)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0991,claim,"C98336 ($21,459, 2014-04-12)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0992,claim,"C31298 ($2,844, 2017-11-19)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0993,person,"PI19565 (REIKO REIKO, RISK=84)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0994,person,"PI24752 (GLORY GLORY, RISK=23)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0995,claim,"C90153 ($62,397, 2015-12-15)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0996,claim,"C98498 ($2,709, 2016-10-31)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0997,person,"PI26117 (ROSEANNE ROSEANNE, RISK=75)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:0998,claim,"C66340 ($61,830, 2015-09-07)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:0999,claim,"C89957 ($7,862, 2015-02-14)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1000,claim,"C41156 ($988, 2016-03-16)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1001,claim,"C45997 ($21,033, 2018-07-15)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1002,person,"PI26133 (SAMUAL SAMUAL, RISK=23)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1003,org,S15272 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1004,org,S17370 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1005,org,S14324 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1006,person,"PH5286 (VELVA DUNCAN, RISK=35, HR=0)",0,bg_policyholder,Converted from IBM/Aliyun GDB public dataset
+n:1007,person,"PI27881 (MEAGAN MEAGAN, RISK=74)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1008,person,"PI22723 (CARITA CARITA, RISK=32)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1009,claim,"C36391 ($5,319, 2015-04-04)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1010,person,"PI19169 (LUKE LUKE, RISK=85)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1011,person,"PI19806 (PAT PAT, RISK=90)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1012,claim,"C29396 ($2,429, 2018-03-13)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1013,person,"PI27102 (ADELLA ADELLA, RISK=21)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1014,claim,"C85779 ($8,709, 2017-01-16)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1015,org,S15122 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1016,org,S12728 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1017,org,S17926 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1018,person,"PI23642 (LEEANNE LEEANNE, RISK=42)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1019,claim,"C4995 ($58,167, 2017-04-21)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1020,org,S11822 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1021,claim,"C96545 ($9,710,684, 2014-08-05)",0,ring_claim,Converted from IBM/Aliyun GDB public dataset
+n:1022,org,S17999 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1023,org,S10304 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1024,claim,"C92550 ($52,040, 2013-02-15)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1025,person,"PI18841 (TAWNYA TAWNYA, RISK=13)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1026,person,"PI24457 (OTHA OTHA, RISK=19)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1027,claim,"C14916 ($2,894, 2017-12-25)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1028,org,S11704 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1029,org,S16463 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1030,org,S11475 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1031,org,S11933 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1032,person,"PI21572 (LAEL LAEL, RISK=47)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1033,org,S11966 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1034,person,"PI26575 (ONIE ONIE, RISK=56)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1035,org,S17373 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1036,org,S15143 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1037,claim,"C6335 ($69,539, 2016-03-09)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1038,org,S13537 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1039,person,"PH7489 (DUDLEY CARLEN, RISK=27, HR=0)",0,bg_policyholder,Converted from IBM/Aliyun GDB public dataset
+n:1040,claim,"C46993 ($53,777, 2014-08-15)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1041,person,"PI21942 (DACIA DACIA, RISK=95)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1042,person,"PI26792 (LAVONNE LAVONNE, RISK=7)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1043,person,"PI25866 (TAWANNA TAWANNA, RISK=72)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1044,person,"PI18687 (AMEE AMEE, RISK=82)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1045,claim,"C24489 ($53,324, 2014-06-19)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1046,org,S10814 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1047,person,"PI22379 (GLORY GLORY, RISK=79)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1048,person,"PI19943 (MATILDE MATILDE, RISK=56)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1049,claim,"C36859 ($47, 2016-02-02)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1050,person,"PI23178 (JANYCE JANYCE, RISK=6)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1051,person,"PI21363 (ISOBEL ISOBEL, RISK=34)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1052,claim,"C87369 ($62,117, 2018-05-28)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1053,person,"PI19415 (PHUNG PHUNG, RISK=26)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1054,claim,"C15161 ($25,706, 2016-04-13)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1055,person,"PI19681 (KASIE KASIE, RISK=86)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1056,person,"PI26062 (STARR STARR, RISK=95)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1057,person,"PH8788 (BRIGETTE GATHJE, RISK=50, HR=0)",0,bg_policyholder,Converted from IBM/Aliyun GDB public dataset
+n:1058,person,"PI23013 (BULA BULA, RISK=3)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1059,org,S12394 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1060,person,"PI22757 (GENE GENE, RISK=29)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1061,claim,"C1772 ($988,586, 2017-10-26)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1062,claim,"C68089 ($57,276, 2014-02-16)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1063,person,"PI20397 (NIA NIA, RISK=93)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1064,person,"PI22188 (LONG LONG, RISK=58)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1065,org,S10328 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1066,claim,"C94652 ($6,024, 2017-10-27)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1067,person,"PI28161 (APRYL APRYL, RISK=43)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1068,claim,"C40116 ($20,472, 2015-11-03)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1069,org,S14698 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1070,org,S11908 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1071,person,"PI23494 (LINDA LINDA, RISK=97)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1072,person,"PI28537 (COLETTA COLETTA, RISK=82)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1073,org,S10967 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1074,person,"PI19626 (ALI ALI, RISK=36)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1075,org,S15430 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1076,org,S13435 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1077,person,"PI25936 (ELLIOTT ELLIOTT, RISK=78)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1078,person,"PI22827 (SHASTA SHASTA, RISK=89)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1079,org,S11382 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1080,person,"PI22825 (DIONNE DIONNE, RISK=9)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1081,claim,"C63655 ($2,059, 2017-10-27)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1082,org,S16467 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1083,claim,"C39693 ($9,050, 2016-07-07)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1084,claim,"C46387 ($964, 2018-04-12)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1085,org,S15782 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1086,org,S17420 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1087,person,"PI28635 (ADRIANA ADRIANA, RISK=60)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1088,person,"PH1097 (ROBERTO LACHENAUER, RISK=15, HR=0)",0,bg_policyholder,Converted from IBM/Aliyun GDB public dataset
+n:1089,claim,"C86160 ($553,899, 2013-03-07)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1090,claim,"C29174 ($18,357, 2015-02-24)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1091,person,"PI23189 (FELICIA FELICIA, RISK=10)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1092,org,S17861 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1093,org,S12031 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1094,person,"PI23014 (LYNDON LYNDON, RISK=27)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1095,claim,"C10733 ($762, 2018-04-06)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1096,claim,"C33482 ($2,310, 2017-03-18)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1097,person,"PI23989 (ERYN ERYN, RISK=29)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1098,org,S15918 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1099,org,S11128 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1100,org,S12474 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1101,org,S17408 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1102,claim,"C92289 ($273,775, 2015-02-17)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1103,claim,"C17212 ($727, 2018-12-11)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1104,org,S13490 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1105,person,"PI24687 (TOMAS TOMAS, RISK=50)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1106,person,"PI23198 (VALENTIN VALENTIN, RISK=12)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1107,person,"PI23139 (CLARITA CLARITA, RISK=73)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1108,person,"PI28055 (JEWELL JEWELL, RISK=25)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1109,org,S17027 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1110,person,"PH1269 (VENITA STCLAIRE, RISK=28, HR=0)",0,bg_policyholder,Converted from IBM/Aliyun GDB public dataset
+n:1111,org,S12619 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1112,person,"PI18865 (VON VON, RISK=97)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1113,person,"PI24363 (MERI MERI, RISK=47)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1114,claim,"C73766 ($18,877, 2018-05-17)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1115,org,S17060 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1116,claim,"C64867 ($2,752, 2015-12-14)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1117,claim,"C83375 ($9,212, 2014-11-07)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1118,org,S14314 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1119,org,S10922 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1120,claim,"C74264 ($6,366, 2013-12-14)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1121,person,"PI21237 (LUCIUS LUCIUS, RISK=74)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1122,person,"PI27377 (HULDA HULDA, RISK=50)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1123,person,"PI18948 (SHAUNTE SHAUNTE, RISK=29)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1124,org,S16563 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1125,org,S11513 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1126,org,S14533 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1127,claim,"C30275 ($2,637, 2016-08-31)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1128,person,"PH1324 (LATARSHA DUCOTEY, RISK=13, HR=0)",0,bg_policyholder,Converted from IBM/Aliyun GDB public dataset
+n:1129,claim,"C63411 ($9,936,216, 2013-05-17)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1130,person,"PI18970 (EDWIN EDWIN, RISK=95)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1131,person,"PI19122 (BOBBI BOBBI, RISK=24)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1132,claim,"C63352 ($9,567,248, 2015-04-23)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1133,claim,"C87278 ($239,619, 2013-12-13)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1134,claim,"C85560 ($99,600, 2018-07-31)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1135,claim,"C27206 ($55,668, 2017-10-03)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1136,org,S12987 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1137,person,"PI20286 (JACELYN JACELYN, RISK=8)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1138,person,"PI22754 (JENNIE JENNIE, RISK=81)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1139,claim,"C76419 ($7,399, 2014-12-23)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1140,org,S11780 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1141,person,"PI26109 (MAXINE MAXINE, RISK=49)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1142,claim,"C12770 ($52,444, 2016-04-23)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1143,person,"PI25221 (DINA DINA, RISK=45)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1144,claim,"C44954 ($20,898, 2013-02-22)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1145,claim,"C42556 ($26,145, 2014-11-17)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1146,person,"PI20917 (YASMIN YASMIN, RISK=0)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1147,person,"PI24054 (LUETTA LUETTA, RISK=52)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1148,person,"PI24775 (HONG HONG, RISK=19)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1149,claim,"C37511 ($909, 2013-05-05)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1150,person,"PI26758 (MAY MAY, RISK=46)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1151,org,S10385 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1152,person,"PI26640 (MARYALICE MARYALICE, RISK=25)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1153,org,S18648 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1154,person,"PI23534 (TORI TORI, RISK=48)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1155,claim,"C84939 ($9,425, 2014-02-20)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1156,claim,"C12793 ($65,450, 2017-06-04)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1157,person,"PI22578 (CHARLINE CHARLINE, RISK=40)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1158,org,S13415 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1159,claim,"C87603 ($243,135, 2013-03-17)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1160,org,S12992 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1161,claim,"C91710 ($206,427, 2015-05-30)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1162,org,S14534 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1163,claim,"C65362 ($980,346, 2017-07-16)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1164,person,"PI20507 (JERAMY JERAMY, RISK=94)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1165,person,"PI19682 (CAMMY CAMMY, RISK=7)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1166,org,S16812 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1167,person,"PI26844 (GROVER GROVER, RISK=56)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1168,person,"PI21862 (LARITA LARITA, RISK=72)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1169,person,"PI28546 (APRIL APRIL, RISK=0)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1170,claim,"C25428 ($53,884, 2017-08-26)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1171,claim,"C50333 ($76,998, 2018-02-16)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1172,claim,"C98372 ($9,087, 2015-03-31)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1173,org,S17871 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1174,person,"PI26588 (ANJANETTE ANJANETTE, RISK=93)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1175,person,"PI22096 (GLEN GLEN, RISK=87)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1176,person,"PH1008 (FERN LUCASH, RISK=2, HR=0)",0,bg_policyholder,Converted from IBM/Aliyun GDB public dataset
+n:1177,org,S10632 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1178,person,"PI25977 (TRACEY TRACEY, RISK=77)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1179,person,"PI27173 (ANJELICA ANJELICA, RISK=83)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1180,claim,"C18747 ($56,710, 2018-08-20)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1181,org,S10808 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1182,org,S17719 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1183,person,"PI26265 (YADIRA YADIRA, RISK=44)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1184,person,"PI26918 (TONY TONY, RISK=29)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1185,person,"PI21334 (KELLI KELLI, RISK=48)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1186,person,"PI20016 (PORSHA PORSHA, RISK=99)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1187,person,"PI26457 (TOMMIE TOMMIE, RISK=33)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1188,person,"PH241 (ETHEL NOAKS, RISK=9, HR=0)",0,bg_policyholder,Converted from IBM/Aliyun GDB public dataset
+n:1189,claim,"C46184 ($7,113, 2017-07-15)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1190,person,"PI20309 (GENESIS GENESIS, RISK=61)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1191,person,"PI20448 (RANDY RANDY, RISK=57)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1192,org,S14565 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1193,claim,"C97314 ($6,081, 2016-07-12)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1194,claim,"C79573 ($26,657, 2013-05-18)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1195,person,"PI24330 (AMBROSE AMBROSE, RISK=63)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1196,claim,"C24912 ($26,959, 2016-09-06)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1197,org,S11879 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1198,claim,"C1990 ($82, 2014-04-22)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1199,claim,"C67222 ($55,168, 2018-06-22)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1200,person,"PI28329 (KATIE KATIE, RISK=23)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1201,person,"PI27062 (TONIE TONIE, RISK=57)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1202,claim,"C23952 ($44, 2018-11-18)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1203,claim,"C2010 ($522,773, 2017-12-12)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1204,org,S12168 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1205,org,S11012 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1206,claim,"C21209 ($61,010, 2013-09-18)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1207,claim,"C63729 ($18,673, 2015-08-16)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1208,org,S16409 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1209,claim,"C36510 ($37, 2013-04-21)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1210,org,S15015 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1211,person,"PI24070 (LILI LILI, RISK=79)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1212,claim,"C18740 ($23,681, 2016-10-19)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1213,person,"PI19624 (LESLIE LESLIE, RISK=58)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1214,claim,"C96155 ($902, 2016-05-11)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1215,org,S13625 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1216,claim,"C75704 ($73,629, 2016-06-11)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1217,claim,"C28133 ($995,758, 2018-12-05)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1218,claim,"C53689 ($27,618, 2013-07-23)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1219,org,S13650 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1220,org,S13063 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1221,person,"PI26143 (MELVIN MELVIN, RISK=92)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1222,claim,"C82824 ($58,896, 2014-10-31)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1223,claim,"C74086 ($42, 2016-11-12)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1224,person,"PI22763 (BUDDY BUDDY, RISK=80)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1225,org,S14568 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1226,org,S14867 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1227,org,S17259 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1228,claim,"C75164 ($64,315, 2014-08-04)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1229,org,S12156 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1230,person,"PI19281 (DARIN DARIN, RISK=6)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1231,person,"PI24812 (ERWIN ERWIN, RISK=63)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1232,org,S11619 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1233,org,S14367 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1234,claim,"C91964 ($26,566, 2015-07-23)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1235,person,"PI22207 (NATHANAEL NATHANAEL, RISK=16)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1236,org,S14523 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1237,claim,"C19884 ($20,601, 2014-09-22)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1238,org,S17320 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1239,claim,"C82038 ($2,612, 2013-05-14)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1240,person,"PH126 (MEGHANN MEADS, RISK=43, HR=0)",0,bg_policyholder,Converted from IBM/Aliyun GDB public dataset
+n:1241,person,"PI25397 (YADIRA YADIRA, RISK=36)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1242,org,S13832 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1243,claim,"C98151 ($183,288, 2014-09-22)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1244,org,S14459 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1245,person,"PI22724 (KENNETH KENNETH, RISK=62)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1246,person,"PH512 (TERRA SWARB, RISK=25, HR=0)",0,ring_target,Converted from IBM/Aliyun GDB public dataset
+n:1247,person,"PI27140 (JUSTA JUSTA, RISK=83)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1248,person,"PI25913 (JUNIOR JUNIOR, RISK=2)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1249,person,"PI25714 (LACIE LACIE, RISK=49)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1250,claim,"C80081 ($262,142, 2014-11-18)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1251,claim,"C50145 ($223,945, 2013-10-23)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1252,person,"PI23091 (SHAYLA SHAYLA, RISK=46)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1253,org,S15057 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1254,claim,"C19429 ($26,774, 2016-06-20)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1255,org,S13326 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1256,org,S17517 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1257,org,S12989 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1258,claim,"C81977 ($21,806, 2014-06-23)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1259,claim,"C17955 ($6,268, 2018-10-18)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1260,person,"PI27824 (HECTOR HECTOR, RISK=25)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1261,org,S13639 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1262,claim,"C70659 ($22,482, 2018-01-15)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1263,org,S16270 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1264,org,S13420 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1265,org,S10820 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1266,claim,"C37074 ($59,293, 2017-07-30)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1267,org,S14960 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1268,claim,"C68305 ($520,038, 2013-11-25)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1269,person,"PI20778 (RUBEN RUBEN, RISK=38)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1270,claim,"C83501 ($23,919, 2017-06-11)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1271,org,S17002 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1272,claim,"C32303 ($2,228, 2016-12-23)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1273,claim,"C15947 ($84,768, 2013-07-04)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1274,claim,"C21105 ($57,349, 2018-11-07)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1275,org,S15269 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1276,person,"PI23470 (MAJOR MAJOR, RISK=4)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1277,claim,"C20091 ($508,652, 2013-04-04)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1278,person,"PI24576 (BRITT BRITT, RISK=41)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1279,org,S17447 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1280,org,S10156 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1281,claim,"C9060 ($75,606, 2013-09-27)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1282,person,"PH4518 (RENATE CALLIN, RISK=19, HR=0)",0,bg_policyholder,Converted from IBM/Aliyun GDB public dataset
+n:1283,org,S11305 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1284,claim,"C82790 ($62,262, 2015-06-13)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1285,org,S13123 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1286,value,"Extreme Claim Amount (>= $1M, top 0.3%)",0,amount_tier,Converted from IBM/Aliyun GDB public dataset
+n:1287,org,S10724 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1288,claim,"C19567 ($22,056, 2017-07-10)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1289,org,S10296 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1290,claim,"C87977 ($9,892,575, 2015-12-22)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1291,claim,"C93350 ($8,002, 2018-06-23)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1292,org,S11887 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1293,org,S17615 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1294,claim,"C33553 ($6,039, 2018-05-01)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1295,claim,"C53641 ($54, 2015-04-16)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1296,person,"PI25987 (BUD BUD, RISK=49)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1297,claim,"C23762 ($50,346, 2013-08-11)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1298,person,"PI22015 (CHERISH CHERISH, RISK=69)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1299,org,S14795 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1300,claim,"C40961 ($9,598,376, 2017-03-01)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1301,claim,"C82844 ($7,845, 2014-12-26)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1302,person,"PH1071 (KATELIN ZOCH, RISK=11, HR=0)",0,bg_policyholder,Converted from IBM/Aliyun GDB public dataset
+n:1303,claim,"C53439 ($562,465, 2016-08-13)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1304,person,"PI19374 (TOSHA TOSHA, RISK=91)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1305,org,S10052 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1306,org,S16835 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1307,org,S11379 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1308,org,S11212 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1309,person,"PI25000 (SHAMEKA SHAMEKA, RISK=7)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1310,claim,"C67175 ($6,674, 2017-07-08)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1311,org,S12553 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1312,person,"PH1393 (SHIRLENE CADARETTE, RISK=36, HR=0)",0,bg_policyholder,Converted from IBM/Aliyun GDB public dataset
+n:1313,person,"PI26746 (SUZANN SUZANN, RISK=70)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1314,person,"PI24486 (JOETTE JOETTE, RISK=86)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1315,org,S11962 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1316,org,S18589 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1317,org,S15113 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1318,person,"PI22132 (FLORIDA FLORIDA, RISK=84)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1319,org,S11927 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1320,claim,"C81488 ($267,037, 2013-04-24)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1321,claim,"C78520 ($9,332, 2017-12-22)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1322,claim,"C75968 ($967,559, 2016-05-08)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1323,org,S15903 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1324,claim,"C8706 ($54,373, 2018-04-07)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1325,claim,"C64099 ($21,259, 2014-02-12)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1326,person,"PI20822 (MARNA MARNA, RISK=2)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1327,claim,"C11351 ($21,634, 2013-03-15)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1328,org,S18382 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1329,claim,"C66063 ($90,683, 2017-02-07)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1330,org,S13469 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1331,claim,"C64529 ($2,984, 2013-12-31)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1332,claim,"C5563 ($24,188, 2018-09-02)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1333,claim,"C41327 ($6,950, 2015-11-18)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1334,person,"PI26574 (JEAN JEAN, RISK=80)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1335,person,"PI25704 (EDNA EDNA, RISK=51)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1336,person,"PI24782 (ANNAMARIE ANNAMARIE, RISK=13)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1337,claim,"C52118 ($8,025, 2017-11-01)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1338,person,"PI22863 (BRYCE BRYCE, RISK=8)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1339,person,"PI23719 (KELLYE KELLYE, RISK=45)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1340,org,S14594 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1341,person,"PI25964 (JULIETA JULIETA, RISK=27)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1342,org,S14278 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1343,claim,"C17565 ($18,331, 2015-02-11)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1344,claim,"C72995 ($9,987, 2014-01-25)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1345,person,"PI23709 (SHELLA SHELLA, RISK=63)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1346,person,"PI20143 (RORY RORY, RISK=72)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1347,claim,"C89345 ($45, 2016-02-24)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1348,claim,"C15445 ($629, 2017-03-01)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1349,org,S13508 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1350,claim,"C60447 ($923, 2014-08-02)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1351,org,S16007 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1352,claim,"C46031 ($972,198, 2017-09-21)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1353,claim,"C38850 ($7,614, 2014-07-31)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1354,org,S10212 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1355,claim,"C61504 ($22,518, 2015-02-14)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1356,org,S15471 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1357,person,"PI25538 (ADRIANA ADRIANA, RISK=52)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1358,org,S10136 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1359,person,"PI27840 (NAIDA NAIDA, RISK=32)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1360,org,S12493 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1361,person,"PI26172 (JEANETTA JEANETTA, RISK=37)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1362,org,S15114 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1363,org,S10756 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1364,person,"PI26740 (ARTIE ARTIE, RISK=20)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1365,person,"PI27318 (MYRLE MYRLE, RISK=32)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1366,claim,"C72234 ($2,201, 2016-01-15)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1367,org,S13624 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1368,claim,"C64011 ($53,134, 2014-03-05)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1369,person,"PI20975 (SADE SADE, RISK=22)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1370,claim,"C60103 ($54,264, 2017-06-27)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1371,org,S10590 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1372,claim,"C11350 ($52, 2018-05-05)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1373,org,S17568 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1374,person,"PI27916 (RAYE RAYE, RISK=96)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1375,claim,"C91617 ($551,036, 2018-06-24)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1376,person,"PI23213 (LAVETA LAVETA, RISK=27)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1377,person,"PI19028 (MOZELL MOZELL, RISK=43)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1378,claim,"C76928 ($79, 2014-07-25)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1379,person,"PI25212 (MISS MISS, RISK=4)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1380,org,S14070 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1381,org,S10530 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1382,claim,"C54600 ($20,185, 2015-12-01)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1383,person,"PI20446 (INDIRA INDIRA, RISK=36)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1384,org,S12715 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1385,person,"PI19300 (THERESE THERESE, RISK=55)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1386,person,"PI25062 (ASHLY ASHLY, RISK=82)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1387,person,"PI21851 (YER YER, RISK=70)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1388,org,S16980 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1389,claim,"C86000 ($24,606, 2013-06-02)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1390,org,S10668 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1391,person,"PI27540 (LISSA LISSA, RISK=73)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1392,org,S10483 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1393,claim,"C28605 ($977,447, 2013-03-10)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1394,claim,"C18073 ($2,334, 2013-05-13)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1395,claim,"C94643 ($502,179, 2014-06-04)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1396,claim,"C58807 ($183,788, 2017-10-17)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1397,org,S17525 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1398,org,S15496 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1399,org,S10677 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1400,person,"PI26752 (SHALONDA SHALONDA, RISK=44)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1401,person,"PI28173 (IRENA IRENA, RISK=29)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1402,person,"PI25749 (ROSETTE ROSETTE, RISK=64)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1403,person,"PI19661 (MIQUEL MIQUEL, RISK=92)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1404,org,S18036 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1405,org,S11992 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1406,org,S10652 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1407,person,"PI21170 (MARLYN MARLYN, RISK=54)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1408,org,S11735 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1409,claim,"C39894 ($26,042, 2018-01-10)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1410,person,"PI22956 (JODIE JODIE, RISK=69)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1411,claim,"C68840 ($8,833, 2015-11-03)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1412,org,S14766 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1413,person,"PI22043 (ANGELENA ANGELENA, RISK=25)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1414,org,S16781 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1415,person,"PI25880 (ROMONA ROMONA, RISK=98)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1416,person,"PI22568 (EILEEN EILEEN, RISK=26)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1417,org,S12044 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1418,org,S18661 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1419,claim,"C74708 ($854, 2015-03-05)",0,claim,Converted from IBM/Aliyun GDB public dataset
+n:1420,org,S14505 (Service Org),0,org,Converted from IBM/Aliyun GDB public dataset
+n:1421,person,"PI19447 (MILAGROS MILAGROS, RISK=4)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1422,person,"PI21029 (SIMONE SIMONE, RISK=74)",0,incharge,Converted from IBM/Aliyun GDB public dataset
+n:1423,person,"PH399 (TREVA BRANFORD, RISK=16, HR=0)",0,bg_associate,Converted from IBM/Aliyun GDB public dataset
+n:1424,person,"PH3801 (ERYN LOKIETEK, RISK=61, HR=1)",0,bg_associate,Converted from IBM/Aliyun GDB public dataset
+n:1425,person,"PH30 (VANDA BAAB, RISK=52, HR=1)",0,bg_associate,Converted from IBM/Aliyun GDB public dataset
+n:1426,person,"PH4167 (JOLANDA MALEWSKI, RISK=16, HR=0)",0,bg_associate,Converted from IBM/Aliyun GDB public dataset
+n:1427,person,"PH454 (MARJORY FRANS, RISK=79, HR=1)",0,bg_associate,Converted from IBM/Aliyun GDB public dataset
+n:1428,person,"PH455 (EARLIE ULANSKI, RISK=14, HR=0)",0,bg_associate,Converted from IBM/Aliyun GDB public dataset
+n:1429,person,"PH324 (ARTURO SEAMON, RISK=57, HR=1)",0,bg_associate,Converted from IBM/Aliyun GDB public dataset
+n:1430,person,"PH3546 (STEFANI REISING, RISK=95, HR=1)",0,bg_associate,Converted from IBM/Aliyun GDB public dataset
+n:1431,person,"PH3558 (MICHALE WAISMAN, RISK=40, HR=0)",0,bg_associate,Converted from IBM/Aliyun GDB public dataset
+n:1432,person,"PH4281 (JAE FILIPSKI, RISK=11, HR=0)",0,bg_associate,Converted from IBM/Aliyun GDB public dataset
+n:1433,person,"PH4227 (DANIA SOLIAN, RISK=24, HR=0)",0,bg_associate,Converted from IBM/Aliyun GDB public dataset
+n:1434,person,"PH321 (RONNA GRAMMES, RISK=35, HR=0)",0,bg_associate,Converted from IBM/Aliyun GDB public dataset
+n:1435,person,"PH3798 (AUSTIN SUKHRAM, RISK=7, HR=0)",0,bg_associate,Converted from IBM/Aliyun GDB public dataset
+n:1436,person,"PH3825 (DEMETRIA KUKLIS, RISK=20, HR=0)",0,bg_associate,Converted from IBM/Aliyun GDB public dataset
+n:1437,person,"PH3807 (BRENTON ELKINS, RISK=56, HR=1)",0,bg_associate,Converted from IBM/Aliyun GDB public dataset

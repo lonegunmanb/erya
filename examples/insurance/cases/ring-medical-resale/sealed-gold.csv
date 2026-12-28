@@ -1,0 +1,9 @@
+case,target,kind,earliest,deadline,amount,ring_id
+claims_stream,n:0134,claim,272,320,48000,R01
+claims_stream,n:0136,claim,276,324,52000,R01
+claims_stream,n:0138,claim,285,333,46000,R01
+claims_stream,n:0140,claim,288,336,49000,R01
+claims_stream,n:0001,person,272,320,,R01
+claims_stream,n:0002,person,276,324,,R01
+claims_stream,n:0003,person,285,333,,R01
+claims_stream,n:0004,person,288,336,,R01

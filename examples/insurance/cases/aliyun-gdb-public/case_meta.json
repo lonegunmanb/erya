@@ -1,0 +1,6 @@
+{
+  "test_id": "aliyun-gdb-public",
+  "title": "IBM / Aliyun GDB Public Insurance Dataset (PH3759 / C4377 Zero-Seed Slice)",
+  "design_fingerprint": "0691ea9486a95510d5785d3b85853ee3c39f6d618d60f276906229de02acb29f",
+  "source_dataset": "https://github.com/IBM/analyzing-insurance-claims-using-ibm-db2-graph"
+}

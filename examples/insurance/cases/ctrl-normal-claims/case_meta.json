@@ -1,0 +1,7 @@
+{
+  "test_id": "ctrl-normal-claims",
+  "title": "Hard-Negative Control: 100% Benign Claims with 7 Traps",
+  "created_at": "2026-12-28T07:53:14.454261+00:00",
+  "design_fingerprint": "0691ea9486a95510d5785d3b85853ee3c39f6d618d60f276906229de02acb29f",
+  "erya_commit": "a865c3e"
+}

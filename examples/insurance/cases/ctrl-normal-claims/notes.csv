@@ -1,0 +1,8 @@
+id,source_locator,what_was_observable,ambiguity,unmapped_reason
+N01,trap1_chronic_dialysis,"n:0001 files recurring high-tier dialysis claims at t=20,80,140,200,260 at n:0050",High-tier recurring claims look expensive if baseline stability is ignored,Benign chronic care
+N02,trap2_registered_family,"n:0002,n:0003,n:0004 share bank card n:0055 with expected(related) and cannot_link at t=0",Shared bank card mimics collusion if expected(related) is ignored,Benign registered family
+N03,trap3_winter_flu,6 unrelated patients visit public hospital n:0051 during t=280..295 for seasonal flu n:0074,Correlated time/hospital/diagnosis burst looks like a ring if no shared secret anchor exists,Benign seasonal outbreak
+N04,trap4_identical_twins,"n:0010 and n:0011 flagged possibly_same at t=300, mistakenly same_as at t=305, separated via cannot_link at t=308",Transient false KYC merge before separation,Benign identical twins
+N05,trap5_billing_error,Rare severe code n:0075 mistakenly entered on n:0012 at t=320 and withdrawn at t=324,Retracted billing error must not trigger persistent rare-disease alert,Benign hospital coding correction
+N06,trap6_popular_tertiary,Tertiary hospital n:0050 maintains high routine claim volume across all 4 baseline and active windows,"High volume hospital is normal baseline hub, not rogue influx",Benign major hospital
+N07,trap7_travel_appendicitis,"Long-time customer n:0015 has one-off acute appendicitis surgery at new hospital n:0053 at t=350, payout to own usual card n:0066",Unseen hospital + high tier on single channel with own usual bank card,Benign out-of-town emergency
