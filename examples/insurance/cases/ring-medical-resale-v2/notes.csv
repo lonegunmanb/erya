@@ -1,0 +1,4 @@
+known,topic,detail
+0,purpose,Synthetic v2 6-member medical resale fraud ring mixed with normal background claims
+262,ring_start,"6 strangers submit rare-diagnosis extreme-tier claims sharing private bank card, device, and clinic"
+370,alias_link,Ring member 1 linked to alias via same_as from src_external_bureau; follow-up claim at t=395

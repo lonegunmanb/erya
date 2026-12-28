@@ -85,7 +85,10 @@ func TestEryaInsuranceLab(t *testing.T) {
 			check(err)
 		}
 		start := time.Now()
-		snap, err := d.EvaluateSpace(onto, step.Baseline, ledger, d.EvalOptions{AsOfSeq: step.Seq})
+		snap, err := d.EvaluateSpace(onto, step.Baseline, ledger, d.EvalOptions{
+			AsOfSeq:         step.Seq,
+			MaxCreatedFacts: 250000,
+		})
 		check(err)
 		took := time.Since(start)
 

@@ -1,0 +1,4 @@
+known,topic,detail
+0,sampling,"Deterministic sha256 bucket of 300 policyholders (zero HIGH_RISK filtering) expanded to full POLICYHOLDER_CONNECTION components + PH3759 component (anchor_in_hash_bucket=False); total sampled_phs=358, static_connections=59, D0=2012-12-31"
+2880,baseline_tiers,"Baseline claims (t < 2880)=198, P90=96847.40, P99=999145.48"
+2880,eval_start,Evaluation begins at hour 2880; total claims=3501

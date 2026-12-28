@@ -1,2 +1,0 @@
-id,source_locator,what_was_observable,ambiguity,unmapped_reason
-note01,IBM/analyzing-insurance-claims-using-ibm-db2-graph,Extracted real PH3759/C4377 ring (37 claims) mixed with 45 real normal policyholders (434 claims).,"RISK_SCORE, HIGH_RISK, and CLAIM_SIMILARITY stripped; all IDs randomly anonymized.",zero_seed_zero_score_conversion

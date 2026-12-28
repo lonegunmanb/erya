@@ -1,97 +1,101 @@
-# Erya Insurance Anti-Fraud Blind-Testing Lab: Catching Fraud Rings Before Payout with Zero Seeds & Zero LLMs
+**English** | [简体中文](https://github.com/lonegunmanb/erya/blob/main/examples/insurance/README.zh-CN.md)
 
-> **中文版**: [README.zh-CN.md](https://github.com/lonegunmanb/erya/blob/main/examples/insurance/README.zh-CN.md)
+# `erya` Insurance Anti-Fraud Blind-Testing Lab (From v1 Hindsight Audit to v2 Zero-Hindsight Scrub & Multi-Source Completeness Study)
 
-## 1. What Is This Experiment Testing?
-
-> **Core Premise**: Modern LLMs already surpass humans in reasoning, but sending every insurance claim and years of billing history directly to an LLM is neither practical nor economical. A sound production system needs a **low-power deterministic reasoning engine** like **[erya](https://github.com/lonegunmanb/erya)** scanning the event firehose in milliseconds — intercepting the tiny fraction of genuinely suspicious claims *before* the automatic payout deadline (`T_payout`, e.g., 48 hours after filing) and only then waking up an LLM or human SIU investigator.
-
-Inspired by [Alibaba Cloud GDB's Insurance Anti-Fraud Use Case](https://help.aliyun.com/zh/gdb/use-cases/insurance-anti-fraud) (backed by IBM's public insurance graph dataset [IBM/analyzing-insurance-claims-using-ibm-db2-graph](https://github.com/IBM/analyzing-insurance-claims-using-ibm-db2-graph)), this benchmark raises the bar substantially:
-
-| Dimension | Alibaba Cloud GDB Tutorial | This `erya` Blind-Testing Lab |
-|---|---|---|
-| **Known fraud seed** | Requires manually naming a known fraudulent claim (`C4377`) first, then traversing K-hop neighbors | **Zero seeds**: the engine has no idea which claim or policyholder is bad |
-| **Precomputed risk scores** | Relies on pre-filled `RISK_SCORE`, `HIGH_RISK`, and offline `similar_claim` edges | **Completely stripped & sealed**: `erya` sees zero risk scores or precomputed similarity edges |
-| **Time causality & payout deadline** | Static post-hoc graph query | **Strictly forward-only streaming**; catching a claim 1 hour after `T_payout` scores `0` |
-| **Identity resolution & retraction** | Not covered | Exercises `erya`'s native `same_as` alias merging, `cannot_link` twins conflict rollback, and `withdraw` instant alert clearance |
+> **Core Premise**: Large language models already surpass humans in reasoning, yet feeding every real-world event stream and historical record directly into an LLM is neither realistic nor economical. We need a low-power deterministic mechanism to filter meaningful signals out of massive, noisy event streams first—and only then wake up an LLM for deep investigation.
 
 ---
 
-## 2. What Does the Streaming Data Look Like?
+## 1. What Is `erya`, and What Are We Testing?
 
-Every case uses a 10-column timeline CSV (`id,known,at,end,source,op,x,r,y,ref`) across **6 independent physical source families** ([templates/contract.csv](https://github.com/lonegunmanb/erya/blob/86bf8349d937af8b7b456d01eac79df9496745afa0051289bd5fb5954258b99b/examples/insurance/templates/contract.csv)): `src_policy_core`, `src_claim_intake`, `src_medical_his`, `src_payout_bank`, `src_channel_device`, and `src_external_bureau`.
+**`erya`** is an open-source, low-power, deterministic **ontology knowledge graph and logic reasoning engine** (powered by Google's Mangle Datalog evaluator and an atomic `MentionLink` identity ledger). It requires **zero LLM calls and zero historical fraud training labels**. It watches multi-source operational event streams in real time, parks single-source anomalies silently in a `held` watchlist, and only triggers a `wake`—sending a structured evidence bundle to an upper-layer LLM for clinical chart review—when **two physically disjoint source systems independently corroborate an anomaly**.
 
-Here are real snippets from [data/05_shared_payout_ring.csv](https://github.com/lonegunmanb/erya/blob/86bf8349d937af8b7b456d01eac79df9496745afa0051289bd5fb5954258b99b/examples/insurance/data/05_shared_payout_ring.csv) and [data/02_alias_same_as_merge.csv](https://github.com/lonegunmanb/erya/blob/86bf8349d937af8b7b456d01eac79df9496745afa0051289bd5fb5954258b99b/examples/insurance/data/02_alias_same_as_merge.csv):
-
-```csv
-# Snippet A: Two unrelated policyholders file rare high-tier claims routed to the SAME private bank card n:88
-e1,250,250,250,src_claim_intake,edge,n:01,sends,n:31,
-e2,250,250,250,src_medical_his,edge,n:31,state,n:51,
-e3,250,250,250,src_payout_bank,edge,n:01,uses,n:88,
-e4,255,255,255,src_claim_intake,edge,n:02,sends,n:32,
-e5,255,255,255,src_medical_his,edge,n:32,state,n:51,
-e6,255,255,255,src_payout_bank,edge,n:02,uses,n:88,
-
-# Snippet B: A fraudster uses two aliases (n:01 & n:09) to file overlapping claims; KYC later confirms same_as
-e1,250,250,250,src_claim_intake,edge,n:01,sends,n:10,
-e2,250,250,250,src_claim_intake,edge,n:09,sends,n:11,
-lk,255,255,255,src_external_bureau,same_as,n:01,,n:09,
-```
-
-### How `erya` Catches Fraud Without Flagging Innocent Customers
-1. **Independent cross-source corroboration (Snippet A)**: At `t=250`, `n:01` files a rare severe claim (`n:51`), but `erya` stays silent — one rare illness could be completely legitimate. At `t=255`, an unrelated stranger `n:02` files a rare claim routed to the *exact same* private bank card `n:88`. Two disjoint systems (`src_medical_his` + `src_payout_bank`) corroborate each other and immediately freeze both claims. Meanwhile, a registered family legally sharing a parent's bank card (`expected(related)`) triggers **0 false alarms** (`06_family_shared_card_exempt.csv`).
-2. **Native identity merging & twins rollback (Snippet B)**: Once KYC emits `same_as(n:01, n:09)`, `erya`'s Go kernel (`AppendMentionLink`) canonicalizes both aliases and immediately catches the duplicate claim clash. Conversely, if identical twins are mistakenly linked, a single `cannot_link` safely rolls back the entire component to singletons with **0 false holds** (`03_twins_cannot_link_guard.csv`).
+Inspired by the [Alibaba Cloud GDB Insurance Anti-Fraud Use Case](https://help.aliyun.com/zh/gdb/use-cases/insurance-anti-fraud) and anchored on the public **US CMS Medicare Inpatient Fraud** dataset ([CMS Medicare Inpatient Fraud](https://github.com/mouadzeghraoui/HEALTHCARE-FRAUD-DETECTION-ANALYSIS/tree/main/Data)), this experiment tests two practical goals:
+1. With **zero training and zero LLMs**, do most fraudulent actors generate real-time signals before payout?
+2. Among the claims escalated to the LLM for deep review, **do truly fraudulent claims make up the clear majority** (tolerating a minority of benign false alarms that the LLM will clear)?
 
 ---
 
-## 3. Stress Test: 100% Benign Claims with 7 Real-World Traps (`ctrl-normal-claims`)
+## 2. Honest Post-Mortem: What We Got Wrong in v1 (Hindsight Bias)
 
-An isolated subagent (forbidden from reading `rules.mg` or `engine.py`) generated [cases/ctrl-normal-claims/](https://github.com/lonegunmanb/erya/tree/86bf8349d937af8b7b456d01eac79df9496745afa0051289bd5fb5954258b99b/examples/insurance/cases/ctrl-normal-claims) (475 rows, 120 entities, **0 fraud**) packing 7 classic false-alarm traps:
+Before reporting v2 results, we explicitly document the three hindsight mistakes we caught in our first prototype (`v1`):
 
-| # | Benign Trap | Naive Baseline | `erya` Real Go Kernel Result & Safeguard |
-|---|---|---|---|
-| **1** | **Chronic dialysis patient** filing regular high-tier claims every window (`n:0001`) | **False-flagged at `t=80`!** | **0 false alarms.** Recognized as a stable chronic history rather than a sudden anomaly. |
-| **2** | **Registered family of 3** sharing the father's payout card (`expected(related)` + `cannot_link`) | — | **0 false alarms.** Explicitly exempted by `!expected_now(X, "related", Y)`. |
-| **3** | **Winter flu outbreak** (6 unrelated patients filing the same flu code at a public hospital) | — | **0 false alarms.** Population storm breaker disables rarity/similarity when `> 2` actors hit the same code in one window. |
-| **4** | **Identical twins** mistakenly linked `same_as` then separated by `cannot_link` | — | **0 false alarms.** `CANNOT_LINK` rolls back the entire component safely in `internal/domain/mentions.go`. |
-| **5** | **Hospital billing typo** (rare severe code reversed via `withdraw` 4 hours later) | — | **0 false alarms.** `Tombstone` removes the mistaken diagnosis from all active windows immediately. |
-| **6** | **High-volume tertiary hospital** (`n:0050`) | — | **0 false alarms.** Excluded from `private_hub` due to high historical in-degree. |
-| **7** | **Out-of-town acute appendicitis** (`n:0015` visits a new hospital, paid to own usual bank card) | — | **0 false alarms.** New venue is Weak (`context`) only; without a corroborating strong anomaly, genuine emergencies pass cleanly. |
+1. **Time-Reordering & Artificial Pulse in `adapter_gdb.py`**: v1 moved 2014–2018 small claims *before* 2013 target claim `C4377` to manufacture a quiet baseline, injected `PH3759`'s undated static social edges as a synthetic burst at `t = 265`, and filtered background policyholders on `HIGH_RISK == 0`.
+2. **Insurance-Specific Patches & Magic Cliffs**: v1 included a hardcoded `cliff_after` rule (24-hour post-inception claim patch), a magic `<= 4` small-group cliff (tailored to a 4-person synthetic ring), and a hardcoded `Claim -> uses -> Encounter` 2-hop path in `co_signature`.
+3. **Shared Authoring Context**: Rules and synthetic datasets were originally built in the same context, risking implicit threshold coupling.
 
-**Result: `wake_calls = 0` (`0.0%` false-hold rate across all 7 traps).**
+Rather than patching around these flaws, we rebuilt the lab from scratch through **two strictly isolated iterations**.
 
 ---
 
-## 4. Full Benchmark Results (100% Verified on Real `erya` Go Kernel)
+## 3. Iteration 1 (Zero-Hindsight Scrub v2) — Scrubbing All Patches & Blind CMS Holdouts
 
-Every run below passed tick-by-tick differential verification against `d:\project\erya/internal/domain` via [native/lab_test.go.overlay](https://github.com/lonegunmanb/erya/blob/86bf8349d937af8b7b456d01eac79df9496745afa0051289bd5fb5954258b99b/examples/insurance/native/lab_test.go.overlay) (verifying `AppendMentionLink`, `CanonicalByMention`, `Conflicts`, and `SafeFactKeys`):
+### How Zero Hindsight Is Enforced
+1. **Two-Agent Physical Isolation**: An isolated data subagent (physically forbidden from reading `rules.mg`, `engine.py`, `verify.py`, `lab.py`, `grade.py`) built all converters and synthetic controls.
+2. **Strict Monotonic Time & Banned Future Columns**: Static links enter at `t = 0`; all claims replay monotonically by real dates; CMS annual summary columns (`IPAnnual*`, `OPAnnual*`) are strictly banned; payout tiers (`Q90`, `Q98`) are frozen solely from baseline (`t < 2880`).
+3. **Pure-Topology Rules & 11 Anti-Overfitting Invariants**: Deleted `cliff_after`, replaced `<= 4` with population-adaptive $K_{\text{group}}$, removed hardcoded 2-hop paths, and passed all **11 invariants** in [verify.py](https://github.com/lonegunmanb/erya/blob/main/examples/insurance/verify.py) (including strict **prefix causality** and **5-seed random node renaming invariance**, with zero `person`/`org`/`claim` literals in `rules.mg`).
+4. **Cross-Domain Zero-Shot Baseline (`poi_v2_zeroshot`)**: Every case is evaluated alongside the **completely unmodified** 62-rule security ruleset from our TV-show experiment ([examples/poi/rules_v2.mg](https://github.com/lonegunmanb/erya/blob/main/examples/poi/rules_v2.mg)).
 
-| Case | Source & Scale | Naive Baseline | `erya` Real Go Kernel Blind Result | False Alarms |
-|---|---|---|---|---|
-| **7 Atomic Unit Cases** (`data/01..07`) | Waiting period, `same_as` merge, `cannot_link` twins rollback, `withdraw` clearance, shared card, family exempt, flu storm breaker | — | **7/7 PASS** (`2–13ms/tick`) | **0** |
-| **[`aliyun-gdb-public`](https://github.com/lonegunmanb/erya/tree/86bf8349d937af8b7b456d01eac79df9496745afa0051289bd5fb5954258b99b/examples/insurance/cases/aliyun-gdb-public)** | **IBM / Aliyun GDB Public Dataset** (2,884 rows / **1,437 real entities** / 437 ticks; **zero seeds, zero risk scores, zero similarity edges**) | `0` hit | **Only 1 alert across all 1,437 entities — 100% precision hit on ring leader `PH3759` and \$9,987,487 claim `C4377`, 48 hours before payout deadline!** | **0** |
-| **[`ctrl-normal-claims`](https://github.com/lonegunmanb/erya/tree/86bf8349d937af8b7b456d01eac79df9496745afa0051289bd5fb5954258b99b/examples/insurance/cases/ctrl-normal-claims)** | Isolated subagent: 100% benign control (475 rows / 120 entities / 7 traps) | False-flagged dialysis patient | **`wake_calls = 0` (all 7 traps cleanly ignored!)** | **0** (`0.0%`) |
-| **[`ring-medical-resale`](https://github.com/lonegunmanb/erya/tree/86bf8349d937af8b7b456d01eac79df9496745afa0051289bd5fb5954258b99b/examples/insurance/cases/ring-medical-resale)** | Isolated subagent: private clinic resale ring + `same_as` alias duplicate claims (470 rows / 126 entities) | `0/4` (all innocent) | **`100%` claim recall (4/4)**, **`100%` saved payout (\$195,000 / \$195,000)**, **`100%` ring member recall (4/4)**, median lead **`47.5h`** | **0** |
+### Iteration 1 Results (Frozen Fingerprint `39db3a890f...`, One-Shot Holdouts `State 39` & `State 11`)
+
+| Case ID | Dataset & Scale | Naive Freq Baseline | `poi_v2_zeroshot` (Frozen TV Rules) | `insurance_v2` (36 Pure-Topology Rules) |
+| --- | --- | --- | --- | --- |
+| **`ctrl-normal-claims-v2`** | 7 benign traps (0 fraud, Go kernel) | — | 6 false wakes | **0 wakes (`0.0%` False Hold Rate)** (`79` held) |
+| **`ring-medical-resale-v2`** | 6-member ring + alias (Go kernel) | Org `0/1` (`0%`) | Person `2/6` (`33.3%`, 1 FP)<br>Claim `0/7` | **Person `5/6` (`83.3%`, 0 FP)**<br>**Claim `5/7` (`71.4%`, `100%` prec, `72h` lead)** |
+| **`cms-state34-dev`** | Real CMS Medicare (Dev State 34, 16,130 rows) | Org `4/19` (`21.1%`, `6.3%` prec) | Org `10/19` (`52.6%`, `34.5%` prec) | **Org `12/19` (`63.2%`, `34.3%` prec)**<br>**Claim `146/640` (`22.8%`, `$1.83M / 27.4%` saved, `10d` lead)** |
+| **`cms-state39-holdout`** | Real CMS Medicare (**One-Shot Holdout 39**, 21,227 rows) | Org `10/40` (`25.0%`, `9.2%` prec) | Org `23/40` (`57.5%`, `35.9%` prec) | **Org `25/40` (`62.5%`, `34.7%` prec)**<br>**Claim `263/652` (`40.3%`, `$3.24M / 47.9%` saved, `10d` lead)** |
+| **`cms-state11-holdout`** | Real CMS Medicare (**One-Shot Holdout 11**, 14,182 rows) | Org `3/15` (`20.0%`, `4.3%` prec) | Org `11/15` (`73.3%`, `28.2%` prec) | **Org `11/15` (`73.3%`, `25.0%` prec)**<br>**Claim `191/429` (`44.5%`, `$2.20M / 48.9%` saved, `10d` lead)** |
+| **`aliyun-gdb-unbiased`** | IBM / Aliyun GDB unbiased (30,935 rows) | Person `0/183` (`0%`) | 0 wakes | **0 wakes** (confirms zero genuine cross-source signal in raw IBM CSVs) |
+
+### The "Incomplete-Sensor Seesaw" Discovered in Iteration 1
+While `erya` caught **62.5%–73.3%** of real fraud hospitals and saved **~48%** of fraudulent payouts 10 days early, raw CMS only has inpatient claims (no bank accounts, no billing devices, no pharmacy, no identity links). Tightening the rules to hard-evidence only (`v2_strict_no_twin`: dropping weak `change` and the trivial `at + sends` twin surge) slashed false alarms (State 34 org precision jumped to **`62.5%`**), but dropped raw CMS org recall to **`20%–26%`**—whereas on multi-source `ring-medical-resale-v2`, the exact same tightened rules preserved **`71.4%` claim recall at `100%` precision**.
 
 ---
 
-## 5. Reproduce It Yourself (3 Minutes)
+## 4. Iteration 2 — How Complete Multi-Source Feeds Transform Accuracy
 
-Requires **Python 3.10+** (standard library only) and **Go**. From `examples/insurance/`:
+To measure how the **exact same frozen rules** behave when missing operational feeds are present, a second strictly isolated subagent wrote [adapter_cms_enriched.py](https://github.com/lonegunmanb/erya/blob/main/examples/insurance/adapter_cms_enriched.py), preserving 100% of raw CMS `State 39` and `State 11` rows while adding `src_payout_bank` (clearing bank accounts) and `src_channel_device` (billing terminals) to **all** hospitals:
+- **5 Hard Benign Traps on GOOD Hospitals**: legitimate `expected("related")` hospital systems sharing bank+terminal, unregistered benign 3rd-party IT gateways, unregistered benign clearing processors, benign miscodes reversed via 24h `withdraw`, and registered family card sharing;
+- **Heterogeneous Fraud Archetypes + 15% Intentional Pure-Stealth Blind Spot**: bad hospitals are split across shell/kickback rings, rogue outside billers, and `same_as` spin-offs, with **~15% (6 in State 39, 2 in State 11) left 100% clean on bank and device feeds** to prevent artificial 100% recall.
 
-```bash
-cd examples/insurance
+### Raw CMS vs Enriched Multi-Source CMS (Same Frozen `v2_strict_no_twin` Rules, Zero Rule Edits)
 
-# 1. Run 7 atomic unit tests (same_as, cannot_link, withdraw, flu storm breaker, family exemption)
+| State | Sensor Completeness | Fraud Orgs Caught | Fraud Orgs With Any Signal (`wake` + `held`) | Fraud Claims Intercepted | **Bad-Claim Ratio in LLM Review Queue** | Saved Fraud Payout |
+| --- | --- | :---: | :---: | :---: | :---: | :---: |
+| **`State 39`**<br>(40 bad orgs, 6 pure stealth) | Raw CMS (incomplete) | 9 / 40 (`22.5%`) | — | `9.4%` | `43.3%` | `8.7%` |
+| | **Enriched Multi-Source CMS** | **24 / 40 (`60.0%`)** | **34 / 40 (`85.0%`)** | **`27.6%`** | **`60.2%` (majority bad!)** | **`26.2%`** |
+| **`State 11`**<br>(15 bad orgs, 2 pure stealth) | Raw CMS (incomplete) | 3 / 15 (`20.0%`) | — | `6.5%` | `41.8%` | `5.8%` |
+| | **Enriched Multi-Source CMS** | **12 / 15 (`80.0%`)** | **14 / 15 (`93.3%`)** | **`69.5%`** | **`75.1%` (3 of 4 bad!)** | **`63.6%`** |
+
+*(Under standard `v2_current`, enriched recall reaches **87.5% (35/40)** / **72.2% saved payout** on State 39 and **93.3% (14/15)** / **96.4% saved payout** on State 11.)*
+
+---
+
+## 5. Future Architecture: Combining `erya`, Supervised ML, and LLMs
+
+In a production **The Machine** deployment, these layers complement rather than compete with each other:
+1. **Cold-Start Front Line (`erya` + LLM)**: Zero training labels required; intercepts cross-source fraud rings 10 days before payout and feeds structured evidence chains to an LLM (`Cortex`), turning reviewed outcomes into labeled history.
+2. **Mature Hybrid Phase (`erya` + XGBoost/Actuarial + LLM)**: Once labeled history accumulates, supervised models targeting pure single-hospital numerical upcoding (the ~10%–15% topological blind spot) plug into `erya` as an additional independent `source_family` (`src_actuarial_ml`), uniting statistical drift and graph topology under one provenance ledger.
+3. **Deep Semantic Review (`Cortex` LLM)**: Audits only the high-signal, majority-fraud claim queue instead of scanning every claim in the city.
+
+---
+
+## 6. Reproducing Locally
+
+```powershell
+cd d:\project\erya\examples\insurance
+
+# 1. Run all 11 anti-overfitting invariant unit tests
 python verify.py
 
-# 2. Differentially verify all 7 atomic cases against the real erya Go kernel
-python lab.py --erya ../..
+# 2. Run all 9 atomic differential tests on the real erya Go kernel
+python lab.py --erya ..\..
 
-# 3. Run the real IBM/Aliyun public dataset, benign control, and medical-resale fraud ring
-python run_case.py run aliyun-gdb-public --erya ../..
-python run_case.py run ctrl-normal-claims --erya ../..
-python run_case.py run ring-medical-resale --erya ../..
+# 3. Run isolated blind & enriched cases with poi_v2_zeroshot & naive baseline
+python run_case.py run ctrl-normal-claims-v2 --erya ..\.. --zeroshot
+python run_case.py run ring-medical-resale-v2 --erya ..\.. --zeroshot
+python run_case.py run cms-state39-holdout --zeroshot
+python run_case.py run cms-state11-holdout --zeroshot
+python run_case.py run cms-state39-enriched --zeroshot
+python run_case.py run cms-state11-enriched --zeroshot
 ```
-
-See [FINDINGS.md](https://github.com/lonegunmanb/erya/blob/86bf8349d937af8b7b456d01eac79df9496745afa0051289bd5fb5954258b99b/examples/insurance/FINDINGS.md) for the full scorecard and [rules.mg](https://github.com/lonegunmanb/erya/blob/86bf8349d937af8b7b456d01eac79df9496745afa0051289bd5fb5954258b99b/examples/insurance/rules.mg) for the complete stratified Mangle ruleset.

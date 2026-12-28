@@ -1,0 +1,7 @@
+{
+  "case_id": "ctrl-normal-claims-v2",
+  "description": "Synthetic v2 negative control with 7 benign high-pressure traps (0 fraud)",
+  "source_dataset": "Synthetic v2 (gen_synthetic_v2.py)",
+  "eval_start_hour": 240,
+  "created_by": "gen_synthetic_v2.py"
+}

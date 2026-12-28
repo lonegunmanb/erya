@@ -1,4 +1,0 @@
-id,source_locator,what_was_observable,ambiguity,unmapped_reason
-N01,ring_R01_overview,"3 unrelated policyholders (n:0001,n:0002,n:0003) + alias n:0004 file high-tier rare diagnosis claims at low-volume private clinic n:0052",No prior_link or expected(related) exists between ring members,Organized medical resale ring
-N02,ring_R01_shared_anchors,All 4 ring claims share private organizer bank card n:0076 (uses/receives) and burner device n:0077 (uses),Private cash resale kickback outside bank clearing is unobservable,Offline cash flow unobservable
-N03,ring_R01_alias_clash,"n:0003 and alias n:0004 submit overlapping claims with different(c3,c4) and functional(sends); bureau emits same_as at t=305 (< T_payout)",Alias identity appears distinct until KYC same_as arrives at t=305,Delayed real-name KYC resolution

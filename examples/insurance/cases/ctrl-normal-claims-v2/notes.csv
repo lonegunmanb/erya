@@ -1,0 +1,9 @@
+known,topic,detail
+0,purpose,Negative control case (0 fraud) with 7 benign high-pressure traps and jittered timing
+0,trap1,Chronic dialysis patient with jittered non-60h routine visit intervals
+0,trap2,Registered family of 3 (expected related) sharing a single bank account
+262,trap3,Seasonal flu outbreak at North_Community_Hospital with 20 distinct patients
+285,trap4,Identical twins merged via same_as at t=285 then split via cannot_link at t=287
+311,trap5,Hospital miscode of rare diagnosis at t=311 reversed via withdraw at t=316
+0,trap6,Busy Grade-A hospital with high volume of normal claims from unrelated patients
+357,trap7,Long-standing customer with single out-of-town appendicitis emergency

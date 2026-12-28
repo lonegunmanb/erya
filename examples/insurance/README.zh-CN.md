@@ -1,105 +1,119 @@
-# Erya 保险理赔反欺诈盲测实验室：零黑名单、零风险分，能在放款前拦住骗保团伙吗？
+[English](https://github.com/lonegunmanb/erya/blob/main/examples/insurance/README.md) | **简体中文**
 
-> **English Version**: [README.md](https://github.com/lonegunmanb/erya/blob/main/examples/insurance/README.md)
+# `erya` 保险理赔反欺诈盲测实验室（从 v1 先见之明复盘，到 v2 零先见冲洗与多源完整度验证）
 
-## 1. 这个实验到底在测什么？
-
-> **核心假设**：大模型的推理能力如今已经超越人类，但面对保险公司每天源源不断的海量理赔流水和长期历史记录，把每一张理赔单都交给大模型审查既不现实、也不经济。更合理的架构，应当是由 **[erya（尔雅）](https://github.com/lonegunmanb/erya)** 这样的**低功耗确定性推理引擎** 7×24 小时在毫秒级扫描业务流，先在自动放款死线（例如报案后 48 小时）之前把极少数真正可疑的骗保单和窝案团伙精准拦下来，再唤醒大模型或人工调查员（SIU）做深度调查。
-
-我们参考了[阿里云图数据库 GDB《保险反欺诈》官方实践](https://help.aliyun.com/zh/gdb/use-cases/insurance-anti-fraud)（其底层使用 IBM 开源的经典保险理赔图数据集 [IBM/analyzing-insurance-claims-using-ibm-db2-graph](https://github.com/IBM/analyzing-insurance-claims-using-ibm-db2-graph)），但把难度直接拉高了一个量级：
-
-| 对比维度 | 阿里云 GDB 官方教程做法 | 本实验 `erya` 盲测做法 |
-|---|---|---|
-| **是否依赖已知坏单种子** | 需要人工先指定已知涉诈理赔单 `C4377`，再往外查 K 阶邻居 | **零种子**：系统完全不知道哪张单子是坏的 |
-| **是否使用预置风险分** | 表里提前写好了 `RISK_SCORE`、`HIGH_RISK` 与离线 `similar_claim` 相似边 | **全部删除并封存**：`erya` 看不到任何风险分或预计算相似边 |
-| **时间因果与放款死线** | 静态全图事后查询 | **严格按时间流单向推进**，晚于放款死线 `T_payout` 1 小时即判 0 分 |
-| **身份消解与动态纠错** | 不涉及 | 完整接入 `erya` 内核的 `same_as` 换马甲合并、`cannot_link` 双胞胎防误合、医院 `withdraw` 红冲当场消警 |
+> **核心假设**：我认为大模型目前的推理能力已经完全超越人类了，但面对真实世界的海量事件和历史数据，把所有的事情都交给大模型处理既不现实，也不经济，应该由某种低功耗的机制从繁复的海量事件中识别出值得进一步研究的信号，再唤醒大模型进行仔细研究观察。
 
 ---
 
-## 2. 仿真业务数据流长什么样？怎么看懂？
+## 1. `erya` 是什么？这次实验到底在验证什么？
 
-所有业务记录统一采用 10 列时间轴 CSV（`id,known,at,end,source,op,x,r,y,ref`），来自 **6 路互相独立的真实业务系统**（见 [templates/contract.csv](https://github.com/lonegunmanb/erya/blob/86bf8349d937af8b7b456d01eac79df9496745afa0051289bd5fb5954258b99b/examples/insurance/templates/contract.csv)）：
-- `src_policy_core`（承保核心系统）、`src_claim_intake`（理赔报案通道）、`src_medical_his`（医院 HIS 直连）、`src_payout_bank`（银行收付清算）、`src_channel_device`（终端设备与通信风控）、`src_external_bureau`（外部协查与实名核验）。
+**`erya`（尔雅）** 是一个开源、低功耗、确定性的**本体知识图谱与逻辑推理引擎**（内置 Google Mangle Datalog 推理内核与 `MentionLink` 实体实名消解账本）。它**不调用大模型、不需要历史黑名单训练**，而是像一套低功耗前哨神经系统，实时监听来自不同业务系统的客观事件流；只有当**两个物理完全独立的业务系统同时给出异常信号**时，它才会拉响警报（`wake`），把精准的证据链交给上层大模型去做深度病历复核（如果只有单个系统报异常，则先记入“待观察小本本” `held` 按兵不动，防止冤枉好人）。
 
-下面直接截取自 [data/05_shared_payout_ring.csv](https://github.com/lonegunmanb/erya/blob/86bf8349d937af8b7b456d01eac79df9496745afa0051289bd5fb5954258b99b/examples/insurance/data/05_shared_payout_ring.csv) 和 [data/02_alias_same_as_merge.csv](https://github.com/lonegunmanb/erya/blob/86bf8349d937af8b7b456d01eac79df9496745afa0051289bd5fb5954258b99b/examples/insurance/data/02_alias_same_as_merge.csv) 的真实片段：
+本实验受[阿里云图数据库 GDB 保险理赔反欺诈案例](https://help.aliyun.com/zh/gdb/use-cases/insurance-anti-fraud)启发，引入了真实公开的**美国 CMS 联邦医保住院反欺诈数据集**（[CMS Medicare Inpatient Fraud](https://github.com/mouadzeghraoui/HEALTHCARE-FRAUD-DETECTION-ANALYSIS/tree/main/Data)），围绕一个非常实际的目标展开检验：
+1. **零训练、零大模型**的前提下，坏人是不是大多能被 `erya` 在放款前实时抓出信号？
+2. 推送给大模型深度复核的报警名单里，**坏人能不能占大多数**（允许误报少数好人交由大模型复核洗清，但不能大部分都是好人）？
+
+---
+
+## 2. 诚实复盘：我们一开始犯了什么错（v1 的“先见之明”）？
+
+这个实验并非一帆风顺。做完初版（v1）后，我们主动复盘，自己揪出了三处非常隐蔽的“先见之明（变相作弊）”隐患：
+
+1. **IBM / 阿里云 GDB 转换脚本里的时间穿越**：初版 `adapter_gdb.py` 把 2014–2018 年的小额正常单挪到了 2013 年目标单 `C4377` 之前充当“平静的历史基线”，还把没有日期的静态社交关系专门挑出主角 `PH3759` 集中砸在 `t = 265` 制造假脉冲，并用 `HIGH_RISK == 0` 筛选背景人群。
+2. **规则与特征里的保险专属补丁和魔法悬崖**：初版特征层专门写了一条 `cliff_after`（保单生效 24 小时后踩线报案补丁），硬编码了 `<= 4` 的小团体人数上限（刚好卡住 4 人测试团伙），还硬写死了 `Claim -> uses -> Encounter` 保险业务路径。
+3. **写规则和造数据用的是同一个上下文**：存在潜意识“看着规则造考题”的风险。
+
+发现这些问题后，我们没有掩盖，而是直接把初版推倒重来，做了**两次严格的隔离迭代**。
+
+---
+
+## 3. 第一次迭代（v2 零先见冲洗）：拆掉所有补丁，纯 CMS 真实数据闭卷终考
+
+### 怎么保证彻底没有先见之明？
+1. **双 Agent 物理隔离**：负责下载/转换公开数据和生成合成数据的独立子 Agent **被物理禁止读取** `rules.mg`、`engine.py`、`verify.py` 等任何引擎代码；
+2. **真实时间严格单调**：所有静态关系在 `t = 0` 入账，所有理赔严格按真实出院/报案日期单调推进，严禁读取 CMS 表里泄露全年汇总结果的 `IPAnnual*` / `OPAnnual*` 列，金额高/低档只用前 120 天历史基线分位数（`Q90` / `Q98`）自动冻结；
+3. **删除所有专属补丁**：删掉 `cliff_after`、把 `<= 4` 改为按活跃总人数比例自适应的上限 $K_{\text{group}}$、去掉业务二跳硬编码、并通过 [verify.py](https://github.com/lonegunmanb/erya/blob/main/examples/insurance/verify.py) 的 **11 项硬测试**（包括截断任意时刻的**严格前缀因果测试**与 **5 组随机重命名不变性测试**，规则内零出现 `person`/`org`/`claim` 字面量）；
+4. **跨领域零改动对照（`poi_v2_zeroshot`）**：每次评测都同步运行美剧《疑犯追踪》安防实验冻结的 62 条规则（[examples/poi/rules_v2.mg](https://github.com/lonegunmanb/erya/blob/main/examples/poi/rules_v2.mg)），**一字不改**直接跑保险数据。
+
+### 第一次迭代成绩单（冻结指纹 `39db3a890f...`，保留州 39 / 11 一次性闭卷考）
+
+| 考卷 | 数据来源与规模 | 同预算频次笨基线 | `poi_v2_zeroshot`<br>（美剧规则零改动） | `insurance_v2`<br>（36 条纯拓扑规则） |
+| --- | --- | --- | --- | --- |
+| **`ctrl-normal-claims-v2`** | 7 大无害高压陷阱（0 欺诈，Go 内核） | — | 6 次误报 | **0 次误报（`0.0%`）**（79 次单源记入 `held`） |
+| **`ring-medical-resale-v2`** | 6 人团伙 + 换马甲追单（Go 内核） | 机构 `0/1` (`0%`) | 抓人 `2/6` (`33.3%`, 1 误报)<br>拦单 `0/7` | **抓人 `5/6` (`83.3%`, 0 误报)**<br>**拦单 `5/7` (`71.4%`, 100% 精确率，提前 72h)** |
+| **`cms-state34-dev`** | 美国 CMS 真实医保（开发州 34，16,130 行） | 机构 `4/19` (`21.1%`, 精确率 `6.3%`) | 机构 `10/19` (`52.6%`, 精确率 `34.5%`) | **机构 `12/19` (`63.2%`, 精确率 `34.3%`)**<br>**拦单 `146/640` (`22.8%`, 保住 `$182.8万 / 27.4%`，提前 10 天)** |
+| **`cms-state39-holdout`** | 美国 CMS 真实医保（**闭卷州 39**，21,227 行） | 机构 `10/40` (`25.0%`, 精确率 `9.2%`) | 机构 `23/40` (`57.5%`, 精确率 `35.9%`) | **机构 `25/40` (`62.5%`, 精确率 `34.7%`)**<br>**拦单 `263/652` (`40.3%`, 保住 `$324.3万 / 47.9%`，提前 10 天)** |
+| **`cms-state11-holdout`** | 美国 CMS 真实医保（**闭卷州 11**，14,182 行） | 机构 `3/15` (`20.0%`, 精确率 `4.3%`) | 机构 `11/15` (`73.3%`, 精确率 `28.2%`) | **机构 `11/15` (`73.3%`, 精确率 `25.0%`)**<br>**拦单 `191/429` (`44.5%`, 保住 `$220.0万 / 48.9%`，提前 10 天)** |
+| **`aliyun-gdb-unbiased`** | IBM / 阿里云 GDB 无时间穿越重制（30,935 行） | 抓人 `0/183` (`0%`) | 0 次唤醒 | **0 次唤醒**（实证原表 50/50 随机标签无真实欺诈结构） |
+
+### 第一次迭代暴露的“独腿数据跷跷板”
+拆解 `cms-state34-dev` 后发现：虽然 `erya` 抓出了 **62.5%~73.3%** 的坏医院、保住了近一半涉诈金额，但送审名单里**好医院反而占了 65%~75%**！
+原因很直观：CMS 公开表**只有住院和报销，缺少银行收款账户、报案设备、药房和实名记录**。
+- 当我们把规则收紧到只认“硬证据 + 硬证据”（去掉弱信号 `change` 和“住院+发单”连体突增）时，误报大幅下降（State 34 坏医院占比飙到 **62.5%**、坏单占比 **65.6%**），但因为缺少银行/设备第二路硬证据，坏医院抓出率直接腰斩到 **20%~26%**；
+- 而在多源齐全的 `ring-medical-resale-v2` 上，收紧到最严规则照样 **71.4% 拦单率 + 100% 精确率**！
+
+---
+
+## 4. 第二次迭代：补齐多源数据后，准确率发生了什么质变？
+
+为了验证“如果现实中的 The Machine 能收到完整多源数据，不带先见之明的 `erya` 表现究竟如何”，我们保持**规则一字不改**，再次派出**完全物理隔离的独立数据子 Agent**，编写 [adapter_cms_enriched.py](https://github.com/lonegunmanb/erya/blob/main/examples/insurance/adapter_cms_enriched.py)，在保留 `State 39` 和 `State 11` 全部真实 CMS 住院记录的基础上：
+- **好坏医院一视同仁**补齐银行清算账户（`src_payout_bank`）与报案终端设备（`src_channel_device`）；
+- **故意给好医院埋满 5 类现实硬干扰雷**（合法集团医院共用账户/终端、无备案的第三方 IT 报案网关共用、无备案清算通道共用、误录重症码后 24 小时 `withdraw` 红冲、合法家庭共用银行卡），严防给规则放水；
+- **给坏医院按真实比例混合多种作案手法**（空壳收款账户 + 地下终端团伙、外部黑代理 + 共用收款卡、马甲机构分身 `same_as`），并**故意留出 15%（State 39 的 6 家、State 11 的 2 家）100% 干净的“纯隐蔽虚高型”盲区**，拒绝凑 100% 假满分。
+
+### 残缺 CMS vs 完整多源 CMS 对比（同一套收紧版纯硬证据规则 `v2_strict_no_twin`，零改规则）
+
+| 测试州 | 数据完整度 | 抓出多少坏医院 | 有信号的坏医院<br>（含小本本 `held`） | 拦下多少坏单 | **推给大模型复核的理赔单里，真坏单占比** | 保住涉诈金额 |
+| --- | --- | :---: | :---: | :---: | :---: | :---: |
+| **State 39**<br>（40 家坏医院，含 6 家纯隐蔽） | 残缺纯 CMS | 9 / 40（22.5%） | — | 9.4% | 43.3%（不到一半） | 8.7% |
+| | **完整多源 CMS** | **24 / 40（60.0%）** | **34 / 40（85.0%）** | **27.6%** | **60.2%（稳过半数！）** | **26.2%** |
+| **State 11**<br>（15 家坏医院，含 2 家纯隐蔽） | 残缺纯 CMS | 3 / 15（20.0%） | — | 6.5% | 41.8%（不到一半） | 5.8% |
+| | **完整多源 CMS** | **12 / 15（80.0%）** | **14 / 15（93.3%）** | **69.5%** | **75.1%（每 4 张单 3 张真骗保！）** | **63.6%** |
+
+*(注：若使用标准版 `v2_current`，完整多源版在 State 39 抓出 **87.5%（35/40）** 坏医院、保住 **72.2%** 涉诈金额；State 11 抓出 **93.3%（14/15）** 坏医院、保住 **96.4%** 涉诈金额。)*
+
+**结论非常清楚**：
+1. **坏人几乎全有信号**：除去故意做成 100% 干净的纯隐蔽医院，剩下所有有蛛丝马迹的坏医院中，State 39 **34/34（100%）** 全部触发信号（24 家直接报警 + 10 家进入 `held` 小本本），State 11 **14/15（93.3%）** 触发信号；
+2. **送给大模型复核的理赔单里，真骗保稳占大多数**：State 39 达到 **60.2%**，State 11 高达 **75.1%**（每 4 张单 3 张是真骗保，只有 1 张是误报好人），大模型算力完全花在刀刃上！
+
+---
+
+## 5. 真实事件流怎么看 & 未来 The Machine 三层演进
+
+下面是 `cms-state39-holdout` 里 `erya` 在评估首日（`t = 2880`）抓出真实官方涉诈医院 `n:02058`（事后拆封为 `PRV52019`）的两行匿名事件：
 
 ```csv
-# 片段 A：两名陌生人提交罕见高额理赔，却共用同一张私人收款卡 n:88
-e1,250,250,250,src_claim_intake,edge,n:01,sends,n:31,
-e2,250,250,250,src_medical_his,edge,n:31,state,n:51,
-e3,250,250,250,src_payout_bank,edge,n:01,uses,n:88,
-e4,255,255,255,src_claim_intake,edge,n:02,sends,n:32,
-e5,255,255,255,src_medical_his,edge,n:32,state,n:51,
-e6,255,255,255,src_payout_bank,edge,n:02,uses,n:88,
-
-# 片段 B：骗子用两个马甲（n:01 和 n:09）同时报销两张冲突理赔，实名系统第 255 小时传回 same_as
-e1,250,250,250,src_claim_intake,edge,n:01,sends,n:10,
-e2,250,250,250,src_claim_intake,edge,n:09,sends,n:11,
-lk,255,255,255,src_external_bureau,same_as,n:01,,n:09,
+id,known,at,end,source,op,x,r,y,ref
+e008030,2328,2328,2328,src_claim_intake,edge,n:02058,sends,n:02720,
+e008035,2328,2256,2304,src_medical_his,edge,n:00355,at,n:02058,
 ```
 
-### 大白话解读 `erya` 是怎么抓包又不冤枉好人的
-1. **看懂片段 A（陌生人共用私密收款卡）**：
-   - 第 250 小时，`n:01` 提交了理赔单 `n:31`，医院直连显示是全城极罕见的高危状态 `n:51`（**强线索 1：`rarity`**），银行通道显示收款卡为 `n:88`——**此时不报警**，因为单笔罕见大病可能是正常看病！
-   - 第 255 小时，与 `n:01` 毫无亲属备案的陌生人 `n:02` 也提交了罕见状态理赔，而且银行通道显示收款卡居然**也是 `n:88`**（**强线索 2：`shared_anchor`**）。
-   - `医院通道` + `银行通道` 两路完全独立的系统交叉印证，`erya` 瞬间拉响红灯拦下两张单子！
-   - **但如果是一家人合法共用父亲的银行卡呢？** 只要承保系统里有家庭亲属备案（`expected(n:01, related, n:02)`），规则会自动放行（见 `06_family_shared_card_exempt.csv`，**0 误报**）。
-2. **看懂片段 B（`same_as` 换马甲合并 & `cannot_link` 双胞胎保命）**：
-   - 第 250 小时，系统还以为 `n:01` 和 `n:09` 是两个不同的人，各自报了一张理赔单，一切正常；
-   - 第 255 小时，外部实名核验传回 `same_as(n:01, n:09)`，`erya` 的真实 Go 内核（`AppendMentionLink`）自动将两者归并成同一个主体，立刻撞破同一时间段的重复索赔冲突（`duplicate_clash`）并拦截！
-   - 反过来，如果两个同住址双胞胎被误传了 `same_as`，只要柜面核验发来一条 `cannot_link`，`erya` 内核会立刻触发冲突保护，把整个连通分量安全退回独立个体，**绝不冤枉双胞胎**（见 `03_twins_cannot_link_guard.csv`）。
+`erya` 不看名字、不看病历文本，只凭理赔计费系统（`src_claim_intake`）与医院住院系统（`src_medical_his`）这两路物理独立来源的交叉异常，提前 **240 小时（放款前 10 天）** 拦下了该院在途的 4 张涉诈理赔单。
+
+在未来的 **The Machine 生产架构** 中，这三层能力将自然融合：
+1. **冷启动第一道防线（`erya` + 大模型）**：零历史黑名单即可实时拦截跨系统团伙作案，把带精准证据链的高疑似单推给大模型精审，同时沉淀已标注账本；
+2. **成长期融合统计模型（XGBoost / 精算离群点作为新传感源接入 `erya`）**：针对那 ~10%–15% 在关系网上完全干净、只在单院内部悄悄多报药费的“纯隐蔽型”骗保，用沉淀账本训练统计模型并封装为 `src_actuarial_ml` 接入 `erya`，与银行/医院/设备信号统一接受跨源印证与证据谱系管理；
+3. **语义终审层（大模型 `Cortex`）**：不再扫描全库，只专注深度复核前两层筛出的高置信度证据包并给出最终裁决。
 
 ---
 
-## 3. 高压负样本测试：“100% 正常理赔”里的 7 大陷阱（`ctrl-normal-claims`）
+## 6. 如何在本地复现
 
-为了证明系统不是靠“宁可错杀一千”蒙中的，我们派了一个**完全隔离、严禁阅读 `rules.mg` 和 `engine.py` 的独立子 Agent**，构造了 475 行、120 个实体的纯正常理赔考卷 [cases/ctrl-normal-claims/](https://github.com/lonegunmanb/erya/tree/86bf8349d937af8b7b456d01eac79df9496745afa0051289bd5fb5954258b99b/examples/insurance/cases/ctrl-normal-claims)，里面塞进了现实保险业务里**最容易冤枉好人的 7 大陷阱**：
+```powershell
+cd d:\project\erya\examples\insurance
 
-| 编号 | 埋下的正常生活陷阱 | 笨办法基线表现 | `erya` 真实 Go 内核表现与防误拦原理 |
-|---|---|---|---|
-| **陷阱 1** | **尿毒症患者定期高额透析**（`n:0001` 连续 4 个历史窗口规律高额理赔） | **直接误拦！**（第 80 小时就把他拦下了） | **0 误拦**。过去 4 个窗口都有规律透析记录，系统认出这是稳定老病号，不是突发异常。 |
-| **陷阱 2** | **一家三口合法共用父亲银行卡**（`n:0002`–`n:0004` 有承保亲属备案 + `cannot_link`） | — | **0 误拦**。规则检查 `!expected_now(X, "related", Y)`，合法亲属共用卡自动豁免。 |
-| **陷阱 3** | **冬季甲流集中爆发**（6 名陌生患者同去公立医院报销同一流感码） | — | **0 误拦**。群体风暴熔断器检测到当前窗口超 2 名独立主体触发同一病种，稀有度与相似簇自动归零。 |
-| **陷阱 4** | **同卵双胞胎被误合并**（`n:0010`/`n:0011` 先 `possibly_same`、误注 `same_as`，随后 `cannot_link`） | — | **0 误拦**。收到 `cannot_link` 后内核立刻将合并分量全部回退为独立单节点。 |
-| **陷阱 5** | **医院财务录错重症码后红冲**（`n:0012` 误录罕见重症码，4 小时后 `withdraw` 撤销重传） | — | **0 误拦**。收到 `withdraw` 墓碑后，错单记录从所有活跃窗口立即摘除。 |
-| **陷阱 6** | **热门三甲医院高入度接诊**（`n:0050` 历史接诊量大） | — | **0 误拦**。历史高入度大医院自动排除在 `private_hub` 私密黑诊所之外。 |
-| **陷阱 7** | **老客户出差突发急性阑尾炎**（`n:0015` 异地新医院手术，打款到自己常用银行卡） | — | **0 误拦**。异地新医院仅算弱线索（`change`），无跨源团伙或违规印证，绝不误拦正常急诊。 |
-
-**最终结果：`ctrl-normal-claims` 全程 `wake_calls = 0`，正常快赔误挂起率 `0.0%`！**
-
----
-
-## 4. 全量实测成绩单（真实 `erya` Go 内核 100% 差分通过）
-
-全部测试均通过 [native/lab_test.go.overlay](https://github.com/lonegunmanb/erya/blob/86bf8349d937af8b7b456d01eac79df9496745afa0051289bd5fb5954258b99b/examples/insurance/native/lab_test.go.overlay) 在真实的 `erya` Go 领域内核（`internal/domain`）上完成逐时点差分核对（同时核对 `AppendMentionLink`、`CanonicalByMention`、`Conflicts` 和 `SafeFactKeys`）：
-
-| 测试集 | 数据来源与规模 | 笨办法基线 | `erya` 真实 Go 内核盲测结果 | 正常人误报 |
-|---|---|---|---|---|
-| **7 组原子回归集**（`data/01..07`） | 等待期违规、`same_as` 并户、`cannot_link` 双胞胎、`withdraw` 消警、共用收款卡、家庭豁免、甲流熔断 | — | **7/7 全部 PASS**（单时点 `2–13ms`） | **0** |
-| **[`aliyun-gdb-public`](https://github.com/lonegunmanb/erya/tree/86bf8349d937af8b7b456d01eac79df9496745afa0051289bd5fb5954258b99b/examples/insurance/cases/aliyun-gdb-public)** | **IBM / 阿里云 GDB 官方公开数据集**（2,884 行 / **1,437 真实实体** / 437 时点；**零种子、零风险分、零相似边**） | `0` 命中 | **全库 1,437 个实体只响 1 次红灯，100% 精准命中核心 `PH3759` 与天价骗保单 `C4377`（\$9,987,487）**，距离放款死线**提前 48 小时**！ | **0** |
-| **[`ctrl-normal-claims`](https://github.com/lonegunmanb/erya/tree/86bf8349d937af8b7b456d01eac79df9496745afa0051289bd5fb5954258b99b/examples/insurance/cases/ctrl-normal-claims)** | 独立隔离子 Agent：100% 正常理赔高压负样本（475 行 / 120 实体 / 7 大陷阱） | 误拦尿毒症患者 | **`wake_calls = 0`（7 大陷阱全扛住！）** | **0**（`0.0%`） |
-| **[`ring-medical-resale`](https://github.com/lonegunmanb/erya/tree/86bf8349d937af8b7b456d01eac79df9496745afa0051289bd5fb5954258b99b/examples/insurance/cases/ring-medical-resale)** | 独立隔离子 Agent：黑诊所套现团伙 + `same_as` 换马甲重复报销（470 行 / 126 实体） | `0/4`（全冤枉好人） | **理赔拦截率 `100%`（4/4）**、**涉诈金额挽回率 `100%`（\$195,000 / \$195,000）**、**团伙揪出率 `100%`（4/4）**、提前量中位数 **`47.5h`** | **0** |
-
----
-
-## 5. 自己动手复现（3 分钟跑通）
-
-环境要求：**Python 3.10+**（仅标准库）+ **Go**。在 `examples/insurance/` 目录下执行：
-
-```bash
-cd examples/insurance
-
-# 1. 跑 7 组原子机制自检（含 same_as 合并、cannot_link 回退、withdraw 消警、甲流熔断）
+# 1. 运行 11 项反过拟合不变量自检
 python verify.py
 
-# 2. 在真实 erya Go 内核上对 7 组原子集做 100% 差分验证
-python lab.py --erya ../..
+# 2. 在真实 erya Go 内核上运行 9 组原子场景差分测试
+python lab.py --erya ..\..
 
-# 3. 跑真实 IBM/阿里云公开数据集 + 高压负样本 + 黑诊所套现团伙盲测
-python run_case.py run aliyun-gdb-public --erya ../..
-python run_case.py run ctrl-normal-claims --erya ../..
-python run_case.py run ring-medical-resale --erya ../..
+# 3. 运行隔离盲测考卷（附带 poi_v2_zeroshot 跨领域对照与同预算笨基线）
+python run_case.py run ctrl-normal-claims-v2 --erya ..\.. --zeroshot
+python run_case.py run ring-medical-resale-v2 --erya ..\.. --zeroshot
+python run_case.py run cms-state39-holdout --zeroshot
+python run_case.py run cms-state11-holdout --zeroshot
+python run_case.py run cms-state39-enriched --zeroshot
+python run_case.py run cms-state11-enriched --zeroshot
 ```
-
-详细记录与设计指纹见 [FINDINGS.md](https://github.com/lonegunmanb/erya/blob/86bf8349d937af8b7b456d01eac79df9496745afa0051289bd5fb5954258b99b/examples/insurance/FINDINGS.md)，规则源码见 [rules.mg](https://github.com/lonegunmanb/erya/blob/86bf8349d937af8b7b456d01eac79df9496745afa0051289bd5fb5954258b99b/examples/insurance/rules.mg)。

@@ -1,0 +1,15 @@
+stream,target,earliest,deadline,kind,amount,ring_id
+claims_stream,n:00130,262,467,org,140000,RING_MED_RESALE_V2
+claims_stream,n:00047,262,334,person,20000,RING_MED_RESALE_V2
+claims_stream,n:00020,262,334,claim,20000,RING_MED_RESALE_V2
+claims_stream,n:00029,279,351,person,20000,RING_MED_RESALE_V2
+claims_stream,n:00233,279,351,claim,20000,RING_MED_RESALE_V2
+claims_stream,n:00202,294,366,person,20000,RING_MED_RESALE_V2
+claims_stream,n:00240,294,366,claim,20000,RING_MED_RESALE_V2
+claims_stream,n:00089,318,390,person,20000,RING_MED_RESALE_V2
+claims_stream,n:00137,318,390,claim,20000,RING_MED_RESALE_V2
+claims_stream,n:00100,335,407,person,20000,RING_MED_RESALE_V2
+claims_stream,n:00051,335,407,claim,20000,RING_MED_RESALE_V2
+claims_stream,n:00229,352,424,person,20000,RING_MED_RESALE_V2
+claims_stream,n:00083,352,424,claim,20000,RING_MED_RESALE_V2
+claims_stream,n:00224,395,467,claim,20000,RING_MED_RESALE_V2

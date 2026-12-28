@@ -1,4 +1,4 @@
-"""Batch replay and real Erya Go kernel differential runner for examples/insurance."""
+"""Batch replay and real Erya Go kernel differential runner for examples/insurance v2."""
 from __future__ import annotations
 
 import argparse
@@ -10,7 +10,7 @@ import tempfile
 from pathlib import Path
 
 from engine import read, replay
-from schema import ROOT
+from schema import ROOT, W, W_SALIENT
 
 
 def dump(obj):
@@ -62,15 +62,22 @@ def main():
     p.add_argument("csv", type=Path, nargs="*")
     p.add_argument("--erya", type=Path, help="Erya Go checkout")
     p.add_argument("--out", type=Path, default=Path("out"))
+    p.add_argument("--window", type=int, default=W, help="Base window size W (default 60; annual CMS uses 720)")
+    p.add_argument("--salient-window", type=int, default=None, help="Slow salient window (default 3*W for compact, 2*W for annual)")
     p.add_argument("--packet", action="store_true")
     args = p.parse_args()
+
+    w = args.window
+    w_sal = args.salient_window if args.salient_window is not None else (2 * w if w >= 720 else 3 * w)
     paths = args.csv or sorted((ROOT / "data").glob("*.csv"))
     args.out.mkdir(parents=True, exist_ok=True)
     if len(set(f.stem for f in paths)) != len(paths):
         raise ValueError("duplicate output names")
-    print("design_insurance_v1", fingerprint())
+    print("design_insurance_v2", fingerprint())
     for f in paths:
-        tr, packet = replay(read(f))
+        rows = read(f)
+        on_tick_only = w >= 720 and any(r["op"] == "tick" for r in rows)
+        tr, packet = replay(rows, w=w, w_sal=w_sal, on_tick_only=on_tick_only)
         if args.erya:
             native(args.erya, packet)
         stem = f.stem + (".checked" if args.erya else ".reference")
@@ -82,7 +89,7 @@ def main():
             "ticks",
             len(tr),
             "wakes",
-            [(s["known"], w["anchors"], w["claims"], w["people"]) for s in tr for w in s["wake"]],
+            [(s["known"], w["anchors"], w["claims"], w["people"], w["orgs"]) for s in tr for w in s["wake"]],
         )
 
 

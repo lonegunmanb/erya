@@ -1,0 +1,7 @@
+{
+  "case_id": "ring-medical-resale-v2",
+  "description": "Synthetic v2 6-member medical resale fraud ring + same_as alias follow-up",
+  "source_dataset": "Synthetic v2 (gen_synthetic_v2.py)",
+  "eval_start_hour": 240,
+  "created_by": "gen_synthetic_v2.py"
+}

@@ -1,0 +1,7 @@
+{
+  "case_id": "cms-state34-dev",
+  "description": "CMS Medicare Inpatient Fraud (State 34 - dev slice)",
+  "source_dataset": "CMS Medicare Inpatient Fraud (public)",
+  "eval_start_hour": 2880,
+  "created_by": "adapter_cms.py"
+}

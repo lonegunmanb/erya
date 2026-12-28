@@ -1,4 +1,4 @@
-"""Per-case isolated experiment runner for Erya Insurance Anti-Fraud Lab."""
+"""Per-case isolated experiment runner for Erya Insurance Anti-Fraud Lab v2."""
 from __future__ import annotations
 
 import argparse
@@ -14,7 +14,8 @@ from pathlib import Path
 from engine import read
 from grade import grade
 from lab import fingerprint
-from schema import ROOT
+from schema import ROOT, W
+from zeroshot import run_zeroshot_case
 
 CASES_DIR = ROOT / "cases"
 TEMPLATES_DIR = ROOT / "templates"
@@ -80,11 +81,11 @@ def validate_case(case_dir: Path, csv_name: str) -> tuple[list[dict], dict]:
     return rows, stats
 
 
-def naive_frequency_baseline(rows: list[dict], gold_rows: list[dict], budget: int) -> dict:
-    """Prefix-only naive baseline: alerts on highest-frequency person submitters within budget."""
-    targets = [d for d in gold_rows if d["kind"] == "person"]
+def naive_frequency_baseline(rows: list[dict], gold_rows: list[dict], budget: int, target_kind: str = "person") -> dict:
+    """Prefix-only naive baseline: alerts on highest-frequency submitters within budget."""
+    targets = [d for d in gold_rows if d["kind"] == target_kind]
     if budget <= 0:
-        return {"budget": 0, "alerts": [], "matched": 0, "recall": 0.0 if targets else None}
+        return {"target_kind": target_kind, "budget": 0, "alerts": [], "matched": 0, "recall": 0.0 if targets else None}
     kinds: dict[str, set[str]] = {}
     counts: Counter[str] = Counter()
     alerted: set[str] = set()
@@ -99,7 +100,7 @@ def naive_frequency_baseline(rows: list[dict], gold_rows: list[dict], budget: in
             elif r["op"] == "edge" and r["r"] == "sends":
                 counts[r["x"]] += 1
             i += 1
-        cands = [(counts[u], u) for u, ks in kinds.items() if ks == {"person"} and counts[u] >= 2 and u not in alerted]
+        cands = [(counts[u], u) for u, ks in kinds.items() if ks == {target_kind} and counts[u] >= 2 and u not in alerted]
         cands.sort(key=lambda p: (-p[0], p[1]))
         for _, u in cands:
             if len(alerts) >= budget:
@@ -113,6 +114,7 @@ def naive_frequency_baseline(rows: list[dict], gold_rows: list[dict], budget: in
         if hits:
             used.add(hits[0])
     return {
+        "target_kind": target_kind,
         "budget": budget,
         "alerts": alerts,
         "matched": len(used),
@@ -134,7 +136,10 @@ def cmd_run(args: argparse.Namespace) -> int:
     rows, stats = validate_case(case_dir, args.csv)
     csv_path = case_dir / args.csv
 
-    cmd = [sys.executable, str(ROOT / "lab.py"), str(csv_path), "--out", str(out_dir)]
+    # Auto-detect annual timescale if known_max >= 3000 and --window not explicitly passed
+    w = args.window if args.window is not None else (720 if stats["known_max"] >= 3000 else W)
+
+    cmd = [sys.executable, str(ROOT / "lab.py"), str(csv_path), "--out", str(out_dir), "--window", str(w)]
     if args.erya:
         cmd.extend(["--erya", str(args.erya)])
     if args.packet:
@@ -151,6 +156,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     report: dict = {
         "test_id": args.test_id,
         "mode": mode,
+        "window": w,
         "design_fingerprint": fingerprint(),
         "erya_commit": git_short_head(args.erya) if args.erya else None,
         "stream_stats": stats,
@@ -160,14 +166,19 @@ def cmd_run(args: argparse.Namespace) -> int:
         (out_dir / "score.json").write_text(json.dumps(scores, ensure_ascii=False, indent=2) + "\n", encoding="utf8")
         sc = scores[0]
         report["grade"] = sc
-        report["naive_baseline"] = naive_frequency_baseline(rows, gold_rows, max(1, sc["person_alerts"]))
+        has_orgs = any(d["kind"] == "org" for d in gold_rows)
+        tk = "org" if has_orgs else "person"
+        budget = max(1, sc["org_alerts"] if has_orgs else sc["person_alerts"])
+        report["naive_baseline"] = naive_frequency_baseline(rows, gold_rows, budget, target_kind=tk)
+    if args.zeroshot:
+        report["poi_v2_zeroshot"] = run_zeroshot_case(csv_path, gold_path, out_dir, w=w)
     (out_dir / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf8")
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0
 
 
 def main() -> int:
-    p = argparse.ArgumentParser(description="Manage isolated Erya Insurance Anti-Fraud cases.")
+    p = argparse.ArgumentParser(description="Manage isolated Erya Insurance Anti-Fraud v2 cases.")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     p_init = sub.add_parser("init")
@@ -186,8 +197,10 @@ def main() -> int:
     p_run.add_argument("test_id")
     p_run.add_argument("--csv", default="claims_stream.csv")
     p_run.add_argument("--gold", default="sealed-gold.csv")
+    p_run.add_argument("--window", type=int, default=None)
     p_run.add_argument("--erya", type=Path)
     p_run.add_argument("--packet", action="store_true")
+    p_run.add_argument("--zeroshot", action="store_true")
     p_run.set_defaults(func=cmd_run)
 
     args = p.parse_args()

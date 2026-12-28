@@ -1,8 +1,8 @@
-"""Erya Insurance Anti-Fraud Blind-Testing Lab v1 schema.
+"""Erya Insurance Anti-Fraud Blind-Testing Lab v2 schema (Zero-Hindsight Scrub).
 
-Uses the exact same 14 domain-agnostic controlled relations as examples/poi,
-extends ops with MentionLink identity operations (same_as, possibly_same,
-cannot_link), and declares stratified Mangle predicates with zero kind leakage.
+Removes insurance-specific `cliff_after` / `cliff_timing` patches, supports
+explicit timescale parameter (compact 60/180h vs annual 720/1440h), and keeps
+all 14 domain-agnostic relations identical to examples/poi.
 """
 from pathlib import Path
 
@@ -34,7 +34,6 @@ FEATURE = {
     "private_hub": "ns",
     "prior_link": "nn",
     "co_signature": "nnee",
-    "cliff_after": "ee",
     "stable": "nsn",
     "bond": "nsn",
     "unseen": "e",
@@ -58,16 +57,17 @@ OUT = {
     "actor_recent": "ensn",
     "policy_violation": "nsnee",
     "duplicate_clash": "nsnee",
+    "claim_touch_clash": "nsnee",
     "shared_secret_anchor": "nnsnee",
-    "claim_actor": "nne",
+    "doc_actor": "nne",
+    "is_doc": "n",
     "collusion_pair": "nnnnnee",
     "ephemeral_state": "nsnnee",
-    "rare_claim_pattern": "nsnee",
+    "rare_doc_pattern": "nsnee",
     "deviation_2hop": "nsnee",
-    "burst_submission": "nse",
-    "rogue_hub_influx": "nse",
-    "cliff_timing": "nnee",
-    "unusual_venue": "nsne",
+    "burst_out": "nse",
+    "burst_in": "nse",
+    "unusual_target": "nsne",
     "unmet_obligation": "nsnee",
     "shared": "nnsnee",
     "hint": "nnssnneeee",
@@ -78,7 +78,7 @@ OUT = {
 
 SIG = {**RAW, **FEATURE, **OUT}
 
-# Default integer-hour clock (30d baseline = 4x180h = 720h; or compact 4x60 for atomic tests)
+# Default compact timescale (4x60h baseline); annual datasets pass --window 720
 W = 60
 W_SALIENT = 180
 H = 4
@@ -87,7 +87,6 @@ POLL_GAP = 5
 DUTY_CYCLE_MIN = 0.90
 WARMTH_MIN_WINDOWS = 2
 WARMTH_MIN_EVENTS = 6
-CLIFF_WINDOW = 24
 
 RULES = [
     line.strip()
@@ -119,7 +118,7 @@ def ontology():
         h = r.split("(")[0]
         rules.append(
             dict(
-                id="ins_%02d" % i,
+                id="ins2_%02d" % i,
                 head_predicate=h,
                 head_arity=len(SIG[h]),
                 mangle_clause=r,

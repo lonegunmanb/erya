@@ -1,0 +1,7 @@
+{
+  "case_id": "cms-state11-enriched",
+  "description": "CMS Medicare Inpatient Fraud - Full-Sensor Enriched (State 11)",
+  "source_dataset": "CMS Medicare Inpatient Fraud (public, multi-source enriched)",
+  "eval_start_hour": 2880,
+  "created_by": "adapter_cms_enriched.py"
+}

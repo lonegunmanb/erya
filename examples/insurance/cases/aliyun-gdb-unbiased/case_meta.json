@@ -1,0 +1,7 @@
+{
+  "case_id": "aliyun-gdb-unbiased",
+  "description": "IBM/Aliyun GDB Insurance Fraud (unbiased deterministic hash sample + PH3759 component, monotonic CLAIM_DATE)",
+  "source_dataset": "IBM/Aliyun GDB Insurance Fraud (public)",
+  "eval_start_hour": 2880,
+  "created_by": "adapter_gdb_unbiased.py"
+}

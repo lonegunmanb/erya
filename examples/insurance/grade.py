@@ -1,5 +1,5 @@
-"""Insurance anti-fraud grader: pre-payout claim recall, saved payout ratio,
-ring coverage, false-hold rate, and median lead time before T_payout.
+"""Insurance anti-fraud grader v2: separates duplicate post-hit alerts from true
+false positives, and reports claim/person/org recall & precision + saved payout.
 """
 from __future__ import annotations
 
@@ -15,6 +15,9 @@ def grade(gold: Path, out: Path, mode: str) -> list[dict]:
         rows = [r for r in csv.DictReader(f) if any((v or "").strip() for v in r.values())]
     if not rows:
         raise ValueError("no labels")
+    for row in rows:
+        if "case" not in row and "stream" in row:
+            row["case"] = row["stream"]
     report = []
     for case in sorted({d["case"] for d in rows}):
         if Path(case).name != case:
@@ -34,6 +37,10 @@ def grade(gold: Path, out: Path, mode: str) -> list[dict]:
             for s in trace
             for x in set([v[0] for v in s["opened"]] + [x for pair in s["hints"] for x in pair])
         ]
+
+        gold_claim_ids = {d["target"] for d in g if d["kind"] == "claim"}
+        gold_person_ids = {d["target"] for d in g if d["kind"] == "person"}
+        gold_org_ids = {d["target"] for d in g if d["kind"] == "org"}
 
         used_claims: set[int] = set()
         used_people: set[int] = set()
@@ -92,10 +99,25 @@ def grade(gold: Path, out: Path, mode: str) -> list[dict]:
                 )
             )
 
+        # Separate duplicate post-hit alerts from true false positives
+        dup_claims = [v for i, v in enumerate(claim_calls) if i not in used_claims and v[1] in gold_claim_ids]
+        fp_claims = [v for i, v in enumerate(claim_calls) if i not in used_claims and v[1] not in gold_claim_ids]
+        fp_people = [v for i, v in enumerate(person_calls) if i not in used_people and v[1] not in gold_person_ids]
+        fp_orgs = [v for i, v in enumerate(org_calls) if i not in used_orgs and v[1] not in gold_org_ids]
+
         claim_targets = [t for t in detail if t["kind"] == "claim"]
         claim_hits = sum(1 for t in claim_targets if t["first"] is not None)
         person_targets = [t for t in detail if t["kind"] == "person"]
         person_hits = sum(1 for t in person_targets if t["first"] is not None)
+        org_targets = [t for t in detail if t["kind"] == "org"]
+        org_hits = sum(1 for t in org_targets if t["first"] is not None)
+
+        unique_claim_alerts = len(used_claims) + len(fp_claims)
+        unique_org_alerts = len(used_orgs) + len(fp_orgs)
+        unique_person_alerts = len(used_people) + len(fp_people)
+        uniq_fp_org_ids = {x for _, x in fp_orgs}
+        uniq_hit_org_ids = {t["target"] for t in org_targets if t["first"] is not None}
+        uniq_org_total = len(uniq_hit_org_ids) + len(uniq_fp_org_ids)
 
         report.append(
             dict(
@@ -103,14 +125,23 @@ def grade(gold: Path, out: Path, mode: str) -> list[dict]:
                 wake_calls=len(wakes),
                 claim_alerts=len(claim_calls),
                 matched_claim_alerts=len(used_claims),
-                unmatched_claim_alerts=[v for i, v in enumerate(claim_calls) if i not in used_claims],
+                duplicate_post_hit_alerts=dup_claims,
+                false_positive_claims=fp_claims,
                 person_alerts=len(person_calls),
                 matched_person_alerts=len(used_people),
-                unmatched_person_alerts=[v for i, v in enumerate(person_calls) if i not in used_people],
+                false_positive_people=fp_people,
                 org_alerts=len(org_calls),
                 matched_org_alerts=len(used_orgs),
+                false_positive_orgs=fp_orgs,
+                unique_org_alerts=uniq_org_total,
+                unique_fp_orgs=len(uniq_fp_org_ids),
                 claim_recall=(claim_hits / len(claim_targets)) if claim_targets else None,
+                claim_precision=(len(used_claims) / unique_claim_alerts) if unique_claim_alerts > 0 else None,
                 person_recall=(person_hits / len(person_targets)) if person_targets else None,
+                person_precision=(len(used_people) / unique_person_alerts) if unique_person_alerts > 0 else None,
+                org_recall=(org_hits / len(org_targets)) if org_targets else None,
+                org_precision=(len(used_orgs) / unique_org_alerts) if unique_org_alerts > 0 else None,
+                unique_org_precision=(len(uniq_hit_org_ids) / uniq_org_total) if uniq_org_total > 0 else None,
                 saved_payout_ratio=(saved_amount / total_fraud_amount) if total_fraud_amount > 0 else None,
                 saved_amount=saved_amount,
                 total_fraud_amount=total_fraud_amount,

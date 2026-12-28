@@ -1,0 +1,5 @@
+known,topic,detail
+0,slice,Blind slice by Train_Beneficiary.State == 11; D0=2008-11-29
+0,banned_columns,"Excluded IPAnnualReimbursementAmt, IPAnnualDeductibleAmt, OPAnnualReimbursementAmt, OPAnnualDeductibleAmt"
+2880,baseline_tiers,"Baseline claims=332, Q90=23000.00, Q98=48000.00"
+2880,eval_start,Evaluation begins at hour 2880 (120 days); total claims=1233

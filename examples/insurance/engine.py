@@ -1,5 +1,14 @@
-"""Reference interpreter, MentionLink identity resolver, and epistemic-tier feature engine
-for Erya Insurance Anti-Fraud Blind-Testing Lab v1.
+"""Zero-Hindsight Scrub v2 engine for Erya Insurance Anti-Fraud Blind-Testing Lab.
+
+Key v2 properties:
+- Zero insurance-specific feature patches (no `cliff_after`, no hardcoded
+  `Claim -> uses -> Encounter` path).
+- Population-adaptive group size bound K_group = max(5, min(12, int(0.05 * N_pop)))
+  and storm-breaker bound max(2, int(0.02 * N_pop)).
+- `private_hub` is completely relation-agnostic across all 14 controlled roles.
+- Dual rising-edge incremental claim interception (`prev_anchors` + `prev_alerted_claims`).
+- Full MentionLink canonicalization & CANNOT_LINK component rollback parity
+  with internal/domain/mentions.go.
 """
 from __future__ import annotations
 
@@ -11,9 +20,7 @@ from pathlib import Path
 
 from schema import (
     AUTHOR,
-    CLIFF_WINDOW,
     DUTY_CYCLE_MIN,
-    FEATURE,
     GRACE,
     H,
     KINDS,
@@ -250,14 +257,6 @@ def compile_step(batch: list[dict], seen_nodes: set[str], seq: int) -> dict:
 
 
 def resolve_mentions(rows: list[dict]) -> tuple[dict[str, str], list[list[str]], set[tuple[str, str]]]:
-    """Mirror internal/domain/mentions.go ResolveCanonicalMentions semantics.
-
-    - Active SAME_AS links form connected components.
-    - If any active CANNOT_LINK connects two nodes inside the same SAME_AS
-      component, the ENTIRE component rolls back to singletons and is recorded
-      in `conflicts`.
-    - Otherwise every member maps to the lexicographically smallest mention ID.
-    """
     dead = {d["ref"] for d in rows if d["op"] == "withdraw"}
     same_adj: dict[str, set[str]] = defaultdict(set)
     cannot_pairs: set[tuple[str, str]] = set()
@@ -386,11 +385,6 @@ def evaluate(facts: dict[tuple[str, tuple[str, ...]], set[str]]):
                 continue
             val = tuple(_lit_val(v) if _is_lit(v) else d[v] for v in h_vs)
             db[head].add(val)
-            refs = set()
-            for name, cols in pos_terms:
-                atom_args = tuple(_lit_val(c) if _is_lit(c) else d[c] for c in cols)
-                refs.update(proofs.get((name, atom_args), ()))
-            proofs.setdefault((head, val), set()).update(refs)
 
     return db, proofs
 
@@ -434,8 +428,8 @@ def _coalesced_coverage(cov_items, a: int, b: int, require_tail: tuple[int, int]
     return anchor_cid, combined_roots
 
 
-def features(t: int, rows: list[dict], base: dict, disputes: set):
-    """Compute epistemic-tier BaselineFacts strictly from visible prefix <= t (post-canonicalization)."""
+def features(t: int, rows: list[dict], base: dict, disputes: set, w: int = W, w_sal: int = W_SALIENT):
+    """Compute v2 zero-hindsight BaselineFacts strictly from visible prefix <= t."""
     byid = {"e:" + d["id"]: d for d in rows}
     groups = defaultdict(list)
     for (n, a), roots in base.items():
@@ -462,9 +456,9 @@ def features(t: int, rows: list[dict], base: dict, disputes: set):
     def blocked(r: str, l: int, h: int) -> bool:
         return any(n == "edge" and a[2] == r and spans(a[0], l, h) for n, a in disputes)
 
-    lo = t - W + 1
-    lo_sal = t - W_SALIENT + 1
-    hist_lo = lo - H * W
+    lo = t - w + 1
+    lo_sal = t - w_sal + 1
+    hist_lo = lo - H * w
     hist_hi = lo - 1
 
     bins = [defaultdict(set) for _ in range(H + 1)]
@@ -474,15 +468,18 @@ def features(t: int, rows: list[dict], base: dict, disputes: set):
     node_hist_roots = defaultdict(set)
     node_active_hist_bins = defaultdict(lambda: [False] * H)
     rel_hist_bins_events = defaultdict(lambda: [set() for _ in range(H)])
+    recent_active_actors: set[str] = set()
+    hist_active_actors: set[str] = set()
 
     for (e, x, r, y), z in groups["edge"]:
         d = byid[e]
         for j in range(H + 1):
-            if spans(e, lo - j * W, t - j * W):
+            if spans(e, lo - j * w, t - j * w):
                 bins[j][x, r, y].update(z)
                 if j >= 1:
                     node_active_hist_bins[x, r][j - 1] = True
                     rel_hist_bins_events[r][j - 1].update(z)
+                    hist_active_actors.add(x)
         if d["a"] < lo:
             node_hist_roots[x].update(z)
             node_hist_roots[y].update(z)
@@ -493,7 +490,9 @@ def features(t: int, rows: list[dict], base: dict, disputes: set):
             add("recent", (e,), z)
             recent_edges.append((e, x, r, y, z))
             node_recent_samples[x].append((e, z))
-            node_recent_samples[y].append((e, z))
+            if r != "state":
+                node_recent_samples[y].append((e, z))
+            recent_active_actors.add(x)
 
     for (f, x, r, y), z in groups["forbidden"]:
         if spans(f, lo, t):
@@ -520,6 +519,12 @@ def features(t: int, rows: list[dict], base: dict, disputes: set):
             add("live", (c,), z)
         if spans(c, lo_sal, t):
             add("recent", (c,), z)
+
+    # Adaptive group-size bound K_group & storm-breaker bound (zero magic cliff at 4)
+    n_pop = max(len(recent_active_actors), len(hist_active_actors), 1)
+    k_group = max(5, min(12, int(0.05 * n_pop)))
+    storm_actor_cap = max(2, int(0.02 * n_pop))
+    hist_pop = max(len(hist_active_actors), 1)
 
     # 1. Overlap on recent samples sharing any endpoint
     seen_ov = set()
@@ -580,7 +585,7 @@ def features(t: int, rows: list[dict], base: dict, disputes: set):
             proxy_roots_map[d_node] = z
             add("exclusive_proxy", (owner, d_node), z)
 
-    # 4. Historical prior_link(X, Y) (direct, shared family/org group, or small shared node)
+    # 4. Historical prior_link(X, Y)
     hist_direct = defaultdict(set)
     hist_by_mid = defaultdict(list)
     for (e, x, r, y), z in groups["edge"]:
@@ -614,7 +619,7 @@ def features(t: int, rows: list[dict], base: dict, disputes: set):
     hist = bins[1:]
     now = bins[0]
 
-    # 5. small_in & private_hub (shared by 2..4 distinct actors in recent window, historical in-degree <= 2)
+    # 5. small_in & relation-agnostic private_hub (adaptive [2, K_group], low historical in-degree)
     incoming_now = defaultdict(lambda: defaultdict(set))
     for (x, r, y), z in now.items():
         incoming_now[y, r][x].update(z)
@@ -628,54 +633,49 @@ def features(t: int, rows: list[dict], base: dict, disputes: set):
             hist_in_actors_by_rel[y, r].add(proxy_owner.get(x, x))
     recent_in_actors_by_rel = defaultdict(lambda: defaultdict(set))
     for e, x, r, y, z in recent_edges:
-        if r in ("receives", "uses", "at", "assigned_to"):
-            ax = proxy_owner.get(x, x)
-            recent_in_actors_by_rel[y, r][ax].update(z)
+        if r == "state":
+            continue  # state value nodes are handled by rare_2hop_state storm breaker
+        ax = proxy_owner.get(x, x)
+        recent_in_actors_by_rel[y, r][ax].update(z)
     for (y, r), smap in recent_in_actors_by_rel.items():
-        if 2 <= len(smap) <= 4 and len(hist_in_actors_by_rel.get((y, r), ())) <= 2:
-            # Exclude public hubs whose overall historical incoming actor count > 2
-            if len(hist_incoming_actors.get(y, ())) <= 2:
-                add("private_hub", (y, r), *smap.values())
+        hist_rel_in = len(hist_in_actors_by_rel.get((y, r), ()))
+        hist_all_in = len(hist_incoming_actors.get(y, ()))
+        if 2 <= len(smap) <= k_group and hist_rel_in <= 2 and hist_all_in <= 2 and (hist_all_in / hist_pop) < 0.03 or (
+            2 <= len(smap) <= k_group and hist_rel_in <= 2 and hist_all_in <= 2 and hist_pop < 70
+        ):
+            add("private_hub", (y, r), *smap.values())
 
-    # 6. Online claim co_signature (replaces precomputed similar_claim edges)
-    # Collect recent ephemeral claims (nodes targeted by `sends` from an actor)
-    claim_submitter: dict[str, tuple[str, str, set[str]]] = {}
-    claim_feats: dict[str, dict[tuple[str, str], tuple[str, set[str]]]] = defaultdict(dict)
+    # 6. Domain-agnostic online co_signature over 1-hop non-frequent neighbors of ephemeral docs
+    doc_submitter: dict[str, tuple[str, str, set[str]]] = {}
+    doc_feats: dict[str, dict[tuple[str, str], tuple[str, set[str]]]] = defaultdict(dict)
     for e, x, r, y, z in recent_edges:
         if r == "sends" and y in ephemeral_nodes:
             ax = proxy_owner.get(x, x)
-            claim_submitter[y] = (ax, e, z)
-    # Attach direct features of claim (at, uses, state, assigned_to) and 1-hop encounter features
-    enc_feats: dict[str, list[tuple[str, str, str, set[str]]]] = defaultdict(list)
+            doc_submitter[y] = (ax, e, z)
     for e, x, r, y, z in recent_edges:
-        if r in ("at", "state", "assigned_to"):
-            enc_feats[x].append((r, y, e, z))
-    for e, x, r, y, z in recent_edges:
-        if x in claim_submitter:
-            if r in ("at", "state", "assigned_to"):
-                claim_feats[x][(r, y)] = (e, z)
-            elif r == "uses":
-                for er, ey, ee, ez in enc_feats.get(y, ()):
-                    claim_feats[x][(er, ey)] = (ee, z | ez)
-    # Exclude storm / high-frequency public feature values (occurring on >= 5 claims in recent window)
-    feat_claim_freq = defaultdict(int)
-    for cid, fmap in claim_feats.items():
+        if x in doc_submitter:
+            doc_feats[x][(r, y)] = (e, z)
+        elif y in doc_submitter and r != "sends":
+            doc_feats[y][("in:" + r, x)] = (e, z)
+
+    feat_doc_freq = defaultdict(int)
+    for did, fmap in doc_feats.items():
         for fk in fmap:
-            feat_claim_freq[fk] += 1
+            feat_doc_freq[fk] += 1
     filtered_feats = {
-        cid: {fk: val for fk, val in fmap.items() if feat_claim_freq[fk] <= 4}
-        for cid, fmap in claim_feats.items()
+        did: {fk: val for fk, val in fmap.items() if feat_doc_freq[fk] <= k_group}
+        for did, fmap in doc_feats.items()
     }
-    claim_ids = sorted(filtered_feats.keys())
-    for i in range(len(claim_ids)):
-        c1 = claim_ids[i]
+    doc_ids = sorted(filtered_feats.keys())
+    for i in range(len(doc_ids)):
+        c1 = doc_ids[i]
         f1 = filtered_feats[c1]
         if len(f1) < 2:
             continue
-        a1, e1_sub, z1_sub = claim_submitter[c1]
-        for j in range(i + 1, len(claim_ids)):
-            c2 = claim_ids[j]
-            a2, e2_sub, z2_sub = claim_submitter[c2]
+        a1, e1_sub, z1_sub = doc_submitter[c1]
+        for j in range(i + 1, len(doc_ids)):
+            c2 = doc_ids[j]
+            a2, e2_sub, z2_sub = doc_submitter[c2]
             if a1 == a2:
                 continue
             f2 = filtered_feats[c2]
@@ -691,23 +691,7 @@ def features(t: int, rows: list[dict], base: dict, disputes: set):
                 add("co_signature", (c1, c2, e1_sub, e2_sub), shared_roots)
                 add("co_signature", (c2, c1, e2_sub, e1_sub), shared_roots)
 
-    # 7. Cliff timing feature: claim occurs within CLIFF_WINDOW after policy effective start
-    policy_eff: dict[str, list[tuple[str, int, set[str]]]] = defaultdict(list)
-    for (e, x, r, y), z in groups["edge"]:
-        if r == "controls":
-            policy_eff[y].append((e, byid[e]["a"], z))
-    claim_pol: dict[str, list[tuple[str, set[str]]]] = defaultdict(list)
-    for e, x, r, y, z in recent_edges:
-        if r == "depends_on" and x in claim_submitter:
-            claim_pol[x].append((y, z))
-    for cid, (_, ec, zc) in claim_submitter.items():
-        ca = byid[ec]["a"]
-        for pol, zp in claim_pol.get(cid, ()):
-            for ep, pa, zpe in policy_eff.get(pol, ()):
-                if 0 <= ca - pa <= CLIFF_WINDOW:
-                    add("cliff_after", (ec, ep), zc, zp, zpe)
-
-    # 8. Tier A / B 1-hop baseline stats
+    # 7. Tier A / B 1-hop baseline stats
     all_rels = {r for b in bins for _, r, _ in b}
     for r in all_rels:
         if blocked(r, hist_lo, hist_hi):
@@ -738,7 +722,7 @@ def features(t: int, rows: list[dict], base: dict, disputes: set):
                     hist_proof = node_hist_roots.get(x) or node_hist_roots.get(owner) or z
                     add("unseen", (e,), z, hist_proof)
 
-        if is_warm(r):
+        if is_warm(r) and r != "state":
             warm_proof = set().union(*rel_hist_bins_events[r])
             for y in {yy for _, s, yy in now if s == r}:
                 mx = max(sum(1 for _, yy in bset if yy == y) for bset in sets)
@@ -751,6 +735,8 @@ def features(t: int, rows: list[dict], base: dict, disputes: set):
                 if s != r:
                     continue
                 ax = proxy_owner.get(x, x)
+                if ax in ephemeral_nodes:
+                    continue
                 now_out[ax][y].update(z)
                 if ax != x:
                     now_out[ax][y].update(proxy_roots_map[x])
@@ -759,7 +745,7 @@ def features(t: int, rows: list[dict], base: dict, disputes: set):
                 if len(peer_map) >= max(3, mx + 2, 2 * mx):
                     add("high_out", (ax, r), warm_proof, *peer_map.values())
 
-    # 9. Tier A/B 2-hop ephemeral state stats & Population Long-Tail Rarity (with storm breaker)
+    # 8. Tier A/B 2-hop ephemeral state stats & Population Long-Tail Rarity (adaptive storm breaker)
     state_edges_by_mid = defaultdict(list)
     for (e2, m, r2, v), z2 in groups["edge"]:
         if r2 == "state":
@@ -788,7 +774,7 @@ def features(t: int, rows: list[dict], base: dict, disputes: set):
             zz = base_z | z2
             oa, ob = max(d1["a"], a2), min(d1["b"], b2)
             for j in range(1, H + 1):
-                wl, wh = lo - j * W, t - j * W
+                wl, wh = lo - j * w, t - j * w
                 if oa <= wh and ob >= wl:
                     hist_2hop_bins[j - 1][ax, r1, v].update(zz)
                     hist_2hop_actors[r1][v].add(ax)
@@ -826,11 +812,10 @@ def features(t: int, rows: list[dict], base: dict, disputes: set):
         for v, cur_actors in v_map.items():
             hist_act_cnt = len(hist_2hop_actors[r1].get(v, ()))
             hist_share = len(hist_2hop_v_roots[r1].get(v, ())) / total_hist
-            # Storm breaker: <= 2 distinct actors in current window; exempt chronic stable patients
-            if hist_act_cnt <= 1 and hist_share < 0.05 and len(cur_actors) <= 2:
+            if hist_act_cnt <= 1 and hist_share < 0.05 and len(cur_actors) <= storm_actor_cap:
                 add("rare_2hop_state", (r1, v), hist_2hop_total_roots[r1], cur_2hop_roots[r1][v])
 
-    # 10. Tier C: unmet(expected) with coalesced coverage
+    # 9. Tier C: unmet(expected) with coalesced coverage
     for (f, x, r, y), z in groups["expected"]:
         a = byid[f]["a"]
         b = byid[f]["b"] + GRACE
@@ -864,9 +849,8 @@ def route(db, base, rows, proofs, cov_witness_roots):
     for x, k in db["kind"]:
         kinds[x].add(k)
 
-    # Map active actor -> active claims submitted by that actor
     actor_claims = defaultdict(set)
-    for c, x, _e in db["claim_actor"]:
+    for c, x, _e in db["doc_actor"]:
         if kinds[c] == {"claim"}:
             actor_claims[x].add(c)
 
@@ -902,7 +886,12 @@ def route(db, base, rows, proofs, cov_witness_roots):
                     people=[u for u in pair if kinds[u] == {"person"}],
                     orgs=[u for u in pair if kinds[u] == {"org"}],
                     claims=sorted(claims),
-                    support=sorted(proofs[pred, row]),
+                    support=sorted(
+                        roots.get(e1, set())
+                        | roots.get(w1, set())
+                        | roots.get(e2, set())
+                        | roots.get(w2, set())
+                    ),
                     focal_roots=[
                         sorted(roots.get(e1, set()) | roots.get(w1, set())),
                         sorted(roots.get(e2, set()) | roots.get(w2, set())),
@@ -913,10 +902,12 @@ def route(db, base, rows, proofs, cov_witness_roots):
     return accepted, sorted(rejected - set(accepted))
 
 
-def replay(rows: list[dict]):
+def replay(rows: list[dict], w: int = W, w_sal: int = W_SALIENT, on_tick_only: bool = False):
     seen: set[str] = set()
     prefix: list[dict] = []
-    previous: set[tuple[str, ...]] = set()
+    pending_batch: list[dict] = []
+    prev_anchors: set[tuple[str, ...]] = set()
+    prev_alerted_claims: set[str] = set()
     prevleads: set[tuple[str, str, str]] = set()
     steps = []
     trace = []
@@ -928,22 +919,44 @@ def replay(rows: list[dict]):
         "actor_current",
         "actor_recent",
         "distinct_node",
-        "claim_actor",
+        "doc_actor",
+        "is_doc",
         "ephemeral_state",
         "lead",
         "candidate",
         "bridge",
     }
 
-    for seq, (t, g) in enumerate(groupby(rows, key=lambda d: d["k"]), 1):
-        batch = list(g)
+    grouped = [(t, list(g)) for t, g in groupby(rows, key=lambda d: d["k"])]
+    eval_seq = 0
+    for idx, (t, batch) in enumerate(grouped):
         prefix.extend(batch)
+        pending_batch.extend(batch)
+        if on_tick_only and idx < len(grouped) - 1 and not any(r["op"] == "tick" for r in batch):
+            continue
+        eval_seq += 1
+        step_batch = pending_batch
+        pending_batch = []
         canonical, conflicts, _possibly = resolve_mentions(prefix)
         base, disputes = adjudicate(prefix, canonical)
-        feat, cov_witness_roots = features(t, prefix, base, disputes)
+        feat, cov_witness_roots = features(t, prefix, base, disputes, w=w, w_sal=w_sal)
         db, proofs = evaluate({**base, **feat})
         picks, held = route(db, base, prefix, proofs, cov_witness_roots)
         keys = set(picks)
+
+        # Dual rising-edge: wake on newly alerted anchors OR newly submitted claims by already-active bad anchors
+        wakes = []
+        for k in sorted(keys):
+            pick = picks[k]
+            new_claims = sorted(set(pick["claims"]) - prev_alerted_claims)
+            if k not in prev_anchors:
+                wakes.append(pick)
+                prev_alerted_claims.update(pick["claims"])
+            elif new_claims:
+                inc_pick = dict(pick, claims=new_claims, people=[], orgs=[], incremental=True)
+                wakes.append(inc_pick)
+                prev_alerted_claims.update(new_claims)
+
         leads = {(x, cat, r) for x, _tier, cat, r, _loc, _e1, _e2 in db["lead"]}
         hints = sorted({tuple(sorted(a[:2])) for a in db["hint"]})
         trace.append(
@@ -954,9 +967,9 @@ def replay(rows: list[dict]):
                 closed=sorted(prevleads - leads),
                 leads=sorted(db["lead"]),
                 held=held,
-                wake=[picks[k] for k in sorted(keys - previous)],
+                wake=wakes,
                 active=[picks[k] for k in sorted(keys)],
-                cleared=sorted(previous - keys),
+                cleared=sorted(prev_anchors - keys),
                 contested=sorted(disputes),
                 mention_conflicts=conflicts,
                 reasons={p: sorted(db[p]) for p in OUT if db[p] and p not in skip_reason_preds},
@@ -964,9 +977,9 @@ def replay(rows: list[dict]):
         )
         steps.append(
             dict(
-                seq=seq,
+                seq=eval_seq,
                 known=t,
-                mutation=compile_step(batch, seen, seq),
+                mutation=compile_step(step_batch, seen, eval_seq),
                 canonical=canonical,
                 mention_conflicts=conflicts,
                 baseline=[
@@ -984,7 +997,7 @@ def replay(rows: list[dict]):
                 ],
             )
         )
-        previous = keys
+        prev_anchors = keys
         prevleads = leads
 
     return trace, dict(
