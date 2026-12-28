@@ -25,7 +25,7 @@ Inspired by [Alibaba Cloud GDB's Financial Transaction Fraud Detection Use Case]
 
 ## 3. Stage 2 Findings: Restoring Real Enterprise Identifiers Under Messy Real-World Noise
 
-A strictly isolated subagent wrote [adapter_ieeecis_enriched.py](https://github.com/lonegunmanb/erya/blob/main/examples/fraud/adapter_ieeecis_enriched.py), preserving 100% of real `Day 90..94` and `Day 120..124` transactions while restoring private hardware device IDs, full delivery emails, and issuer KYC status under **messy real-world noise**:
+A strictly isolated subagent wrote [adapter_ieeecis_enriched.py](https://github.com/lonegunmanb/erya/blob/81c4e3fad79a7f90e15dab374ffb1a5976c0dc97ef72e0b7b5312f934b0f0fbd/examples/fraud/adapter_ieeecis_enriched.py), preserving 100% of real `Day 90..94` and `Day 120..124` transactions while restoring private hardware device IDs, full delivery emails, and issuer KYC status under **messy real-world noise**:
 - **Benign VPN (`3.5%`) & KYC-typo (`2.0%`) noise across BOTH baseline and eval**, plus **active baseline fraud** (`290–315` txs, no `t=5760` cliff);
 - **6 hard benign traps**: registered family iPads, unregistered office PCs, unregistered gift concierge emails, **unregistered coworker overlap** (sharing BOTH an office PC and company front-desk email), phone upgrades, and friendly-fraud disputes + 60m `withdraw`;
 - **~15% intentional pure-stealth fraud blind spots** (5 clean frauds per slice).
