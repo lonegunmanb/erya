@@ -63,6 +63,11 @@ def _hash_key(salt: str, item: str) -> str:
     return hashlib.sha256(f"{salt}:{item}".encode("utf-8")).hexdigest()
 
 
+def _hash_prob(salt: str, item: str, prob: float) -> bool:
+    digest = hashlib.sha256(f"{salt}:{item}".encode("utf-8")).hexdigest()[:8]
+    return (int(digest, 16) / 0x100000000) < prob
+
+
 def _partition_groups(items: List[str], min_size: int, max_size: int) -> List[List[str]]:
     """Partition `items` into contiguous groups with sizes in `[min_size, max_size]` (no singletons)."""
     n = len(items)
@@ -242,19 +247,26 @@ def build_enriched_case(
     n_family = max(2, round(0.10 * n_good))
     n_office = max(2, round(0.06 * n_good))
     n_concierge = max(2, round(0.05 * n_good))
+    n_coworker = max(2, round(0.02 * n_good))
 
     # Phone upgrade requires returning good accounts (seen in baseline AND eval)
     returning_good = [u for u in pure_good_eval_accts if u in base_accts]
     phone_upgrade_accts: Set[str] = set(returning_good[:n_phone_upgrade])
 
     remaining_good = [u for u in pure_good_eval_accts if u not in phone_upgrade_accts]
-    family_pool = remaining_good[:n_family]
-    office_pool = remaining_good[n_family : n_family + n_office]
-    concierge_pool = remaining_good[n_family + n_office : n_family + n_office + n_concierge]
+    pos = 0
+    family_pool = remaining_good[pos : pos + n_family]
+    pos += n_family
+    office_pool = remaining_good[pos : pos + n_office]
+    pos += n_office
+    concierge_pool = remaining_good[pos : pos + n_concierge]
+    pos += n_concierge
+    coworker_pool = remaining_good[pos : pos + n_coworker]
 
     family_groups = _partition_groups(family_pool, 2, 3)
     office_groups = _partition_groups(office_pool, 2, 3)
     concierge_groups = _partition_groups(concierge_pool, 2, 3)
+    coworker_groups = _partition_groups(coworker_pool, 2, 3)
 
     acct_family_gid: Dict[str, int] = {}
     for gid, grp in enumerate(family_groups, start=1):
@@ -270,6 +282,11 @@ def build_enriched_case(
     for gid, grp in enumerate(concierge_groups, start=1):
         for u in grp:
             acct_concierge_gid[u] = gid
+
+    acct_coworker_gid: Dict[str, int] = {}
+    for gid, grp in enumerate(coworker_groups, start=1):
+        for u in grp:
+            acct_coworker_gid[u] = gid
 
     # Benign friendly-fraud dispute + retraction (~3% of good eval txs)
     total_good_eval_txs = sum(
@@ -318,6 +335,37 @@ def build_enriched_case(
             acct_mule_rid[u] = rid
 
     # ------------------------------------------------------------------
+    # 2b. Partition Baseline Fraud Accounts (t < 5760) using the same
+    #     45% burner-ring / 25% ATO / 15% mule-ring / 15% stealth split
+    #     so fraud exhibits no artificial t = 5760 cliff.
+    # ------------------------------------------------------------------
+    base_fraud_accts = sorted(
+        {r.uid for r in ordered_recs if r.t_min < BASELINE_END_MIN and fraud_map.get(r.tx_id, 0) == 1},
+        key=lambda u: _hash_key(f"{slice_name}:base_fraud_acct", u),
+    )
+    nb_fraud = len(base_fraud_accts)
+    nb_burner = round(0.45 * nb_fraud)
+    nb_ato = round(0.25 * nb_fraud)
+    nb_mule = round(0.15 * nb_fraud)
+    if nb_mule == 1 and nb_burner > 2:
+        nb_mule = 2
+        nb_burner -= 1
+
+    base_burner_rings = _partition_groups(base_fraud_accts[:nb_burner], 2, 5)
+    base_ato_accts: Set[str] = set(base_fraud_accts[nb_burner : nb_burner + nb_ato])
+    base_mule_rings = _partition_groups(base_fraud_accts[nb_burner + nb_ato : nb_burner + nb_ato + nb_mule], 2, 4)
+
+    base_acct_burner_rid: Dict[str, int] = {}
+    for rid, grp in enumerate(base_burner_rings, start=1):
+        for u in grp:
+            base_acct_burner_rid[u] = rid
+
+    base_acct_mule_rid: Dict[str, int] = {}
+    for rid, grp in enumerate(base_mule_rings, start=1):
+        for u in grp:
+            base_acct_mule_rid[u] = rid
+
+    # ------------------------------------------------------------------
     # 3. Build Entities & Raw Event Stream
     # ------------------------------------------------------------------
     entities: Dict[str, Tuple[str, str]] = {}  # real_label -> (kind, notes)
@@ -357,8 +405,17 @@ def build_enriched_case(
                 )
                 family_expected_edges += 1
 
-    # Track per-archetype eval fraud tx counts for reporting
+    # Track per-archetype fraud tx counts and benign noise counts for reporting
     fraud_tx_counts = {"burner_ring": 0, "ato": 0, "mule_ring": 0, "stealth": 0}
+    base_fraud_tx_counts = {"burner_ring": 0, "ato": 0, "mule_ring": 0, "stealth": 0}
+    benign_noise_counts = {
+        "baseline_vpn_txs": 0,
+        "eval_vpn_txs": 0,
+        "baseline_kyc_txs": 0,
+        "eval_kyc_txs": 0,
+        "baseline_vpn_and_kyc_txs": 0,
+        "eval_vpn_and_kyc_txs": 0,
+    }
     id_hit_count = 0
     tx_by_id: Dict[str, base.TxRecord] = {}
 
@@ -418,35 +475,78 @@ def build_enriched_case(
             gid = acct_concierge_gid[rec.uid]
             email_label_key = f"priv_email:concierge_{gid:03d}"
             email_note = "shared_concierge_email"
+        elif rec.uid in acct_coworker_gid:
+            gid = acct_coworker_gid[rec.uid]
+            dev_label_key = f"priv_dev:coworker_{gid:03d}"
+            dev_note = "shared_coworker_pc"
+            email_label_key = f"priv_email:coworker_{gid:03d}"
+            email_note = "shared_coworker_frontdesk_email"
         elif rec.uid in phone_upgrade_accts and is_eval:
             dev_label_key = f"priv_dev:upgrade:{rec.uid}"
             dev_note = "upgraded_personal_phone"
 
-        # Apply heterogeneous fraud archetypes on eval fraudulent transactions
-        if is_eval and is_fraud:
-            if rec.uid in acct_burner_rid:
-                rid = acct_burner_rid[rec.uid]
-                dev_label_key = f"priv_dev:burner_ring_{rid:03d}"
-                dev_note = "burner_hw_device"
-                email_label_key = f"priv_email:drop_ring_{rid:03d}"
-                email_note = "drop_delivery_email"
-                fraud_tx_counts["burner_ring"] += 1
-            elif rec.uid in ato_accts:
-                dev_label_key = f"priv_dev:ato_new:{rec.uid}"
-                dev_note = "ato_proxy_device"
+        # Apply independent benign VPN (3.5%) & KYC-typo (2.0%) noise on ALL good txs (baseline + eval)
+        if not is_fraud:
+            hit_vpn = _hash_prob(f"{slice_name}:benign_vpn", rec.tx_id, 0.035)
+            hit_kyc = _hash_prob(f"{slice_name}:benign_kyc", rec.tx_id, 0.020)
+            if hit_vpn:
                 emit_anon_proxy = True
+                benign_noise_counts["eval_vpn_txs" if is_eval else "baseline_vpn_txs"] += 1
+            if hit_kyc:
                 emit_kyc_mismatch = True
-                fraud_tx_counts["ato"] += 1
-            elif rec.uid in acct_mule_rid:
-                rid = acct_mule_rid[rec.uid]
-                email_label_key = f"priv_email:mule_ring_{rid:03d}"
-                email_note = "mule_drop_email"
-                emit_kyc_mismatch = True
-                fraud_tx_counts["mule_ring"] += 1
+                benign_noise_counts["eval_kyc_txs" if is_eval else "baseline_kyc_txs"] += 1
+            if hit_vpn and hit_kyc:
+                benign_noise_counts["eval_vpn_and_kyc_txs" if is_eval else "baseline_vpn_and_kyc_txs"] += 1
+
+        # Apply heterogeneous fraud archetypes across BOTH baseline and eval fraudulent transactions
+        if is_fraud:
+            if is_eval:
+                if rec.uid in acct_burner_rid:
+                    rid = acct_burner_rid[rec.uid]
+                    dev_label_key = f"priv_dev:burner_ring_{rid:03d}"
+                    dev_note = "burner_hw_device"
+                    email_label_key = f"priv_email:drop_ring_{rid:03d}"
+                    email_note = "drop_delivery_email"
+                    fraud_tx_counts["burner_ring"] += 1
+                elif rec.uid in ato_accts:
+                    dev_label_key = f"priv_dev:ato_new:{rec.uid}"
+                    dev_note = "ato_proxy_device"
+                    emit_anon_proxy = True
+                    emit_kyc_mismatch = True
+                    fraud_tx_counts["ato"] += 1
+                elif rec.uid in acct_mule_rid:
+                    rid = acct_mule_rid[rec.uid]
+                    email_label_key = f"priv_email:mule_ring_{rid:03d}"
+                    email_note = "mule_drop_email"
+                    emit_kyc_mismatch = True
+                    fraud_tx_counts["mule_ring"] += 1
+                else:
+                    # Stealth single-card fraud: 100% clean on device, email, proxy, and KYC
+                    suppress_raw_proxy = True
+                    fraud_tx_counts["stealth"] += 1
             else:
-                # Stealth single-card fraud: 100% clean on device, email, proxy, and KYC
-                suppress_raw_proxy = True
-                fraud_tx_counts["stealth"] += 1
+                if rec.uid in base_acct_burner_rid:
+                    rid = base_acct_burner_rid[rec.uid]
+                    dev_label_key = f"priv_dev:base_burner_ring_{rid:03d}"
+                    dev_note = "baseline_burner_hw_device"
+                    email_label_key = f"priv_email:base_drop_ring_{rid:03d}"
+                    email_note = "baseline_drop_delivery_email"
+                    base_fraud_tx_counts["burner_ring"] += 1
+                elif rec.uid in base_ato_accts:
+                    dev_label_key = f"priv_dev:base_ato_new:{rec.uid}"
+                    dev_note = "baseline_ato_proxy_device"
+                    emit_anon_proxy = True
+                    emit_kyc_mismatch = True
+                    base_fraud_tx_counts["ato"] += 1
+                elif rec.uid in base_acct_mule_rid:
+                    rid = base_acct_mule_rid[rec.uid]
+                    email_label_key = f"priv_email:base_mule_ring_{rid:03d}"
+                    email_note = "baseline_mule_drop_email"
+                    emit_kyc_mismatch = True
+                    base_fraud_tx_counts["mule_ring"] += 1
+                else:
+                    suppress_raw_proxy = True
+                    base_fraud_tx_counts["stealth"] += 1
 
         # --- 2. src_device_telemetry ---
         dev_lbl = ensure(dev_label_key, "device", dev_note)
@@ -625,8 +725,11 @@ def build_enriched_case(
             "office_groups": len(office_groups),
             "concierge_shared_email_accounts": len(acct_concierge_gid),
             "concierge_groups": len(concierge_groups),
+            "coworker_overlap_accounts": len(acct_coworker_gid),
+            "coworker_groups": len(coworker_groups),
             "phone_upgrade_accounts": len(phone_upgrade_accts),
             "friendly_fraud_dispute_retract_txs": len(dispute_tx_ids),
+            "benign_noise": benign_noise_counts,
         },
         "fraud_archetypes": {
             "eval_fraud_accounts": n_fraud,
@@ -640,6 +743,11 @@ def build_enriched_case(
             "mule_ring_eval_txs": fraud_tx_counts["mule_ring"],
             "stealth_accounts": len(stealth_accts),
             "stealth_eval_txs": fraud_tx_counts["stealth"],
+            "baseline_fraud_accounts": nb_fraud,
+            "baseline_burner_ring_txs": base_fraud_tx_counts["burner_ring"],
+            "baseline_ato_txs": base_fraud_tx_counts["ato"],
+            "baseline_mule_ring_txs": base_fraud_tx_counts["mule_ring"],
+            "baseline_stealth_txs": base_fraud_tx_counts["stealth"],
         },
     }
     with (out_dir / "case_meta.json").open("w", encoding="utf-8") as f:

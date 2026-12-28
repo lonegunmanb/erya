@@ -845,9 +845,9 @@ def features(t: int, rows: list[dict], base: dict, disputes: set, w: int = W, w_
         if max_v_share < 0.60:
             continue
         for v, cur_actors in v_map.items():
-            hist_act_cnt = len(hist_2hop_actors[r1].get(v, ()))
             hist_share = len(hist_2hop_v_roots[r1].get(v, ())) / total_hist
-            if hist_act_cnt <= 1 and hist_share < 0.05 and len(cur_actors) <= storm_actor_cap:
+            cur_cap = max(2, int(0.05 * n_pop))
+            if hist_share < 0.05 and len(cur_actors) <= cur_cap:
                 add("rare_2hop_state", (r1, v), hist_2hop_total_roots[r1], cur_2hop_roots[r1][v])
 
     # 9. Tier C: unmet(expected) with coalesced coverage

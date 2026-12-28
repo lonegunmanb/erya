@@ -14,7 +14,7 @@
   "blind_sha256_pct": 100,
   "baseline_q90": 150.0,
   "baseline_q98": 300.0,
-  "entity_count": 8310,
+  "entity_count": 8289,
   "account_count": 1557,
   "tx_count": 3120,
   "baseline_tx_count": 2595,
@@ -22,7 +22,7 @@
   "eval_good_tx_count": 492,
   "eval_fraud_tx_count": 33,
   "identity_joined_tx_count": 2868,
-  "stream_rows": 35069,
+  "stream_rows": 35410,
   "benign_traps": {
     "pure_good_eval_accounts": 261,
     "family_shared_ipad_accounts": 26,
@@ -32,8 +32,18 @@
     "office_groups": 8,
     "concierge_shared_email_accounts": 13,
     "concierge_groups": 6,
+    "coworker_overlap_accounts": 5,
+    "coworker_groups": 2,
     "phone_upgrade_accounts": 13,
-    "friendly_fraud_dispute_retract_txs": 15
+    "friendly_fraud_dispute_retract_txs": 15,
+    "benign_noise": {
+      "baseline_vpn_txs": 85,
+      "eval_vpn_txs": 16,
+      "baseline_kyc_txs": 61,
+      "eval_kyc_txs": 9,
+      "baseline_vpn_and_kyc_txs": 4,
+      "eval_vpn_and_kyc_txs": 0
+    }
   },
   "fraud_archetypes": {
     "eval_fraud_accounts": 28,
@@ -46,6 +56,11 @@
     "mule_rings": 1,
     "mule_ring_eval_txs": 4,
     "stealth_accounts": 4,
-    "stealth_eval_txs": 5
+    "stealth_eval_txs": 5,
+    "baseline_fraud_accounts": 182,
+    "baseline_burner_ring_txs": 143,
+    "baseline_ato_txs": 81,
+    "baseline_mule_ring_txs": 38,
+    "baseline_stealth_txs": 53
   }
 }
