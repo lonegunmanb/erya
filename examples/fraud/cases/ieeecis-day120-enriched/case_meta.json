@@ -1,0 +1,51 @@
+{
+  "case_id": "ieeecis-day120-enriched",
+  "source_dataset": "IEEE-CIS Fraud Detection (100% H/C/R/S + restored enterprise full-identity)",
+  "day_window": "Day 120..124 (100% H/C/R/S, enriched full-identity)",
+  "time_unit": "minutes",
+  "baseline_window": [
+    0,
+    5759
+  ],
+  "eval_window": [
+    5760,
+    7199
+  ],
+  "blind_sha256_pct": 100,
+  "baseline_q90": 150.0,
+  "baseline_q98": 300.0,
+  "entity_count": 8309,
+  "account_count": 1551,
+  "tx_count": 3064,
+  "baseline_tx_count": 2471,
+  "eval_tx_count": 593,
+  "eval_good_tx_count": 548,
+  "eval_fraud_tx_count": 45,
+  "identity_joined_tx_count": 2938,
+  "stream_rows": 35035,
+  "benign_traps": {
+    "pure_good_eval_accounts": 317,
+    "family_shared_ipad_accounts": 32,
+    "family_households": 16,
+    "family_expected_edges": 32,
+    "office_shared_pc_accounts": 19,
+    "office_groups": 9,
+    "concierge_shared_email_accounts": 16,
+    "concierge_groups": 8,
+    "phone_upgrade_accounts": 16,
+    "friendly_fraud_dispute_retract_txs": 16
+  },
+  "fraud_archetypes": {
+    "eval_fraud_accounts": 38,
+    "burner_ring_accounts": 17,
+    "burner_rings": 6,
+    "burner_ring_eval_txs": 21,
+    "ato_accounts": 10,
+    "ato_eval_txs": 12,
+    "mule_ring_accounts": 6,
+    "mule_rings": 2,
+    "mule_ring_eval_txs": 7,
+    "stealth_accounts": 5,
+    "stealth_eval_txs": 5
+  }
+}

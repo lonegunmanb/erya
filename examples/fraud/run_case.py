@@ -80,8 +80,16 @@ def cmd_run(args: argparse.Namespace) -> int:
     # 2. insurance_v2_strict_no_twin (hard-evidence only, same 38 frozen rules)
     tr_strict, _ = replay(rows, w=w, w_sal=w_sal, on_tick_only=on_tick_only, strict_no_twin=True)
 
+    # 3. fraud_v3 (generic financial pure-topology rules_v3.mg, open & strict)
+    tr_v3_open, packet_v3 = replay(rows, w=w, w_sal=w_sal, on_tick_only=on_tick_only, strict_no_twin=False, use_v3=True)
+    tr_v3_strict, _ = replay(rows, w=w, w_sal=w_sal, on_tick_only=on_tick_only, strict_no_twin=True, use_v3=True)
+    if args.erya and args.v3:
+        native(args.erya, packet_v3)
+
     g_open = grade_trace(tr_open, gold_path, entities_path, rows, eval_start=eval_start)
     g_strict = grade_trace(tr_strict, gold_path, entities_path, rows, eval_start=eval_start)
+    g_v3_open = grade_trace(tr_v3_open, gold_path, entities_path, rows, eval_start=eval_start)
+    g_v3_strict = grade_trace(tr_v3_strict, gold_path, entities_path, rows, eval_start=eval_start)
 
     report: dict = {
         "test_id": args.test_id,
@@ -92,6 +100,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         "stream_stats": stats,
         "insurance_v2_zeroshot": g_open,
         "insurance_v2_strict_no_twin": g_strict,
+        "fraud_v3_open": g_v3_open,
+        "fraud_v3_strict": g_v3_strict,
     }
 
     if args.compare:
@@ -134,6 +144,7 @@ def main() -> int:
     p_run.add_argument("--window", type=int, default=None)
     p_run.add_argument("--eval-start", type=int, default=None)
     p_run.add_argument("--erya", type=Path)
+    p_run.add_argument("--v3", action="store_true", help="also verify fraud_v3 on Go kernel when --erya is set")
     p_run.add_argument("--compare", action="store_true", help="run all 5 competitors side by side")
     p_run.set_defaults(func=cmd_run)
 

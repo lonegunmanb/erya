@@ -65,6 +65,7 @@ def main():
     p.add_argument("--window", type=int, default=W)
     p.add_argument("--salient-window", type=int, default=None)
     p.add_argument("--strict", action="store_true", help="enable strict_no_twin hard-evidence mode")
+    p.add_argument("--v3", action="store_true", help="use generic financial rules_v3.mg")
     p.add_argument("--packet", action="store_true")
     args = p.parse_args()
 
@@ -76,7 +77,9 @@ def main():
     for f in paths:
         rows = read(f)
         on_tick_only = w >= 720 and any(r["op"] == "tick" for r in rows)
-        tr, packet = replay(rows, w=w, w_sal=w_sal, on_tick_only=on_tick_only, strict_no_twin=args.strict)
+        tr, packet = replay(
+            rows, w=w, w_sal=w_sal, on_tick_only=on_tick_only, strict_no_twin=args.strict, use_v3=args.v3
+        )
         if args.erya:
             native(args.erya, packet)
         suffix = ".strict" if args.strict else (".checked" if args.erya else ".reference")

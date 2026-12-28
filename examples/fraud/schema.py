@@ -58,15 +58,19 @@ OUT = {
     "duplicate_clash": "nsnee",
     "claim_touch_clash": "nsnee",
     "shared_secret_anchor": "nnsnee",
+    "doc_shared_endpoint": "nnsnee",
     "doc_actor": "nne",
     "is_doc": "n",
     "collusion_pair": "nnnnnee",
     "ephemeral_state": "nsnnee",
     "rare_doc_pattern": "nsnee",
+    "doc_state_anomaly": "nnne",
+    "escalation_pair": "nnnee",
     "deviation_2hop": "nsnee",
     "burst_out": "nse",
     "burst_in": "nse",
     "unusual_target": "nsne",
+    "unseen_actor_shift": "nsne",
     "unmet_obligation": "nsnee",
     "shared": "nnsnee",
     "hint": "nnssnneeee",
@@ -93,11 +97,18 @@ RULES = [
     if line.strip() and not line.strip().startswith("#")
 ]
 
+RULES_V3 = [
+    line.strip()
+    for line in (ROOT / "rules_v3.mg").read_text(encoding="utf8").splitlines()
+    if line.strip() and not line.strip().startswith("#")
+]
+
 AUTHOR = {"kind": "USER", "identity_id": "user:admin"}
 SPACE = "/fraud"
 
 
-def ontology():
+def ontology(rules_list: list[str] | None = None):
+    active_rules = RULES if rules_list is None else rules_list
     terms = []
     rules = []
     common = dict(origin_space=SPACE, version=1, lifecycle="ACTIVE")
@@ -113,11 +124,11 @@ def ontology():
                 **common,
             )
         )
-    for i, r in enumerate(RULES, 1):
+    for i, r in enumerate(active_rules, 1):
         h = r.split("(")[0]
         rules.append(
             dict(
-                id="frd2_%02d" % i,
+                id="frd_%02d" % i,
                 head_predicate=h,
                 head_arity=len(SIG[h]),
                 mangle_clause=r,

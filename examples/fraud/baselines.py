@@ -112,7 +112,7 @@ def run_naive_amount_velocity(
                 acct_counts[x] += 1
                 if r["k"] >= eval_start:
                     eval_txs.append((r["k"], y, x))
-            elif rel == "state" and kinds[x] == {"tx"}:
+            elif rel == "state" and kinds[x] == {"tx"} and r["source"] == "src_payment_switch":
                 tx_states[x].add(y)
                 if r["k"] < eval_start:
                     state_counts[y] += 1

@@ -29,6 +29,7 @@ from schema import (
     RAW,
     ROLES,
     RULES,
+    RULES_V3,
     SIG,
     SPACE,
     TYPES,
@@ -93,6 +94,7 @@ def parse_rule(line: str):
 
 
 PROGRAM = [parse_rule(r) for r in RULES]
+PROGRAM_V3 = [parse_rule(r) for r in RULES_V3]
 
 
 def _is_lit(tok: str) -> bool:
@@ -340,13 +342,14 @@ def adjudicate(rows: list[dict], canonical: dict[str, str]):
     return {k: v for k, v in pos.items() if k not in neg}, set(pos) & neg
 
 
-def evaluate(facts: dict[tuple[str, tuple[str, ...]], set[str]]):
+def evaluate(facts: dict[tuple[str, tuple[str, ...]], set[str]], program=None):
+    prog = PROGRAM if program is None else program
     proofs = {k: set(v) for k, v in facts.items()}
     db: dict[str, set[tuple[str, ...]]] = defaultdict(set)
     for name, args in facts:
         db[name].add(args)
 
-    for (head, h_vs), pos_terms, neg_terms, neqs in PROGRAM:
+    for (head, h_vs), pos_terms, neg_terms, neqs in prog:
         rows = [{}]
         for name, cols in pos_terms:
             if not rows:
@@ -949,7 +952,10 @@ def replay(
     w_sal: int = W_SALIENT,
     on_tick_only: bool = False,
     strict_no_twin: bool = False,
+    use_v3: bool = False,
 ):
+    prog = PROGRAM_V3 if use_v3 else PROGRAM
+    active_rules = RULES_V3 if use_v3 else RULES
     seen: set[str] = set()
     prefix: list[dict] = []
     pending_batch: list[dict] = []
@@ -987,7 +993,7 @@ def replay(
         canonical, conflicts, _possibly = resolve_mentions(prefix)
         base, disputes = adjudicate(prefix, canonical)
         feat, cov_witness_roots = features(t, prefix, base, disputes, w=w, w_sal=w_sal)
-        db, proofs = evaluate({**base, **feat})
+        db, proofs = evaluate({**base, **feat}, program=prog)
         picks, held = route(db, base, prefix, proofs, cov_witness_roots, strict_no_twin=strict_no_twin)
         keys = set(picks)
 
@@ -1048,7 +1054,7 @@ def replay(
         prevleads = leads
 
     return trace, dict(
-        ontology=ontology(),
+        ontology=ontology(active_rules),
         derived=sorted(OUT),
         raw=sorted(RAW),
         steps=steps,

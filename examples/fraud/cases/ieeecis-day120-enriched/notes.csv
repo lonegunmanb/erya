@@ -1,0 +1,5 @@
+known,topic,detail
+0,slice_window,"IEEE-CIS Day 120..124 (100% H/C/R/S, enriched full-identity); 100% unsampled H/C/R/S"
+0,baseline_quantiles,"Baseline-only (t<5760) empirical Q90=150.00, Q98=300.00"
+0,full_identity_restoration,"Restored private hardware device ID, full private delivery email, and issuer KYC status across all accounts."
+5760,eval_start,Evaluation window begins at t=5760 (Day 5 of 5-day slice)
