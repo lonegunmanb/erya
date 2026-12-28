@@ -1,0 +1,9 @@
+known,topic,detail
+0,trap1_supernode,"28 normal buyers sharing addr2=87.0, addr1=315.0, ProductCD=W, gmail.com, Chrome/Win10"
+0,trap3_family_ipad,3 registered family accounts (expected related + cannot_link) sharing living-room iPad
+27,trap4_corp_card,Corporate procurement card periodic jittered high-value payments in baseline and eval
+255,trap7_collision,"Shallow possibly_same at t=255, accidental same_as at t=268, cannot_link rollback at t=277"
+284,trap6_dispute,Parent mistakenly disputes tx at t=284 (refute + forbidden)
+293,trap2_flash_sale,"20 unrelated buyers hit flagship merchant with amt_high in [293, 307]"
+312,trap5_intl_travel,Loyal customer travels to foreign addr1/addr2 with amt_high on same personal phone
+319,trap6_retraction,Parent withdraws dispute at t=319 before settlement

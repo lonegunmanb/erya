@@ -1,0 +1,24 @@
+{
+  "case_id": "ieeecis-day01-dev",
+  "source_dataset": "IEEE-CIS Fraud Detection (public Kaggle/HF mirror)",
+  "day_window": "Day 1..10",
+  "time_unit": "minutes",
+  "baseline_window": [
+    0,
+    11519
+  ],
+  "eval_window": [
+    11520,
+    14399
+  ],
+  "blind_sha256_pct": 6,
+  "baseline_q90": 250.0,
+  "baseline_q98": 604.0,
+  "entity_count": 3561,
+  "account_count": 1120,
+  "tx_count": 1960,
+  "baseline_tx_count": 1603,
+  "eval_tx_count": 357,
+  "identity_joined_tx_count": 557,
+  "stream_rows": 17214
+}

@@ -1,0 +1,24 @@
+{
+  "case_id": "ieeecis-day30-holdout",
+  "source_dataset": "IEEE-CIS Fraud Detection (public Kaggle/HF mirror)",
+  "day_window": "Day 30..39",
+  "time_unit": "minutes",
+  "baseline_window": [
+    0,
+    11519
+  ],
+  "eval_window": [
+    11520,
+    14399
+  ],
+  "blind_sha256_pct": 6,
+  "baseline_q90": 300.0,
+  "baseline_q98": 838.08,
+  "entity_count": 3185,
+  "account_count": 994,
+  "tx_count": 1853,
+  "baseline_tx_count": 1512,
+  "eval_tx_count": 341,
+  "identity_joined_tx_count": 365,
+  "stream_rows": 15406
+}

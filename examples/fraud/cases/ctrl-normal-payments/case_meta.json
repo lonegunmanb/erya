@@ -1,0 +1,27 @@
+{
+  "case_id": "ctrl-normal-payments",
+  "description": "Benign control case embedding 7 hard normal-payment traps with 0 fraud.",
+  "time_unit": "minutes",
+  "baseline_window": [
+    0,
+    239
+  ],
+  "eval_window": [
+    240,
+    480
+  ],
+  "entity_count": 340,
+  "account_count": 56,
+  "tx_count": 159,
+  "stream_rows": 1713,
+  "fraud_tx_count": 0,
+  "traps": [
+    "1_supernode_cooccurrence",
+    "2_flash_sale_burst",
+    "3_family_shared_ipad",
+    "4_corporate_procurement_card",
+    "5_customer_international_travel",
+    "6_friendly_fraud_dispute_retraction",
+    "7_same_name_collision_rollback"
+  ]
+}

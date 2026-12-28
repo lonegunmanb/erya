@@ -1,0 +1,341 @@
+id,kind,real_label,notes
+n:00001,tx,tx:t2_flash_06:0099,tx|ProductCD=H|trap2_flash_sale
+n:00002,tx,tx:t2_base_08:0102,tx|ProductCD=H|trap2_baseline
+n:00003,tx,tx:t1_b05:0013,tx|ProductCD=W|trap1_supernode
+n:00004,tx,tx:t6_base:0147,tx|ProductCD=H|trap6_sub_baseline
+n:00005,tx,tx:t1_b01:0002,tx|ProductCD=W|trap1_supernode
+n:00006,account,acct:supernode_buyer_03,trap1 supernode buyer
+n:00007,tx,tx:t1_b22:0070,tx|ProductCD=W|trap1_supernode
+n:00008,tx,tx:t2_flash_13:0112,tx|ProductCD=H|trap2_flash_sale
+n:00009,tx,tx:t3_fam:0121,tx|ProductCD=R|trap3_family_ipad
+n:00010,endpoint,subnet:flash_net_16,buyer subnet
+n:00011,tx,tx:t3_fam:0128,tx|ProductCD=R|trap3_family_ipad
+n:00012,endpoint,subnet:flash_net_17,buyer subnet
+n:00013,endpoint,addr1:flash_city_20,buyer city
+n:00014,tx,tx:t1_b25:0079,tx|ProductCD=W|trap1_supernode
+n:00015,endpoint,p_email:flash_isp_09.net,buyer email domain
+n:00016,account,acct:flash_buyer_17,trap2 flash-sale buyer
+n:00017,tx,tx:t1_b04:0011,tx|ProductCD=W|trap1_supernode
+n:00018,tx,tx:t3_fam:0129,tx|ProductCD=R|trap3_family_ipad
+n:00019,tx,tx:t1_b18:0056,tx|ProductCD=W|trap1_supernode
+n:00020,tx,tx:t1_b22:0069,tx|ProductCD=W|trap1_supernode
+n:00021,tx,tx:t3_fam:0130,tx|ProductCD=R|trap3_family_ipad
+n:00022,device,device:flash_phone_07,unique buyer phone
+n:00023,account,acct:flash_buyer_15,trap2 flash-sale buyer
+n:00024,tx,tx:t4_corp:0138,tx|ProductCD=C|trap4_corp_procurement
+n:00025,tx,tx:t1_b28:0085,tx|ProductCD=W|trap1_supernode
+n:00026,tx,tx:t1_b02:0007,tx|ProductCD=W|trap1_supernode
+n:00027,tx,tx:t1_b01:0001,tx|ProductCD=W|trap1_supernode
+n:00028,endpoint,p_email:flash_isp_16.net,buyer email domain
+n:00029,endpoint,addr1:flash_city_19,buyer city
+n:00030,tx,tx:t1_b07:0020,tx|ProductCD=W|trap1_supernode
+n:00031,merchant,merchant:corp_travel_agency,trap4 travel vendor
+n:00032,endpoint,p_email:flash_isp_04.net,buyer email domain
+n:00033,tx,tx:t1_b24:0077,tx|ProductCD=W|trap1_supernode
+n:00034,merchant,merchant:flagship_electronics,trap2 flash-sale flagship merchant
+n:00035,account,acct:supernode_buyer_28,trap1 supernode buyer
+n:00036,account,acct:flash_buyer_14,trap2 flash-sale buyer
+n:00037,device,device:flash_phone_02,unique buyer phone
+n:00038,tx,tx:t1_b21:0064,tx|ProductCD=W|trap1_supernode
+n:00039,account,acct:flash_buyer_09,trap2 flash-sale buyer
+n:00040,account,acct:flash_buyer_11,trap2 flash-sale buyer
+n:00041,endpoint,addr1:nyc_east_101,trap7 east city
+n:00042,tx,tx:t1_b17:0052,tx|ProductCD=W|trap1_supernode
+n:00043,tx,tx:t2_flash_17:0116,tx|ProductCD=H|trap2_flash_sale
+n:00044,tx,tx:t1_b23:0072,tx|ProductCD=W|trap1_supernode
+n:00045,device,device:flash_phone_12,unique buyer phone
+n:00046,tx,tx:t2_flash_20:0119,tx|ProductCD=H|trap2_flash_sale
+n:00047,device,device:flash_phone_08,unique buyer phone
+n:00048,endpoint,p_email:flash_isp_06.net,buyer email domain
+n:00049,endpoint,p_email:icloud.com,family email provider
+n:00050,tx,tx:t1_b19:0058,tx|ProductCD=W|trap1_supernode
+n:00051,device,device:flash_phone_16,unique buyer phone
+n:00052,account,acct:family_dad,trap3 registered family
+n:00053,device,device:loyal_traveler_iphone15,trap5 unique personal phone
+n:00054,tx,tx:t1_b23:0071,tx|ProductCD=W|trap1_supernode
+n:00055,tx,tx:t1_b17:0051,tx|ProductCD=W|trap1_supernode
+n:00056,tx,tx:t1_b18:0054,tx|ProductCD=W|trap1_supernode
+n:00057,endpoint,p_email:flash_isp_03.net,buyer email domain
+n:00058,device,device:js_west_galaxy,trap7 west phone
+n:00059,tx,tx:t1_b21:0066,tx|ProductCD=W|trap1_supernode
+n:00060,tx,tx:t1_b03:0008,tx|ProductCD=W|trap1_supernode
+n:00061,tx,tx:t1_b04:0012,tx|ProductCD=W|trap1_supernode
+n:00062,endpoint,p_email:flash_isp_08.net,buyer email domain
+n:00063,device,device:flash_phone_05,unique buyer phone
+n:00064,endpoint,subnet:flash_net_04,buyer subnet
+n:00065,tx,tx:t1_b21:0065,tx|ProductCD=W|trap1_supernode
+n:00066,endpoint,p_email:flash_isp_14.net,buyer email domain
+n:00067,endpoint,subnet:flash_net_20,buyer subnet
+n:00068,account,acct:supernode_buyer_16,trap1 supernode buyer
+n:00069,account,acct:supernode_buyer_15,trap1 supernode buyer
+n:00070,account,acct:supernode_buyer_06,trap1 supernode buyer
+n:00071,tx,tx:t5_home:0140,tx|ProductCD=H|trap5_home_baseline
+n:00072,tx,tx:t1_b20:0063,tx|ProductCD=W|trap1_supernode
+n:00073,tx,tx:t2_base_12:0110,tx|ProductCD=H|trap2_baseline
+n:00074,endpoint,subnet:flash_net_12,buyer subnet
+n:00075,endpoint,addr1:flash_city_01,buyer city
+n:00076,tx,tx:t7_west_b:0154,tx|ProductCD=R|trap7_west_baseline
+n:00077,endpoint,subnet:west_telco_902,trap7 west subnet
+n:00078,tx,tx:t3_fam:0131,tx|ProductCD=R|trap3_family_ipad
+n:00079,tx,tx:t7_east_e:0156,tx|ProductCD=R|trap7_east_concurrent
+n:00080,endpoint,p_email:flash_isp_15.net,buyer email domain
+n:00081,device,device:flash_phone_17,unique buyer phone
+n:00082,endpoint,p_email:flash_isp_10.net,buyer email domain
+n:00083,account,acct:flash_buyer_13,trap2 flash-sale buyer
+n:00084,tx,tx:t1_b14:0044,tx|ProductCD=W|trap1_supernode
+n:00085,endpoint,p_email:acme-corp.example,trap4 corporate domain
+n:00086,device,device:flash_phone_14,unique buyer phone
+n:00087,merchant,merchant:pacific_airlines,trap5 airline
+n:00088,account,acct:supernode_buyer_09,trap1 supernode buyer
+n:00089,endpoint,addr1:flash_city_08,buyer city
+n:00090,tx,tx:t1_b07:0022,tx|ProductCD=W|trap1_supernode
+n:00091,endpoint,addr2:87.0,supernode country 87.0
+n:00092,endpoint,r_email:receipts.gamesub.example,trap6 delivery email
+n:00093,tx,tx:t4_corp:0132,tx|ProductCD=C|trap4_corp_procurement
+n:00094,endpoint,subnet:home_fiber_112,trap5 home subnet
+n:00095,tx,tx:t1_b28:0087,tx|ProductCD=W|trap1_supernode
+n:00096,account,acct:flash_buyer_02,trap2 flash-sale buyer
+n:00097,tx,tx:t2_flash_05:0097,tx|ProductCD=H|trap2_flash_sale
+n:00098,endpoint,addr1:tokyo_shinjuku_881,trap5 foreign city
+n:00099,account,acct:loyal_traveler_01,trap5 international traveler
+n:00100,account,acct:supernode_buyer_11,trap1 supernode buyer
+n:00101,endpoint,p_email:flash_isp_02.net,buyer email domain
+n:00102,account,acct:flash_buyer_06,trap2 flash-sale buyer
+n:00103,endpoint,addr1:flash_city_13,buyer city
+n:00104,tx,tx:t4_corp:0135,tx|ProductCD=C|trap4_corp_procurement
+n:00105,account,acct:supernode_buyer_25,trap1 supernode buyer
+n:00106,tx,tx:t5_home:0142,tx|ProductCD=H|trap5_home_baseline
+n:00107,tx,tx:t1_b13:0041,tx|ProductCD=W|trap1_supernode
+n:00108,tx,tx:t1_b16:0048,tx|ProductCD=W|trap1_supernode
+n:00109,tx,tx:t2_base_02:0090,tx|ProductCD=H|trap2_baseline
+n:00110,tx,tx:t2_flash_01:0089,tx|ProductCD=H|trap2_flash_sale
+n:00111,endpoint,addr1:flash_city_04,buyer city
+n:00112,tx,tx:t1_b20:0060,tx|ProductCD=W|trap1_supernode
+n:00113,tx,tx:t2_flash_02:0091,tx|ProductCD=H|trap2_flash_sale
+n:00114,device,device:flash_phone_09,unique buyer phone
+n:00115,device,device:js_east_pixel,trap7 east phone
+n:00116,device,device:flash_phone_18,unique buyer phone
+n:00117,device,device:flash_phone_10,unique buyer phone
+n:00118,tx,tx:t7_west_b:0155,tx|ProductCD=R|trap7_west_baseline
+n:00119,tx,tx:t1_b11:0036,tx|ProductCD=W|trap1_supernode
+n:00120,tx,tx:t2_base_03:0092,tx|ProductCD=H|trap2_baseline
+n:00121,tx,tx:t1_b26:0080,tx|ProductCD=W|trap1_supernode
+n:00122,endpoint,addr1:flash_city_11,buyer city
+n:00123,endpoint,p_email:flash_isp_05.net,buyer email domain
+n:00124,tx,tx:t5_intl:0144,tx|ProductCD=H|trap5_intl_travel
+n:00125,tx,tx:t1_b06:0019,tx|ProductCD=W|trap1_supernode
+n:00126,tx,tx:t7_west_b:0153,tx|ProductCD=R|trap7_west_baseline
+n:00127,tx,tx:t2_base_07:0100,tx|ProductCD=H|trap2_baseline
+n:00128,endpoint,subnet:flash_net_01,buyer subnet
+n:00129,tx,tx:t2_flash_12:0111,tx|ProductCD=H|trap2_flash_sale
+n:00130,device,device:flash_phone_20,unique buyer phone
+n:00131,value,amt_tier:ge_q98,amount tier >= Q98
+n:00132,account,acct:flash_buyer_04,trap2 flash-sale buyer
+n:00133,tx,tx:t1_b24:0075,tx|ProductCD=W|trap1_supernode
+n:00134,tx,tx:t4_corp:0137,tx|ProductCD=C|trap4_corp_procurement
+n:00135,account,acct:flash_buyer_18,trap2 flash-sale buyer
+n:00136,endpoint,subnet:flash_net_11,buyer subnet
+n:00137,endpoint,p_email:flash_isp_11.net,buyer email domain
+n:00138,account,acct:supernode_buyer_17,trap1 supernode buyer
+n:00139,endpoint,subnet:flash_net_18,buyer subnet
+n:00140,account,acct:supernode_buyer_22,trap1 supernode buyer
+n:00141,tx,tx:t1_b15:0047,tx|ProductCD=W|trap1_supernode
+n:00142,account,acct:john_smith_west,trap7 same-name west
+n:00143,device,device:flash_phone_19,unique buyer phone
+n:00144,endpoint,subnet:flash_net_15,buyer subnet
+n:00145,tx,tx:t1_b27:0082,tx|ProductCD=W|trap1_supernode
+n:00146,value,amt_tier:lt_q90,amount tier < Q90
+n:00147,endpoint,subnet:flash_net_09,buyer subnet
+n:00148,account,acct:flash_buyer_10,trap2 flash-sale buyer
+n:00149,tx,tx:t1_b02:0004,tx|ProductCD=W|trap1_supernode
+n:00150,tx,tx:t2_flash_04:0095,tx|ProductCD=H|trap2_flash_sale
+n:00151,tx,tx:t4_corp:0136,tx|ProductCD=C|trap4_corp_procurement
+n:00152,tx,tx:t1_b20:0062,tx|ProductCD=W|trap1_supernode
+n:00153,device,device:flash_phone_01,unique buyer phone
+n:00154,endpoint,p_email:flash_isp_01.net,buyer email domain
+n:00155,tx,tx:t1_b12:0038,tx|ProductCD=W|trap1_supernode
+n:00156,endpoint,subnet:tokyo_hotel_roam,trap5 foreign subnet
+n:00157,endpoint,p_email:fastmail.com,trap5 personal email
+n:00158,tx,tx:t1_b16:0050,tx|ProductCD=W|trap1_supernode
+n:00159,tx,tx:t2_base_04:0094,tx|ProductCD=H|trap2_baseline
+n:00160,endpoint,p_email:gmail.com,supernode email gmail.com
+n:00161,tx,tx:t7_east_b:0151,tx|ProductCD=R|trap7_east_baseline
+n:00162,tx,tx:t1_b09:0030,tx|ProductCD=W|trap1_supernode
+n:00163,account,acct:flash_buyer_07,trap2 flash-sale buyer
+n:00164,tx,tx:t1_b02:0006,tx|ProductCD=W|trap1_supernode
+n:00165,device,device:corp_finance_workstation,trap4 corporate workstation
+n:00166,value,product_cd:H,ProductCD=H
+n:00167,tx,tx:t1_b05:0016,tx|ProductCD=W|trap1_supernode
+n:00168,endpoint,addr1:flash_city_06,buyer city
+n:00169,tx,tx:t7_east_e:0158,tx|ProductCD=R|trap7_east_concurrent
+n:00170,account,acct:supernode_buyer_23,trap1 supernode buyer
+n:00171,tx,tx:t1_b06:0018,tx|ProductCD=W|trap1_supernode
+n:00172,account,acct:flash_buyer_01,trap2 flash-sale buyer
+n:00173,tx,tx:t1_b14:0045,tx|ProductCD=W|trap1_supernode
+n:00174,endpoint,subnet:corp_vpn_gateway,trap4 corporate VPN
+n:00175,device,device:flash_phone_04,unique buyer phone
+n:00176,tx,tx:t3_fam:0127,tx|ProductCD=R|trap3_family_ipad
+n:00177,tx,tx:t5_home:0141,tx|ProductCD=H|trap5_home_baseline
+n:00178,tx,tx:t1_b07:0021,tx|ProductCD=W|trap1_supernode
+n:00179,account,acct:friendly_parent_01,trap6 friendly-fraud parent
+n:00180,tx,tx:t1_b22:0068,tx|ProductCD=W|trap1_supernode
+n:00181,account,acct:supernode_buyer_14,trap1 supernode buyer
+n:00182,endpoint,addr1:la_west_902,trap7 west city
+n:00183,endpoint,addr1:flash_city_14,buyer city
+n:00184,tx,tx:t3_fam:0124,tx|ProductCD=R|trap3_family_ipad
+n:00185,tx,tx:t2_flash_09:0105,tx|ProductCD=H|trap2_flash_sale
+n:00186,endpoint,p_email:flash_isp_19.net,buyer email domain
+n:00187,account,acct:corp_procurement_01,trap4 corporate procurement card
+n:00188,account,acct:flash_buyer_20,trap2 flash-sale buyer
+n:00189,tx,tx:t1_b09:0029,tx|ProductCD=W|trap1_supernode
+n:00190,tx,tx:t1_b25:0078,tx|ProductCD=W|trap1_supernode
+n:00191,tx,tx:t2_base_05:0096,tx|ProductCD=H|trap2_baseline
+n:00192,tx,tx:t1_b27:0083,tx|ProductCD=W|trap1_supernode
+n:00193,tx,tx:t5_home:0143,tx|ProductCD=H|trap5_home_baseline
+n:00194,tx,tx:t1_b05:0015,tx|ProductCD=W|trap1_supernode
+n:00195,tx,tx:t1_b09:0028,tx|ProductCD=W|trap1_supernode
+n:00196,endpoint,subnet:flash_net_13,buyer subnet
+n:00197,endpoint,p_email:flash_isp_20.net,buyer email domain
+n:00198,endpoint,p_email:flash_isp_17.net,buyer email domain
+n:00199,account,acct:family_teen,trap3 registered family
+n:00200,merchant,merchant:tokyo_grand_hotel,trap5 foreign hotel
+n:00201,endpoint,addr1:family_home_204,trap3 family home address
+n:00202,tx,tx:t4_corp:0133,tx|ProductCD=C|trap4_corp_procurement
+n:00203,tx,tx:t2_flash_07:0101,tx|ProductCD=H|trap2_flash_sale
+n:00204,tx,tx:t1_b09:0027,tx|ProductCD=W|trap1_supernode
+n:00205,tx,tx:t1_b05:0014,tx|ProductCD=W|trap1_supernode
+n:00206,device,device:flash_phone_06,unique buyer phone
+n:00207,tx,tx:t1_b19:0059,tx|ProductCD=W|trap1_supernode
+n:00208,account,acct:flash_buyer_05,trap2 flash-sale buyer
+n:00209,tx,tx:t2_flash_16:0115,tx|ProductCD=H|trap2_flash_sale
+n:00210,endpoint,addr1:flash_city_07,buyer city
+n:00211,endpoint,p_email:yahoo.com,trap6 parent email
+n:00212,account,acct:supernode_buyer_10,trap1 supernode buyer
+n:00213,tx,tx:t1_b11:0035,tx|ProductCD=W|trap1_supernode
+n:00214,tx,tx:t1_b23:0073,tx|ProductCD=W|trap1_supernode
+n:00215,tx,tx:t6_followup:0149,tx|ProductCD=H|trap6_normal_followup
+n:00216,device,device:flash_phone_03,unique buyer phone
+n:00217,tx,tx:t1_b10:0034,tx|ProductCD=W|trap1_supernode
+n:00218,tx,tx:t1_b23:0074,tx|ProductCD=W|trap1_supernode
+n:00219,endpoint,subnet:flash_net_10,buyer subnet
+n:00220,endpoint,addr1:flash_city_17,buyer city
+n:00221,tx,tx:t2_flash_08:0103,tx|ProductCD=H|trap2_flash_sale
+n:00222,account,acct:supernode_buyer_24,trap1 supernode buyer
+n:00223,endpoint,p_email:outlook.com,trap7 east email
+n:00224,account,acct:supernode_buyer_05,trap1 supernode buyer
+n:00225,account,acct:family_mom,trap3 registered family
+n:00226,tx,tx:t1_b22:0067,tx|ProductCD=W|trap1_supernode
+n:00227,tx,tx:t1_b12:0039,tx|ProductCD=W|trap1_supernode
+n:00228,endpoint,subnet:family_home_wifi,trap3 family home wifi
+n:00229,endpoint,addr1:flash_city_03,buyer city
+n:00230,tx,tx:t3_fam:0126,tx|ProductCD=R|trap3_family_ipad
+n:00231,tx,tx:t1_b18:0055,tx|ProductCD=W|trap1_supernode
+n:00232,endpoint,p_email:protonmail.com,trap7 west email
+n:00233,device,device:Chrome_Win10_Desktop,supernode common browser
+n:00234,account,acct:supernode_buyer_04,trap1 supernode buyer
+n:00235,endpoint,addr1:flash_city_12,buyer city
+n:00236,endpoint,subnet:east_telco_101,trap7 east subnet
+n:00237,tx,tx:t1_b13:0042,tx|ProductCD=W|trap1_supernode
+n:00238,account,acct:flash_buyer_19,trap2 flash-sale buyer
+n:00239,account,acct:supernode_buyer_26,trap1 supernode buyer
+n:00240,account,acct:flash_buyer_03,trap2 flash-sale buyer
+n:00241,tx,tx:t1_b10:0032,tx|ProductCD=W|trap1_supernode
+n:00242,endpoint,subnet:flash_net_07,buyer subnet
+n:00243,account,acct:supernode_buyer_01,trap1 supernode buyer
+n:00244,endpoint,p_email:flash_isp_13.net,buyer email domain
+n:00245,endpoint,addr1:flash_city_16,buyer city
+n:00246,merchant,merchant:digital_game_sub,trap6 subscription merchant
+n:00247,account,acct:supernode_buyer_12,trap1 supernode buyer
+n:00248,device,device:flash_phone_13,unique buyer phone
+n:00249,device,device:family_livingroom_ipad,trap3 shared family iPad
+n:00250,tx,tx:t7_west_e:0157,tx|ProductCD=R|trap7_west_concurrent
+n:00251,endpoint,p_email:flash_isp_12.net,buyer email domain
+n:00252,tx,tx:t1_b26:0081,tx|ProductCD=W|trap1_supernode
+n:00253,endpoint,subnet:flash_net_06,buyer subnet
+n:00254,endpoint,p_email:flash_isp_18.net,buyer email domain
+n:00255,endpoint,subnet:suburb_oak_isp,trap6 parent subnet
+n:00256,value,product_cd:W,ProductCD=W
+n:00257,tx,tx:t1_b27:0084,tx|ProductCD=W|trap1_supernode
+n:00258,account,acct:flash_buyer_12,trap2 flash-sale buyer
+n:00259,endpoint,addr1:home_boston_112,trap5 home city
+n:00260,tx,tx:t2_flash_10:0107,tx|ProductCD=H|trap2_flash_sale
+n:00261,tx,tx:t6_disputed:0148,tx|ProductCD=H|trap6_disputed_then_retracted
+n:00262,account,acct:flash_buyer_08,trap2 flash-sale buyer
+n:00263,tx,tx:t2_base_09:0104,tx|ProductCD=H|trap2_baseline
+n:00264,endpoint,subnet:flash_net_03,buyer subnet
+n:00265,tx,tx:t2_flash_18:0117,tx|ProductCD=H|trap2_flash_sale
+n:00266,merchant,merchant:cloud_infra_vendor,trap4 cloud vendor
+n:00267,tx,tx:t5_intl:0145,tx|ProductCD=H|trap5_intl_travel
+n:00268,account,acct:supernode_buyer_07,trap1 supernode buyer
+n:00269,tx,tx:t1_b24:0076,tx|ProductCD=W|trap1_supernode
+n:00270,tx,tx:t2_base_11:0108,tx|ProductCD=H|trap2_baseline
+n:00271,value,product_cd:R,ProductCD=R
+n:00272,tx,tx:t4_corp:0134,tx|ProductCD=C|trap4_corp_procurement
+n:00273,tx,tx:t2_flash_14:0113,tx|ProductCD=H|trap2_flash_sale
+n:00274,device,device:flash_phone_15,unique buyer phone
+n:00275,device,device:friendly_parent_macbook,trap6 parent laptop
+n:00276,account,acct:supernode_buyer_02,trap1 supernode buyer
+n:00277,account,acct:supernode_buyer_20,trap1 supernode buyer
+n:00278,tx,tx:t1_b16:0049,tx|ProductCD=W|trap1_supernode
+n:00279,endpoint,subnet:flash_net_19,buyer subnet
+n:00280,tx,tx:t1_b01:0003,tx|ProductCD=W|trap1_supernode
+n:00281,endpoint,addr1:flash_city_09,buyer city
+n:00282,tx,tx:t3_fam:0125,tx|ProductCD=R|trap3_family_ipad
+n:00283,tx,tx:t1_b08:0023,tx|ProductCD=W|trap1_supernode
+n:00284,account,acct:supernode_buyer_19,trap1 supernode buyer
+n:00285,tx,tx:t2_flash_11:0109,tx|ProductCD=H|trap2_flash_sale
+n:00286,tx,tx:t3_fam:0120,tx|ProductCD=R|trap3_family_ipad
+n:00287,value,amt_tier:q90_q98,"amount tier [Q90, Q98)"
+n:00288,value,product_cd:C,ProductCD=C
+n:00289,endpoint,addr1:flash_city_05,buyer city
+n:00290,tx,tx:t2_base_01:0088,tx|ProductCD=H|trap2_baseline
+n:00291,account,acct:flash_buyer_16,trap2 flash-sale buyer
+n:00292,endpoint,addr1:flash_city_02,buyer city
+n:00293,endpoint,addr1:corp_hq_441,trap4 corporate HQ
+n:00294,account,acct:john_smith_east,trap7 same-name east
+n:00295,endpoint,subnet:flash_net_14,buyer subnet
+n:00296,tx,tx:t3_fam:0123,tx|ProductCD=R|trap3_family_ipad
+n:00297,tx,tx:t1_b20:0061,tx|ProductCD=W|trap1_supernode
+n:00298,tx,tx:t1_b14:0043,tx|ProductCD=W|trap1_supernode
+n:00299,tx,tx:t1_b06:0017,tx|ProductCD=W|trap1_supernode
+n:00300,tx,tx:t2_base_06:0098,tx|ProductCD=H|trap2_baseline
+n:00301,tx,tx:t2_flash_19:0118,tx|ProductCD=H|trap2_flash_sale
+n:00302,tx,tx:t4_corp:0139,tx|ProductCD=C|trap4_corp_procurement
+n:00303,device,device:flash_phone_11,unique buyer phone
+n:00304,tx,tx:t1_b15:0046,tx|ProductCD=W|trap1_supernode
+n:00305,tx,tx:t1_b03:0009,tx|ProductCD=W|trap1_supernode
+n:00306,tx,tx:t1_b10:0033,tx|ProductCD=W|trap1_supernode
+n:00307,account,acct:supernode_buyer_13,trap1 supernode buyer
+n:00308,endpoint,subnet:flash_net_08,buyer subnet
+n:00309,endpoint,addr1:flash_city_10,buyer city
+n:00310,account,acct:supernode_buyer_18,trap1 supernode buyer
+n:00311,tx,tx:t1_b02:0005,tx|ProductCD=W|trap1_supernode
+n:00312,account,acct:supernode_buyer_21,trap1 supernode buyer
+n:00313,endpoint,addr1:suburb_oak_332,trap6 parent address
+n:00314,tx,tx:t2_base_10:0106,tx|ProductCD=H|trap2_baseline
+n:00315,tx,tx:t1_b03:0010,tx|ProductCD=W|trap1_supernode
+n:00316,tx,tx:t1_b13:0040,tx|ProductCD=W|trap1_supernode
+n:00317,tx,tx:t7_west_e:0159,tx|ProductCD=R|trap7_west_concurrent
+n:00318,tx,tx:t1_b11:0037,tx|ProductCD=W|trap1_supernode
+n:00319,tx,tx:t1_b08:0025,tx|ProductCD=W|trap1_supernode
+n:00320,endpoint,addr2:60.0,trap5 foreign country
+n:00321,tx,tx:t7_east_b:0150,tx|ProductCD=R|trap7_east_baseline
+n:00322,tx,tx:t1_b08:0024,tx|ProductCD=W|trap1_supernode
+n:00323,tx,tx:t2_flash_03:0093,tx|ProductCD=H|trap2_flash_sale
+n:00324,tx,tx:t6_base:0146,tx|ProductCD=H|trap6_sub_baseline
+n:00325,tx,tx:t1_b08:0026,tx|ProductCD=W|trap1_supernode
+n:00326,tx,tx:t7_east_b:0152,tx|ProductCD=R|trap7_east_baseline
+n:00327,endpoint,addr1:315.0,supernode metro 315.0
+n:00328,account,acct:supernode_buyer_27,trap1 supernode buyer
+n:00329,tx,tx:t3_fam:0122,tx|ProductCD=R|trap3_family_ipad
+n:00330,tx,tx:t1_b19:0057,tx|ProductCD=W|trap1_supernode
+n:00331,tx,tx:t1_b10:0031,tx|ProductCD=W|trap1_supernode
+n:00332,endpoint,addr1:flash_city_18,buyer city
+n:00333,tx,tx:t1_b17:0053,tx|ProductCD=W|trap1_supernode
+n:00334,endpoint,subnet:flash_net_02,buyer subnet
+n:00335,endpoint,subnet:flash_net_05,buyer subnet
+n:00336,account,acct:supernode_buyer_08,trap1 supernode buyer
+n:00337,endpoint,p_email:flash_isp_07.net,buyer email domain
+n:00338,endpoint,addr1:flash_city_15,buyer city
+n:00339,tx,tx:t1_b28:0086,tx|ProductCD=W|trap1_supernode
+n:00340,tx,tx:t2_flash_15:0114,tx|ProductCD=H|trap2_flash_sale

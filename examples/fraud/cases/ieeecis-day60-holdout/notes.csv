@@ -1,0 +1,4 @@
+known,topic,detail
+0,slice_window,IEEE-CIS Day 60..69; blind sha256 sampling pct=6%
+0,baseline_quantiles,"Baseline-only (t<11520) empirical Q90=280.00, Q98=819.95"
+11520,eval_start,Evaluation window begins at t=11520 (last 2 days of 10-day slice)

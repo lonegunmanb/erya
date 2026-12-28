@@ -1,0 +1,7 @@
+case,target,kind,auth_time,settle_deadline,amount,ring_id
+tx_stream,n:03195,tx,12470,13910,335,n:02274
+tx_stream,n:01118,tx,12806,14246,8,n:00725
+tx_stream,n:03310,tx,12889,14329,200,n:00313
+tx_stream,n:00849,tx,12890,14330,200,n:00313
+tx_stream,n:02896,tx,14011,15451,117,n:01325
+tx_stream,n:00116,tx,14069,15509,19,n:03250
