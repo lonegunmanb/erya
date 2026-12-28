@@ -23,7 +23,7 @@
 
 ## 2. 仿真监控数据流长什么样？怎么读？
 
-每一集的数据都存在 `cases/<test_id>/episode.csv` 里。下面直接截取自真实测试集 [cases/poi-s01e11/episode.csv](https://github.com/lonegunmanb/erya/blob/main/examples/poi/cases/poi-s01e11/episode.csv)（《疑犯追踪》第一季第 11 集 *Super*）里的 **8 行真实记录**，带你 30 秒看懂：
+每一集的数据都存在 `cases/<test_id>/episode.csv` 里。下面直接截取自真实测试集 [cases/poi-s01e11/episode.csv](https://github.com/lonegunmanb/erya/blob/7553bf2902bc9d9b586072592b8e1f9e7f5a0ea591a1b1841c307a2569b3e0cd/examples/poi/cases/poi-s01e11/episode.csv)（《疑犯追踪》第一季第 11 集 *Super*）里的 **8 行真实记录**，带你 30 秒看懂：
 
 ```csv
 id,known,at,end,source,op,x,r,y,ref
@@ -67,12 +67,12 @@ m0384,320,320,320,src_physical_access,edge,n:013,accesses,n:041,
 
 整个实验我们走了两代规则：**`v1`（初版踩坑） → `v2`（真正跑通）**。
 
-### 第一代 `v1`（[rules.mg](https://github.com/lonegunmanb/erya/blob/main/examples/poi/rules.mg)）为什么会“全场哑火”？
+### 第一代 `v1`（[rules.mg](https://github.com/lonegunmanb/erya/blob/7553bf2902bc9d9b586072592b8e1f9e7f5a0ea591a1b1841c307a2569b3e0cd/examples/poi/rules.mg)）为什么会“全场哑火”？
 第一版规则虽然 0 误报，但在前 3 集真实剧集里**一个主角都没抓到**。复盘后我们发现了两个极其直观的死结：
 1. **防误伤门槛高到反人类**：`v1` 要求必须先拿出一张**连续盖满 4 小时（240 分钟）一秒不漏的“全城保单”**，才允许系统判断“某人今天和平时不一样”。现实里街头摄像头、银行、互联网根本开不出这种保单，哪怕门禁每小时开一张分段保单也被拒收——结果所有历史对比规则全部瘫痪。
 2. **只看一步的“近视眼”**：看上面 Ernie 的银行记录——每次刷卡都会印出一张新编号的小票（`n:063` → `n:069` → `n:074`）。`v1` 的第 6 条规则只盯着第一步（`人 → 小票号`），一看每次小票号都不一样，就彻底看不出小票背后从 `小额(n:058)` 突变成 `大额(n:059)`！
 
-### 第二代 `v2`（[rules_v2.mg](https://github.com/lonegunmanb/erya/blob/main/examples/poi/rules_v2.mg)）的 4 条核心查案逻辑
+### 第二代 `v2`（[rules_v2.mg](https://github.com/lonegunmanb/erya/blob/7553bf2902bc9d9b586072592b8e1f9e7f5a0ea591a1b1841c307a2569b3e0cd/examples/poi/rules_v2.mg)）的 4 条核心查案逻辑
 在不写死任何剧集套路、不看人名、不看身份的前提下，`v2` 用四条极其通用的常识解开了死结：
 
 1. **不再死磕“4 小时无缝全城保单”**：
@@ -96,10 +96,10 @@ m0384,320,320,320,src_physical_access,edge,n:013,accesses,n:041,
 
 ## 4. 压力测试：“忙乱但普通的一天”里有哪些人？埋了哪些陷阱？`erya` 怎么躲过的？
 
-为了防止 `v2` 变成“草木皆兵、到处瞎报警”，我们让一个完全隔离、没看过规则代码的独立 Agent，专门构造了一集**没有任何犯罪、没有任何坏人**的压力测试集：[cases/ctrl-ordinary-day/](https://github.com/lonegunmanb/erya/tree/main/examples/poi/cases/ctrl-ordinary-day)（共 485 行事件流、80 个实体、24 位普通市民）。
+为了防止 `v2` 变成“草木皆兵、到处瞎报警”，我们让一个完全隔离、没看过规则代码的独立 Agent，专门构造了一集**没有任何犯罪、没有任何坏人**的压力测试集：[cases/ctrl-ordinary-day/](https://github.com/lonegunmanb/erya/tree/7553bf2902bc9d9b586072592b8e1f9e7f5a0ea591a1b1841c307a2569b3e0cd/examples/poi/cases/ctrl-ordinary-day)（共 485 行事件流、80 个实体、24 位普通市民）。
 
 ### 这一天里生活着哪些普通人？
-全部来自真实社区日常（见 [entities.csv](https://github.com/lonegunmanb/erya/blob/main/examples/poi/cases/ctrl-ordinary-day/entities.csv)）：
+全部来自真实社区日常（见 [entities.csv](https://github.com/lonegunmanb/erya/blob/7553bf2902bc9d9b586072592b8e1f9e7f5a0ea591a1b1841c307a2569b3e0cd/examples/poi/cases/ctrl-ordinary-day/entities.csv)）：
 - **学校**：小学老师 `n:001` 和同事 `n:002`；
 - **写字楼与家庭**：软件工程师 `n:003` 和他的设计师妻子 `n:004`、写字楼同事 `n:005`/`n:006` 和经理 `n:007`；
 - **社区诊所**：护士 `n:008`、医生 `n:009`、前台 `n:010`；
@@ -127,19 +127,19 @@ m0384,320,320,320,src_physical_access,edge,n:013,accesses,n:041,
 
 | 剧集 / 用例 | 剧情题材 | 规模 | `v1` 旧版 | 频次瞎猜 | 冻结版 `v2`（真实 Go 内核） | 无辜路人误报 |
 |---|---|---|---|---|---|---|
-| [`poi-s01e07`](https://github.com/lonegunmanb/erya/tree/main/examples/poi/cases/poi-s01e07) | *Witness*（高中老师目击黑帮杀人） | 555 行 / 73 实体 | 0（漏报） | 0 | **精准命中主角 Charlie Burton**（`t=295`） | **0** |
-| [`poi-s01e11`](https://github.com/lonegunmanb/erya/tree/main/examples/poi/cases/poi-s01e11) | *Super*（公寓管理员/跟踪狂/复仇者） | 506 行 / 90 实体 | 0（漏报） | 0 | **3/3 全中**：管理员 **提前 181 分钟**、复仇者命中、跟踪狂线索**提前 134 分钟** | **0** |
-| [`poi-s01e13`](https://github.com/lonegunmanb/erya/tree/main/examples/poi/cases/poi-s01e13) | *Root Cause*（黑客 Root 远程栽赃） | 340 行 / 94 实体 | 0（漏报） | 0 | **主角 Scott 提前 77 分钟命中** + 揪出幕后黑手 + 亮出 Root 线索 | **0** |
-| [`ctrl-ordinary-day`](https://github.com/lonegunmanb/erya/tree/main/examples/poi/cases/ctrl-ordinary-day) | **忙乱但普通的一天（纯无害对照）** | 485 行 / 80 实体 | 0 误报 | 0 | **扛住 6/7 个生活陷阱**，仅 1 条轻微刮蹭提醒 | 1 条刮蹭 |
+| [`poi-s01e07`](https://github.com/lonegunmanb/erya/tree/7553bf2902bc9d9b586072592b8e1f9e7f5a0ea591a1b1841c307a2569b3e0cd/examples/poi/cases/poi-s01e07) | *Witness*（高中老师目击黑帮杀人） | 555 行 / 73 实体 | 0（漏报） | 0 | **精准命中主角 Charlie Burton**（`t=295`） | **0** |
+| [`poi-s01e11`](https://github.com/lonegunmanb/erya/tree/7553bf2902bc9d9b586072592b8e1f9e7f5a0ea591a1b1841c307a2569b3e0cd/examples/poi/cases/poi-s01e11) | *Super*（公寓管理员/跟踪狂/复仇者） | 506 行 / 90 实体 | 0（漏报） | 0 | **3/3 全中**：管理员 **提前 181 分钟**、复仇者命中、跟踪狂线索**提前 134 分钟** | **0** |
+| [`poi-s01e13`](https://github.com/lonegunmanb/erya/tree/7553bf2902bc9d9b586072592b8e1f9e7f5a0ea591a1b1841c307a2569b3e0cd/examples/poi/cases/poi-s01e13) | *Root Cause*（黑客 Root 远程栽赃） | 340 行 / 94 实体 | 0（漏报） | 0 | **主角 Scott 提前 77 分钟命中** + 揪出幕后黑手 + 亮出 Root 线索 | **0** |
+| [`ctrl-ordinary-day`](https://github.com/lonegunmanb/erya/tree/7553bf2902bc9d9b586072592b8e1f9e7f5a0ea591a1b1841c307a2569b3e0cd/examples/poi/cases/ctrl-ordinary-day) | **忙乱但普通的一天（纯无害对照）** | 485 行 / 80 实体 | 0 误报 | 0 | **扛住 6/7 个生活陷阱**，仅 1 条轻微刮蹭提醒 | 1 条刮蹭 |
 
 ### B. 全新闭卷期末考（规则一字未改，从未见过的新剧集）
 
 | 剧集 / 用例 | 剧情题材 | 规模 | `v1` 旧版 | 频次瞎猜 | 冻结版 `v2`（真实 Go 内核） | 无辜路人误报 |
 |---|---|---|---|---|---|---|
-| [`poi-s01e14`](https://github.com/lonegunmanb/erya/tree/main/examples/poi/cases/poi-s01e14) | *Wolf and Cub*（14 岁少年买枪复仇） | 463 行 / 87 实体 | 0 | 0 | **2/2 全中**：主角少年 **提前 37 分钟**、反派杀手 **提前 71 分钟** | **0**（87 人只报这 2 人） |
-| [`poi-s01e16`](https://github.com/lonegunmanb/erya/tree/main/examples/poi/cases/poi-s01e16) | *Risk*（华尔街交易员与做空谋杀） | 420 行 / 95 实体 | 0 | 0 | **主角提前 82 分钟命中**、真凶 **提前 169 分钟**、线索 **提前 187 分钟** | **0**（95 人只报主角与真凶） |
-| [`poi-s02e09`](https://github.com/lonegunmanb/erya/tree/main/examples/poi/cases/poi-s02e09) | *C.O.D.*（稀疏背景 306 行） | 306 行 / 85 实体 | 0 | 0 | 漏报出租车司机（抓到案发酒店），暴露稀疏样本冷启动 | **0** |
-| [`poi-s02e09-dense`](https://github.com/lonegunmanb/erya/tree/main/examples/poi/cases/poi-s02e09-dense) | *C.O.D.*（**补足正常城市日常流水**，零保单） | 595 行 / 129 实体 | 0 | 0 | **出租车司机提前 88 分钟命中** + 揪出全部 2 名受害者 | 仅多报 1 位正在密集查案的探长，**125 名普通市民 0 误报** |
+| [`poi-s01e14`](https://github.com/lonegunmanb/erya/tree/7553bf2902bc9d9b586072592b8e1f9e7f5a0ea591a1b1841c307a2569b3e0cd/examples/poi/cases/poi-s01e14) | *Wolf and Cub*（14 岁少年买枪复仇） | 463 行 / 87 实体 | 0 | 0 | **2/2 全中**：主角少年 **提前 37 分钟**、反派杀手 **提前 71 分钟** | **0**（87 人只报这 2 人） |
+| [`poi-s01e16`](https://github.com/lonegunmanb/erya/tree/7553bf2902bc9d9b586072592b8e1f9e7f5a0ea591a1b1841c307a2569b3e0cd/examples/poi/cases/poi-s01e16) | *Risk*（华尔街交易员与做空谋杀） | 420 行 / 95 实体 | 0 | 0 | **主角提前 82 分钟命中**、真凶 **提前 169 分钟**、线索 **提前 187 分钟** | **0**（95 人只报主角与真凶） |
+| [`poi-s02e09`](https://github.com/lonegunmanb/erya/tree/7553bf2902bc9d9b586072592b8e1f9e7f5a0ea591a1b1841c307a2569b3e0cd/examples/poi/cases/poi-s02e09) | *C.O.D.*（稀疏背景 306 行） | 306 行 / 85 实体 | 0 | 0 | 漏报出租车司机（抓到案发酒店），暴露稀疏样本冷启动 | **0** |
+| [`poi-s02e09-dense`](https://github.com/lonegunmanb/erya/tree/7553bf2902bc9d9b586072592b8e1f9e7f5a0ea591a1b1841c307a2569b3e0cd/examples/poi/cases/poi-s02e09-dense) | *C.O.D.*（**补足正常城市日常流水**，零保单） | 595 行 / 129 实体 | 0 | 0 | **出租车司机提前 88 分钟命中** + 揪出全部 2 名受害者 | 仅多报 1 位正在密集查案的探长，**125 名普通市民 0 误报** |
 
 **一句话总结**：
 在接近真实城市日常流水密度下，**零大模型、纯毫秒级逻辑推理的 `erya` v2 在 6 集完全不同题材的真实剧集上做到了 `6/6`（100%）主 POI 全部命中**，最高提前超过 **3 小时**，几乎零无辜路人误报，彻底击败了“谁戏份多就报谁”的频次瞎猜（`0/6`）。
@@ -170,4 +170,4 @@ python run_case.py validate my-episode
 python run_case.py run my-episode --version v2 --erya ../..
 ```
 
-更多技术细节可查阅：实验复盘台账 [FINDINGS.md](https://github.com/lonegunmanb/erya/blob/main/examples/poi/FINDINGS.md)、传感器契约模板 [templates/contract.csv](https://github.com/lonegunmanb/erya/blob/main/examples/poi/templates/contract.csv)、20 组合成对照样本 [data/](https://github.com/lonegunmanb/erya/tree/main/examples/poi/data) 和独立录入 Agent 指令书 [AGENT_INGEST_PROMPT.md](https://github.com/lonegunmanb/erya/blob/main/examples/poi/AGENT_INGEST_PROMPT.md)。
+更多技术细节可查阅：实验复盘台账 [FINDINGS.md](https://github.com/lonegunmanb/erya/blob/7553bf2902bc9d9b586072592b8e1f9e7f5a0ea591a1b1841c307a2569b3e0cd/examples/poi/FINDINGS.md)、传感器契约模板 [templates/contract.csv](https://github.com/lonegunmanb/erya/blob/7553bf2902bc9d9b586072592b8e1f9e7f5a0ea591a1b1841c307a2569b3e0cd/examples/poi/templates/contract.csv)、20 组合成对照样本 [data/](https://github.com/lonegunmanb/erya/tree/7553bf2902bc9d9b586072592b8e1f9e7f5a0ea591a1b1841c307a2569b3e0cd/examples/poi/data) 和独立录入 Agent 指令书 [AGENT_INGEST_PROMPT.md](https://github.com/lonegunmanb/erya/blob/7553bf2902bc9d9b586072592b8e1f9e7f5a0ea591a1b1841c307a2569b3e0cd/examples/poi/AGENT_INGEST_PROMPT.md)。
