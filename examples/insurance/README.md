@@ -19,9 +19,9 @@ Inspired by [Alibaba Cloud GDB's Insurance Anti-Fraud Use Case](https://help.ali
 
 ## 2. What Does the Streaming Data Look Like?
 
-Every case uses a 10-column timeline CSV (`id,known,at,end,source,op,x,r,y,ref`) across **6 independent physical source families** ([templates/contract.csv](./templates/contract.csv)): `src_policy_core`, `src_claim_intake`, `src_medical_his`, `src_payout_bank`, `src_channel_device`, and `src_external_bureau`.
+Every case uses a 10-column timeline CSV (`id,known,at,end,source,op,x,r,y,ref`) across **6 independent physical source families** ([templates/contract.csv](https://github.com/lonegunmanb/erya/blob/86bf8349d937af8b7b456d01eac79df9496745afa0051289bd5fb5954258b99b/examples/insurance/templates/contract.csv)): `src_policy_core`, `src_claim_intake`, `src_medical_his`, `src_payout_bank`, `src_channel_device`, and `src_external_bureau`.
 
-Here are real snippets from [data/05_shared_payout_ring.csv](./data/05_shared_payout_ring.csv) and [data/02_alias_same_as_merge.csv](./data/02_alias_same_as_merge.csv):
+Here are real snippets from [data/05_shared_payout_ring.csv](https://github.com/lonegunmanb/erya/blob/86bf8349d937af8b7b456d01eac79df9496745afa0051289bd5fb5954258b99b/examples/insurance/data/05_shared_payout_ring.csv) and [data/02_alias_same_as_merge.csv](https://github.com/lonegunmanb/erya/blob/86bf8349d937af8b7b456d01eac79df9496745afa0051289bd5fb5954258b99b/examples/insurance/data/02_alias_same_as_merge.csv):
 
 ```csv
 # Snippet A: Two unrelated policyholders file rare high-tier claims routed to the SAME private bank card n:88
@@ -46,7 +46,7 @@ lk,255,255,255,src_external_bureau,same_as,n:01,,n:09,
 
 ## 3. Stress Test: 100% Benign Claims with 7 Real-World Traps (`ctrl-normal-claims`)
 
-An isolated subagent (forbidden from reading `rules.mg` or `engine.py`) generated [cases/ctrl-normal-claims/](./cases/ctrl-normal-claims/) (475 rows, 120 entities, **0 fraud**) packing 7 classic false-alarm traps:
+An isolated subagent (forbidden from reading `rules.mg` or `engine.py`) generated [cases/ctrl-normal-claims/](https://github.com/lonegunmanb/erya/tree/86bf8349d937af8b7b456d01eac79df9496745afa0051289bd5fb5954258b99b/examples/insurance/cases/ctrl-normal-claims) (475 rows, 120 entities, **0 fraud**) packing 7 classic false-alarm traps:
 
 | # | Benign Trap | Naive Baseline | `erya` Real Go Kernel Result & Safeguard |
 |---|---|---|---|
@@ -64,14 +64,14 @@ An isolated subagent (forbidden from reading `rules.mg` or `engine.py`) generate
 
 ## 4. Full Benchmark Results (100% Verified on Real `erya` Go Kernel)
 
-Every run below passed tick-by-tick differential verification against `d:\project\erya/internal/domain` via [native/lab_test.go.overlay](./native/lab_test.go.overlay) (verifying `AppendMentionLink`, `CanonicalByMention`, `Conflicts`, and `SafeFactKeys`):
+Every run below passed tick-by-tick differential verification against `d:\project\erya/internal/domain` via [native/lab_test.go.overlay](https://github.com/lonegunmanb/erya/blob/86bf8349d937af8b7b456d01eac79df9496745afa0051289bd5fb5954258b99b/examples/insurance/native/lab_test.go.overlay) (verifying `AppendMentionLink`, `CanonicalByMention`, `Conflicts`, and `SafeFactKeys`):
 
 | Case | Source & Scale | Naive Baseline | `erya` Real Go Kernel Blind Result | False Alarms |
 |---|---|---|---|---|
 | **7 Atomic Unit Cases** (`data/01..07`) | Waiting period, `same_as` merge, `cannot_link` twins rollback, `withdraw` clearance, shared card, family exempt, flu storm breaker | — | **7/7 PASS** (`2–13ms/tick`) | **0** |
-| **[`aliyun-gdb-public`](./cases/aliyun-gdb-public/)** | **IBM / Aliyun GDB Public Dataset** (2,884 rows / **1,437 real entities** / 437 ticks; **zero seeds, zero risk scores, zero similarity edges**) | `0` hit | **Only 1 alert across all 1,437 entities — 100% precision hit on ring leader `PH3759` and \$9,987,487 claim `C4377`, 48 hours before payout deadline!** | **0** |
-| **[`ctrl-normal-claims`](./cases/ctrl-normal-claims/)** | Isolated subagent: 100% benign control (475 rows / 120 entities / 7 traps) | False-flagged dialysis patient | **`wake_calls = 0` (all 7 traps cleanly ignored!)** | **0** (`0.0%`) |
-| **[`ring-medical-resale`](./cases/ring-medical-resale/)** | Isolated subagent: private clinic resale ring + `same_as` alias duplicate claims (470 rows / 126 entities) | `0/4` (all innocent) | **`100%` claim recall (4/4)**, **`100%` saved payout (\$195,000 / \$195,000)**, **`100%` ring member recall (4/4)**, median lead **`47.5h`** | **0** |
+| **[`aliyun-gdb-public`](https://github.com/lonegunmanb/erya/tree/86bf8349d937af8b7b456d01eac79df9496745afa0051289bd5fb5954258b99b/examples/insurance/cases/aliyun-gdb-public)** | **IBM / Aliyun GDB Public Dataset** (2,884 rows / **1,437 real entities** / 437 ticks; **zero seeds, zero risk scores, zero similarity edges**) | `0` hit | **Only 1 alert across all 1,437 entities — 100% precision hit on ring leader `PH3759` and \$9,987,487 claim `C4377`, 48 hours before payout deadline!** | **0** |
+| **[`ctrl-normal-claims`](https://github.com/lonegunmanb/erya/tree/86bf8349d937af8b7b456d01eac79df9496745afa0051289bd5fb5954258b99b/examples/insurance/cases/ctrl-normal-claims)** | Isolated subagent: 100% benign control (475 rows / 120 entities / 7 traps) | False-flagged dialysis patient | **`wake_calls = 0` (all 7 traps cleanly ignored!)** | **0** (`0.0%`) |
+| **[`ring-medical-resale`](https://github.com/lonegunmanb/erya/tree/86bf8349d937af8b7b456d01eac79df9496745afa0051289bd5fb5954258b99b/examples/insurance/cases/ring-medical-resale)** | Isolated subagent: private clinic resale ring + `same_as` alias duplicate claims (470 rows / 126 entities) | `0/4` (all innocent) | **`100%` claim recall (4/4)**, **`100%` saved payout (\$195,000 / \$195,000)**, **`100%` ring member recall (4/4)**, median lead **`47.5h`** | **0** |
 
 ---
 
@@ -94,4 +94,4 @@ python run_case.py run ctrl-normal-claims --erya ../..
 python run_case.py run ring-medical-resale --erya ../..
 ```
 
-See [FINDINGS.md](./FINDINGS.md) for the full scorecard and [rules.mg](./rules.mg) for the complete stratified Mangle ruleset.
+See [FINDINGS.md](https://github.com/lonegunmanb/erya/blob/86bf8349d937af8b7b456d01eac79df9496745afa0051289bd5fb5954258b99b/examples/insurance/FINDINGS.md) for the full scorecard and [rules.mg](https://github.com/lonegunmanb/erya/blob/86bf8349d937af8b7b456d01eac79df9496745afa0051289bd5fb5954258b99b/examples/insurance/rules.mg) for the complete stratified Mangle ruleset.

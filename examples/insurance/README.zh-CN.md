@@ -19,10 +19,10 @@
 
 ## 2. 仿真业务数据流长什么样？怎么看懂？
 
-所有业务记录统一采用 10 列时间轴 CSV（`id,known,at,end,source,op,x,r,y,ref`），来自 **6 路互相独立的真实业务系统**（见 [templates/contract.csv](./templates/contract.csv)）：
+所有业务记录统一采用 10 列时间轴 CSV（`id,known,at,end,source,op,x,r,y,ref`），来自 **6 路互相独立的真实业务系统**（见 [templates/contract.csv](https://github.com/lonegunmanb/erya/blob/86bf8349d937af8b7b456d01eac79df9496745afa0051289bd5fb5954258b99b/examples/insurance/templates/contract.csv)）：
 - `src_policy_core`（承保核心系统）、`src_claim_intake`（理赔报案通道）、`src_medical_his`（医院 HIS 直连）、`src_payout_bank`（银行收付清算）、`src_channel_device`（终端设备与通信风控）、`src_external_bureau`（外部协查与实名核验）。
 
-下面直接截取自 [data/05_shared_payout_ring.csv](./data/05_shared_payout_ring.csv) 和 [data/02_alias_same_as_merge.csv](./data/02_alias_same_as_merge.csv) 的真实片段：
+下面直接截取自 [data/05_shared_payout_ring.csv](https://github.com/lonegunmanb/erya/blob/86bf8349d937af8b7b456d01eac79df9496745afa0051289bd5fb5954258b99b/examples/insurance/data/05_shared_payout_ring.csv) 和 [data/02_alias_same_as_merge.csv](https://github.com/lonegunmanb/erya/blob/86bf8349d937af8b7b456d01eac79df9496745afa0051289bd5fb5954258b99b/examples/insurance/data/02_alias_same_as_merge.csv) 的真实片段：
 
 ```csv
 # 片段 A：两名陌生人提交罕见高额理赔，却共用同一张私人收款卡 n:88
@@ -54,7 +54,7 @@ lk,255,255,255,src_external_bureau,same_as,n:01,,n:09,
 
 ## 3. 高压负样本测试：“100% 正常理赔”里的 7 大陷阱（`ctrl-normal-claims`）
 
-为了证明系统不是靠“宁可错杀一千”蒙中的，我们派了一个**完全隔离、严禁阅读 `rules.mg` 和 `engine.py` 的独立子 Agent**，构造了 475 行、120 个实体的纯正常理赔考卷 [cases/ctrl-normal-claims/](./cases/ctrl-normal-claims/)，里面塞进了现实保险业务里**最容易冤枉好人的 7 大陷阱**：
+为了证明系统不是靠“宁可错杀一千”蒙中的，我们派了一个**完全隔离、严禁阅读 `rules.mg` 和 `engine.py` 的独立子 Agent**，构造了 475 行、120 个实体的纯正常理赔考卷 [cases/ctrl-normal-claims/](https://github.com/lonegunmanb/erya/tree/86bf8349d937af8b7b456d01eac79df9496745afa0051289bd5fb5954258b99b/examples/insurance/cases/ctrl-normal-claims)，里面塞进了现实保险业务里**最容易冤枉好人的 7 大陷阱**：
 
 | 编号 | 埋下的正常生活陷阱 | 笨办法基线表现 | `erya` 真实 Go 内核表现与防误拦原理 |
 |---|---|---|---|
@@ -72,14 +72,14 @@ lk,255,255,255,src_external_bureau,same_as,n:01,,n:09,
 
 ## 4. 全量实测成绩单（真实 `erya` Go 内核 100% 差分通过）
 
-全部测试均通过 [native/lab_test.go.overlay](./native/lab_test.go.overlay) 在真实的 `erya` Go 领域内核（`internal/domain`）上完成逐时点差分核对（同时核对 `AppendMentionLink`、`CanonicalByMention`、`Conflicts` 和 `SafeFactKeys`）：
+全部测试均通过 [native/lab_test.go.overlay](https://github.com/lonegunmanb/erya/blob/86bf8349d937af8b7b456d01eac79df9496745afa0051289bd5fb5954258b99b/examples/insurance/native/lab_test.go.overlay) 在真实的 `erya` Go 领域内核（`internal/domain`）上完成逐时点差分核对（同时核对 `AppendMentionLink`、`CanonicalByMention`、`Conflicts` 和 `SafeFactKeys`）：
 
 | 测试集 | 数据来源与规模 | 笨办法基线 | `erya` 真实 Go 内核盲测结果 | 正常人误报 |
 |---|---|---|---|---|
 | **7 组原子回归集**（`data/01..07`） | 等待期违规、`same_as` 并户、`cannot_link` 双胞胎、`withdraw` 消警、共用收款卡、家庭豁免、甲流熔断 | — | **7/7 全部 PASS**（单时点 `2–13ms`） | **0** |
-| **[`aliyun-gdb-public`](./cases/aliyun-gdb-public/)** | **IBM / 阿里云 GDB 官方公开数据集**（2,884 行 / **1,437 真实实体** / 437 时点；**零种子、零风险分、零相似边**） | `0` 命中 | **全库 1,437 个实体只响 1 次红灯，100% 精准命中核心 `PH3759` 与天价骗保单 `C4377`（\$9,987,487）**，距离放款死线**提前 48 小时**！ | **0** |
-| **[`ctrl-normal-claims`](./cases/ctrl-normal-claims/)** | 独立隔离子 Agent：100% 正常理赔高压负样本（475 行 / 120 实体 / 7 大陷阱） | 误拦尿毒症患者 | **`wake_calls = 0`（7 大陷阱全扛住！）** | **0**（`0.0%`） |
-| **[`ring-medical-resale`](./cases/ring-medical-resale/)** | 独立隔离子 Agent：黑诊所套现团伙 + `same_as` 换马甲重复报销（470 行 / 126 实体） | `0/4`（全冤枉好人） | **理赔拦截率 `100%`（4/4）**、**涉诈金额挽回率 `100%`（\$195,000 / \$195,000）**、**团伙揪出率 `100%`（4/4）**、提前量中位数 **`47.5h`** | **0** |
+| **[`aliyun-gdb-public`](https://github.com/lonegunmanb/erya/tree/86bf8349d937af8b7b456d01eac79df9496745afa0051289bd5fb5954258b99b/examples/insurance/cases/aliyun-gdb-public)** | **IBM / 阿里云 GDB 官方公开数据集**（2,884 行 / **1,437 真实实体** / 437 时点；**零种子、零风险分、零相似边**） | `0` 命中 | **全库 1,437 个实体只响 1 次红灯，100% 精准命中核心 `PH3759` 与天价骗保单 `C4377`（\$9,987,487）**，距离放款死线**提前 48 小时**！ | **0** |
+| **[`ctrl-normal-claims`](https://github.com/lonegunmanb/erya/tree/86bf8349d937af8b7b456d01eac79df9496745afa0051289bd5fb5954258b99b/examples/insurance/cases/ctrl-normal-claims)** | 独立隔离子 Agent：100% 正常理赔高压负样本（475 行 / 120 实体 / 7 大陷阱） | 误拦尿毒症患者 | **`wake_calls = 0`（7 大陷阱全扛住！）** | **0**（`0.0%`） |
+| **[`ring-medical-resale`](https://github.com/lonegunmanb/erya/tree/86bf8349d937af8b7b456d01eac79df9496745afa0051289bd5fb5954258b99b/examples/insurance/cases/ring-medical-resale)** | 独立隔离子 Agent：黑诊所套现团伙 + `same_as` 换马甲重复报销（470 行 / 126 实体） | `0/4`（全冤枉好人） | **理赔拦截率 `100%`（4/4）**、**涉诈金额挽回率 `100%`（\$195,000 / \$195,000）**、**团伙揪出率 `100%`（4/4）**、提前量中位数 **`47.5h`** | **0** |
 
 ---
 
@@ -102,4 +102,4 @@ python run_case.py run ctrl-normal-claims --erya ../..
 python run_case.py run ring-medical-resale --erya ../..
 ```
 
-详细记录与设计指纹见 [FINDINGS.md](./FINDINGS.md)，规则源码见 [rules.mg](./rules.mg)。
+详细记录与设计指纹见 [FINDINGS.md](https://github.com/lonegunmanb/erya/blob/86bf8349d937af8b7b456d01eac79df9496745afa0051289bd5fb5954258b99b/examples/insurance/FINDINGS.md)，规则源码见 [rules.mg](https://github.com/lonegunmanb/erya/blob/86bf8349d937af8b7b456d01eac79df9496745afa0051289bd5fb5954258b99b/examples/insurance/rules.mg)。
