@@ -10,8 +10,8 @@
 
 参考[阿里云图数据库 GDB《金融交易欺诈检测》](https://help.aliyun.com/zh/gdb/use-cases/fraud-detection)与同源真实公开电商支付数据集（**IEEE-CIS / Vesta**），我们严格按**双 Agent 物理隔离**（数据子 Agent 禁止看规则和引擎源码，引擎不偷看 `isFraud` 答案，封禁全部 353 列 Vesta 离线外挂特征 `V1..V339`/`C1..C14`/`D2..D15`）做了两阶段验证：
 
-- **第一阶段（一行金融新规则都不写）**：直接把之前**医保反欺诈**的 38 条通用规则（[rules.mg](https://github.com/lonegunmanb/erya/blob/main/examples/fraud/rules.mg)）和**美剧安防**的 62 条规则**一字不改**拿来跑真实刷卡流；
-- **第二阶段（补齐 3 条银行业通用金融规则 `fraud_v3` + 还原企业级私密标识）**：在 [rules_v3.mg](https://github.com/lonegunmanb/erya/blob/main/examples/fraud/rules_v3.mg) 中只补了 3 条全行业公认的纯图结构规律（跨卡共享私密终端/收货端、小额试卡后紧接稀有大额单、单据独立异常见证），依然**零金额数字、零次数阈值、零实体类型字面量**，并验证 7 大正常刷卡陷阱 **0 误拒**。
+- **第一阶段（一行金融新规则都不写）**：直接把之前**医保反欺诈**的 38 条通用规则（[rules.mg](https://github.com/lonegunmanb/erya/blob/4239f97d889e876ee922ea162529af19405b6081948d77a76e6b2af160ce00ef/examples/fraud/rules.mg)）和**美剧安防**的 62 条规则**一字不改**拿来跑真实刷卡流；
+- **第二阶段（补齐 3 条银行业通用金融规则 `fraud_v3` + 还原企业级私密标识）**：在 [rules_v3.mg](https://github.com/lonegunmanb/erya/blob/4239f97d889e876ee922ea162529af19405b6081948d77a76e6b2af160ce00ef/examples/fraud/rules_v3.mg) 中只补了 3 条全行业公认的纯图结构规律（跨卡共享私密终端/收货端、小额试卡后紧接稀有大额单、单据独立异常见证），依然**零金额数字、零次数阈值、零实体类型字面量**，并验证 7 大正常刷卡陷阱 **0 误拒**。
 
 ---
 
@@ -30,7 +30,7 @@
 
 ## 3. 第二阶段成绩：补齐企业内部本来就有的私密标识后，`fraud_v3` 爆发了多大威力？
 
-为了测试在**真实支付公司内部（未脱敏，能看到真实设备号、完整收货邮箱和银行核验回执）** `erya` 的真实水平，我们再次派出**完全物理隔离的独立子 Agent**（禁止读任何规则和引擎代码），编写 [adapter_ieeecis_enriched.py](https://github.com/lonegunmanb/erya/blob/main/examples/fraud/adapter_ieeecis_enriched.py)，在保留 100% 真实 `Day 90`、`Day 120` 交易的基础上补齐唯一设备号、完整收货邮箱和银行核验状态，同时：
+为了测试在**真实支付公司内部（未脱敏，能看到真实设备号、完整收货邮箱和银行核验回执）** `erya` 的真实水平，我们再次派出**完全物理隔离的独立子 Agent**（禁止读任何规则和引擎代码），编写 [adapter_ieeecis_enriched.py](https://github.com/lonegunmanb/erya/blob/4239f97d889e876ee922ea162529af19405b6081948d77a76e6b2af160ce00ef/examples/fraud/adapter_ieeecis_enriched.py)，在保留 100% 真实 `Day 90`、`Day 120` 交易的基础上补齐唯一设备号、完整收货邮箱和银行核验状态，同时：
 - **给好人故意埋满 5 类现实硬干扰雷**（68~83 个好人账户：合法家庭共用 iPad、无备案办公室公用电脑、无备案公司前台代收邮箱、正常换新手机、误报盗刷后 1 小时撤诉）；
 - **给坏人故意留出 15%（各 5 笔）100% 干净的纯隐蔽单卡盗刷盲区**，拒绝凑 100% 假满分。
 

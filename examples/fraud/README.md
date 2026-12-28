@@ -10,8 +10,8 @@
 
 Inspired by [Alibaba Cloud GDB's Financial Transaction Fraud Detection Use Case](https://help.aliyun.com/zh/gdb/use-cases/fraud-detection) and anchored on the public **IEEE-CIS / Vesta** e-commerce payment dataset, we ran two strictly isolated stages (data subagent physically forbidden from reading rules/engine code; `isFraud` sealed until grading; all 353 Vesta offline engineered features `V1..V339`/`C1..C14`/`D2..D15` banned):
 
-- **Stage 1 (Zero New Financial Rules)**: Copied the 38 frozen healthcare rules ([rules.mg](https://github.com/lonegunmanb/erya/blob/main/examples/fraud/rules.mg)) and 62 frozen TV-security rules byte-for-byte onto real payment streams.
-- **Stage 2 (`fraud_v3` Generic Financial Rules + Enterprise Full-Identity Study)**: Added 3 universal pure-topology financial patterns in [rules_v3.mg](https://github.com/lonegunmanb/erya/blob/main/examples/fraud/rules_v3.mg) (cross-card shared private endpoint `doc_shared_endpoint`, low-to-high card-testing escalation `escalation_pair`, and clean per-document anomaly witness `doc_state_anomaly`) with **zero `KINDS` literals**, **zero hardcoded amounts/counts**, **100% real Go kernel parity**, and **`0.0%` false declines** on the 7-trap benign control (`ctrl-normal-payments`).
+- **Stage 1 (Zero New Financial Rules)**: Copied the 38 frozen healthcare rules ([rules.mg](https://github.com/lonegunmanb/erya/blob/4239f97d889e876ee922ea162529af19405b6081948d77a76e6b2af160ce00ef/examples/fraud/rules.mg)) and 62 frozen TV-security rules byte-for-byte onto real payment streams.
+- **Stage 2 (`fraud_v3` Generic Financial Rules + Enterprise Full-Identity Study)**: Added 3 universal pure-topology financial patterns in [rules_v3.mg](https://github.com/lonegunmanb/erya/blob/4239f97d889e876ee922ea162529af19405b6081948d77a76e6b2af160ce00ef/examples/fraud/rules_v3.mg) (cross-card shared private endpoint `doc_shared_endpoint`, low-to-high card-testing escalation `escalation_pair`, and clean per-document anomaly witness `doc_state_anomaly`) with **zero `KINDS` literals**, **zero hardcoded amounts/counts**, **100% real Go kernel parity**, and **`0.0%` false declines** on the 7-trap benign control (`ctrl-normal-payments`).
 
 ---
 
@@ -25,7 +25,7 @@ Inspired by [Alibaba Cloud GDB's Financial Transaction Fraud Detection Use Case]
 
 ## 3. Stage 2 Findings: Restoring Real Enterprise Identifiers (`fraud_v3` vs Baselines)
 
-A strictly isolated subagent wrote [adapter_ieeecis_enriched.py](https://github.com/lonegunmanb/erya/blob/main/examples/fraud/adapter_ieeecis_enriched.py), preserving 100% of real `Day 90..94` and `Day 120..124` transactions while restoring private hardware device IDs, full delivery emails, and issuer KYC status—alongside **5 hard benign traps on good accounts** (68–83 accounts: registered family iPads, unregistered office PCs, unregistered gift concierge emails, phone upgrades, friendly-fraud disputes + 60m `withdraw`) and **~15% intentional pure-stealth fraud blind spots** (5 clean frauds per slice).
+A strictly isolated subagent wrote [adapter_ieeecis_enriched.py](https://github.com/lonegunmanb/erya/blob/4239f97d889e876ee922ea162529af19405b6081948d77a76e6b2af160ce00ef/examples/fraud/adapter_ieeecis_enriched.py), preserving 100% of real `Day 90..94` and `Day 120..124` transactions while restoring private hardware device IDs, full delivery emails, and issuer KYC status—alongside **5 hard benign traps on good accounts** (68–83 accounts: registered family iPads, unregistered office PCs, unregistered gift concierge emails, phone upgrades, friendly-fraud disputes + 60m `withdraw`) and **~15% intentional pure-stealth fraud blind spots** (5 clean frauds per slice).
 
 ### Head-to-Head Results (Same Alert Budget for Pure Amount+Velocity vs `fraud_v3`)
 
