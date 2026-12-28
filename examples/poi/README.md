@@ -1,12 +1,14 @@
 # Erya POI Blind-Testing Lab: Can a Zero-LLM Engine Spot a "Person of Interest" Early?
 
-> **中文版**: [README.zh-CN.md](./README.zh-CN.md)
+> **中文版**: [README.zh-CN.md](https://github.com/lonegunmanb/erya/blob/main/examples/poi/README.zh-CN.md)
 
 ## 1. What Is This Experiment Testing?
 
 > **Core Premise**: Modern LLMs already surpass humans in reasoning capability, yet feeding the entire firehose of real-world events and long-term history directly into an LLM is neither practical nor economical. A sound architecture needs a **low-power deterministic mechanism** that continuously sifts through massive, noisy event streams to surface the few signals genuinely worth investigating — and only then wakes up an LLM for deep analysis and judgment.
 
-If you have seen the TV show *Person of Interest*, you know the premise: "The Machine" watches city cameras, phone metadata, building badge logs, bank transactions, and 911 dispatches around the clock — and outputs the number of a single **Person of Interest (POI)** before an irreversible crisis happens.
+**[erya](https://github.com/lonegunmanb/erya)** is an open-source dynamic ontology registry, epistemic evidence ledger, and low-power deterministic reasoning service built for exactly this role. It tracks entities, relations, supporting evidence, refutations, and withdrawals in a structured ledger, and evaluates [Mangle](https://codeberg.org/TauCeti/mangle-go) (Datalog) logic rules in milliseconds — with zero LLM calls, full provenance tracing, and deterministic replay.
+
+If you have seen the TV show [*Person of Interest*](https://en.wikipedia.org/wiki/Person_of_Interest_(TV_series)), you know the premise: "The Machine" watches city cameras, phone metadata, building badge logs, bank transactions, and 911 dispatches around the clock — and outputs the number of a single **Person of Interest (POI)** before an irreversible crisis happens.
 
 This lab tests a concrete, falsifiable engineering question:
 > **Without calling any LLM, and without knowing who the protagonists or villains are, can `erya`'s millisecond-latency deterministic logic engine pick out the right Person of Interest from a busy city's noisy sensor feeds — hours before trouble hits — while leaving ordinary citizens alone?**
@@ -21,7 +23,7 @@ To keep the test completely honest, we enforce four anti-cheat rules:
 
 ## 2. What Does the Simulated Surveillance Feed Look Like?
 
-Each episode is stored in `cases/<test_id>/episode.csv`. Here are **8 real lines** straight from [cases/poi-s01e11/episode.csv](./cases/poi-s01e11/episode.csv) (*Person of Interest* S01E11, *Super*):
+Each episode is stored in `cases/<test_id>/episode.csv`. Here are **8 real lines** straight from [cases/poi-s01e11/episode.csv](https://github.com/lonegunmanb/erya/blob/main/examples/poi/cases/poi-s01e11/episode.csv) (*Person of Interest* S01E11, *Super*):
 
 ```csv
 id,known,at,end,source,op,x,r,y,ref
@@ -65,12 +67,12 @@ m0384,320,320,320,src_physical_access,edge,n:013,accesses,n:041,
 
 The lab evolved through two generations: **`v1` (too rigid) → `v2` (working)**.
 
-### Why `v1` ([rules.mg](./rules.mg)) Stayed Silent
+### Why `v1` ([rules.mg](https://github.com/lonegunmanb/erya/blob/main/examples/poi/rules.mg)) Stayed Silent
 In `v1`, false alarms were zero, but it missed every protagonist in the first 3 episodes due to two intuitive flaws:
 1. **An impossible "4-hour zero-blindspot guarantee"**: `v1` refused to judge whether someone acted unusually unless a single uninterrupted `coverage` certificate proved *zero blind spots across the entire city for 240 straight minutes*. Street cameras and banks can never issue that guarantee, and even hourly door-badge logs were rejected over 3-minute rotation gaps.
 2. **1-hop "nearsightedness"**: Every bank purchase prints a brand-new receipt ID (`n:063` → `n:069` → `n:074`). `v1` only looked 1 hop out (`Person → Receipt ID`), saw a new ID every time, and completely missed the `Small (n:058) → Large (n:059)` jump written on the back of the receipt.
 
-### The 4 Plain-Sense Principles Behind `v2` ([rules_v2.mg](./rules_v2.mg))
+### The 4 Plain-Sense Principles Behind `v2` ([rules_v2.mg](https://github.com/lonegunmanb/erya/blob/main/examples/poi/rules_v2.mg))
 With zero episode hardcoding and zero access to names or roles (`person` is hidden from discovery), `v2` uses four universal rules:
 
 1. **Separate "seeing something unusual" from "proving someone was missing"**:
@@ -90,10 +92,10 @@ With zero episode hardcoding and zero access to names or roles (`person` is hidd
 
 ## 4. Stress Test: "A Busy Ordinary Day" (`ctrl-ordinary-day`) — Who Lives There, What Traps Were Planted, and How `erya` Avoided False Alarms
 
-To make sure `v2` didn't simply become trigger-happy, an isolated agent (forbidden from reading our rules) generated a **100% crime-free, busy ordinary city day**: [cases/ctrl-ordinary-day/](./cases/ctrl-ordinary-day/) (485 rows, 80 entities, 24 ordinary citizens).
+To make sure `v2` didn't simply become trigger-happy, an isolated agent (forbidden from reading our rules) generated a **100% crime-free, busy ordinary city day**: [cases/ctrl-ordinary-day/](https://github.com/lonegunmanb/erya/tree/main/examples/poi/cases/ctrl-ordinary-day) (485 rows, 80 entities, 24 ordinary citizens).
 
 ### Who Lives in This Ordinary Day?
-Drawn directly from [entities.csv](./cases/ctrl-ordinary-day/entities.csv):
+Drawn directly from [entities.csv](https://github.com/lonegunmanb/erya/blob/main/examples/poi/cases/ctrl-ordinary-day/entities.csv):
 - **School**: Elementary school teacher `n:001` and colleague `n:002`.
 - **Office & Home**: Software engineer `n:003` and graphic designer spouse `n:004`; downtown coworkers `n:005`, `n:006` and manager `n:007`.
 - **Community Clinic**: Nurse `n:008`, physician `n:009`, receptionist `n:010`.
@@ -121,19 +123,19 @@ Every run below was differentially verified tick-by-tick against the real `erya`
 
 | Case | Episode / Scenario | Scale | `v1` | Freq Baseline | Frozen `v2` (Real Go Kernel) | Bystander False Alarms |
 |---|---|---|---|---|---|---|
-| `poi-s01e07` | *Witness* (Teacher witnesses mob hit) | 555 rows / 73 entities | 0 | 0 | **Hit Charlie Burton** (`t=295`) | **0** |
-| `poi-s01e11` | *Super* (Super / Stalker / Avenger) | 506 rows / 90 entities | 0 | 0 | **3/3 hit**: Ernie (**181m early**), Derek (`t=382`), Rick (**134m early** clue) | **0** |
-| `poi-s01e13` | *Root Cause* (Hacker frame-up) | 340 rows / 94 entities | 0 | 0 | **Hit Scott Powell (77m early)**, Matheson (`t=502`), Root clue (`t=385`) | **0** |
-| `ctrl-ordinary-day` | **Busy Ordinary Day (Benign Control)** | 485 rows / 80 entities | 0 | 0 | **6/7 traps cleanly ignored**, 1 minor fender-bender alert | 1 fender-bender |
+| [`poi-s01e07`](https://github.com/lonegunmanb/erya/tree/main/examples/poi/cases/poi-s01e07) | *Witness* (Teacher witnesses mob hit) | 555 rows / 73 entities | 0 | 0 | **Hit Charlie Burton** (`t=295`) | **0** |
+| [`poi-s01e11`](https://github.com/lonegunmanb/erya/tree/main/examples/poi/cases/poi-s01e11) | *Super* (Super / Stalker / Avenger) | 506 rows / 90 entities | 0 | 0 | **3/3 hit**: Ernie (**181m early**), Derek (`t=382`), Rick (**134m early** clue) | **0** |
+| [`poi-s01e13`](https://github.com/lonegunmanb/erya/tree/main/examples/poi/cases/poi-s01e13) | *Root Cause* (Hacker frame-up) | 340 rows / 94 entities | 0 | 0 | **Hit Scott Powell (77m early)**, Matheson (`t=502`), Root clue (`t=385`) | **0** |
+| [`ctrl-ordinary-day`](https://github.com/lonegunmanb/erya/tree/main/examples/poi/cases/ctrl-ordinary-day) | **Busy Ordinary Day (Benign Control)** | 485 rows / 80 entities | 0 | 0 | **6/7 traps cleanly ignored**, 1 minor fender-bender alert | 1 fender-bender |
 
 ### B. Unseen Holdout Suite (Frozen `v2` — Zero Rule Edits)
 
 | Case | Episode / Scenario | Scale | `v1` | Freq Baseline | Frozen `v2` (Real Go Kernel) | Bystander False Alarms |
 |---|---|---|---|---|---|---|
-| `poi-s01e14` | *Wolf and Cub* (Teen revenge) | 463 rows / 87 entities | 0 | 0 | **2/2 hit**: Darren (**37m early**), Brick (**71m early** wake, **97m early** clue) | **0** (only Darren & Brick out of 87) |
-| `poi-s01e16` | *Risk* (Wall Street short-squeeze) | 420 rows / 95 entities | 0 | 0 | **Hit Adam Saunders (82m early)**, Paul (**169m early**), Victor (**187m early** clue) | **0** (only Adam & Paul out of 95) |
-| `poi-s02e09` | *C.O.D.* (Sparse background, 306 rows) | 306 rows / 85 entities | 0 | 0 | Missed cab driver (hit crime hotel `n:049`); exposed sparse cold start | **0** |
-| `poi-s02e09-dense` | *C.O.D.* (**Normal urban traffic density**, zero `coverage`) | 595 rows / 129 entities | 0 | 0 | **Hit Fermin Ordonez (88m early)** + both victims Aziz (**25m early** clue) & Pushkov | 1 active detective (`Det. Carter`); **0** across 125 citizens |
+| [`poi-s01e14`](https://github.com/lonegunmanb/erya/tree/main/examples/poi/cases/poi-s01e14) | *Wolf and Cub* (Teen revenge) | 463 rows / 87 entities | 0 | 0 | **2/2 hit**: Darren (**37m early**), Brick (**71m early** wake, **97m early** clue) | **0** (only Darren & Brick out of 87) |
+| [`poi-s01e16`](https://github.com/lonegunmanb/erya/tree/main/examples/poi/cases/poi-s01e16) | *Risk* (Wall Street short-squeeze) | 420 rows / 95 entities | 0 | 0 | **Hit Adam Saunders (82m early)**, Paul (**169m early**), Victor (**187m early** clue) | **0** (only Adam & Paul out of 95) |
+| [`poi-s02e09`](https://github.com/lonegunmanb/erya/tree/main/examples/poi/cases/poi-s02e09) | *C.O.D.* (Sparse background, 306 rows) | 306 rows / 85 entities | 0 | 0 | Missed cab driver (hit crime hotel `n:049`); exposed sparse cold start | **0** |
+| [`poi-s02e09-dense`](https://github.com/lonegunmanb/erya/tree/main/examples/poi/cases/poi-s02e09-dense) | *C.O.D.* (**Normal urban traffic density**, zero `coverage`) | 595 rows / 129 entities | 0 | 0 | **Hit Fermin Ordonez (88m early)** + both victims Aziz (**25m early** clue) & Pushkov | 1 active detective (`Det. Carter`); **0** across 125 citizens |
 
 **Bottom line**: Under normal urban background traffic, frozen `v2` achieved **6/6 (100%) primary POI recall** across 6 diverse episodes (up to **181 minutes early**) with near-zero bystander false alarms — compared to **0/6** for both `v1` and the frequency baseline.
 
@@ -163,4 +165,4 @@ python run_case.py validate my-episode
 python run_case.py run my-episode --version v2 --erya ../..
 ```
 
-For full chronological logs and ingestion rules, see [FINDINGS.md](./FINDINGS.md), [templates/contract.csv](./templates/contract.csv), and [AGENT_INGEST_PROMPT.md](./AGENT_INGEST_PROMPT.md).
+For full chronological logs and ingestion rules, see [FINDINGS.md](https://github.com/lonegunmanb/erya/blob/main/examples/poi/FINDINGS.md), [templates/contract.csv](https://github.com/lonegunmanb/erya/blob/main/examples/poi/templates/contract.csv), the 20 synthetic unit scenarios in [data/](https://github.com/lonegunmanb/erya/tree/main/examples/poi/data), and [AGENT_INGEST_PROMPT.md](https://github.com/lonegunmanb/erya/blob/main/examples/poi/AGENT_INGEST_PROMPT.md).
