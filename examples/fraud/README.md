@@ -10,7 +10,7 @@
 
 Inspired by [Alibaba Cloud GDB's Financial Transaction Fraud Detection Use Case](https://help.aliyun.com/zh/gdb/use-cases/fraud-detection) and using the exact same public real-world e-commerce payment dataset (**IEEE-CIS / Vesta**, natural fraud rate ~`3.5%`), we ran an intentionally strict cross-domain test:
 
-- **Zero New Financial Rules**: We copied the 38 frozen pure-topology rules from our healthcare experiment ([rules.mg](https://github.com/lonegunmanb/erya/blob/main/examples/fraud/rules.mg)) byte-for-byte—alongside the 62 frozen security rules from our TV-show experiment—and ran them on real credit-card streams with **zero edits**.
+- **Zero New Financial Rules**: We copied the 38 frozen pure-topology rules from our healthcare experiment ([rules.mg](https://github.com/lonegunmanb/erya/blob/ef3b3a1125a65dd15e0daccaec484361eee5de9367ec212a0345904eaa504c01/examples/fraud/rules.mg)) byte-for-byte—alongside the 62 frozen security rules from our TV-show experiment—and ran them on real credit-card streams with **zero edits**.
 - **Zero Training, Zero LLMs, 353 Engineered Columns Banned**: Never read `isFraud` before writing the stream; strictly ban all 353 Vesta offline engineered features (`V1..V339`, `C1..C14`, `D2..D15`), mapping only raw sensor fields observable at authorization time.
 - **Two-Agent Physical Isolation**: An isolated data subagent (forbidden from reading rules or engine code) sliced 3 continuous 10-day windows (`Day 1..10` dev, `Day 30..39` & `Day 60..69` one-shot holdouts) and built a 7-trap benign payment control (`ctrl-normal-payments`).
 
