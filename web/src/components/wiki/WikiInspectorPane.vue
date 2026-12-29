@@ -330,6 +330,82 @@ const entityRelationCount = computed(() => {
   return (props.facts ?? []).filter((fact) => (fact.args ?? []).includes(id)).length
 })
 
+interface DefaultRelationRow {
+  key: string
+  predicate: string
+  targetId: string
+  targetLabel: string
+  direction: string
+  statusLabel: string
+  evidenceCount: number
+}
+
+const defaultRelations = computed<DefaultRelationRow[]>(() => {
+  const rows: DefaultRelationRow[] = []
+  const seen = new Set<string>()
+  const curId = props.currentEntityId
+
+  for (const fact of props.facts ?? []) {
+    const args = fact.args ?? []
+    if (!fact.predicate || !args.includes(curId)) continue
+    const other = args.find((a) => a !== curId) ?? ''
+    const direction = args[0] === curId ? '→' : '←'
+    const key = `fact:${fact.predicate}:${args.join('|')}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    const obsCount =
+      (fact.supporting_root_obs_ids?.length ?? 0) + (fact.refuting_root_obs_ids?.length ?? 0)
+    rows.push({
+      key,
+      predicate: fact.predicate,
+      targetId: other,
+      targetLabel: other ? entityLabel(other) : '（单实体声明）',
+      direction: other ? direction : '•',
+      statusLabel: epistemicStatusLabel(fact.status),
+      evidenceCount: obsCount,
+    })
+  }
+
+  for (const [claimId, claim] of Object.entries(props.hydration.claims ?? {})) {
+    const pred = claim.predicate || claimId
+    const key = `claim:${claimId}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    rows.push({
+      key,
+      predicate: pred,
+      targetId: '',
+      targetLabel: claim.polarity === 'NEGATIVE' ? '反驳声明' : '词条声明',
+      direction: '•',
+      statusLabel: claim.status ? epistemicStatusLabel(claim.status) : '已记录',
+      evidenceCount: 0,
+    })
+  }
+
+  for (const [linkId, link] of Object.entries(props.hydration.links ?? {})) {
+    const rawLink = link as unknown as Record<string, unknown>
+    const pred = typeof rawLink.predicate === 'string' && rawLink.predicate ? rawLink.predicate : '跨目录关联'
+    const src = typeof rawLink.source_entity_id === 'string' ? rawLink.source_entity_id : ''
+    const tgt = typeof rawLink.target_entity_id === 'string' ? rawLink.target_entity_id : ''
+    const other = src === curId ? tgt : src
+    const direction = src === curId ? '→' : '←'
+    const key = `link:${linkId}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    rows.push({
+      key,
+      predicate: pred,
+      targetId: other,
+      targetLabel: other ? entityLabel(other) : linkId,
+      direction: other ? direction : '⇄',
+      statusLabel: String(link.status ?? 'ACTIVE'),
+      evidenceCount: 0,
+    })
+  }
+
+  return rows
+})
+
 function submitRevoke(): void {
   const linkId = props.selection?.linkId
   const reason = revokeReason.value.trim()
@@ -491,9 +567,41 @@ function expandGraph(): void {
             </form>
           </div>
         </template>
-        <p v-else class="wiki-inspector__empty">
-          点击正文中的关系、实体或依据标记开始溯源
-        </p>
+        <template v-else>
+          <div
+            v-if="defaultRelations.length > 0"
+            class="wiki-inspector__default-relations"
+            data-testid="inspector-default-relations"
+          >
+            <p class="wiki-inspector__eyebrow">本词条关联与声明（{{ defaultRelations.length }}）</p>
+            <ul class="wiki-inspector__rel-list">
+              <li v-for="row in defaultRelations" :key="row.key" class="wiki-inspector__rel-item">
+                <div class="wiki-inspector__rel-head">
+                  <span class="wiki-inspector__rel-pred">◇ {{ row.predicate }}</span>
+                  <span class="wiki-inspector__rel-status">{{ row.statusLabel }}</span>
+                </div>
+                <div class="wiki-inspector__rel-target">
+                  <span>{{ row.direction }}</span>
+                  <button
+                    v-if="row.targetId && !row.targetId.startsWith('opaque:')"
+                    type="button"
+                    class="wiki-inspector__rel-link"
+                    @click="emit('open-entity', row.targetId)"
+                  >
+                    {{ row.targetLabel }}
+                  </button>
+                  <span v-else>{{ row.targetLabel }}</span>
+                  <span v-if="row.evidenceCount > 0" class="wiki-inspector__rel-obs">
+                    · {{ row.evidenceCount }} 条依据
+                  </span>
+                </div>
+              </li>
+            </ul>
+          </div>
+          <p class="wiki-inspector__empty">
+            点击正文中的关系、实体或依据标记开始溯源
+          </p>
+        </template>
       </div>
 
       <div v-if="activeTab === 'entity'" class="wiki-inspector__panel" data-testid="inspector-entity">
@@ -777,5 +885,78 @@ function expandGraph(): void {
   font-size: 12px;
   color: var(--erya-text-muted);
   line-height: 1.6;
+}
+
+.wiki-inspector__default-relations {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.wiki-inspector__rel-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.wiki-inspector__rel-item {
+  border: 1px solid var(--erya-border-subtle);
+  border-left: 3px solid var(--erya-sig-sage-hi, #7ec4a7);
+  background: var(--erya-bg-inset);
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+}
+
+.wiki-inspector__rel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.wiki-inspector__rel-pred {
+  font-family: var(--erya-font-mono);
+  color: var(--erya-sig-sage-hi, #7ec4a7);
+  font-weight: 600;
+}
+
+.wiki-inspector__rel-status {
+  font-size: 10.5px;
+  color: var(--erya-text-muted);
+}
+
+.wiki-inspector__rel-target {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  color: var(--erya-text-secondary);
+}
+
+.wiki-inspector__rel-link {
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: var(--erya-sig-ice-hi, #8db4d6);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wiki-inspector__rel-link:hover {
+  text-decoration: underline;
+}
+
+.wiki-inspector__rel-obs {
+  font-family: var(--erya-font-mono);
+  font-size: 10.5px;
+  color: var(--erya-text-muted);
 }
 </style>
