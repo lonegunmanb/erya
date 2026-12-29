@@ -219,6 +219,25 @@ func ApplySpaceMutationV2(
 	}
 }
 
+// ApplySpaceMutationV2WithSnapshot is the snapshot-aware compatibility seam for
+// the Stage 8 evaluation de-duplication path. The next implementation worker
+// will populate the returned snapshot and footprint fallback flag.
+func ApplySpaceMutationV2WithSnapshot(
+	cat CatalogState,
+	ancestorOntologies []OntologyLayer,
+	state SpaceState,
+	principal protocol.CallerPrincipal,
+	viaSymlink string,
+	summary string,
+	mut WriteMutation,
+	writeDiffMaxFacts int,
+) (SpaceState, ApplyResult, *EvalSnapshot, bool, error) {
+	next, result, err := ApplySpaceMutationV2(
+		cat, ancestorOntologies, state, principal, viaSymlink, summary, mut, writeDiffMaxFacts,
+	)
+	return next, result, nil, false, err
+}
+
 func writeGateRejectionError(decision WriteGateDecision) error {
 	reason := decision.Reason
 	if reason == "" {

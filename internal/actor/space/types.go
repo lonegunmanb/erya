@@ -268,8 +268,25 @@ func cloneMetadataMap(in map[string]BitemporalMetadata) map[string]BitemporalMet
 	return out
 }
 
+// EvalSnapCache is the transient, save-committed evaluation observation used
+// by the Stage 8 mutation de-duplication path. It is excluded from wire and
+// actor-envelope JSON; the next implementation worker supplies its lifecycle.
+type EvalSnapCache struct {
+	SpacePath              string               `json:"-"`
+	NextSeq                uint64               `json:"-"`
+	NextRevID              uint64               `json:"-"`
+	MaxCreatedFacts        int                  `json:"-"`
+	CaseID                 string               `json:"-"`
+	AncestorOntologyDigest string               `json:"-"`
+	Snapshot               *domain.EvalSnapshot `json:"-"`
+	LastEvalCount          int                  `json:"-"`
+	CacheHit               bool                 `json:"-"`
+}
+
 type SpaceDomain struct {
 	State domain.SpaceState `json:"state"`
+	// EvalSnapCache is transient and deliberately omitted from persisted JSON.
+	EvalSnapCache *EvalSnapCache `json:"-"`
 	// LastEvents carries the freshly decided events into the outgoing outbox
 	// transformer during the same SaveAtomic turn and is persisted on the
 	// same top-level field as Slice 038 so rollback readers stay compatible.
