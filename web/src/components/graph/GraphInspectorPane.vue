@@ -22,6 +22,7 @@ const props = withDefaults(
     relatedNodes?: LayoutNode[]
     incidentRelations?: LayoutNode[]
     entityMeta?: { name?: string; ownerSpacePath?: string } | null
+    entityNamesById?: Record<string, string>
     pendingOverlay?: GraphPendingOverlayInfo | null
     rootEntityId?: string
     api?: GraphApi
@@ -36,6 +37,7 @@ const props = withDefaults(
     relatedNodes: () => [],
     incidentRelations: () => [],
     entityMeta: null,
+    entityNamesById: () => ({}),
     pendingOverlay: null,
     rootEntityId: '',
     api: undefined,
@@ -113,9 +115,16 @@ const entityDisplayName = computed(() => {
   if (!node) return ''
   const metaName = props.entityMeta?.name?.trim()
   if (metaName) return metaName
+  const mappedName = props.entityNamesById?.[entityId.value]?.trim()
+  if (mappedName && mappedName !== entityId.value) return mappedName
   if (node.displayName?.trim()) return node.displayName.trim()
   if (node.label && node.label !== entityId.value) return node.label
   return entityId.value
+})
+const entityHumanName = computed(() => {
+  const name = entityDisplayName.value.trim()
+  if (!name || name === entityId.value) return '—'
+  return name
 })
 const ownerSpacePath = computed(() => props.entityMeta?.ownerSpacePath?.trim() ?? '')
 
@@ -223,6 +232,21 @@ function relationDirectionText(relation: LayoutNode): string {
   return '—'
 }
 
+function relationPeerName(relation: LayoutNode): string {
+  const selected = entityId.value
+  const from = relation.fromEntity ?? ''
+  const to = relation.toEntity ?? ''
+  const peerId =
+    from === selected && to && to !== selected
+      ? to
+      : to === selected && from && from !== selected
+        ? from
+        : ''
+  if (!peerId) return ''
+  const mapped = props.entityNamesById?.[peerId]?.trim()
+  return mapped && mapped !== peerId ? mapped : ''
+}
+
 const evidenceIds = computed(() => {
   const node = props.node
   if (!node) return { supporting: [], refuting: [], roots: [] }
@@ -317,6 +341,10 @@ function submitRevoke(): void {
             <dt>实体 ID</dt>
             <dd class="graph-inspector__mono" data-testid="inspector-entity-id">{{ entityId }}</dd>
           </div>
+          <div>
+            <dt>名称</dt>
+            <dd data-testid="inspector-entity-title">{{ entityHumanName }}</dd>
+          </div>
           <div v-if="ownerSpacePath">
             <dt>所属目录</dt>
             <dd class="graph-inspector__mono" data-testid="inspector-entity-owner">{{ ownerSpacePath }}</dd>
@@ -347,13 +375,18 @@ function submitRevoke(): void {
         <p v-if="incidentRelations.length === 0" class="graph-inspector__muted">当前可见范围内暂无关联关系</p>
         <ul v-else class="graph-inspector__evidence-list">
           <li v-for="relation in incidentRelations" :key="relation.id" data-testid="inspector-entity-relation">
-            ◇ {{ relation.predicate || '关系' }}
-            <span class="graph-inspector__mono">
-              {{ relationDirectionText(relation) }}
-            </span>
-            <span v-if="relationStatusText(relation)" class="graph-inspector__muted">
-              （{{ relationStatusText(relation) }}）
-            </span>
+            <div>
+              ◇ {{ relation.predicate || '关系' }}
+              <span class="graph-inspector__mono">
+                {{ relationDirectionText(relation) }}
+              </span>
+              <span v-if="relationStatusText(relation)" class="graph-inspector__muted">
+                （{{ relationStatusText(relation) }}）
+              </span>
+            </div>
+            <div v-if="relationPeerName(relation)" class="graph-inspector__rel-name">
+              {{ relationPeerName(relation) }}
+            </div>
           </li>
         </ul>
       </section>
@@ -918,5 +951,13 @@ function submitRevoke(): void {
   background: rgba(154, 120, 56, 0.18);
   color: var(--erya-sig-amber-hi, #dfb564);
   font-weight: 600;
+}
+
+.graph-inspector__rel-name {
+  margin-top: 2px;
+  padding-left: 16px;
+  font-size: 11.5px;
+  color: var(--erya-text-secondary, #aab2bc);
+  line-height: 1.4;
 }
 </style>

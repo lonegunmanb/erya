@@ -261,6 +261,31 @@ const incidentRelations = computed<LayoutNode[]>(() => {
     .sort((a, b) => a.id.localeCompare(b.id))
 })
 
+const entityNamesById = computed<Record<string, string>>(() => {
+  const names: Record<string, string> = {}
+  const nodes = layout.value?.nodes
+  if (nodes) {
+    for (const node of Object.values(nodes)) {
+      if (node.kind !== 'entity' || node.opaque) continue
+      const key = (node.entityId ?? node.id).trim()
+      if (!key || key.startsWith('opaque:')) continue
+      const candidate =
+        entityMetaById.value[key]?.name?.trim() ||
+        node.displayName?.trim() ||
+        (node.label && node.label !== key ? node.label.trim() : '')
+      if (candidate && candidate !== key) {
+        names[key] = candidate
+      }
+    }
+  }
+  for (const [key, meta] of Object.entries(entityMetaById.value)) {
+    if (meta?.name?.trim() && meta.name.trim() !== key) {
+      names[key] = meta.name.trim()
+    }
+  }
+  return names
+})
+
 const selectedEntityMeta = computed<{ name?: string; ownerSpacePath?: string } | null>(() => {
   const node = selectedNode.value
   if (!node || node.kind !== 'entity' || node.opaque) return null
@@ -472,6 +497,20 @@ interface EntityDisplayMeta {
   ownerSpacePath?: string
 }
 
+function extractWikiMarkdownTitle(markdown?: string): string {
+  if (!markdown) return ''
+  for (const rawLine of markdown.split('\n')) {
+    const line = rawLine.trim()
+    if (line === '') continue
+    if (line.startsWith('#')) {
+      const title = line.replace(/^#+\s*/, '').trim()
+      if (title !== '') return title
+    }
+    break
+  }
+  return ''
+}
+
 async function enrichEntityMetadata(
   entityKey: string,
   opts: { signal?: AbortSignal; ctx?: ViewContext } = {},
@@ -507,7 +546,15 @@ async function enrichEntityMetadata(
         const entity = (wiki.entities ?? {})[entityKey] as unknown as
           | Record<string, unknown>
           | undefined
-        const wikiName = entity?.name ?? entity?.label ?? entity?.title
+        const wikiRecord = wiki as unknown as Record<string, unknown>
+        const wikiName =
+          entity?.name ??
+          entity?.label ??
+          entity?.title ??
+          wikiRecord.title ??
+          extractWikiMarkdownTitle(
+            typeof wikiRecord.content_markdown === 'string' ? wikiRecord.content_markdown : undefined,
+          )
         if (!name && typeof wikiName === 'string' && wikiName.trim() !== '') {
           name = wikiName.trim()
         }
@@ -1469,10 +1516,25 @@ watch(selectedId, (id) => {
   if (!node || node.kind !== 'entity' || node.opaque) return
   const key = node.entityId ?? node.id
   if (
-    !entityMetaById.value[key] &&
+    !entityMetaById.value[key]?.name &&
     !metadataPending.has(`${key}|${loadToken}|${currentSessionKey.value}`)
   ) {
     void enrichEntityMetadata(key)
+  }
+  // Best-effort resolve names for up to 8 direct relation peers without human-readable labels.
+  const peers = new Set<string>()
+  for (const rel of incidentRelations.value) {
+    const peer =
+      rel.fromEntity === key ? rel.toEntity : rel.toEntity === key ? rel.fromEntity : undefined
+    if (!peer || peer === key || peer.startsWith('opaque:')) continue
+    if (entityNamesById.value[peer]) continue
+    peers.add(peer)
+    if (peers.size >= 8) break
+  }
+  for (const peer of peers) {
+    if (!metadataPending.has(`${peer}|${loadToken}|${currentSessionKey.value}`)) {
+      void enrichEntityMetadata(peer)
+    }
   }
 })
 
@@ -1873,6 +1935,7 @@ onBeforeUnmount(() => {
             :related-nodes="relatedNodes"
             :incident-relations="incidentRelations"
             :entity-meta="selectedEntityMeta"
+            :entity-names-by-id="entityNamesById"
             :pending-overlay="selectedPendingOverlay"
             :root-entity-id="entityId"
             :api="apiClient"
