@@ -2473,6 +2473,7 @@ onUnmounted(() => {
             @apply-as-of="applyAsOf"
             @back-to-latest="backToLatest"
             @run-eval="runEval"
+            @expand-graph="expandGraph(entityId)"
           />
           <WikiReadPane
             ref="readPaneRef"

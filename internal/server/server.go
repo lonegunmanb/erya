@@ -98,6 +98,7 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 	blobHandlers := newBlobHandlers(client, opts.BlobStore)
 	delegationStore := resolveDelegationStore(opts)
 	wikiStore, spawnSaga, spawnGov, wiki := initSpawnAndWiki(client, coordinator, opts)
+	graph.collab = wikiStore
 	draftAuthz := newDraftAuthzHandlers(client, opts.CollabStore, delegationStore, origins, opts.Now)
 	wiki.draftAuthz = draftAuthz
 	draftCollab := newDraftCollabHandlers(draftAuthz, opts.CollabStore)

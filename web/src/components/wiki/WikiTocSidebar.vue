@@ -17,6 +17,7 @@ const emit = defineEmits<{
   (e: 'apply-as-of', seq: number): void
   (e: 'back-to-latest'): void
   (e: 'run-eval', payload: { mode: ScopeMode; maxHops: number }): void
+  (e: 'expand-graph'): void
 }>()
 
 const h2Headings = computed(() => props.headings.filter((heading) => heading.level === 2))
@@ -45,6 +46,17 @@ function runEval(): void {
 
 <template>
   <aside class="wiki-toc" aria-label="词条目录与推演控制">
+    <section class="wiki-toc__section">
+      <button
+        type="button"
+        class="wiki-toc__button wiki-toc__button--primary"
+        data-testid="toc-expand-graph"
+        @click="emit('expand-graph')"
+      >
+        ⬡ 在关联图谱中展开
+      </button>
+    </section>
+
     <section class="wiki-toc__section">
       <h2 class="wiki-toc__title">目录</h2>
       <nav v-if="h2Headings.length > 0" class="wiki-toc__nav">

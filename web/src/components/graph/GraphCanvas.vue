@@ -202,9 +202,7 @@ function boxPolygonPoints(halfW: number, halfH: number): string {
   return `${-w},${-h} ${w},${-h} ${w},${h} ${-w},${h}`
 }
 
-const hideObservationsByLod = computed(
-  () => props.layout.layoutMode === 'network' && transform.value.scale < 0.55,
-)
+const hideObservationsByLod = computed(() => transform.value.scale < 0.55)
 
 const visibleNodes = computed<LayoutNode[]>(() => {
   const lodHideObs = hideObservationsByLod.value
@@ -322,6 +320,15 @@ function nodeLabel(node: LayoutNode): string {
   const compact = raw.replace(/\s+/g, ' ').trim()
   if (compact.length <= 18) return compact
   return `${compact.slice(0, 17)}…`
+}
+
+function nodeSubLabel(node: LayoutNode): string {
+  if (node.kind !== 'entity' || node.opaque) return ''
+  const id = (node.entityId ?? node.id).trim()
+  const primary = (node.displayName ?? node.label ?? '').trim()
+  if (!primary || primary === id) return ''
+  if (id.length <= 22) return id
+  return `${id.slice(0, 21)}…`
 }
 
 function isExpanded(node: LayoutNode): boolean {
@@ -759,6 +766,16 @@ defineExpose({
                 >
                   {{ nodeLabel(node) }}
                 </text>
+                <text
+                  v-if="nodeSubLabel(node)"
+                  class="graph-node__sublabel"
+                  :y="node.radius + 30"
+                  text-anchor="middle"
+                  font-size="9.5"
+                  fill="var(--erya-text-muted, #8394a9)"
+                >
+                  {{ nodeSubLabel(node) }}
+                </text>
               </template>
 
               <template v-else-if="node.kind === 'entity' && resolveObjectKind(node) === 'type'">
@@ -808,6 +825,16 @@ defineExpose({
                   fill="var(--erya-text-secondary, #aab2bc)"
                 >
                   {{ nodeLabel(node) }}
+                </text>
+                <text
+                  v-if="nodeSubLabel(node)"
+                  class="graph-node__sublabel"
+                  :y="node.radius + 30"
+                  text-anchor="middle"
+                  font-size="9.5"
+                  fill="var(--erya-text-muted, #8394a9)"
+                >
+                  {{ nodeSubLabel(node) }}
                 </text>
               </template>
 
@@ -866,6 +893,16 @@ defineExpose({
                   fill="var(--erya-text-secondary, #aab2bc)"
                 >
                   {{ nodeLabel(node) }}
+                </text>
+                <text
+                  v-if="nodeSubLabel(node)"
+                  class="graph-node__sublabel"
+                  :y="node.radius + 30"
+                  text-anchor="middle"
+                  font-size="9.5"
+                  fill="var(--erya-text-muted, #8394a9)"
+                >
+                  {{ nodeSubLabel(node) }}
                 </text>
               </template>
 
@@ -1014,6 +1051,16 @@ defineExpose({
                 >
                   {{ nodeLabel(node) }}
                 </text>
+                <text
+                  v-if="nodeSubLabel(node)"
+                  class="graph-node__sublabel"
+                  :y="node.radius + 30"
+                  text-anchor="middle"
+                  font-size="9.5"
+                  fill="var(--erya-text-muted, #8394a9)"
+                >
+                  {{ nodeSubLabel(node) }}
+                </text>
               </template>
 
               <template v-else-if="node.kind === 'claim'">
@@ -1034,6 +1081,16 @@ defineExpose({
                   fill="var(--erya-text-secondary, #aab2bc)"
                 >
                   {{ nodeLabel(node) }}
+                </text>
+                <text
+                  v-if="nodeSubLabel(node)"
+                  class="graph-node__sublabel"
+                  :y="node.radius + 30"
+                  text-anchor="middle"
+                  font-size="9.5"
+                  fill="var(--erya-text-muted, #8394a9)"
+                >
+                  {{ nodeSubLabel(node) }}
                 </text>
               </template>
 
@@ -1059,6 +1116,16 @@ defineExpose({
                   fill="var(--erya-text-muted, #7d858f)"
                 >
                   {{ nodeLabel(node) }}
+                </text>
+                <text
+                  v-if="nodeSubLabel(node)"
+                  class="graph-node__sublabel"
+                  :y="node.radius + 30"
+                  text-anchor="middle"
+                  font-size="9.5"
+                  fill="var(--erya-text-muted, #8394a9)"
+                >
+                  {{ nodeSubLabel(node) }}
                 </text>
               </template>
 

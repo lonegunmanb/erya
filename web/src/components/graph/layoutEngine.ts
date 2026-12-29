@@ -558,6 +558,15 @@ function initialPositionElements(raw: RawElement): LayoutState {
     grouped.set(key, list)
   }
 
+  const branchCount = Object.keys(raw.branchAngles).length
+  const effectiveRingRadius = (ring: number): number => {
+    if (ring <= 0) return 0
+    if (branchCount <= 8) return ringRadius(ring)
+    const minRing1 = Math.max(ringRadius(1), (branchCount * 96) / (Math.PI * 2))
+    const step = 156
+    return minRing1 + (ring - 1) * step
+  }
+
   for (const list of grouped.values()) {
     list.sort((a, b) => a.id.localeCompare(b.id))
     const branch = list[0]?.branchId
@@ -567,7 +576,7 @@ function initialPositionElements(raw: RawElement): LayoutState {
       const node = list[i]
       const spread = count > 1 ? Math.min(0.22, (Math.PI * 0.5) / (count + 1)) : 0
       const angle = baseAngle + (i - (count - 1) / 2) * spread
-      const radius = ringRadius(node.ring)
+      const radius = effectiveRingRadius(node.ring)
       node.x = Math.cos(angle) * radius
       node.y = Math.sin(angle) * radius
       node.parentId = node.parentId ?? raw.rootId
@@ -593,7 +602,7 @@ function initialPositionElements(raw: RawElement): LayoutState {
       const node = list[i]
       const flank = count === 1 ? 0.42 : -0.55 + (i * 1.1) / Math.max(count - 1, 1)
       const angle = baseAngle + flank
-      const radius = ringRadius(parentRing) + OBSERVATION_FLANK
+      const radius = effectiveRingRadius(parentRing) + OBSERVATION_FLANK
       node.x = Math.cos(angle) * radius
       node.y = Math.sin(angle) * radius
     }

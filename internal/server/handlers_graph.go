@@ -1,11 +1,14 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/lonegunmanb/erya/internal/actor/catalog"
+	"github.com/lonegunmanb/erya/internal/collab"
 	"github.com/lonegunmanb/erya/internal/domain"
 	"github.com/lonegunmanb/erya/internal/protocol"
 )
@@ -13,6 +16,7 @@ import (
 type graphServer struct {
 	client      *ActorClient
 	coordinator *EvalCoordinator
+	collab      collab.Store
 }
 
 func newGraphHandlers(client *ActorClient) *graphServer {
@@ -45,8 +49,47 @@ func (s *graphServer) handlePreview(w http.ResponseWriter, r *http.Request) {
 		writePreviewError(w, err)
 		return
 	}
+	s.hydrateNodeLabels(r.Context(), resp.Nodes)
 	s.hydrateObservationMedia(resp.Observations)
 	WriteJSON(w, http.StatusOK, resp)
+}
+
+func (s *graphServer) hydrateNodeLabels(ctx context.Context, nodes []domain.GraphNode) {
+	if s.collab == nil || len(nodes) == 0 {
+		return
+	}
+	for i := range nodes {
+		if nodes[i].Opaque || strings.HasPrefix(nodes[i].EntityID, "opaque:") {
+			continue
+		}
+		if strings.TrimSpace(nodes[i].Label) != "" {
+			continue
+		}
+		doc, err := s.collab.GetWikiDocument(ctx, nodes[i].EntityID, 0)
+		if err != nil {
+			continue
+		}
+		if title := extractWikiHeadingTitle(doc.ContentMarkdown); title != "" {
+			nodes[i].Label = title
+		}
+	}
+}
+
+func extractWikiHeadingTitle(markdown string) string {
+	for _, rawLine := range strings.Split(markdown, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "#") {
+			title := strings.TrimSpace(strings.TrimLeft(line, "#"))
+			if title != "" {
+				return title
+			}
+		}
+		break
+	}
+	return ""
 }
 
 func (s *graphServer) hydrateObservationMedia(observations []domain.GraphObservationNode) {
