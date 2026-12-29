@@ -343,6 +343,7 @@ function edgeDash(edge: LayoutEdge): string | undefined {
   const bucket = edge.statusBucket ?? 'active'
   if (edge.kind === 'observation') return '3 3'
   if (bucket === 'pending' || bucket === 'disconnected') return '5 4'
+  if (isEdgeHighlighted(edge)) return '8 4'
   return undefined
 }
 
@@ -1343,6 +1344,22 @@ defineExpose({
 
 .graph-edge--highlighted {
   opacity: 0.95;
+  animation: erya-edge-flow 1.8s linear infinite;
+}
+
+@keyframes erya-edge-flow {
+  from {
+    stroke-dashoffset: 36;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .graph-edge--highlighted {
+    animation: none;
+  }
 }
 
 .graph-canvas.is-dragging .graph-node {
