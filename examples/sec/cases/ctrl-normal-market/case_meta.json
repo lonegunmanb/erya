@@ -1,0 +1,9 @@
+{
+  "case": "ctrl-normal-market",
+  "domain": "sec_edgar",
+  "time_unit": "hours",
+  "baseline_end": 2160,
+  "eval_end": 4320,
+  "window_hours": 2160,
+  "description": "Benign capital-market control case with 7 false-positive traps and zero blowups"
+}

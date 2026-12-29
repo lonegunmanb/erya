@@ -40,3 +40,9 @@ tools/tla/*.tmp
 # WebUI build artifacts
 web/node_modules/
 internal/webui/dist/assets/
+
+# Large generated SEC EDGAR slices (~92 MB; reproducible via examples/sec/adapter_sec_edgar.py, hashes pinned in manifest.sha256)
+examples/sec/cases/sec-*/
+examples/sec/.cache/
+examples/sec/out/
+examples/sec/__pycache__/
