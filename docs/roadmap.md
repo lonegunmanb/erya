@@ -17,21 +17,16 @@
 
 ---
 
-## 二、当前冻结阶段：Stage 7 — 本体与过程建模、私有草稿委托协同、MCP 控制面与 WebUI v3.0（`052`–`085`）
+## 二、已完成 / 当前推进阶段
 
-严格落实《Erya 本体与过程建模设计》与 [DESIGN.md](./design/webui/DESIGN.md)（v3.0 + `s7-01..05.html`）定稿契约，分五波次 **34 个微切片（`052`–`085`）** 推进（全部按实测存量 LOC 核算严格 `SWU <= 11`，保障 API / CLI / WebUI / MCP 四端一致），详细总纲、依赖图与 14 大新增 CI 反例（`CE-09`..`CE-22`）见 [docs/stage7/README.md](./stage7/README.md)：
-
-- **Wave A（`052`–`058`）**：L1 本体与过程建模领域核（`ObjectKind`/`role/3`、写读两阶段防高扇出、事件消歧与不可变 `SemanticManifest`、五态裁决进四值守卫与 16 组合、双时态回放与 `CoverageProof`）及 L2 `SpaceCatalogActor` / `SpaceActor` 单 Actor 独立扩展。
-- **Wave B（`059`–`062`）**：纯 `internal/collab` 扩展行内原语与四轴静态防呆、L3 过程发布与 `/diff-upgrade` API、读侧两阶段协调器与 `/replay` API 及 CLI 对齐。
-- **Wave C（`063`–`066`）**：个人绑定委托凭据与三重权限交集、SQLite 三生命周期草稿存储与四条件原语补丁、草稿协同 REST/WS/双 CAS 发布/独立 CLI 及独立 L3 `DraftSession.tla` 验证。
-- **Wave D（`067`–`071`）**：L3-3 MCP Server（`/mcp` + `erya mcp stdio` + `subscriptions/listen`）、MCP 草稿五工具与 `focus_ref` Awareness、WebUI CodeMirror 6 `@codemirror/collab` + Live Preview 12 类原语胶囊实时渲染 + 只读 SVG 状态机与四轴诊断条（零 Agent 聊天框/按钮）。
-- **Wave E（`072`–`085`）**：统一 `erya://<ws_id>/...` 规范 URI 与 JSON-LD 四端接入、事件按规则自动建单（`[[spawn]]`、五态守卫、`SpaceActor` 双唯一预留回执、跨 Actor Saga 恢复、三方合取严格模式与 PR 漂移重验、撤回更正三态分离、独立 L3 `ProcessSpawn.tla`）、WebUI v3.0 闭环（`083` `+ 新建词条`/委托凭据抽屉/双时态回放，`084` 图谱 v3.0/漂移审批/目录筛选），以及 `085` 十四大 CI 反例与全栈 E2E 收官。
+- **Stage 7（`052`–`085`，本体与过程建模、私有草稿委托协同、MCP 控制面与 WebUI v3.0）**：详细总纲、依赖图与 14 大新增 CI 反例（`CE-09`..`CE-22`）见 [docs/stage7/README.md](./stage7/README.md)。
+- **Stage 8（Active — 空间级版本化描图纸 Overlay、高效批量导入、全链路审批与 WebUI 四屏叠影闭环，`086`–`102`）**：详细总纲、可移植 `OverlayStore` SPI（面向未来 PostgreSQL 切换）、四波次 17 个微切片（全部实测 `SWU <= 12` 并逐片通过独立对抗审查）、6 大新增 CI 反例（`CE-23`..`CE-28`）与 Stitch 定稿原型 `s8-01..04.html` 见 [docs/stage8/README.md](./stage8/README.md)。
 
 ---
 
 ## 三、后续演进方向（按需分阶段立项，不预设死板阶段号）
 
-Stage 7 完成后，按以下架构依赖序灵活开启后续阶段（每阶段立项时再按 `SWU <= 12` 切分微切片）：
+Stage 8 完成后，按以下架构依赖序灵活开启后续阶段（每阶段立项时再按 `SWU <= 12` 切分微切片）：
 
 1. **草稿字段级语义补丁（Phase 5 演进）**
    - 在原语级补丁之上引入属性/字段级语义补丁（如 `set_primitive_attribute`），允许并发修改同一迁移的不同属性（如 `#match` 与 `#guard`）并保留原文格式。

@@ -1,0 +1,1113 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=1440, initial-scale=1.0" />
+  <title>S8-01 图谱叠影与描图总控台 — erya (尔雅)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=IBM+Plex+Sans:wght@500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Noto+Sans+SC:wght@500;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-void: #0F1722;
+      --bg-surface: #151E2C;
+      --bg-elevated: #1B2638;
+      --bg-inset: #121A26;
+      --border-subtle: #222F42;
+      --border-strong: #2F3F57;
+      --reticle: #5A6F8C;
+      --text-primary: #C2CCD9;
+      --text-secondary: #8C9BAE;
+      --text-muted: #8394A9;
+
+      --sig-crimson: #9E3E42;
+      --sig-crimson-hi: #DF7B7E;
+      --sig-crimson-tint: rgba(158, 62, 66, 0.14);
+      --sig-amber: #9A7838;
+      --sig-amber-hi: #DFB564;
+      --sig-amber-tint: rgba(154, 120, 56, 0.14);
+      --sig-sage: #427562;
+      --sig-sage-hi: #7EC4A7;
+      --sig-sage-tint: rgba(66, 117, 98, 0.15);
+      --sig-ice: #4D7396;
+      --sig-ice-hi: #8DB4D6;
+      --sig-ice-tint: rgba(77, 115, 150, 0.15);
+      --sig-agent: #3B8EA5;
+      --sig-agent-hi: #6EC4DC;
+      --sig-slate: #64748B;
+      --sig-slate-tint: rgba(100, 116, 139, 0.12);
+
+      --font-display: 'Chakra Petch', 'Noto Sans SC', sans-serif;
+      --font-body: 'IBM Plex Sans', 'Noto Sans SC', sans-serif;
+      --font-mono: 'JetBrains Mono', 'Noto Sans SC', monospace;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; border-radius: 0; }
+    [hidden] { display: none !important; }
+    * { scrollbar-width: thin; scrollbar-color: #2F3F57 #0F1722; }
+    *::-webkit-scrollbar { width: 6px; height: 6px; }
+    *::-webkit-scrollbar-track { background: #0F1722; }
+    *::-webkit-scrollbar-thumb { background: #2F3F57; }
+
+    html, body {
+      margin: 0; padding: 0; width: 1440px; height: 960px; overflow: hidden;
+      background: var(--bg-void); color: var(--text-primary);
+      font-family: var(--font-body); font-weight: 500; font-size: 13px; line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+    button, input, textarea, select { font-family: inherit; }
+    .tabular { font-variant-numeric: tabular-nums; }
+    @keyframes samaritan-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.88; } }
+    @keyframes edge-flow { to { stroke-dashoffset: -20; } }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; transition: none !important; }
+    }
+
+    .shell-root {
+      position: relative; width: 1440px; height: 960px;
+      display: grid; grid-template-rows: 44px 44px 1fr 34px;
+      background: var(--bg-void); border: 1px solid var(--border-subtle);
+    }
+    .shell-root.ws-open { grid-template-rows: 44px 44px 1fr 176px; }
+
+    /* ==================== 1. TOP HUD (44px) ==================== */
+    .top-hud {
+      height: 44px; background: var(--bg-surface); border-bottom: 1px solid var(--border-strong);
+      display: flex; align-items: center; justify-content: space-between; padding: 0 12px; gap: 8px;
+    }
+    .hud-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .brand-mark {
+      display: flex; align-items: center; gap: 6px; font-family: var(--font-display);
+      font-weight: 700; font-size: 14px; letter-spacing: 0.05em; color: var(--text-primary);
+      padding-right: 10px; border-right: 1px solid var(--border-subtle); white-space: nowrap;
+    }
+    .tri { color: var(--sig-crimson-hi); display: inline-block; }
+    .tri-pulse { animation: samaritan-pulse 2.4s ease-in-out infinite; }
+    .hud-hist { display: inline-flex; align-items: center; gap: 3px; }
+    .hist-btn {
+      width: 24px; height: 24px; padding: 0; display: inline-flex; align-items: center; justify-content: center;
+      background: var(--bg-inset); border: 1px solid var(--border-strong); color: var(--text-secondary);
+      font-size: 12px; cursor: pointer;
+    }
+    .hist-btn:hover { border-color: var(--sig-ice-hi); color: #DCE5F0; }
+    .cmdk-trigger {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      width: 156px; height: 28px; padding: 0 8px; background: var(--bg-inset);
+      border: 1px solid var(--border-strong); color: var(--text-muted); font-size: 11.5px; cursor: pointer; white-space: nowrap;
+    }
+    .keycap {
+      font-family: var(--font-mono); font-size: 10px; font-weight: 700; color: var(--text-secondary);
+      background: var(--bg-elevated); border: 1px solid var(--border-strong); padding: 1px 5px;
+    }
+    .hud-nav { display: flex; align-items: center; height: 44px; gap: 2px; }
+    .hud-tab {
+      height: 44px; padding: 0 13px; display: inline-flex; align-items: center; gap: 6px;
+      font-size: 12.5px; font-weight: 600; color: var(--text-secondary);
+      border: none; border-bottom: 2px solid transparent; background: transparent; cursor: pointer; white-space: nowrap;
+    }
+    .hud-tab.active { color: var(--text-primary); border-bottom-color: var(--sig-ice-hi); background: rgba(77, 115, 150, 0.12); }
+    .hud-badge {
+      font-family: var(--font-mono); font-size: 10px; font-weight: 700; padding: 1px 5px;
+      background: var(--sig-amber-tint); color: var(--sig-amber-hi); border: 1px solid var(--sig-amber);
+    }
+    .hud-right { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+    .hud-btn {
+      height: 28px; padding: 0 9px; background: var(--bg-elevated); border: 1px solid var(--border-strong);
+      color: var(--text-primary); font-size: 11.5px; font-weight: 600; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
+    }
+    .hud-btn-create { border-color: var(--sig-sage); background: var(--sig-sage-tint); color: var(--sig-sage-hi); font-weight: 700; }
+    .hud-btn-overlay { border-color: var(--sig-ice); background: var(--sig-ice-tint); color: var(--sig-ice-hi); font-weight: 700; }
+    .live-pill {
+      height: 28px; padding: 0 8px; background: var(--bg-inset); border: 1px solid var(--border-subtle);
+      color: var(--sig-sage-hi); font-family: var(--font-mono); font-size: 10.5px; font-weight: 600;
+      display: inline-flex; align-items: center; gap: 5px;
+    }
+    .live-dot { width: 6px; height: 6px; background: var(--sig-sage-hi); display: inline-block; }
+    .user-chip {
+      height: 28px; padding: 0 9px; background: var(--bg-inset); border: 1px solid var(--border-strong);
+      color: var(--text-primary); font-size: 11.5px; font-weight: 600;
+      display: inline-flex; align-items: center; gap: 6px;
+    }
+    .sq-human { display: inline-block; width: 7px; height: 7px; background: var(--sig-ice-hi); }
+
+    /* ==================== 2. OVERLAY CONTEXT STRIP (44px) ==================== */
+    .overlay-strip {
+      height: 44px; padding: 0 14px;
+      background: linear-gradient(90deg, rgba(77, 115, 150, 0.16) 0%, rgba(66, 117, 98, 0.12) 100%);
+      border-bottom: 1px solid var(--sig-ice);
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    }
+    .ov-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .ov-right { display: flex; align-items: center; gap: 7px; flex-shrink: 0; }
+    .ov-title { font-family: var(--font-display); font-size: 13.5px; font-weight: 700; color: #DCE5F0; white-space: nowrap; }
+
+    /* BADGES & BUTTONS */
+    .badge {
+      display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px;
+      font-family: var(--font-mono); font-size: 10px; font-weight: 700; line-height: 1.25;
+      border: 1px solid transparent; white-space: nowrap;
+    }
+    .b-sage { color: var(--sig-sage-hi); background: var(--sig-sage-tint); border-color: var(--sig-sage); }
+    .b-amber { color: var(--sig-amber-hi); background: var(--sig-amber-tint); border-color: var(--sig-amber); }
+    .b-crimson { color: var(--sig-crimson-hi); background: var(--sig-crimson-tint); border-color: var(--sig-crimson); }
+    .b-ice { color: var(--sig-ice-hi); background: var(--sig-ice-tint); border-color: var(--sig-ice); }
+    .b-slate { color: var(--text-secondary); background: var(--sig-slate-tint); border-color: var(--sig-slate); }
+    .b-agent { color: var(--sig-agent-hi); background: rgba(59, 142, 165, 0.14); border-color: var(--sig-agent); }
+
+    .btn {
+      height: 28px; padding: 0 10px; display: inline-flex; align-items: center; gap: 5px;
+      background: var(--bg-elevated); border: 1px solid var(--border-strong); color: var(--text-primary);
+      font-size: 11.5px; font-weight: 600; cursor: pointer; white-space: nowrap;
+    }
+    .btn:hover:not(:disabled) { border-color: var(--sig-ice-hi); }
+    .btn:disabled { background: #121A26; border-color: #222F42; color: #7C8CA1; cursor: not-allowed; }
+    .btn-sm { height: 24px; padding: 0 8px; font-size: 11px; }
+    .keycap-xs {
+      font-family: var(--font-mono); font-size: 9.5px; font-weight: 700; color: var(--text-secondary);
+      background: var(--bg-inset); border: 1px solid var(--border-strong); padding: 0 4px; line-height: 1.35;
+    }
+    .btn:disabled .keycap-xs { color: #7C8CA1; border-color: #222F42; }
+    .btn-sage-solid { background: #366453; border-color: var(--sig-sage-hi); color: #ECF6F2; font-weight: 700; }
+    .btn-sage-solid:hover:not(:disabled) { background: #427562; }
+    .btn-crimson { background: var(--sig-crimson-tint); border-color: var(--sig-crimson); color: var(--sig-crimson-hi); }
+    .btn-ice { background: var(--sig-ice-tint); border-color: var(--sig-ice); color: var(--sig-ice-hi); }
+    .btn-amber { background: var(--sig-amber-tint); border-color: var(--sig-amber); color: var(--sig-amber-hi); }
+
+    /* ==================== 3. MAIN WORKSPACE: CANVAS + 390px CONTROL DRAWER ==================== */
+    .main-split { display: grid; grid-template-columns: 1fr 390px; min-height: 0; overflow: hidden; }
+    .graph-stage {
+      position: relative; background-color: #1B3348; overflow: hidden;
+      background-image:
+        radial-gradient(circle at 50% 42%, rgba(34, 64, 90, 0.92) 0%, rgba(27, 51, 72, 0.85) 68%, #182D40 100%),
+        linear-gradient(to right, rgba(130, 180, 220, 0.28) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(130, 180, 220, 0.28) 1px, transparent 1px),
+        linear-gradient(to right, rgba(130, 180, 220, 0.14) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(130, 180, 220, 0.14) 1px, transparent 1px);
+      background-size: 100% 100%, 96px 96px, 96px 96px, 24px 24px, 24px 24px;
+    }
+
+    /* TRACING-SHEET PERIMETER, REGISTRATION CORNERS & WATERMARK */
+    .tracing-frame {
+      position: absolute; top: 8px; left: 8px; right: 8px; bottom: 46px;
+      border: 1.5px dashed rgba(141, 180, 214, 0.65);
+      pointer-events: none; z-index: 12;
+    }
+    .tracing-corner {
+      position: absolute; width: 10px; height: 10px;
+      border-color: rgba(165, 206, 240, 0.88); border-style: solid; border-width: 0;
+    }
+    .tc-tl { top: -1px; left: -1px; border-top-width: 2px; border-left-width: 2px; }
+    .tc-tr { top: -1px; right: -1px; border-top-width: 2px; border-right-width: 2px; }
+    .tc-bl { bottom: -1px; left: -1px; border-bottom-width: 2px; border-left-width: 2px; }
+    .tc-br { bottom: -1px; right: -1px; border-bottom-width: 2px; border-right-width: 2px; }
+    .tracing-watermark {
+      position: absolute; right: 12px; bottom: 10px;
+      font-family: var(--font-mono); font-size: 10px; font-weight: 600; letter-spacing: 0.08em;
+      color: rgba(185, 216, 242, 0.78); background: rgba(18, 34, 48, 0.82);
+      padding: 2px 6px; border: 1px solid rgba(130, 180, 220, 0.42);
+      user-select: none;
+    }
+
+    /* TOP-LEFT CANVAS FILTER & LEGEND */
+    .canvas-hud-top {
+      position: absolute; top: 12px; left: 12px; right: 12px; z-index: 15;
+      display: flex; flex-direction: column; gap: 8px; pointer-events: none;
+    }
+    .filter-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      pointer-events: auto;
+    }
+    .filter-bar {
+      display: flex; align-items: center; gap: 8px; padding: 6px 10px;
+      background: rgba(21, 30, 44, 0.94); border: 1px solid var(--border-strong);
+    }
+    .legend-strip {
+      display: inline-flex; align-items: center; gap: 12px; padding: 5px 10px;
+      background: rgba(18, 26, 38, 0.92); border: 1px solid var(--border-subtle);
+      font-size: 11px; color: var(--text-secondary); pointer-events: auto; align-self: flex-start;
+    }
+    .lg-dot { display: inline-block; width: 10px; height: 10px; margin-right: 4px; vertical-align: middle; }
+
+    /* WORKING BUFFER BAR ON GRAPH STAGE BOTTOM */
+    .wb-bar {
+      position: absolute; bottom: 0; left: 0; right: 0; height: 38px; z-index: 16;
+      background: rgba(18, 26, 38, 0.96); border-top: 1px solid var(--border-strong);
+      padding: 0 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    }
+    .wb-left, .wb-right { display: flex; align-items: center; gap: 8px; }
+
+    /* DRY-RUN RESULT BANNER ON CANVAS */
+    .dryrun-banner {
+      position: absolute; bottom: 48px; left: 14px; right: 14px; z-index: 16;
+      background: rgba(21, 30, 44, 0.96); border: 1px solid var(--sig-sage); border-left: 3px solid var(--sig-sage-hi);
+      padding: 8px 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      font-size: 12px;
+    }
+
+    /* SVG GRAPH & FLOATING ACTION */
+    #graphSvg { width: 100%; height: 100%; display: block; cursor: grab; user-select: none; }
+    #graphSvg:active { cursor: grabbing; }
+    .node-group { cursor: pointer; }
+    .edge-flow-dash { stroke-dasharray: 6 4; animation: edge-flow 1.4s linear infinite; }
+
+    .node-context-card {
+      position: absolute; z-index: 18; width: 292px;
+      background: var(--bg-elevated); border: 1px solid var(--sig-ice-hi);
+      padding: 10px 12px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+      display: flex; flex-direction: column; gap: 7px;
+    }
+
+    /* RIGHT FIXED CONTROL DRAWER (390px) */
+    .drawer-col {
+      background: var(--bg-surface); border-left: 1px solid var(--border-strong);
+      display: flex; flex-direction: column; min-height: 0;
+    }
+    .drawer-tabs {
+      display: grid; grid-template-columns: repeat(3, 1fr); background: var(--bg-inset);
+      border-bottom: 1px solid var(--border-strong); flex-shrink: 0;
+    }
+    .dtab {
+      height: 36px; border: none; border-bottom: 2px solid transparent; background: transparent;
+      color: var(--text-secondary); font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    .dtab.active { color: #DCE5F0; border-bottom-color: var(--sig-ice-hi); background: rgba(77, 115, 150, 0.12); }
+    .drawer-body { flex: 1; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 11px; }
+
+    .box { background: var(--bg-inset); border: 1px solid var(--border-strong); display: flex; flex-direction: column; }
+    .box-head {
+      padding: 7px 10px; background: var(--bg-elevated); border-bottom: 1px solid var(--border-subtle);
+      display: flex; align-items: center; justify-content: space-between;
+      font-family: var(--font-mono); font-size: 10.5px; font-weight: 700;
+    }
+    .comment-card {
+      background: var(--bg-inset); border: 1px solid var(--border-strong); border-left: 3px solid var(--sig-amber);
+      padding: 9px 11px; display: flex; flex-direction: column; gap: 6px;
+    }
+    .comment-card.resolved { border-left-color: var(--sig-sage); background: #101722; }
+    .reply-box {
+      margin-left: 10px; padding-left: 8px; border-left: 1px solid var(--border-strong);
+      font-size: 11.5px; color: var(--text-secondary); display: flex; flex-direction: column; gap: 3px;
+    }
+    .ver-card {
+      background: var(--bg-inset); border: 1px solid var(--border-strong); padding: 9px 11px;
+      display: flex; flex-direction: column; gap: 6px;
+    }
+    .ver-card.current { border-color: var(--sig-ice-hi); background: rgba(77, 115, 150, 0.08); }
+
+    /* BOTTOM WS CONSOLE */
+    .ws-console { background: var(--bg-surface); border-top: 1px solid var(--border-strong); display: flex; flex-direction: column; overflow: hidden; }
+    .ws-bar {
+      height: 34px; padding: 0 12px; display: flex; align-items: center; justify-content: space-between;
+      font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary); cursor: pointer; flex-shrink: 0;
+    }
+    .ws-dot { display: inline-block; width: 7px; height: 7px; background: var(--sig-sage-hi); margin-right: 6px; }
+    .ws-log {
+      flex: 1; overflow-y: auto; background: var(--bg-inset); border-top: 1px solid var(--border-subtle);
+      padding: 6px 12px; font-family: var(--font-mono); font-size: 11px; line-height: 1.55; color: var(--text-secondary);
+    }
+
+    /* MODALS & TOAST */
+    .modal-backdrop {
+      position: absolute; inset: 0; background: rgba(9, 14, 21, 0.76);
+      display: flex; align-items: center; justify-content: center; z-index: 60;
+    }
+    .modal-card {
+      width: 520px; background: var(--bg-elevated); border: 1px solid var(--sig-ice);
+      display: flex; flex-direction: column; box-shadow: 0 16px 40px rgba(0,0,0,0.6);
+    }
+    .modal-head {
+      padding: 10px 14px; background: var(--bg-surface); border-bottom: 1px solid var(--border-strong);
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .toast {
+      position: absolute; right: 18px; bottom: 46px; z-index: 80; padding: 8px 14px;
+      background: var(--bg-elevated); border: 1px solid var(--sig-sage-hi); border-left: 4px solid var(--sig-sage-hi);
+      color: #DCE5F0; font-size: 12px; font-weight: 600; box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+    }
+  </style>
+</head>
+<body>
+<div class="shell-root" id="shellRoot">
+  <!-- 1. TOP HUD (44px) -->
+  <header class="top-hud">
+    <div class="hud-left">
+      <div class="brand-mark"><span class="tri tri-pulse">▲</span><span>ERYA // 尔雅</span></div>
+      <div class="hud-hist" aria-label="视图历史">
+        <button class="hist-btn" type="button" title="后退" onclick="toast('已返回上一视图')">←</button>
+        <button class="hist-btn" type="button" title="前进" onclick="toast('已前进至下一视图')">→</button>
+      </div>
+      <button class="cmdk-trigger" type="button" onclick="toast('⌘K 全局检索（描图模式优先展示本描图与底图可见对象）')">
+        <span>检索</span><span class="keycap">⌘K</span>
+      </button>
+      <nav class="hud-nav" aria-label="核心工作区">
+        <button class="hud-tab" type="button" onclick="toast('切换至：知识库（S8-02 词条编辑 / S8-04 目录描图纸入口）')">知识库</button>
+        <button class="hud-tab active" type="button">关联图谱</button>
+        <button class="hud-tab" type="button" onclick="toast('切换至：S8-03 审查与待办收件箱')">审查与待办 <span class="hud-badge tabular">6</span></button>
+      </nav>
+    </div>
+    <div class="hud-right">
+      <button class="hud-btn hud-btn-overlay" type="button" onclick="toast('描图纸切换器：当前位于「SEC 2025Q1 批量导入 v3」')">◫ 描图纸 (2) ▾</button>
+      <button class="hud-btn hud-btn-create" type="button" onclick="openCreateModal()">+ 新建词条</button>
+      <button class="hud-btn" type="button" onclick="toast('当前生效委托凭据：▲ sec-import-agent（限 /markets/us-sec 描图纸）')">🔑 委托凭据</button>
+      <div class="live-pill"><span class="live-dot"></span><span>实时 · 已连接</span></div>
+      <div class="user-chip"><span class="sq-human"></span><span>林知夏 (Owner)</span></div>
+    </div>
+  </header>
+
+  <!-- 2. OVERLAY CONTEXT STRIP (44px) -->
+  <section class="overlay-strip" aria-label="描图纸上下文条">
+    <div class="ov-left">
+      <span class="ov-title">描图纸模式 · SEC 2025Q1 批量导入</span>
+      <span class="badge b-amber" id="ovVersionBadge">待审批 v3</span>
+      <span class="badge b-ice">目录 /markets/us-sec</span>
+      <span class="badge b-sage">✓ 底图已演进（无冲突）</span>
+    </div>
+    <div class="ov-right">
+      <button class="btn btn-sm" id="btnUndo" type="button" onclick="undoGraphEdit()" title="撤销上一步 (Ctrl+Z)">↶ 撤销上一步 <span class="keycap-xs">Ctrl+Z</span></button>
+      <button class="btn btn-sm" id="btnRedo" type="button" onclick="redoGraphEdit()" title="重做 (Ctrl+Y)" disabled>↷ 重做 <span class="keycap-xs">Ctrl+Y</span></button>
+      <button class="btn btn-sm" type="button" onclick="openCreateModal()">+ 在描图中新建词条</button>
+      <button class="btn btn-sm btn-ice" type="button" onclick="runDryRun()">⚡ 试跑推理 (Dry-Run)</button>
+      <button class="btn btn-sm btn-sage-solid" type="button" onclick="openApplyModal()">✓ Apply 合入底图</button>
+      <button class="btn btn-sm btn-crimson" type="button" onclick="openDiscardModal()">✕ Discard 撤销</button>
+      <button class="btn btn-sm" type="button" onclick="toast('已退出描图纸模式，返回主图视口')">退出描图</button>
+    </div>
+  </section>
+
+  <!-- 3. MAIN SPLIT: GRAPH ONION-SKIN CANVAS + 390px CONTROL DRAWER -->
+  <main class="main-split">
+    <section class="graph-stage" id="graphStage">
+      <!-- Tracing-Sheet Perimeter, Registration Corners & Watermark -->
+      <div class="tracing-frame" aria-hidden="true">
+        <span class="tracing-corner tc-tl"></span>
+        <span class="tracing-corner tc-tr"></span>
+        <span class="tracing-corner tc-bl"></span>
+        <span class="tracing-corner tc-br"></span>
+        <div class="tracing-watermark" id="tracingWatermark">TRACING OVERLAY · ov-8f2a1c · v3 · 不影响底图</div>
+      </div>
+
+      <!-- Top-Left Filter & Legend -->
+      <div class="canvas-hud-top">
+        <div class="filter-row">
+          <div class="filter-bar">
+            <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer; font-weight:700; color:#DCE5F0; font-size:12px;">
+              <input type="checkbox" id="chkDiffOnly" checked onchange="toggleDiffOnly(this.checked)" />
+              <span>仅看改动子图</span>
+            </label>
+            <span class="badge b-sage tabular">+200 实体</span>
+            <span class="badge b-sage tabular">+840 声明</span>
+            <span class="badge b-ice tabular">+310 关系</span>
+            <span class="badge b-crimson tabular">-12 撤回</span>
+          </div>
+          <div class="filter-bar" style="padding:4px 8px;">
+            <input id="nodeSearchInput" type="text" placeholder="定位节点（如 NMTC / BURU / BlackRock）..." oninput="searchGraphNode(this.value)" style="width:236px; height:24px; padding:0 8px; background:var(--bg-inset); border:1px solid var(--border-strong); color:#DCE5F0; font-size:11.5px;" />
+          </div>
+        </div>
+        <div class="legend-strip">
+          <span><span class="lg-dot" style="background:rgba(131,148,169,0.28); border:1px solid #5A6F8C;"></span>底图弱化</span>
+          <span><span class="lg-dot" style="background:var(--sig-sage-tint); border:1.5px dashed var(--sig-sage-hi);"></span>+ 新增（青绿虚线）</span>
+          <span><span class="lg-dot" style="background:var(--sig-amber-tint); border:1.5px solid var(--sig-amber-hi);"></span>~ 修改（琥珀框）</span>
+          <span><span class="lg-dot" style="background:var(--sig-crimson-tint); border:1.5px dashed var(--sig-crimson-hi);"></span>- 撤回（红虚删除线）</span>
+          <span><span class="lg-dot" style="background:var(--bg-elevated); border:1px dashed var(--sig-ice-hi);"></span>外部目录只读参照</span>
+        </div>
+      </div>
+
+      <!-- Interactive SVG Onion-Skin Graph -->
+      <svg id="graphSvg" viewBox="0 0 1048 820">
+        <defs>
+          <marker id="arr-sage" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#7EC4A7" />
+          </marker>
+          <marker id="arr-crimson" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#DF7B7E" />
+          </marker>
+          <marker id="arr-ice" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#8DB4D6" />
+          </marker>
+          <marker id="arr-muted" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#5A6F8C" />
+          </marker>
+        </defs>
+        <g id="edgesLayer"></g>
+        <g id="nodesLayer"></g>
+      </svg>
+
+      <!-- Selected Node Floating Context Card -->
+      <div class="node-context-card" id="nodeContextCard" style="left: 520px; top: 446px;">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <strong id="ctxNodeTitle" style="font-family:var(--font-display); font-size:13.5px; color:#DCE5F0;">⬡ NMTC (NeuroOne Medical)</strong>
+          <span id="ctxNodeBadge" class="badge b-amber">~ 已修改 · 2 条未解决留言</span>
+        </div>
+        <div id="ctxNodeDesc" style="font-size:11.5px; color:var(--text-secondary);">
+          基于底图 v4 修订：新增 Form 10-K/A 异常申报关联，撤回 1 条旧内幕关联。
+        </div>
+        <div id="ctxNodeActions" style="display:flex; gap:6px; flex-wrap:wrap;">
+          <button class="btn btn-sm btn-ice" type="button" onclick="toast('已跳转至 S8-02：在描图中编辑 ⬡ NMTC 词条')">在描图中编辑词条 →</button>
+          <button class="btn btn-sm btn-amber" type="button" onclick="toggleRetractOldEdge()">恢复/撤回旧内幕关联</button>
+          <button class="btn btn-sm" type="button" onclick="switchDrawerTab('comments', document.querySelectorAll('.dtab')[1])">查看留言 (2)</button>
+        </div>
+      </div>
+
+      <!-- Dry-Run Banner (Hidden until triggered) -->
+      <div class="dryrun-banner" id="dryRunBanner" hidden>
+        <div style="display:flex; align-items:center; gap:8px;">
+          <span class="badge b-sage">✓ Dry-Run 推理试跑完成 (1.42s · 184 事实)</span>
+          <span style="color:#DCE5F0;">与底图合并推演后：新增 <strong>3 条</strong> 供应链风险传导结论，<strong>0 条</strong> 规则冲突，<strong>1 条</strong> 待核实（BURU 流动资金）。</span>
+        </div>
+        <button class="btn btn-sm" type="button" onclick="document.getElementById('dryRunBanner').hidden=true">收起</button>
+      </div>
+
+      <!-- Working Buffer Status & Checkpoint Bar -->
+      <div class="wb-bar" id="workingBufferBar">
+        <div class="wb-left">
+          <span class="badge b-amber" id="wbStatusBadge">● 有 2 项暂存改动 · 未存档</span>
+          <span id="wbDescText" style="font-size:11.5px; color:var(--text-secondary);">Working Buffer 独立隔离，支持 ↶ 撤销 / ↷ 重做，存档前不写入版本历史</span>
+        </div>
+        <div class="wb-right">
+          <button class="btn btn-sm" id="btnDiscardStaged" type="button" onclick="discardStagedChanges()">放弃暂存</button>
+          <button class="btn btn-sm btn-sage-solid" id="btnCheckpoint" type="button" onclick="openCheckpointModal()">✓ 保存描图版本 (Checkpoint)</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- RIGHT FIXED CONTROL DRAWER (390px) -->
+    <aside class="drawer-col">
+      <div class="drawer-tabs">
+        <button class="dtab" type="button" onclick="switchDrawerTab('desc', this)">描图说明</button>
+        <button class="dtab active" type="button" onclick="switchDrawerTab('comments', this)">留言讨论 (<span id="commentCnt">4</span>)</button>
+        <button class="dtab" type="button" onclick="switchDrawerTab('versions', this)">版本与回档</button>
+      </div>
+
+      <!-- TAB 1: OVERLAY DESCRIPTION -->
+      <div class="drawer-body" id="tabDesc" hidden>
+        <div class="box">
+          <div class="box-head">
+            <span>描图纸元数据</span>
+            <span class="badge b-agent">▲ sec-import-agent [BOT]</span>
+          </div>
+          <div style="padding:9px 11px; font-size:12px; display:flex; flex-direction:column; gap:5px;">
+            <div><strong>当前版本：</strong><span class="badge b-ice">v3 (Working Buffer 已保存)</span></div>
+            <div><strong>绑定目录：</strong><code>/markets/us-sec</code>（单目录主权）</div>
+            <div><strong>创建时间：</strong><span class="tabular" style="font-family:var(--font-mono);">2026-12-29 09:14:20</span></div>
+          </div>
+        </div>
+
+        <div class="box">
+          <div class="box-head">
+            <span>Markdown 描图说明</span>
+            <button class="btn btn-sm" type="button" id="btnEditDesc" onclick="toggleEditDesc()">✎ 编辑说明</button>
+          </div>
+          <div style="padding:10px 12px; font-size:12.5px; line-height:1.65; color:var(--text-primary);" id="descReadView">
+            <p style="margin:0 0 8px 0;"><strong>SEC 2025Q1 批量导入范围：</strong>覆盖纳斯达克微型医疗与光子器件板块 800 家企业 10-K/10-Q 声明抽取。</p>
+            <p style="margin:0 0 8px 0;"><strong>异常筛查结论：</strong>标记 <code>NMTC</code> 与 <code>BURU</code> 存在新增供应链与融资披露，已自动撤回 12 条过期旧关联。</p>
+            <p style="margin:0;"><strong>试跑摘要：</strong>Dry-Run 预算内完整收敛（1.42s），无跨目录权限越界。</p>
+          </div>
+          <div id="descEditView" hidden style="padding:10px; display:flex; flex-direction:column; gap:8px;">
+            <textarea id="descTextarea" rows="7" style="width:100%; padding:8px; background:var(--bg-surface); border:1px solid var(--border-strong); color:#DCE5F0; font-size:12px; line-height:1.55;">SEC 2025Q1 批量导入范围：覆盖纳斯达克微型医疗与光子器件板块 800 家企业 10-K/10-Q 声明抽取。
+异常筛查结论：标记 NMTC 与 BURU 存在新增供应链与融资披露，已自动撤回 12 条过期旧关联。
+试跑摘要：Dry-Run 预算内完整收敛（1.42s），无跨目录权限越界。</textarea>
+            <div style="display:flex; gap:6px; justify-content:flex-end;">
+              <button class="btn btn-sm" type="button" onclick="toggleEditDesc()">取消</button>
+              <button class="btn btn-sm btn-sage-solid" type="button" onclick="saveDesc()">✓ 保存说明</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 2: COMMENTS & THREADS -->
+      <div class="drawer-body" id="tabComments">
+        <div id="commentsList" style="display:flex; flex-direction:column; gap:10px;"></div>
+
+        <div class="box" style="margin-top:auto;">
+          <div class="box-head">
+            <span>追加描图留言</span>
+            <span class="badge b-ice" id="anchorTagBadge">锚定：⬡ NMTC</span>
+          </div>
+          <div style="padding:9px; display:flex; flex-direction:column; gap:7px;">
+            <textarea id="newCommentInput" rows="2" placeholder="输入审阅意见或指派 Agent 核查（支持锚定当前选中节点）..." style="width:100%; padding:7px; background:var(--bg-surface); border:1px solid var(--border-strong); color:#DCE5F0; font-size:12px;"></textarea>
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <span style="font-size:11px; color:var(--text-muted);">发言身份：■ 林知夏 (Owner)</span>
+              <button class="btn btn-sm btn-ice" type="button" onclick="addNewComment()">发送留言</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 3: VERSIONS & NON-DESTRUCTIVE ROLLBACK -->
+      <div class="drawer-body" id="tabVersions" hidden>
+        <div style="font-size:11.5px; color:var(--text-secondary);">
+          支持非破坏式回档：回档至任意历史版本将生成新版本（如 <code>v4</code>），绝不抹除审计记录。
+        </div>
+        <div id="versionsList" style="display:flex; flex-direction:column; gap:9px;"></div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- 4. BOTTOM COLLAPSIBLE WS CONSOLE -->
+  <footer class="ws-console">
+    <div class="ws-bar" onclick="toggleWsConsole()">
+      <div><span class="ws-dot"></span><span>/api/v1/ws · LIVE · CURSOR #005128 · 描图纸 ov-8f2a1c (v3) 已挂接叠影视口</span></div>
+      <span id="wsToggleLabel">▴ 展开事件流</span>
+    </div>
+    <div class="ws-log" id="wsLog">
+      <div>[09:42:10] #005128 erya.overlay.checkpoint id=ov-8f2a1c ver=v3 by=林知夏 (+200/-12)</div>
+      <div>[09:18:04] #005125 erya.overlay.comment id=ov-8f2a1c node=ent:nmtc author=sec-import-agent</div>
+    </div>
+  </footer>
+
+  <!-- APPLY / DISCARD / CREATE MODALS -->
+  <div class="modal-backdrop" id="actionModal" hidden onclick="if(event.target===this) closeActionModal()">
+    <div class="modal-card">
+      <div class="modal-head">
+        <strong id="modalTitle" style="font-family:var(--font-display); font-size:14px;">确认操作</strong>
+        <button class="btn btn-sm" type="button" onclick="closeActionModal()">✕</button>
+      </div>
+      <div id="modalBody" style="padding:14px; display:flex; flex-direction:column; gap:10px; font-size:12.5px;"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toastEl" hidden></div>
+</div>
+
+<script>
+  let diffOnly = true;
+  let selectedNodeId = 'nmtc';
+
+  const graphNodes = [
+    { id: 'blackrock', label: 'BlackRock', sub: '超节点 · 折叠 64 边', x: 165, y: 185, kind: 'base', status: 'base', shape: 'super' },
+    { id: 'edgar', label: 'SEC EDGAR 主体库', sub: '底图基准节点', x: 185, y: 420, kind: 'base', status: 'base', shape: 'hex' },
+    { id: 'nmtc', label: 'NMTC', sub: '~ 已修改 · 2 条未解决留言', x: 470, y: 315, kind: 'mod', status: 'mod', shape: 'hex' },
+    { id: 'buru', label: 'BURU (Nuburu Inc.)', sub: '+ 新建实体', x: 490, y: 150, kind: 'add', status: 'add', shape: 'hex' },
+    { id: 'form10k', label: 'Form 10-K/A 异常申报', sub: '+ 新建事件 · 2025-03', x: 750, y: 205, kind: 'add', status: 'add', shape: 'event' },
+    { id: 'alpha_old', label: '旧关联方 Alpha', sub: '底图节点', x: 760, y: 430, kind: 'base', status: 'base', shape: 'hex' },
+    { id: 'auditor', label: '审计师更换通知', sub: '/legal/contracts · 只读参照', x: 805, y: 585, kind: 'ext', status: 'ext', shape: 'hex' }
+  ];
+
+  const graphEdges = [
+    { from: 'blackrock', to: 'nmtc', label: '机构持仓 6.2%', type: 'base' },
+    { from: 'edgar', to: 'nmtc', label: 'CIK 归档索引', type: 'base' },
+    { from: 'buru', to: 'nmtc', label: '+ 供应链合作', type: 'add' },
+    { from: 'form10k', to: 'nmtc', label: '+ 披露流动资金风险', type: 'add' },
+    { from: 'nmtc', to: 'alpha_old', label: '✕ 旧内幕关联 [-撤回]', type: 'del' },
+    { from: 'nmtc', to: 'auditor', label: '+ 跨目录参照 (PeerLink)', type: 'ext' }
+  ];
+
+  const comments = [
+    {
+      id: 'c1', author: '■ 林知夏 (Owner)', isBot: false, time: '09:30', nodeId: 'nmtc', nodeLabel: '⬡ NMTC',
+      text: '第 2 段新增的 Form 10-K/A 披露了流动资金缺口，请核实是否应与 BURU 供应链关联拆分为两条独立声明。',
+      resolved: false,
+      replies: [
+        { author: '▲ sec-import-agent [BOT]', text: '已核对 10-K/A 原文第 14 页，已拆分为两条声明并更新至 v3。' }
+      ]
+    },
+    {
+      id: 'c2', author: '▲ sec-import-agent [BOT]', isBot: true, time: '09:36', nodeId: 'nmtc', nodeLabel: '⬡ NMTC',
+      text: '检测到「旧内幕关联」依据来源已超过 36 个月未续期，建议在描图纸中标记撤回（-1）。',
+      resolved: false, replies: []
+    },
+    {
+      id: 'c3', author: '■ 林知夏 (Owner)', isBot: false, time: '09:40', nodeId: 'buru', nodeLabel: '⬡ BURU',
+      text: '确认 BURU 实体归属 /markets/us-sec，已核对 CIK 编号无误。',
+      resolved: true, replies: []
+    },
+    {
+      id: 'c4', author: '■ 王法务', isBot: false, time: '09:44', nodeId: 'auditor', nodeLabel: '⬡ 审计师更换通知',
+      text: '外部目录 /legal/contracts 的审计师变更可先拉跨目录关联边，无需跨目录改对方正文。',
+      resolved: false, replies: []
+    }
+  ];
+
+  const versions = [
+    { ver: 'v3', isCurrent: true, author: '■ 林知夏 (Owner)', time: '09:42', summary: '人工修正 3 条误判关系，确认撤回旧内幕关联', diff: '+200 实体 · +840 声明 · +310 关系 · -12 撤回' },
+    { ver: 'v2', isCurrent: false, author: '▲ sec-import-agent [BOT]', time: '09:28', summary: '补充 Form 10-K/A 异常申报事件节点与 BURU 关联', diff: '+200 实体 · +843 声明 · +312 关系 · -11 撤回' },
+    { ver: 'v1', isCurrent: false, author: '▲ sec-import-agent [BOT]', time: '09:14', summary: 'SEC 2025Q1 批量抽取初始导入', diff: '+198 实体 · +820 声明 · +305 关系' }
+  ];
+
+  function toast(msg) {
+    const el = document.getElementById('toastEl');
+    el.textContent = msg; el.hidden = false;
+    clearTimeout(window._t); window._t = setTimeout(() => { el.hidden = true; }, 3200);
+  }
+
+  function hexPoints(cx, cy, r) {
+    const pts = [];
+    for (let i = 0; i < 6; i++) {
+      const a = (Math.PI / 3) * i - Math.PI / 6;
+      pts.push(`${(cx + r * Math.cos(a)).toFixed(1)},${(cy + r * Math.sin(a)).toFixed(1)}`);
+    }
+    return pts.join(' ');
+  }
+
+  function renderGraph() {
+    const edgesSvg = document.getElementById('edgesLayer');
+    const nodesSvg = document.getElementById('nodesLayer');
+    const nodeMap = new Map(graphNodes.map(n => [n.id, n]));
+
+    edgesSvg.innerHTML = graphEdges.map(e => {
+      const a = nodeMap.get(e.from), b = nodeMap.get(e.to);
+      if (!a || !b) return '';
+      const dim = diffOnly && e.type === 'base';
+      const stroke = e.type === 'add' ? '#8EE0BE' : e.type === 'del' ? '#F08A8D' : e.type === 'ext' ? '#A3C9EC' : '#8BA4C2';
+      const marker = e.type === 'add' ? 'url(#arr-sage)' : e.type === 'del' ? 'url(#arr-crimson)' : e.type === 'ext' ? 'url(#arr-ice)' : 'url(#arr-muted)';
+      const dash = (e.type === 'add' || e.type === 'del') ? 'stroke-dasharray="6 4"' : e.type === 'ext' ? 'stroke-dasharray="4 3"' : '';
+      const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2 - 8;
+      const dx = b.x - a.x, dy = b.y - a.y, dist = Math.hypot(dx, dy) || 1;
+      const x1 = a.x + (dx / dist) * 32, y1 = a.y + (dy / dist) * 32;
+      const x2 = b.x - (dx / dist) * 34, y2 = b.y - (dy / dist) * 34;
+      return `
+        <g style="opacity:${dim ? 0.56 : 1};">
+          <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${stroke}" stroke-width="1.8" ${dash} marker-end="${marker}" class="${e.type==='add'?'edge-flow-dash':''}" />
+          <rect x="${mx - 62}" y="${my - 10}" width="124" height="18" fill="#101B27" stroke="${stroke}" stroke-width="0.9" />
+          <text x="${mx}" y="${my + 3}" text-anchor="middle" fill="${stroke}" font-size="10.5" font-family="JetBrains Mono, Noto Sans SC" font-weight="700">${e.label}</text>
+        </g>`;
+    }).join('');
+
+    nodesSvg.innerHTML = graphNodes.map(n => {
+      const dim = diffOnly && n.status === 'base';
+      const isSel = n.id === selectedNodeId;
+      const stroke = n.status === 'add' ? '#8EE0BE' : n.status === 'mod' ? '#F0C975' : n.status === 'ext' ? '#A3C9EC' : '#8BA4C2';
+      const fill = n.status === 'add' ? '#163332' : n.status === 'mod' ? '#2B2820' : n.status === 'ext' ? '#172C40' : '#131E2D';
+      const subFill = n.status === 'base' ? '#B2C4D8' : stroke;
+      const dash = (n.status === 'add' || n.status === 'ext') ? 'stroke-dasharray="5 3"' : '';
+      let shapeEl = '';
+      if (n.shape === 'event') {
+        shapeEl = `<polygon points="${n.x-26},${n.y-18} ${n.x+16},${n.y-18} ${n.x+28},${n.y} ${n.x+16},${n.y+18} ${n.x-26},${n.y+18}" fill="${fill}" stroke="${stroke}" stroke-width="2" ${dash} />
+                   <text x="${n.x}" y="${n.y+5}" text-anchor="middle" fill="#F0C975" font-size="15">⚡</text>`;
+      } else if (n.shape === 'super') {
+        shapeEl = `<polygon points="${hexPoints(n.x, n.y, 32)}" fill="${fill}" stroke="${stroke}" stroke-width="1.6" />
+                   <polygon points="${hexPoints(n.x, n.y, 24)}" fill="none" stroke="${stroke}" stroke-width="1.2" />`;
+      } else {
+        shapeEl = `<polygon points="${hexPoints(n.x, n.y, 28)}" fill="${fill}" stroke="${stroke}" stroke-width="2" ${dash} />`;
+      }
+      const reticle = isSel ? `
+        <path d="M ${n.x-38} ${n.y-30} L ${n.x-38} ${n.y-38} L ${n.x-30} ${n.y-38} M ${n.x+30} ${n.y-38} L ${n.x+38} ${n.y-38} L ${n.x+38} ${n.y-30} M ${n.x-38} ${n.y+30} L ${n.x-38} ${n.y+38} L ${n.x-30} ${n.y+38} M ${n.x+30} ${n.y+38} L ${n.x+38} ${n.y+38} L ${n.x+38} ${n.y+30}" fill="none" stroke="#A3C9EC" stroke-width="2" />` : '';
+      return `
+        <g class="node-group" data-id="${n.id}" style="opacity:${dim ? 0.62 : 1};" onpointerdown="startDragNode(event, '${n.id}')" onclick="selectNode('${n.id}')">
+          ${reticle}
+          ${shapeEl}
+          <text x="${n.x}" y="${n.y + 44}" text-anchor="middle" fill="#F0F5FA" font-size="12" font-weight="700">${n.label}</text>
+          <text x="${n.x}" y="${n.y + 59}" text-anchor="middle" fill="${subFill}" font-size="10.5" font-family="JetBrains Mono, Noto Sans SC">${n.sub}</text>
+        </g>`;
+    }).join('');
+  }
+
+  let dragState = null;
+  function startDragNode(evt, id) {
+    evt.stopPropagation();
+    const n = graphNodes.find(x => x.id === id);
+    if (!n) return;
+    const svg = document.getElementById('graphSvg');
+    const rect = svg.getBoundingClientRect();
+    const scaleX = 1048 / rect.width, scaleY = 820 / rect.height;
+    dragState = { id, startX: evt.clientX, startY: evt.clientY, origX: n.x, origY: n.y, scaleX, scaleY };
+    window.addEventListener('pointermove', onDragMove);
+    window.addEventListener('pointerup', onDragEnd);
+  }
+  function onDragMove(evt) {
+    if (!dragState) return;
+    const n = graphNodes.find(x => x.id === dragState.id);
+    if (!n) return;
+    n.x = Math.max(60, Math.min(980, dragState.origX + (evt.clientX - dragState.startX) * dragState.scaleX));
+    n.y = Math.max(90, Math.min(730, dragState.origY + (evt.clientY - dragState.startY) * dragState.scaleY));
+    renderGraph();
+  }
+  function onDragEnd() {
+    dragState = null;
+    window.removeEventListener('pointermove', onDragMove);
+    window.removeEventListener('pointerup', onDragEnd);
+  }
+
+  function selectNode(id) {
+    selectedNodeId = id;
+    renderGraph();
+    const n = graphNodes.find(x => x.id === id);
+    if (!n) return;
+    document.getElementById('anchorTagBadge').textContent = '锚定：' + n.label;
+    const card = document.getElementById('nodeContextCard');
+    card.style.left = Math.min(720, Math.max(20, n.x + 36)) + 'px';
+    card.style.top = Math.min(620, Math.max(120, n.y - 30)) + 'px';
+    document.getElementById('ctxNodeTitle').textContent = (n.shape === 'event' ? '⚡ ' : '⬡ ') + n.label;
+    const badge = document.getElementById('ctxNodeBadge');
+    const desc = document.getElementById('ctxNodeDesc');
+    const acts = document.getElementById('ctxNodeActions');
+
+    if (n.status === 'ext') {
+      badge.className = 'badge b-ice'; badge.textContent = '外部目录 · 只读参照';
+      desc.textContent = '归属其他目录 /legal/contracts（只读参照）· 可拉跨目录边或前往该目录建关联描图。';
+      acts.innerHTML = `<button class="btn btn-sm btn-ice" type="button" onclick="toast('已发起前往 /legal/contracts 新建关联描图纸')">在目标目录新建关联描图纸 →</button>`;
+    } else if (n.status === 'add') {
+      badge.className = 'badge b-sage'; badge.textContent = '+ 描图新建';
+      desc.textContent = '此对象暂存于描图纸 ov-8f2a1c，尚未合入 /markets/us-sec 底图。';
+      acts.innerHTML = `<button class="btn btn-sm btn-ice" type="button" onclick="toast('已跳转至 S8-02：在描图中编辑 ${n.label}')">在描图中编辑词条 →</button>
+        <button class="btn btn-sm btn-crimson" type="button" onclick="removeAddedNode('${n.id}')">移除此新增节点</button>`;
+    } else if (n.status === 'mod') {
+      badge.className = 'badge b-amber'; badge.textContent = '~ 已修改 · 2 条未解决留言';
+      desc.textContent = '基于底图 v4 修订：新增 Form 10-K/A 异常申报关联，撤回 1 条旧内幕关联。';
+      acts.innerHTML = `<button class="btn btn-sm btn-ice" type="button" onclick="toast('已跳转至 S8-02：在描图中编辑 ⬡ NMTC')">在描图中编辑词条 →</button>
+        <button class="btn btn-sm btn-amber" type="button" onclick="toggleRetractOldEdge()">恢复/撤回旧内幕关联</button>
+        <button class="btn btn-sm" type="button" onclick="switchDrawerTab('comments', document.querySelectorAll('.dtab')[1])">查看留言 (2)</button>`;
+    } else {
+      badge.className = 'badge b-slate'; badge.textContent = '底图基准节点';
+      desc.textContent = '来自 /markets/us-sec 当前已生效主图。';
+      acts.innerHTML = `<button class="btn btn-sm btn-ice" type="button" onclick="toast('在描图中为 ${n.label} 创建修订副本')">在描图中编辑词条 →</button>` +
+        (n.id === 'alpha_old' ? `<button class="btn btn-sm btn-amber" type="button" onclick="toggleRetractOldEdge()">恢复/撤回关联边</button>` : '');
+    }
+  }
+
+  function toggleDiffOnly(val) {
+    diffOnly = val;
+    renderGraph();
+  }
+
+  function searchGraphNode(q) {
+    const t = q.trim().toLowerCase();
+    if (!t) return;
+    const hit = graphNodes.find(n => n.label.toLowerCase().includes(t));
+    if (hit) selectNode(hit.id);
+  }
+
+  function switchDrawerTab(tab, btn) {
+    document.querySelectorAll('.dtab').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    ['tabDesc', 'tabComments', 'tabVersions'].forEach(id => document.getElementById(id).hidden = true);
+    const map = { desc: 'tabDesc', comments: 'tabComments', versions: 'tabVersions' };
+    document.getElementById(map[tab]).hidden = false;
+  }
+
+  function toggleEditDesc() {
+    const r = document.getElementById('descReadView'), e = document.getElementById('descEditView');
+    r.hidden = !r.hidden; e.hidden = !e.hidden;
+  }
+
+  function saveDesc() {
+    const txt = document.getElementById('descTextarea').value.trim();
+    document.getElementById('descReadView').innerHTML = txt.split('\n').map(l => `<p style="margin:0 0 6px 0;">${l}</p>`).join('');
+    toggleEditDesc();
+    toast('✓ 已更新描图纸 Markdown 说明');
+  }
+
+  function renderComments() {
+    const unresolved = comments.filter(c => !c.resolved).length;
+    document.getElementById('commentCnt').textContent = unresolved;
+    document.getElementById('commentsList').innerHTML = comments.map((c, idx) => `
+      <div class="comment-card${c.resolved ? ' resolved' : ''}">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+          <span class="badge ${c.isBot ? 'b-agent' : 'b-ice'}">${c.author}</span>
+          <span style="font-family:var(--font-mono); font-size:10px; color:var(--text-muted);">${c.time}</span>
+        </div>
+        <div>
+          <button class="btn btn-sm" style="height:20px; font-size:10px; padding:0 6px;" type="button" onclick="selectNode('${c.nodeId}')">锚点：${c.nodeLabel}</button>
+        </div>
+        <div style="font-size:12px; color:#DCE5F0; line-height:1.55;">${c.text}</div>
+        ${c.replies.map(r => `
+          <div class="reply-box">
+            <strong style="color:var(--sig-agent-hi);">${r.author}</strong>
+            <span>${r.text}</span>
+          </div>`).join('')}
+        <div style="display:flex; gap:6px; justify-content:flex-end; margin-top:2px;">
+          <button class="btn btn-sm" type="button" onclick="quickReply(${idx})">回复</button>
+          <button class="btn btn-sm ${c.resolved ? '' : 'btn-sage-solid'}" type="button" onclick="toggleResolve(${idx})">${c.resolved ? '重新打开' : '✓ 标记已解决'}</button>
+        </div>
+      </div>`).join('');
+  }
+
+  function toggleResolve(idx) {
+    comments[idx].resolved = !comments[idx].resolved;
+    renderComments();
+  }
+
+  function quickReply(idx) {
+    comments[idx].replies.push({ author: '■ 林知夏 (Owner)', text: '收到，已核对确认。' });
+    renderComments();
+    toast('✓ 已添加楼中楼回复');
+  }
+
+  function addNewComment() {
+    const inp = document.getElementById('newCommentInput');
+    const val = inp.value.trim();
+    if (!val) { toast('请输入留言内容'); return; }
+    const n = graphNodes.find(x => x.id === selectedNodeId) || graphNodes[2];
+    comments.unshift({
+      id: 'c' + Date.now(), author: '■ 林知夏 (Owner)', isBot: false, time: '刚刚',
+      nodeId: n.id, nodeLabel: n.label, text: val, resolved: false, replies: []
+    });
+    inp.value = '';
+    renderComments();
+    toast('✓ 留言已发布并锚定至 ' + n.label);
+  }
+
+  function renderVersions() {
+    document.getElementById('versionsList').innerHTML = versions.map((v, idx) => `
+      <div class="ver-card${v.isCurrent ? ' current' : ''}">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <div style="display:flex; align-items:center; gap:6px;">
+            <strong style="font-family:var(--font-mono); font-size:13px; color:#DCE5F0;">${v.ver}</strong>
+            ${v.isCurrent ? '<span class="badge b-ice">当前版本</span>' : ''}
+          </div>
+          <span style="font-family:var(--font-mono); font-size:10.5px; color:var(--text-muted);">${v.time}</span>
+        </div>
+        <div style="font-size:11.5px; color:var(--text-secondary);">${v.author} · ${v.summary}</div>
+        <div style="font-family:var(--font-mono); font-size:10.5px; color:var(--sig-sage-hi);">${v.diff}</div>
+        <div id="verDiff${idx}" hidden style="padding:6px 8px; background:var(--bg-surface); border:1px solid var(--border-subtle); font-size:11px; color:var(--text-secondary);">
+          对比底图：新增 ⬡ BURU、⚡ Form 10-K/A，修改 ⬡ NMTC，撤回旧内幕关联。
+        </div>
+        <div style="display:flex; gap:6px; margin-top:2px;">
+          <button class="btn btn-sm" type="button" onclick="document.getElementById('verDiff${idx}').hidden = !document.getElementById('verDiff${idx}').hidden">对比差异</button>
+          ${!v.isCurrent ? `<button class="btn btn-sm btn-amber" type="button" onclick="rollbackVersion('${v.ver}')">↺ 回档至此版</button>` : ''}
+        </div>
+      </div>`).join('');
+  }
+
+  function rollbackVersion(ver) {
+    versions.forEach(v => v.isCurrent = false);
+    const nextVer = 'v' + (versions.length + 1);
+    versions.unshift({
+      ver: nextVer, isCurrent: true, author: '■ 林知夏 (Owner)', time: '刚刚',
+      summary: `非破坏回档自 ${ver}（保留全部历史）`, diff: '已恢复至 ' + ver + ' 快照'
+    });
+    document.getElementById('ovVersionBadge').textContent = '待审批 ' + nextVer;
+    renderVersions();
+    toast(`✓ 已非破坏回档至 ${ver}，生成新版本 ${nextVer}`);
+  }
+
+  function runDryRun() {
+    document.getElementById('dryRunBanner').hidden = false;
+    toast('✓ 试跑推理 (Dry-Run) 完成：0 规则冲突');
+  }
+
+  function openApplyModal() {
+    document.getElementById('modalTitle').textContent = '确认 Apply 合入底图 (/markets/us-sec)';
+    document.getElementById('modalBody').innerHTML = `
+      <div style="padding:9px 11px; background:var(--sig-sage-tint); border:1px solid var(--sig-sage); color:var(--sig-sage-hi);">
+        ✓ 版本锁校验通过：当前待审版本 <strong>${versions[0].ver}</strong> · 底图演进无冲突
+      </div>
+      <div>合入统计：<strong>+200 实体 · +840 声明 · +310 关系 · -12 撤回</strong></div>
+      <div style="display:flex; gap:8px; justify-content:flex-end;">
+        <button class="btn" type="button" onclick="closeActionModal()">取消</button>
+        <button class="btn btn-sage-solid" type="button" onclick="closeActionModal(); toast('✓ 描图纸 ov-8f2a1c 已原子合入 /markets/us-sec 底图')">确认 Apply 合入</button>
+      </div>`;
+    document.getElementById('actionModal').hidden = false;
+  }
+
+  function openDiscardModal() {
+    document.getElementById('modalTitle').textContent = '确认 Discard 撤销描图纸';
+    document.getElementById('modalBody').innerHTML = `
+      <div style="padding:9px 11px; background:var(--sig-crimson-tint); border:1px solid var(--sig-crimson); color:#F2C6C8;">
+        ⚠ 撤销后本描图纸将归档关闭，底图 <code>/markets/us-sec</code> 保持原样不受任何影响。
+      </div>
+      <div style="display:flex; gap:8px; justify-content:flex-end;">
+        <button class="btn" type="button" onclick="closeActionModal()">取消</button>
+        <button class="btn btn-crimson" type="button" onclick="closeActionModal(); toast('已撤销描图纸 ov-8f2a1c')">确认撤销</button>
+      </div>`;
+    document.getElementById('actionModal').hidden = false;
+  }
+
+  function openCreateModal() {
+    document.getElementById('modalTitle').textContent = '+ 在描图纸中新建词条';
+    document.getElementById('modalBody').innerHTML = `
+      <div style="padding:8px 10px; background:var(--sig-ice-tint); border:1px solid var(--sig-ice); color:var(--sig-ice-hi); font-size:11.5px;">
+        写入目标：描图纸 [SEC 2025Q1 批量导入] · 目录已锁定 <code>/markets/us-sec</code>（不修改底图）
+      </div>
+      <div><strong>词条名称</strong><input id="newGraphObjName" type="text" value="⬡ NVDA 供应链关联方" style="width:100%; height:30px; margin-top:4px; padding:0 8px; background:var(--bg-inset); border:1px solid var(--border-strong); color:#DCE5F0;" /></div>
+      <div style="display:flex; gap:8px; justify-content:flex-end;">
+        <button class="btn" type="button" onclick="closeActionModal()">取消</button>
+        <button class="btn btn-sage-solid" type="button" onclick="confirmAddGraphNode()">✓ 创建至描图纸</button>
+      </div>`;
+    document.getElementById('actionModal').hidden = false;
+  }
+
+  // ==================== WORKING BUFFER, UNDO/REDO & CHECKPOINT ====================
+  let stagedCount = 2;
+  const cloneState = () => ({
+    nodes: graphNodes.map(n => ({ ...n })),
+    edges: graphEdges.map(e => ({ ...e })),
+    stagedCount,
+    selectedNodeId
+  });
+  function restoreState(snap) {
+    graphNodes.length = 0; snap.nodes.forEach(n => graphNodes.push({ ...n }));
+    graphEdges.length = 0; snap.edges.forEach(e => graphEdges.push({ ...e }));
+    stagedCount = snap.stagedCount;
+    selectedNodeId = graphNodes.some(n => n.id === snap.selectedNodeId) ? snap.selectedNodeId : 'nmtc';
+    renderGraph();
+    selectNode(selectedNodeId);
+    updateBufferControls();
+  }
+
+  // Seed 2 real undo steps matching the initial 2 staged changes in Working Buffer
+  const baselineInit = cloneState();
+  const step0Edges = baselineInit.edges.filter(e => !(e.from === 'buru' && e.to === 'nmtc')).map(e =>
+    (e.from === 'nmtc' && e.to === 'alpha_old') ? { ...e, label: '旧内幕关联 (底图)', type: 'base' } : e
+  );
+  const step1Edges = baselineInit.edges.map(e =>
+    (e.from === 'nmtc' && e.to === 'alpha_old') ? { ...e, label: '旧内幕关联 (底图)', type: 'base' } : e
+  );
+  let checkpointBaseline = {
+    nodes: baselineInit.nodes.filter(n => n.id !== 'buru'),
+    edges: step0Edges,
+    stagedCount: 0,
+    selectedNodeId: 'nmtc'
+  };
+  let undoStack = [
+    { action: '新增 ⬡ BURU 供应链合作', state: { nodes: baselineInit.nodes.filter(n => n.id !== 'buru'), edges: step0Edges, stagedCount: 0, selectedNodeId: 'nmtc' } },
+    { action: '撤回旧内幕关联', state: { nodes: baselineInit.nodes, edges: step1Edges, stagedCount: 1, selectedNodeId: 'nmtc' } }
+  ];
+  let redoStack = [];
+
+  function pushUndoSnapshot(actionLabel) {
+    undoStack.push({ action: actionLabel, state: cloneState() });
+    redoStack = [];
+    stagedCount += 1;
+    updateBufferControls();
+  }
+
+  function updateBufferControls() {
+    const btnUndo = document.getElementById('btnUndo');
+    const btnRedo = document.getElementById('btnRedo');
+    const btnDiscard = document.getElementById('btnDiscardStaged');
+    const badge = document.getElementById('wbStatusBadge');
+    btnUndo.disabled = undoStack.length === 0;
+    btnRedo.disabled = redoStack.length === 0;
+    btnDiscard.disabled = stagedCount === 0;
+    const curVer = versions[0].ver;
+    if (stagedCount > 0) {
+      badge.className = 'badge b-amber';
+      badge.textContent = `● 有 ${stagedCount} 项暂存改动 · 未存档`;
+    } else {
+      badge.className = 'badge b-sage';
+      badge.textContent = `✓ 已存档 · 与 ${curVer} 一致`;
+    }
+  }
+
+  function undoGraphEdit() {
+    if (!undoStack.length) return;
+    const prev = undoStack.pop();
+    redoStack.push({ action: prev.action, state: cloneState() });
+    restoreState(prev.state);
+    toast('↶ 已撤销：' + prev.action);
+  }
+
+  function redoGraphEdit() {
+    if (!redoStack.length) return;
+    const next = redoStack.pop();
+    undoStack.push({ action: next.action, state: cloneState() });
+    restoreState(next.state);
+    toast('↷ 已重做：' + next.action);
+  }
+
+  function toggleRetractOldEdge() {
+    const edge = graphEdges.find(e => e.from === 'nmtc' && e.to === 'alpha_old');
+    if (!edge) return;
+    const willRestore = edge.type === 'del';
+    pushUndoSnapshot(willRestore ? '恢复旧内幕关联' : '撤回旧内幕关联');
+    if (willRestore) {
+      edge.type = 'base';
+      edge.label = '旧内幕关联 (已恢复)';
+    } else {
+      edge.type = 'del';
+      edge.label = '✕ 旧内幕关联 [-撤回]';
+    }
+    renderGraph();
+    toast(willRestore ? '✓ 已恢复 NMTC → 旧关联方 Alpha 关联边' : '✕ 已标记撤回 NMTC → 旧关联方 Alpha 关联边');
+  }
+
+  function removeAddedNode(id) {
+    const idx = graphNodes.findIndex(n => n.id === id);
+    if (idx === -1) return;
+    const label = graphNodes[idx].label;
+    pushUndoSnapshot('移除节点 ' + label);
+    graphNodes.splice(idx, 1);
+    for (let i = graphEdges.length - 1; i >= 0; i--) {
+      if (graphEdges[i].from === id || graphEdges[i].to === id) graphEdges.splice(i, 1);
+    }
+    selectNode('nmtc');
+    toast('✕ 已移除新增节点：' + label);
+  }
+
+  function confirmAddGraphNode() {
+    const name = document.getElementById('newGraphObjName').value.trim();
+    if (!name) return;
+    const clean = name.replace(/^⬡\s*/, '');
+    pushUndoSnapshot('新建节点 ' + clean);
+    const id = 'new_' + Date.now();
+    graphNodes.push({ id, label: clean, sub: '+ 新建实体', x: 630, y: 120, kind: 'add', status: 'add', shape: 'hex' });
+    graphEdges.push({ from: id, to: selectedNodeId || 'nmtc', label: '+ 描图新建关联', type: 'add' });
+    closeActionModal();
+    selectNode(id);
+    toast('✓ 已在描图纸中新建节点：' + name);
+  }
+
+  function openCheckpointModal() {
+    const curVer = versions[0].ver;
+    const nextNum = parseInt(curVer.replace(/\D+/g, ''), 10) + 1;
+    const nextVer = 'v' + nextNum;
+    document.getElementById('modalTitle').textContent = `保存描图版本 (Checkpoint · ${curVer} → ${nextVer})`;
+    document.getElementById('modalBody').innerHTML = `
+      <div style="padding:8px 10px; background:var(--sig-sage-tint); border:1px solid var(--sig-sage); color:var(--sig-sage-hi); font-size:12px;">
+        将 Working Buffer 中 <strong>${stagedCount} 项暂存改动</strong> 提交为不可变版本 <strong>${nextVer}</strong>（不触发底图合入）。
+      </div>
+      <div>
+        <strong>版本变更摘要</strong>
+        <input id="checkpointSummaryInput" type="text" value="核查供应链叠影关系并固化 Working Buffer 改动" style="width:100%; height:30px; margin-top:4px; padding:0 8px; background:var(--bg-inset); border:1px solid var(--border-strong); color:#DCE5F0;" />
+      </div>
+      <div style="display:flex; gap:8px; justify-content:flex-end;">
+        <button class="btn" type="button" onclick="closeActionModal()">取消</button>
+        <button class="btn btn-sage-solid" type="button" onclick="commitCheckpoint('${nextVer}')">✓ 确认保存 (${nextVer})</button>
+      </div>`;
+    document.getElementById('actionModal').hidden = false;
+  }
+
+  function commitCheckpoint(nextVer) {
+    const summary = (document.getElementById('checkpointSummaryInput').value || '').trim() || 'Working Buffer 版本存档';
+    versions.forEach(v => v.isCurrent = false);
+    versions.unshift({
+      ver: nextVer, isCurrent: true, author: '■ 林知夏 (Owner)', time: '刚刚',
+      summary, diff: `+${graphNodes.filter(n => n.status === 'add').length} 新增节点 · ${stagedCount} 项暂存已固化`
+    });
+    stagedCount = 0;
+    undoStack = [];
+    redoStack = [];
+    checkpointBaseline = cloneState();
+    document.getElementById('ovVersionBadge').textContent = '待审批 ' + nextVer;
+    const log = document.getElementById('wsLog');
+    const row = document.createElement('div');
+    row.textContent = `[刚刚] #005129 erya.overlay.checkpoint id=ov-8f2a1c ver=${nextVer} by=林知夏 (${summary})`;
+    log.prepend(row);
+    closeActionModal();
+    renderVersions();
+    updateBufferControls();
+    switchDrawerTab('versions', document.querySelectorAll('.dtab')[2]);
+    toast(`✓ 已保存描图版本 ${nextVer}（Working Buffer 已清零）`);
+  }
+
+  function discardStagedChanges() {
+    if (stagedCount === 0) return;
+    undoStack = [];
+    redoStack = [];
+    restoreState(checkpointBaseline);
+    toast(`已放弃 Working Buffer 暂存改动，恢复至 ${versions[0].ver} 基线`);
+  }
+
+  window.addEventListener('keydown', (e) => {
+    if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+      e.preventDefault(); undoGraphEdit();
+    } else if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))) {
+      e.preventDefault(); redoGraphEdit();
+    }
+  });
+
+  function closeActionModal() { document.getElementById('actionModal').hidden = true; }
+  function toggleWsConsole() {
+    const open = document.getElementById('shellRoot').classList.toggle('ws-open');
+    document.getElementById('wsToggleLabel').textContent = open ? '▾ 收起事件流' : '▴ 展开事件流';
+  }
+
+  renderGraph();
+  renderComments();
+  renderVersions();
+  updateBufferControls();
+</script>
+</body>
+</html>

@@ -1,0 +1,873 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=1440, initial-scale=1.0" />
+  <title>S8-02 描图模式词条编辑与新建 — erya (尔雅)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=IBM+Plex+Sans:wght@500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Noto+Sans+SC:wght@500;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-void: #0F1722;
+      --bg-surface: #151E2C;
+      --bg-elevated: #1B2638;
+      --bg-inset: #121A26;
+      --border-subtle: #222F42;
+      --border-strong: #2F3F57;
+      --reticle: #5A6F8C;
+      --text-primary: #C2CCD9;
+      --text-secondary: #8C9BAE;
+      --text-muted: #8394A9;
+
+      --sig-crimson: #9E3E42;
+      --sig-crimson-hi: #DF7B7E;
+      --sig-crimson-tint: rgba(158, 62, 66, 0.14);
+      --sig-amber: #9A7838;
+      --sig-amber-hi: #DFB564;
+      --sig-amber-tint: rgba(154, 120, 56, 0.14);
+      --sig-sage: #427562;
+      --sig-sage-hi: #7EC4A7;
+      --sig-sage-tint: rgba(66, 117, 98, 0.15);
+      --sig-ice: #4D7396;
+      --sig-ice-hi: #8DB4D6;
+      --sig-ice-tint: rgba(77, 115, 150, 0.15);
+      --sig-slate: #64748B;
+      --sig-slate-tint: rgba(100, 116, 139, 0.12);
+
+      --font-display: 'Chakra Petch', 'Noto Sans SC', sans-serif;
+      --font-body: 'IBM Plex Sans', 'Noto Sans SC', sans-serif;
+      --font-mono: 'JetBrains Mono', 'Noto Sans SC', monospace;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; border-radius: 0; }
+    [hidden] { display: none !important; }
+    * { scrollbar-width: thin; scrollbar-color: #2F3F57 #0F1722; }
+    *::-webkit-scrollbar { width: 6px; height: 6px; }
+    *::-webkit-scrollbar-track { background: #0F1722; }
+    *::-webkit-scrollbar-thumb { background: #2F3F57; }
+
+    html, body {
+      margin: 0; padding: 0; width: 1440px; height: 960px; overflow: hidden;
+      background: var(--bg-void); color: var(--text-primary);
+      font-family: var(--font-body); font-weight: 500; font-size: 13px; line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+    button, input, textarea, select { font-family: inherit; }
+    .tabular { font-variant-numeric: tabular-nums; }
+    @keyframes samaritan-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.88; } }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; transition: none !important; }
+    }
+
+    .shell-root {
+      position: relative; width: 1440px; height: 960px;
+      display: grid; grid-template-rows: 44px 44px 1fr 34px;
+      background: var(--bg-void); border: 1px solid var(--border-subtle);
+    }
+    .shell-root.ws-open { grid-template-rows: 44px 44px 1fr 176px; }
+
+    /* TOP HUD */
+    .top-hud {
+      height: 44px; background: var(--bg-surface); border-bottom: 1px solid var(--border-strong);
+      display: flex; align-items: center; justify-content: space-between; padding: 0 12px; gap: 8px;
+    }
+    .hud-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .brand-mark {
+      display: flex; align-items: center; gap: 6px; font-family: var(--font-display);
+      font-weight: 700; font-size: 14px; letter-spacing: 0.05em; color: var(--text-primary);
+      padding-right: 10px; border-right: 1px solid var(--border-subtle); white-space: nowrap;
+    }
+    .tri { color: var(--sig-crimson-hi); display: inline-block; }
+    .tri-pulse { animation: samaritan-pulse 2.4s ease-in-out infinite; }
+    .hud-hist { display: inline-flex; align-items: center; gap: 3px; }
+    .hist-btn {
+      width: 24px; height: 24px; padding: 0; display: inline-flex; align-items: center; justify-content: center;
+      background: var(--bg-inset); border: 1px solid var(--border-strong); color: var(--text-secondary);
+      font-size: 12px; cursor: pointer;
+    }
+    .hist-btn:hover { border-color: var(--sig-ice-hi); color: #DCE5F0; }
+    .cmdk-trigger {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      width: 156px; height: 28px; padding: 0 8px; background: var(--bg-inset);
+      border: 1px solid var(--border-strong); color: var(--text-muted); font-size: 11.5px; cursor: pointer; white-space: nowrap;
+    }
+    .keycap {
+      font-family: var(--font-mono); font-size: 10px; font-weight: 700; color: var(--text-secondary);
+      background: var(--bg-elevated); border: 1px solid var(--border-strong); padding: 1px 5px;
+    }
+    .hud-nav { display: flex; align-items: center; height: 44px; gap: 2px; }
+    .hud-tab {
+      height: 44px; padding: 0 13px; display: inline-flex; align-items: center; gap: 6px;
+      font-size: 12.5px; font-weight: 600; color: var(--text-secondary);
+      border: none; border-bottom: 2px solid transparent; background: transparent; cursor: pointer; white-space: nowrap;
+    }
+    .hud-tab.active { color: var(--text-primary); border-bottom-color: var(--sig-ice-hi); background: rgba(77, 115, 150, 0.12); }
+    .hud-badge {
+      font-family: var(--font-mono); font-size: 10px; font-weight: 700; padding: 1px 5px;
+      background: var(--sig-amber-tint); color: var(--sig-amber-hi); border: 1px solid var(--sig-amber);
+    }
+    .hud-right { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+    .hud-btn {
+      height: 28px; padding: 0 9px; background: var(--bg-elevated); border: 1px solid var(--border-strong);
+      color: var(--text-primary); font-size: 11.5px; font-weight: 600; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
+    }
+    .hud-btn-create { border-color: var(--sig-sage); background: var(--sig-sage-tint); color: var(--sig-sage-hi); font-weight: 700; }
+    .hud-btn-overlay { border-color: var(--sig-ice); background: var(--sig-ice-tint); color: var(--sig-ice-hi); font-weight: 700; }
+    .live-pill {
+      height: 28px; padding: 0 8px; background: var(--bg-inset); border: 1px solid var(--border-subtle);
+      color: var(--sig-sage-hi); font-family: var(--font-mono); font-size: 10.5px; font-weight: 600;
+      display: inline-flex; align-items: center; gap: 5px;
+    }
+    .live-dot { width: 6px; height: 6px; background: var(--sig-sage-hi); display: inline-block; }
+    .user-chip {
+      height: 28px; padding: 0 9px; background: var(--bg-inset); border: 1px solid var(--border-strong);
+      color: var(--text-primary); font-size: 11.5px; font-weight: 600;
+      display: inline-flex; align-items: center; gap: 6px;
+    }
+    .sq-human { display: inline-block; width: 7px; height: 7px; background: var(--sig-ice-hi); }
+
+    /* OVERLAY CONTEXT STRIP */
+    .overlay-strip {
+      height: 44px; padding: 0 14px;
+      background: linear-gradient(90deg, rgba(77, 115, 150, 0.16) 0%, rgba(66, 117, 98, 0.12) 100%);
+      border-bottom: 1px solid var(--sig-ice);
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    }
+    .ov-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .ov-right { display: flex; align-items: center; gap: 7px; flex-shrink: 0; }
+    .ov-title { font-family: var(--font-display); font-size: 13.5px; font-weight: 700; color: #DCE5F0; white-space: nowrap; }
+
+    .badge {
+      display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px;
+      font-family: var(--font-mono); font-size: 10px; font-weight: 700; line-height: 1.25;
+      border: 1px solid transparent; white-space: nowrap;
+    }
+    .b-sage { color: var(--sig-sage-hi); background: var(--sig-sage-tint); border-color: var(--sig-sage); }
+    .b-amber { color: var(--sig-amber-hi); background: var(--sig-amber-tint); border-color: var(--sig-amber); }
+    .b-crimson { color: var(--sig-crimson-hi); background: var(--sig-crimson-tint); border-color: var(--sig-crimson); }
+    .b-ice { color: var(--sig-ice-hi); background: var(--sig-ice-tint); border-color: var(--sig-ice); }
+    .b-slate { color: var(--text-secondary); background: var(--sig-slate-tint); border-color: var(--sig-slate); }
+
+    .btn {
+      height: 28px; padding: 0 10px; display: inline-flex; align-items: center; gap: 5px;
+      background: var(--bg-elevated); border: 1px solid var(--border-strong); color: var(--text-primary);
+      font-size: 11.5px; font-weight: 600; cursor: pointer; white-space: nowrap;
+    }
+    .btn:hover:not(:disabled) { border-color: var(--sig-ice-hi); }
+    .btn-sm { height: 24px; padding: 0 8px; font-size: 11px; }
+    .btn-sage-solid { background: #366453; border-color: var(--sig-sage-hi); color: #ECF6F2; font-weight: 700; }
+    .btn-crimson { background: rgba(128, 42, 46, 0.62); border-color: #DF7B7E; color: #FADCDF; }
+    .btn-ice { background: var(--sig-ice-tint); border-color: var(--sig-ice); color: var(--sig-ice-hi); }
+
+    /* 3-COLUMN WORKSPACE */
+    .wiki-split { display: grid; grid-template-columns: 268px 1fr 356px; min-height: 0; overflow: hidden; }
+
+    /* LEFT MERGED TREE */
+    .left-tree {
+      background: var(--bg-surface); border-right: 1px solid var(--border-strong);
+      display: flex; flex-direction: column; min-height: 0;
+    }
+    .tree-head {
+      padding: 10px 12px; background: var(--bg-inset); border-bottom: 1px solid var(--border-subtle);
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .tree-scroll { flex: 1; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 3px; }
+    .tree-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      padding: 7px 9px; font-size: 12px; color: var(--text-secondary); cursor: pointer;
+      border-left: 2px solid transparent;
+    }
+    .tree-row:hover { background: var(--bg-elevated); color: var(--text-primary); }
+    .tree-row.active { background: var(--bg-elevated); color: #DCE5F0; border-left-color: var(--sig-ice-hi); }
+    .ov-mark {
+      font-family: var(--font-mono); font-size: 11px; font-weight: 700; padding: 0 5px;
+      border: 1px solid transparent;
+    }
+    .ov-add { color: var(--sig-sage-hi); background: var(--sig-sage-tint); border-color: var(--sig-sage); }
+    .ov-mod { color: var(--sig-amber-hi); background: var(--sig-amber-tint); border-color: var(--sig-amber); }
+    .ov-del { color: var(--sig-crimson-hi); background: var(--sig-crimson-tint); border-color: var(--sig-crimson); }
+
+    /* CENTER EDITOR */
+    .editor-col { display: flex; flex-direction: column; min-width: 0; overflow: hidden; background: var(--bg-void); }
+    .entry-head {
+      padding: 9px 16px; background: var(--bg-surface); border-bottom: 1px solid var(--border-subtle);
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    }
+    .editor-toolbar {
+      padding: 6px 16px; background: var(--bg-inset); border-bottom: 1px solid var(--border-strong);
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: nowrap;
+    }
+    .mode-group { display: flex; border: 1px solid var(--border-strong); background: var(--bg-surface); }
+    .mode-btn {
+      height: 26px; padding: 0 10px; border: none; background: transparent;
+      color: var(--text-secondary); font-size: 11.5px; font-weight: 600; cursor: pointer; white-space: nowrap;
+    }
+    .mode-btn.active { background: var(--bg-elevated); color: #DCE5F0; }
+    .baseline-wrap { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+    .baseline-label { font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary); font-weight: 600; }
+
+    /* BRIGHTENED BLUEPRINT / TRACING-VELLUM WORKSPACE */
+    .tracing-workspace {
+      position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden;
+      background-color: #1B3348;
+      background-image:
+        radial-gradient(circle at 50% 42%, rgba(34, 64, 90, 0.92) 0%, rgba(27, 51, 72, 0.85) 68%, #182D40 100%),
+        linear-gradient(to right, rgba(130, 180, 220, 0.28) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(130, 180, 220, 0.28) 1px, transparent 1px),
+        linear-gradient(to right, rgba(130, 180, 220, 0.14) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(130, 180, 220, 0.14) 1px, transparent 1px);
+      background-size: 100% 100%, 96px 96px, 96px 96px, 24px 24px, 24px 24px;
+    }
+    .tracing-frame {
+      position: absolute; top: 8px; left: 8px; right: 8px; bottom: 8px;
+      border: 1.5px dashed rgba(141, 180, 214, 0.65);
+      pointer-events: none; z-index: 12;
+    }
+    .tracing-corner {
+      position: absolute; width: 10px; height: 10px;
+      border-color: rgba(165, 206, 240, 0.88); border-style: solid; border-width: 0;
+    }
+    .tc-tl { top: -1px; left: -1px; border-top-width: 2px; border-left-width: 2px; }
+    .tc-tr { top: -1px; right: -1px; border-top-width: 2px; border-right-width: 2px; }
+    .tc-bl { bottom: -1px; left: -1px; border-bottom-width: 2px; border-left-width: 2px; }
+    .tc-br { bottom: -1px; right: -1px; border-bottom-width: 2px; border-right-width: 2px; }
+    .tracing-watermark {
+      position: absolute; right: 12px; bottom: 10px;
+      font-family: var(--font-mono); font-size: 10px; font-weight: 600; letter-spacing: 0.08em;
+      color: rgba(185, 216, 242, 0.78); background: rgba(18, 34, 48, 0.82);
+      padding: 2px 6px; border: 1px solid rgba(130, 180, 220, 0.42);
+      user-select: none;
+    }
+
+    .editor-body { position: relative; z-index: 2; flex: 1; overflow-y: auto; padding: 18px 22px 38px 22px; display: flex; flex-direction: column; gap: 12px; }
+    .para-block {
+      position: relative; padding: 10px 14px; background: rgba(25, 48, 68, 0.25);
+      border: 1px solid rgba(130, 180, 220, 0.30); font-size: 14px; line-height: 1.75; color: #E6EEF8;
+    }
+    .para-block.modified { border-left: 3px solid var(--sig-amber-hi); background: rgba(154, 120, 56, 0.14); border-color: rgba(223, 181, 100, 0.38); }
+    .para-block.added { border-left: 3px solid var(--sig-sage-hi); background: rgba(66, 117, 98, 0.16); border-color: rgba(126, 196, 167, 0.38); }
+
+    /* DELETED SECTION MARKER & GHOST BLOCK */
+    .del-section-wrap { display: flex; flex-direction: column; gap: 6px; }
+    .del-marker {
+      padding: 6px 12px; background: rgba(158, 62, 66, 0.18); border: 1px dashed #DF7B7E;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      font-size: 12px; color: #FADCDF;
+    }
+    .del-ghost-block {
+      padding: 10px 14px; background: rgba(158, 62, 66, 0.18);
+      border: 1px solid rgba(223, 123, 126, 0.50); border-left: 3px solid #DF7B7E;
+      color: #F7D4D6; font-size: 13.5px; line-height: 1.7;
+    }
+    .del-strike { text-decoration: line-through; text-decoration-color: #F08A8D; }
+
+    /* INLINE PRIMITIVE CAPSULES */
+    .cap {
+      display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; margin: 0 2px;
+      font-size: 12.5px; font-weight: 600; border: 1px solid var(--border-strong); background: rgba(18, 34, 48, 0.72);
+      vertical-align: baseline;
+    }
+    .cap-ent { border-color: var(--sig-ice); color: #B4D4F4; background: rgba(24, 52, 78, 0.65); }
+    .cap-evt { border-color: var(--sig-amber); color: #F2CF82; background: rgba(110, 84, 34, 0.45); }
+    .cap-clm { border-color: var(--sig-sage); color: #96E4C4; background: rgba(42, 86, 70, 0.50); }
+    .cap-del { border-color: #DF7B7E; color: #FADCDF; background: rgba(128, 46, 50, 0.52); text-decoration: line-through; }
+    .cap-obs { border-color: var(--sig-slate); color: #D4DFEC; background: rgba(34, 48, 66, 0.68); }
+
+    /* INLINE WORD & CAPSULE TRACK-CHANGES */
+    .mod-bar {
+      padding: 5px 10px; margin: -10px -14px 10px -14px;
+      background: rgba(154, 120, 56, 0.20); border-bottom: 1px solid rgba(223, 181, 100, 0.35);
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    }
+    .tc-old {
+      background: rgba(158, 62, 66, 0.36); color: #FADCDF;
+      text-decoration: line-through; text-decoration-color: #F08A8D; padding: 1px 4px; margin: 0 2px;
+    }
+    .tc-new {
+      background: rgba(66, 117, 98, 0.36); color: #E0F7EE;
+      border-bottom: 1.5px solid #8EE0BE; padding: 1px 4px; margin: 0 2px;
+    }
+    .cap-tc-old { border-color: #DF7B7E; color: #FADCDF; background: rgba(138, 48, 52, 0.52); text-decoration: line-through; }
+    .cap-tc-new { border-color: #8EE0BE; color: #E0F7EE; background: rgba(46, 94, 76, 0.55); border-bottom: 2px solid #8EE0BE; }
+    .hide-old .tc-old, .hide-old .cap-tc-old { display: none; }
+
+    /* SIDE-BY-SIDE DIFF PANES */
+    .diff-split { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .diff-pane {
+      background: rgba(25, 48, 68, 0.32); border: 1px solid rgba(130, 180, 220, 0.32); padding: 10px 12px;
+      display: flex; flex-direction: column; gap: 6px; font-size: 13px; line-height: 1.65; color: #E6EEF8;
+    }
+    .diff-pane-before { border-top: 2px solid #DF7B7E; }
+    .diff-pane-after { border-top: 2px solid #8EE0BE; }
+
+    .diff-line-del {
+      padding: 8px 12px; background: rgba(158, 62, 66, 0.20); border: 1px solid rgba(223, 123, 126, 0.50);
+      border-left: 3px solid #DF7B7E; color: #FADCDF; text-decoration: line-through; font-size: 13px; line-height: 1.6;
+    }
+    .diff-line-add {
+      padding: 8px 12px; background: rgba(66, 117, 98, 0.18); border: 1px solid rgba(126, 196, 167, 0.45);
+      border-left: 3px solid var(--sig-sage-hi); color: #E0F7EE; font-size: 13px; line-height: 1.6;
+    }
+
+    .editor-foot {
+      padding: 9px 16px; background: var(--bg-surface); border-top: 1px solid var(--border-strong);
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    }
+
+    /* RIGHT INSPECTOR */
+    .insp-col {
+      background: var(--bg-surface); border-left: 1px solid var(--border-strong);
+      display: flex; flex-direction: column; min-height: 0;
+    }
+    .insp-head {
+      padding: 10px 13px; background: var(--bg-elevated); border-bottom: 1px solid var(--border-strong);
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .insp-scroll { flex: 1; overflow-y: auto; padding: 12px 13px; display: flex; flex-direction: column; gap: 11px; }
+    .box { background: var(--bg-inset); border: 1px solid var(--border-strong); display: flex; flex-direction: column; }
+    .box-head {
+      padding: 6px 10px; background: var(--bg-elevated); border-bottom: 1px solid var(--border-subtle);
+      display: flex; align-items: center; justify-content: space-between;
+      font-family: var(--font-mono); font-size: 10.5px; font-weight: 700;
+    }
+
+    /* CREATE IN OVERLAY MODAL */
+    .modal-backdrop {
+      position: absolute; inset: 0; background: rgba(9, 14, 21, 0.76);
+      display: flex; align-items: center; justify-content: center; z-index: 60;
+    }
+    .modal-card {
+      width: 620px; background: var(--bg-elevated); border: 1px solid var(--sig-ice);
+      display: flex; flex-direction: column; box-shadow: 0 16px 40px rgba(0,0,0,0.6);
+    }
+    .modal-head {
+      padding: 10px 14px; background: var(--bg-surface); border-bottom: 1px solid var(--border-strong);
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .kind-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+    .kind-card {
+      padding: 8px 6px; background: var(--bg-inset); border: 1px solid var(--border-strong);
+      color: var(--text-secondary); font-size: 11.5px; font-weight: 600; cursor: pointer;
+      display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center;
+    }
+    .kind-card.active { border-color: var(--sig-ice-hi); background: var(--sig-ice-tint); color: #DCE5F0; }
+
+    /* WS CONSOLE & TOAST */
+    .ws-console { background: var(--bg-surface); border-top: 1px solid var(--border-strong); display: flex; flex-direction: column; overflow: hidden; }
+    .ws-bar {
+      height: 34px; padding: 0 12px; display: flex; align-items: center; justify-content: space-between;
+      font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary); cursor: pointer; flex-shrink: 0;
+    }
+    .ws-dot { display: inline-block; width: 7px; height: 7px; background: var(--sig-sage-hi); margin-right: 6px; }
+    .ws-log {
+      flex: 1; overflow-y: auto; background: var(--bg-inset); border-top: 1px solid var(--border-subtle);
+      padding: 6px 12px; font-family: var(--font-mono); font-size: 11px; line-height: 1.55; color: var(--text-secondary);
+    }
+    .toast {
+      position: absolute; right: 18px; bottom: 46px; z-index: 80; padding: 8px 14px;
+      background: var(--bg-elevated); border: 1px solid var(--sig-sage-hi); border-left: 4px solid var(--sig-sage-hi);
+      color: #DCE5F0; font-size: 12px; font-weight: 600; box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+    }
+  </style>
+</head>
+<body>
+<div class="shell-root" id="shellRoot">
+  <!-- TOP HUD -->
+  <header class="top-hud">
+    <div class="hud-left">
+      <div class="brand-mark"><span class="tri tri-pulse">▲</span><span>ERYA // 尔雅</span></div>
+      <div class="hud-hist" aria-label="视图历史">
+        <button class="hist-btn" type="button" title="后退" onclick="toast('已返回上一视图')">←</button>
+        <button class="hist-btn" type="button" title="前进" onclick="toast('已前进至下一视图')">→</button>
+      </div>
+      <button class="cmdk-trigger" type="button" onclick="toast('⌘K 全局检索（描图模式）')">
+        <span>检索</span><span class="keycap">⌘K</span>
+      </button>
+      <nav class="hud-nav" aria-label="核心工作区">
+        <button class="hud-tab active" type="button">知识库</button>
+        <button class="hud-tab" type="button" onclick="toast('切换至：S8-01 图谱叠影与描图总控台')">关联图谱</button>
+        <button class="hud-tab" type="button" onclick="toast('切换至：S8-03 审查与待办收件箱')">审查与待办 <span class="hud-badge tabular">6</span></button>
+      </nav>
+    </div>
+    <div class="hud-right">
+      <button class="hud-btn hud-btn-overlay" type="button" onclick="toast('描图纸切换器：当前位于「SEC 2025Q1 批量导入 v3」')">◫ 描图纸 (2) ▾</button>
+      <button class="hud-btn hud-btn-create" type="button" onclick="openCreateOverlayModal()">+ 新建词条</button>
+      <button class="hud-btn" type="button" onclick="toast('当前生效委托凭据：▲ sec-import-agent')">🔑 委托凭据</button>
+      <div class="live-pill"><span class="live-dot"></span><span>实时 · 已连接</span></div>
+      <div class="user-chip"><span class="sq-human"></span><span>林知夏 (Owner)</span></div>
+    </div>
+  </header>
+
+  <!-- OVERLAY CONTEXT STRIP -->
+  <section class="overlay-strip">
+    <div class="ov-left">
+      <button class="btn btn-sm btn-ice" type="button" onclick="toast('已返回 S8-01 图谱叠影与描图总控台')">← 返回图谱看叠影</button>
+      <span class="ov-title">描图纸模式 · SEC 2025Q1 批量导入</span>
+      <span class="badge b-amber" id="ovTopVer">待审批 v3</span>
+      <span class="badge b-ice">目录 /markets/us-sec</span>
+    </div>
+    <div class="ov-right">
+      <button class="btn btn-sm" type="button" onclick="openCreateOverlayModal()">+ 在描图中新建词条</button>
+      <button class="btn btn-sm btn-sage-solid" type="button" onclick="toast('✓ 描图纸 v3 已提交 Apply 合入确认')">Apply 合入底图</button>
+      <button class="btn btn-sm btn-crimson" type="button" onclick="toast('已触发 Discard 撤销确认')">Discard 撤销</button>
+    </div>
+  </section>
+
+  <!-- 3-COLUMN WIKI WORKSPACE -->
+  <main class="wiki-split">
+    <!-- LEFT MERGED DIRECTORY TREE -->
+    <aside class="left-tree">
+      <div class="tree-head">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <span style="font-family:var(--font-mono); font-size:11px; font-weight:700; color:var(--text-secondary);">📁 /markets/us-sec</span>
+          <span class="badge b-ice">融合视图</span>
+        </div>
+        <button class="btn btn-sm btn-sage-solid" style="justify-content:center;" type="button" onclick="openCreateOverlayModal()">+ 在描图中新建词条</button>
+      </div>
+      <div class="tree-scroll" id="mergedTree"></div>
+    </aside>
+
+    <!-- CENTER LIVE PREVIEW / DIFF / SOURCE EDITOR -->
+    <section class="editor-col">
+      <div class="entry-head">
+        <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+          <h1 id="entryTitle" style="margin:0; font-family:var(--font-display); font-size:17px; color:#DCE5F0;">⬡ NMTC (NeuroOne Medical)</h1>
+          <span id="entryOvBadge" class="badge b-amber">描图已修改 (基于底图 v4)</span>
+        </div>
+      </div>
+
+      <div class="editor-toolbar">
+        <div class="mode-group">
+          <button class="mode-btn active" type="button" onclick="switchEditorMode('live', this)">实时编辑</button>
+          <button class="mode-btn" type="button" onclick="switchEditorMode('diff', this)">对比底图 Diff</button>
+          <button class="mode-btn" type="button" onclick="switchEditorMode('source', this)">查看源码</button>
+        </div>
+        <div class="baseline-wrap">
+          <span class="baseline-label">对比基线：</span>
+          <div class="mode-group" id="baselineGroup">
+            <button class="mode-btn active" type="button" onclick="switchBaseline('base_v4', this)">底图 v4</button>
+            <button class="mode-btn" type="button" onclick="switchBaseline('prev_v2', this)">上一版本 v2</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="tracing-workspace">
+        <!-- Tracing-Sheet Perimeter, Registration Corners & Watermark -->
+        <div class="tracing-frame" aria-hidden="true">
+          <span class="tracing-corner tc-tl"></span>
+          <span class="tracing-corner tc-tr"></span>
+          <span class="tracing-corner tc-bl"></span>
+          <span class="tracing-corner tc-br"></span>
+          <div class="tracing-watermark">TRACING OVERLAY · ov-8f2a1c · v3 · 不影响底图</div>
+        </div>
+
+        <!-- MODE 1: LIVE PREVIEW -->
+        <div class="editor-body" id="modeLive">
+          <div class="para-block">
+            <h2 style="margin:0 0 6px 0; font-size:15px; color:#DCE5F0;">## 主体概况</h2>
+            <div contenteditable="true" oninput="markDirty()">
+              <span class="cap cap-ent">⬡ NMTC (NeuroOne Medical)</span> 是一家专注于微创神经电极技术的上市公司，归属目录 <code>/markets/us-sec</code>。
+            </div>
+          </div>
+
+          <div class="para-block modified" id="paraModBlock">
+            <div class="mod-bar" id="paraModBar">
+              <span id="paraModBarTitle" style="font-family:var(--font-mono); font-size:11.5px; font-weight:700; color:var(--sig-amber-hi);">✎ 本段已修改（相对底图 v4）</span>
+              <div style="display:flex; align-items:center; gap:6px;">
+                <button class="btn btn-sm" id="btnToggleBefore" type="button" onclick="toggleBeforeTrackChanges()">[隐藏改前对比]</button>
+                <button class="btn btn-sm btn-amber" id="btnRestoreModPara" type="button" onclick="restoreModifiedParagraph()">[还原此段]</button>
+              </div>
+            </div>
+            <h2 id="paraModHeading" style="margin:0 0 6px 0; font-size:15px; color:var(--sig-amber-hi);">## 2025Q1 异常披露与供应链更新</h2>
+            <div id="paraModContent" contenteditable="true" oninput="markDirty()">
+              据 <span class="tc-old">普通季度例行更新</span><span class="tc-new"><span class="cap cap-evt cap-tc-new">⚡ Form 10-K/A 财务重述风险</span></span> 显示，主体在 Q1 存在短期流动资金缺口，并与 <span class="cap cap-ent">⬡ BURU (Nuburu Inc.)</span> 建立 <span class="cap cap-tc-old">◇ 常规披露延迟</span><span class="cap cap-tc-new">◇ 财报重述叠加高管迟报</span> <span class="cap cap-obs">◉ 10-K/A P.14</span>。
+            </div>
+          </div>
+
+          <!-- DELETED SECTION MARKER + EXPANDED GHOST BLOCK -->
+          <div class="del-section-wrap" id="delSectionWrap">
+            <div class="del-marker">
+              <span id="delMarkerText">⊘ 已删除 1 段（相对底图 v4 · 含 1 条旧内幕声明）</span>
+              <div style="display:flex; align-items:center; gap:6px;">
+                <button class="btn btn-sm" id="btnToggleDel" type="button" onclick="toggleDeletedBlock()">[收起]</button>
+                <button class="btn btn-sm btn-crimson" id="btnRestoreDel" type="button" onclick="restoreDeletedSection()">[恢复此段]</button>
+              </div>
+            </div>
+            <div class="del-ghost-block" id="delGhostBlock">
+              <div style="font-size:11.5px; font-family:var(--font-mono); color:#FADCDF; margin-bottom:4px;">- ## 历史关联方声明（已从描图纸移除）</div>
+              <div class="del-strike">
+                主体于 2022-08 曾与 <span class="cap cap-ent" style="opacity:0.85;">⬡ 旧关联方 Alpha</span> 签署过历史内幕顾问协议，建立 <span class="cap cap-del">◇ 旧内幕关联 · 2022-08 [已撤回]</span>，因超过 36 个月未续期已在描图纸中标记删除。
+              </div>
+            </div>
+          </div>
+
+          <div class="para-block added" id="paraAddBlock">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+              <h2 id="paraAddHeading" style="margin:0; font-size:15px; color:var(--sig-sage-hi);">## 跨目录合规参照（描图新增）</h2>
+              <span id="paraAddBadge" class="badge b-sage">+ 描图新增段</span>
+            </div>
+            <div contenteditable="true" oninput="markDirty()">
+              已关联外部法务目录 <code>/legal/contracts</code> 的 <span class="cap cap-ent">⬡ 审计师更换通知 [只读参照]</span>，仅建立跨目录关联边，未修改对方目录正文。
+            </div>
+          </div>
+        </div>
+
+        <!-- MODE 2: BASE DIFF -->
+        <div class="editor-body" id="modeDiff" hidden></div>
+
+        <!-- MODE 3: RAW MARKDOWN SOURCE -->
+        <div class="editor-body" id="modeSource" hidden>
+          <textarea id="rawSourceArea" style="flex:1; width:100%; padding:14px; background:rgba(20, 40, 58, 0.35); border:1px solid rgba(130, 180, 220, 0.35); color:#E6EEF8; font-family:var(--font-mono); font-size:12.5px; line-height:1.65;">## 主体概况
+[[entity:ent:nmtc|NMTC (NeuroOne Medical)]] 是一家专注于微创神经电极技术的上市公司，归属目录 `/markets/us-sec`。
+
+## 2025Q1 异常披露与供应链更新
+据 [[event:evt:10ka|Form 10-K/A 异常申报]] 显示，主体在 Q1 存在短期流动资金缺口，并与 [[entity:ent:buru|BURU (Nuburu Inc.)]] 建立 [[claim:clm-802|供应链合作]] [[obs:obs-10ka-p14|10-K/A P.14]]。
+
+## 跨目录合规参照
+已关联外部法务目录 `/legal/contracts` 的 [[entity:ent:auditor|审计师更换通知]]。</textarea>
+        </div>
+      </div>
+
+      <!-- EDITOR FOOTER (OVERLAY CHECKPOINT BAR) -->
+      <div class="editor-foot">
+        <div style="display:flex; align-items:center; gap:8px;">
+          <span class="badge b-ice" id="bufferStatusBadge">● 已自动暂存至描图纸 · 未合入底图</span>
+          <span style="font-size:11.5px; color:var(--text-muted);">Working Buffer 独立隔离，不触发全空间重算</span>
+        </div>
+        <div style="display:flex; align-items:center; gap:7px;">
+          <button class="btn btn-sm" type="button" onclick="switchEditorMode('source', document.querySelectorAll('.mode-btn')[2])">查看源码</button>
+          <button class="btn btn-sm btn-crimson" type="button" onclick="restoreEntry()">↺ 还原此词条</button>
+          <button class="btn btn-sm btn-sage-solid" type="button" onclick="saveCheckpoint()">✓ 保存描图版本 (Checkpoint)</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- RIGHT INSPECTOR -->
+    <aside class="insp-col">
+      <div class="insp-head">
+        <strong style="font-family:var(--font-display); font-size:13.5px;">描图改动与依据检视</strong>
+        <button class="btn btn-sm btn-ice" type="button" onclick="openCreateOverlayModal()">+ 新建词条演示</button>
+      </div>
+      <div class="insp-scroll">
+        <div class="box">
+          <div class="box-head"><span>词条版本基线</span><span class="badge b-amber">~ 描图已改</span></div>
+          <div style="padding:9px 11px; font-size:12px; display:flex; flex-direction:column; gap:5px;">
+            <div><strong>底图基线：</strong><code>rev 4</code> (2026-12-20)</div>
+            <div><strong>描图暂存：</strong><span id="inspCheckpointVer">v3</span> (未合入底图)</div>
+            <div><strong>未解决留言：</strong><span class="badge b-amber">2 条</span></div>
+          </div>
+        </div>
+
+        <div class="box">
+          <div class="box-head"><span>新增原始依据 (OBS)</span><span class="badge b-sage">已绑定</span></div>
+          <div style="padding:9px 11px; font-size:12px; display:flex; flex-direction:column; gap:6px;">
+            <div><strong>◉ SEC Form 10-K/A (P.14)</strong></div>
+            <div style="padding:7px 9px; background:var(--bg-surface); border-left:2px solid var(--sig-sage-hi); color:var(--text-secondary); font-size:11.5px;">
+              "Item 7: Working capital deficit noted; supply agreement executed with Nuburu Inc. (BURU)."
+            </div>
+          </div>
+        </div>
+
+        <div style="padding:10px 11px; background:var(--bg-inset); border:1px dashed var(--sig-ice); font-size:11.5px; color:var(--text-secondary); line-height:1.55;">
+          <strong style="color:#DCE5F0;">提示：</strong>在描图模式中新建词条会直接写入当前描图纸 <code>[SEC 2025Q1 批量导入]</code>，目录锁定为 <code>/markets/us-sec</code>，审批 Apply 前不会污染主图。
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- BOTTOM WS CONSOLE -->
+  <footer class="ws-console">
+    <div class="ws-bar" onclick="toggleWsConsole()">
+      <div><span class="ws-dot"></span><span>/api/v1/ws · LIVE · CURSOR #005129 · Working Buffer 已暂存 ent:nmtc (overlay ov-8f2a1c)</span></div>
+      <span id="wsToggleLabel">▴ 展开事件流</span>
+    </div>
+    <div class="ws-log">
+      <div>[09:45:12] #005129 erya.overlay.buffer.sync overlay=ov-8f2a1c entity=ent:nmtc</div>
+    </div>
+  </footer>
+
+  <!-- CREATE IN OVERLAY MODAL -->
+  <div class="modal-backdrop" id="createOverlayModal" hidden onclick="if(event.target===this) closeCreateOverlayModal()">
+    <div class="modal-card">
+      <div class="modal-head">
+        <strong style="font-family:var(--font-display); font-size:14px;">+ 在描图中新建词条</strong>
+        <button class="btn btn-sm" type="button" onclick="closeCreateOverlayModal()">✕</button>
+      </div>
+      <div style="padding:14px; display:flex; flex-direction:column; gap:11px; font-size:12px;">
+        <div style="padding:8px 10px; background:var(--sig-ice-tint); border:1px solid var(--sig-ice); border-left:3px solid var(--sig-ice-hi); color:#DCE5F0;">
+          🔒 <strong>写入目标：描图纸 [SEC 2025Q1 批量导入]</strong> · 目录已锁定 <code>/markets/us-sec</code>（不修改底图）
+        </div>
+        <div>
+          <strong style="display:block; margin-bottom:6px;">选择词条类型（5 类 ObjectKind，创建后不可变）</strong>
+          <div class="kind-grid" id="kindGrid">
+            <button class="kind-card active" type="button" onclick="pickKind('entity', '⬡', this)"><span style="font-size:16px;">⬡</span><span>实体</span></button>
+            <button class="kind-card" type="button" onclick="pickKind('event', '⚡', this)"><span style="font-size:16px;">⚡</span><span>事件</span></button>
+            <button class="kind-card" type="button" onclick="pickKind('type', '⊞', this)"><span style="font-size:16px;">⊞</span><span>类型</span></button>
+            <button class="kind-card" type="button" onclick="pickKind('pdef', '▣', this)"><span style="font-size:16px;">▣</span><span>过程定义</span></button>
+            <button class="kind-card" type="button" onclick="pickKind('pinst', '▤', this)"><span style="font-size:16px;">▤</span><span>过程实例</span></button>
+          </div>
+        </div>
+        <div>
+          <strong>词条名称</strong>
+          <input id="newOvObjName" type="text" value="KULR Technology" style="width:100%; height:30px; margin-top:4px; padding:0 8px; background:var(--bg-inset); border:1px solid var(--border-strong); color:#DCE5F0;" />
+        </div>
+        <div>
+          <strong>初始正文（支持 Markdown 与 @+Tab 插入对象）</strong>
+          <textarea id="newOvObjBody" rows="3" style="width:100%; margin-top:4px; padding:8px; background:var(--bg-inset); border:1px solid var(--border-strong); color:#DCE5F0;">归属 /markets/us-sec 描图纸新建对象，待补充 SEC 财报依据。</textarea>
+        </div>
+        <div style="display:flex; gap:8px; justify-content:flex-end;">
+          <button class="btn" type="button" onclick="closeCreateOverlayModal()">取消</button>
+          <button class="btn btn-sage-solid" type="button" onclick="confirmCreateOverlayObj()">✓ 创建并加入描图纸</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toastEl" hidden></div>
+</div>
+
+<script>
+  let ovVer = 3;
+  let pickedKind = { kind: 'entity', glyph: '⬡' };
+  const treeItems = [
+    { id: 'nmtc', glyph: '⬡', name: 'NMTC (NeuroOne Medical)', mark: '~', markCls: 'ov-mod', badge: '描图已修改 (基于底图 v4)', active: true },
+    { id: 'buru', glyph: '⬡', name: 'BURU (Nuburu Inc.)', mark: '+', markCls: 'ov-add', badge: '+ 描图新建', active: false },
+    { id: 'form10k', glyph: '⚡', name: 'Form 10-K/A 异常申报', mark: '+', markCls: 'ov-add', badge: '+ 描图新建', active: false },
+    { id: 'alpha', glyph: '⬡', name: '旧关联方 Alpha', mark: '-', markCls: 'ov-del', badge: '- 描图待撤回', active: false },
+    { id: 'blackrock', glyph: '⬡', name: 'BlackRock (底图)', mark: '', markCls: '', badge: '底图未改动', active: false }
+  ];
+
+  function toast(msg) {
+    const el = document.getElementById('toastEl');
+    el.textContent = msg; el.hidden = false;
+    clearTimeout(window._t); window._t = setTimeout(() => { el.hidden = true; }, 3200);
+  }
+
+  function renderTree() {
+    document.getElementById('mergedTree').innerHTML = treeItems.map(it => `
+      <div class="tree-row${it.active ? ' active' : ''}" onclick="selectTreeItem('${it.id}')">
+        <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${it.glyph} ${it.name}</span>
+        ${it.mark ? `<span class="ov-mark ${it.markCls}">${it.mark}</span>` : ''}
+      </div>`).join('');
+  }
+
+  function selectTreeItem(id) {
+    treeItems.forEach(it => it.active = (it.id === id));
+    const it = treeItems.find(x => x.id === id);
+    renderTree();
+    document.getElementById('entryTitle').textContent = `${it.glyph} ${it.name}`;
+    const b = document.getElementById('entryOvBadge');
+    b.textContent = it.badge;
+    b.className = 'badge ' + (it.mark === '+' ? 'b-sage' : it.mark === '~' ? 'b-amber' : it.mark === '-' ? 'b-crimson' : 'b-slate');
+  }
+
+  let currentBaseline = 'base_v4';
+  let delExpanded = true;
+  let delRestored = false;
+
+  function switchEditorMode(mode, btn) {
+    document.querySelectorAll('.editor-toolbar > .mode-group .mode-btn').forEach(b => b.classList.remove('active'));
+    if (btn) btn.classList.add('active');
+    ['modeLive', 'modeDiff', 'modeSource'].forEach(id => document.getElementById(id).hidden = true);
+    const map = { live: 'modeLive', diff: 'modeDiff', source: 'modeSource' };
+    document.getElementById(map[mode]).hidden = false;
+    if (mode === 'diff') renderDiffView();
+  }
+
+  let modRestored = false;
+  let hideBefore = false;
+
+  function toggleBeforeTrackChanges() {
+    hideBefore = !hideBefore;
+    const block = document.getElementById('paraModBlock');
+    block.classList.toggle('hide-old', hideBefore);
+    document.getElementById('btnToggleBefore').textContent = hideBefore ? '[显示改前对比]' : '[隐藏改前对比]';
+  }
+
+  function restoreModifiedParagraph() {
+    modRestored = true;
+    const block = document.getElementById('paraModBlock');
+    block.classList.remove('modified', 'hide-old');
+    document.getElementById('paraModBarTitle').textContent = '↺ 已还原此段至基线内容';
+    document.getElementById('paraModHeading').style.color = '#DCE5F0';
+    document.getElementById('paraModContent').innerHTML = currentBaseline === 'base_v4'
+      ? '据 <span class="cap cap-ent">普通季度例行更新</span> 显示，主体在 Q1 暂无异常流动资金缺口，并与 <span class="cap cap-ent">⬡ BURU (Nuburu Inc.)</span> 维持 <span class="cap cap-clm">◇ 常规披露延迟</span> <span class="cap cap-obs">◉ 10-K/A P.14</span>。'
+      : '据 <span class="cap cap-evt">⚡ Form 10-K/A 异常申报</span> 显示，主体存在流动资金缺口及 <span class="cap cap-ent">⬡ BURU (Nuburu Inc.)</span> 合作（<span class="cap cap-clm">◇ 单条待核查声明</span>）。';
+    markDirty();
+    renderDiffView();
+    toast('↺ 已将修改段还原至对比基线内容（暂存 Working Buffer）');
+  }
+
+  function switchBaseline(baseline, btn) {
+    currentBaseline = baseline;
+    document.querySelectorAll('#baselineGroup .mode-btn').forEach(b => b.classList.remove('active'));
+    if (btn) btn.classList.add('active');
+    const isBase = baseline === 'base_v4';
+
+    document.getElementById('entryOvBadge').textContent = isBase ? '描图已修改 (基于底图 v4)' : '相对上一版本 v2 修订';
+    if (!modRestored) {
+      document.getElementById('paraModBarTitle').textContent = isBase
+        ? '✎ 本段已修改（相对底图 v4）'
+        : '✎ 本段已修改（相对上一版本 v2）';
+      document.getElementById('paraModContent').innerHTML = isBase
+        ? '据 <span class="tc-old">普通季度例行更新</span><span class="tc-new"><span class="cap cap-evt cap-tc-new">⚡ Form 10-K/A 财务重述风险</span></span> 显示，主体在 Q1 存在短期流动资金缺口，并与 <span class="cap cap-ent">⬡ BURU (Nuburu Inc.)</span> 建立 <span class="cap cap-tc-old">◇ 常规披露延迟</span><span class="cap cap-tc-new">◇ 财报重述叠加高管迟报</span> <span class="cap cap-obs">◉ 10-K/A P.14</span>。'
+        : '据 <span class="cap cap-evt">⚡ Form 10-K/A 财务重述风险</span> 显示，主体在 Q1 存在短期流动资金缺口，并与 <span class="cap cap-ent">⬡ BURU (Nuburu Inc.)</span> 建立 <span class="cap cap-tc-old">◇ 合并待核查声明</span><span class="cap cap-tc-new">◇ 财报重述叠加高管迟报</span> <span class="cap cap-obs">◉ 10-K/A P.14</span>。';
+    }
+
+    const addBlock = document.getElementById('paraAddBlock');
+    const addHead = document.getElementById('paraAddHeading');
+    const addBadge = document.getElementById('paraAddBadge');
+    if (isBase) {
+      addBlock.className = 'para-block added';
+      addHead.style.color = 'var(--sig-sage-hi)';
+      addHead.textContent = '## 跨目录合规参照（描图新增）';
+      addBadge.className = 'badge b-sage';
+      addBadge.textContent = '+ 描图新增段';
+    } else {
+      addBlock.className = 'para-block';
+      addHead.style.color = 'var(--text-secondary)';
+      addHead.textContent = '## 跨目录合规参照（v2 已引入 · 本版未改）';
+      addBadge.className = 'badge b-slate';
+      addBadge.textContent = '相对 v2 未改动';
+    }
+
+    if (!delRestored) {
+      document.getElementById('delMarkerText').textContent = isBase
+        ? '⊘ 已删除 1 段（相对底图 v4 · 含 1 条旧内幕声明）'
+        : '⊘ 已删除 1 段（相对上一版本 v2 · v3 确认撤回旧内幕声明）';
+    }
+    renderDiffView();
+    toast(isBase ? '对比基线已切换为：底图 v4' : '对比基线已切换为：上一版本 v2');
+  }
+
+  function toggleDeletedBlock() {
+    delExpanded = !delExpanded;
+    document.getElementById('delGhostBlock').hidden = !delExpanded;
+    document.getElementById('btnToggleDel').textContent = delExpanded ? '[收起]' : '[展开查看]';
+  }
+
+  function restoreDeletedSection() {
+    delRestored = true;
+    const wrap = document.getElementById('delSectionWrap');
+    wrap.outerHTML = `
+      <div class="para-block modified" id="restoredParaBlock">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+          <h2 style="margin:0; font-size:15px; color:var(--sig-amber-hi);">## 历史关联方声明（已从描图恢复）</h2>
+          <span class="badge b-amber">↺ 已恢复段落</span>
+        </div>
+        <div contenteditable="true" oninput="markDirty()">
+          主体于 2022-08 曾与 <span class="cap cap-ent">⬡ 旧关联方 Alpha</span> 签署过历史内幕顾问协议，建立 <span class="cap cap-clm">◇ 旧内幕关联 · 2022-08</span>（已恢复至 Working Buffer，待复核）。
+        </div>
+      </div>`;
+    markDirty();
+    renderDiffView();
+    toast('↺ 已恢复已删除段落至实时编辑器（暂存 Working Buffer）');
+  }
+
+  function renderDiffView() {
+    const isBase = currentBaseline === 'base_v4';
+    const title = isBase ? '底图 v4 → 描图纸 v3 段落级差异' : '上一版本 v2 → 描图纸 v3 段落级差异';
+    const countBadge = isBase ? (delRestored ? '2 处变更' : '3 处变更') : (delRestored ? '1 处变更' : '2 处变更');
+    const beforeLabel = isBase ? '改前 (底图 v4)' : '改前 (上一版本 v2)';
+
+    const deletedBlockHtml = delRestored ? '' : `
+      <div style="display:flex; flex-direction:column; gap:5px;">
+        <div style="font-family:var(--font-mono); font-size:11px; color:#DF7B7E; font-weight:700;">[已删除段落] ## 历史关联方声明</div>
+        <div class="diff-line-del">
+          - 主体于 2022-08 曾与 ⬡ 旧关联方 Alpha 签署过历史内幕顾问协议，建立 ◇ 旧内幕关联 · 2022-08 [已撤回]，因超过 36 个月未续期已在描图纸中标记删除。
+        </div>
+      </div>`;
+
+    const modifiedBlockHtml = modRestored ? '' : (isBase ? `
+      <div style="display:flex; flex-direction:column; gap:6px;">
+        <div style="font-family:var(--font-mono); font-size:11px; color:var(--sig-amber-hi); font-weight:700;">[已修改段落 · 逐词/胶囊对比] ## 2025Q1 异常披露与供应链更新</div>
+        <div class="diff-split">
+          <div class="diff-pane diff-pane-before">
+            <div style="font-family:var(--font-mono); font-size:10.5px; color:#DF7B7E; font-weight:700;">${beforeLabel}</div>
+            <div>据 <span class="tc-old">普通季度例行更新</span> 显示，主体在 Q1 存在短期流动资金缺口，并与 <span class="cap cap-ent">⬡ BURU (Nuburu Inc.)</span> 建立 <span class="cap cap-tc-old">◇ 常规披露延迟</span> <span class="cap cap-obs">◉ 10-K/A P.14</span>。</div>
+          </div>
+          <div class="diff-pane diff-pane-after">
+            <div style="font-family:var(--font-mono); font-size:10.5px; color:var(--sig-sage-hi); font-weight:700;">改后 (描图 v3)</div>
+            <div>据 <span class="tc-new"><span class="cap cap-evt cap-tc-new">⚡ Form 10-K/A 财务重述风险</span></span> 显示，主体在 Q1 存在短期流动资金缺口，并与 <span class="cap cap-ent">⬡ BURU (Nuburu Inc.)</span> 建立 <span class="cap cap-tc-new">◇ 财报重述叠加高管迟报</span> <span class="cap cap-obs">◉ 10-K/A P.14</span>。</div>
+          </div>
+        </div>
+      </div>` : `
+      <div style="display:flex; flex-direction:column; gap:6px;">
+        <div style="font-family:var(--font-mono); font-size:11px; color:var(--sig-amber-hi); font-weight:700;">[v3 拆分修订 · 逐词/胶囊对比] ## 2025Q1 异常披露与供应链更新</div>
+        <div class="diff-split">
+          <div class="diff-pane diff-pane-before">
+            <div style="font-family:var(--font-mono); font-size:10.5px; color:#DF7B7E; font-weight:700;">${beforeLabel}</div>
+            <div>据 <span class="cap cap-evt">⚡ Form 10-K/A 财务重述风险</span> 显示，主体在 Q1 存在短期流动资金缺口，并与 <span class="cap cap-ent">⬡ BURU (Nuburu Inc.)</span> 建立 <span class="cap cap-tc-old">◇ 合并待核查声明</span> <span class="cap cap-obs">◉ 10-K/A P.14</span>。</div>
+          </div>
+          <div class="diff-pane diff-pane-after">
+            <div style="font-family:var(--font-mono); font-size:10.5px; color:var(--sig-sage-hi); font-weight:700;">改后 (描图 v3)</div>
+            <div>据 <span class="cap cap-evt">⚡ Form 10-K/A 财务重述风险</span> 显示，主体在 Q1 存在短期流动资金缺口，并与 <span class="cap cap-ent">⬡ BURU (Nuburu Inc.)</span> 建立 <span class="cap cap-tc-new">◇ 财报重述叠加高管迟报</span> <span class="cap cap-obs">◉ 10-K/A P.14</span>。</div>
+          </div>
+        </div>
+      </div>`);
+
+    const addedBlockHtml = isBase ? `
+      <div style="display:flex; flex-direction:column; gap:5px;">
+        <div style="font-family:var(--font-mono); font-size:11px; color:var(--sig-sage-hi); font-weight:700;">[新增段落] ## 跨目录合规参照</div>
+        <div class="diff-line-add">+ 已关联外部法务目录 /legal/contracts 的 ⬡ 审计师更换通知 [只读参照]，仅建立跨目录关联边，未修改对方目录正文。</div>
+      </div>` : '';
+
+    document.getElementById('modeDiff').innerHTML = `
+      <div class="box">
+        <div class="box-head"><span>${title}</span><span class="badge b-amber">${countBadge}</span></div>
+        <div style="padding:12px; display:flex; flex-direction:column; gap:12px;">
+          ${deletedBlockHtml}
+          ${modifiedBlockHtml}
+          ${addedBlockHtml}
+        </div>
+      </div>`;
+  }
+
+  function markDirty() {
+    document.getElementById('bufferStatusBadge').textContent = '● 暂存中 · Working Buffer 未生成 Checkpoint';
+  }
+
+  function saveCheckpoint() {
+    ovVer += 1;
+    document.getElementById('ovTopVer').textContent = '待审批 v' + ovVer;
+    document.getElementById('inspCheckpointVer').textContent = 'v' + ovVer;
+    document.getElementById('bufferStatusBadge').textContent = `✓ 已保存描图版本 v${ovVer} · 未合入底图`;
+    toast(`✓ 已保存描图纸 Checkpoint：v${ovVer}`);
+  }
+
+  function restoreEntry() {
+    document.getElementById('bufferStatusBadge').textContent = '↺ 已还原此词条至底图 v4';
+    toast('↺ 已将当前词条还原至底图 v4 状态（仅影响此词条）');
+  }
+
+  function openCreateOverlayModal() { document.getElementById('createOverlayModal').hidden = false; }
+  function closeCreateOverlayModal() { document.getElementById('createOverlayModal').hidden = true; }
+  function pickKind(kind, glyph, btn) {
+    pickedKind = { kind, glyph };
+    document.querySelectorAll('.kind-card').forEach(c => c.classList.remove('active'));
+    btn.classList.add('active');
+  }
+
+  function confirmCreateOverlayObj() {
+    const name = document.getElementById('newOvObjName').value.trim();
+    if (!name) return;
+    const id = 'ov_new_' + Date.now();
+    treeItems.unshift({ id, glyph: pickedKind.glyph, name, mark: '+', markCls: 'ov-add', badge: '+ 描图新建', active: true });
+    treeItems.forEach((it, idx) => { if (idx > 0) it.active = false; });
+    closeCreateOverlayModal();
+    selectTreeItem(id);
+    toast(`✓ 已在描图纸新建 ${pickedKind.glyph} ${name}（未修改底图）`);
+  }
+
+  function toggleWsConsole() {
+    const open = document.getElementById('shellRoot').classList.toggle('ws-open');
+    document.getElementById('wsToggleLabel').textContent = open ? '▾ 收起事件流' : '▴ 展开事件流';
+  }
+
+  renderTree();
+  renderDiffView();
+</script>
+</body>
+</html>

@@ -1,0 +1,660 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>S8-04 知识库描图纸入口与新建弹窗 — ERYA // 尔雅</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+SC:wght@400;500;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-void: #0F1722;
+      --bg-surface: #151E2C;
+      --bg-elevated: #1B2638;
+      --bg-inset: #121A26;
+      --border-subtle: #222F42;
+      --border-strong: #2F3F57;
+      --reticle: #5A6F8C;
+      --text-primary: #C2CCD9;
+      --text-secondary: #8C9BAE;
+      --text-muted: #8394A9;
+      --sig-crimson: #9E3E42;
+      --sig-crimson-hi: #DF7B7E;
+      --sig-crimson-tint: rgba(158, 62, 66, 0.16);
+      --sig-amber: #9A7838;
+      --sig-amber-hi: #DFB564;
+      --sig-amber-tint: rgba(154, 120, 56, 0.16);
+      --sig-sage: #427562;
+      --sig-sage-hi: #7EC4A7;
+      --sig-sage-tint: rgba(66, 117, 98, 0.18);
+      --sig-ice: #4D7396;
+      --sig-ice-hi: #8DB4D6;
+      --sig-ice-tint: rgba(77, 115, 150, 0.16);
+      --sig-agent: #3B8EA5;
+      --sig-agent-hi: #6EC4DC;
+      --sig-slate: #64748B;
+      --sig-slate-tint: rgba(100, 116, 139, 0.16);
+      --font-display: 'Chakra Petch', 'Noto Sans SC', sans-serif;
+      --font-body: 'IBM Plex Sans', 'Noto Sans SC', sans-serif;
+      --font-mono: 'JetBrains Mono', 'Noto Sans SC', monospace;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; border-radius: 0; }
+    [hidden] { display: none !important; }
+    * { scrollbar-width: thin; scrollbar-color: #2F3F57 #0F1722; }
+    *::-webkit-scrollbar { width: 6px; height: 6px; }
+    *::-webkit-scrollbar-track { background: #0F1722; }
+    *::-webkit-scrollbar-thumb { background: #2F3F57; }
+
+    html, body {
+      margin: 0; padding: 0; width: 1440px; height: 960px; overflow: hidden;
+      background: var(--bg-void); color: var(--text-primary);
+      font-family: var(--font-body); font-weight: 500; font-size: 13px; line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+    button, input, textarea, select { font-family: inherit; }
+    .tabular { font-variant-numeric: tabular-nums; }
+    @keyframes samaritan-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.88; } }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; transition: none !important; }
+    }
+
+    .shell-root {
+      position: relative; width: 1440px; height: 960px;
+      display: grid; grid-template-rows: 44px 1fr 34px;
+      background: var(--bg-void); border: 1px solid var(--border-subtle);
+    }
+    .shell-root.ws-open { grid-template-rows: 44px 1fr 176px; }
+
+    /* TOP HUD (44px) - MAIN BRANCH 3-TAB SHELL */
+    .top-hud {
+      height: 44px; background: var(--bg-surface); border-bottom: 1px solid var(--border-strong);
+      display: flex; align-items: center; justify-content: space-between; padding: 0 12px; gap: 8px;
+      position: relative; z-index: 30;
+    }
+    .hud-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .brand-mark {
+      display: flex; align-items: center; gap: 6px; font-family: var(--font-display);
+      font-weight: 700; font-size: 14px; letter-spacing: 0.05em; color: var(--text-primary);
+      padding-right: 10px; border-right: 1px solid var(--border-subtle); white-space: nowrap;
+    }
+    .tri { color: var(--sig-crimson-hi); display: inline-block; }
+    .tri-pulse { animation: samaritan-pulse 2.4s ease-in-out infinite; }
+    .hud-hist { display: inline-flex; align-items: center; gap: 3px; }
+    .hist-btn {
+      width: 24px; height: 24px; padding: 0; display: inline-flex; align-items: center; justify-content: center;
+      background: var(--bg-inset); border: 1px solid var(--border-strong); color: var(--text-secondary);
+      font-size: 12px; cursor: pointer;
+    }
+    .hist-btn:hover { border-color: var(--sig-ice-hi); color: #DCE5F0; }
+    .cmdk-trigger {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      width: 156px; height: 28px; padding: 0 8px; background: var(--bg-inset);
+      border: 1px solid var(--border-strong); color: var(--text-muted); font-size: 11.5px; cursor: pointer; white-space: nowrap;
+    }
+    .keycap {
+      font-family: var(--font-mono); font-size: 10px; font-weight: 700; color: var(--text-secondary);
+      background: var(--bg-elevated); border: 1px solid var(--border-strong); padding: 1px 5px;
+    }
+    .hud-nav { display: flex; align-items: center; height: 44px; gap: 2px; }
+    .hud-tab {
+      height: 44px; padding: 0 13px; display: inline-flex; align-items: center; gap: 6px;
+      font-size: 12.5px; font-weight: 600; color: var(--text-secondary);
+      border: none; border-bottom: 2px solid transparent; background: transparent; cursor: pointer; white-space: nowrap;
+    }
+    .hud-tab.active { color: var(--text-primary); border-bottom-color: var(--sig-ice-hi); background: rgba(77, 115, 150, 0.12); }
+    .hud-badge {
+      font-family: var(--font-mono); font-size: 10px; font-weight: 700; padding: 1px 5px;
+      background: var(--sig-amber-tint); color: var(--sig-amber-hi); border: 1px solid var(--sig-amber);
+    }
+    .hud-right { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+    .hud-btn {
+      height: 28px; padding: 0 9px; background: var(--bg-elevated); border: 1px solid var(--border-strong);
+      color: var(--text-primary); font-size: 11.5px; font-weight: 600; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
+    }
+    .hud-btn:hover { border-color: var(--sig-ice-hi); }
+    .hud-btn-create { border-color: var(--sig-sage); background: var(--sig-sage-tint); color: var(--sig-sage-hi); font-weight: 700; }
+    .hud-btn-overlay { border-color: var(--sig-ice); background: var(--sig-ice-tint); color: var(--sig-ice-hi); font-weight: 700; }
+    .live-pill {
+      height: 28px; padding: 0 8px; background: var(--bg-inset); border: 1px solid var(--border-subtle);
+      color: var(--sig-sage-hi); font-family: var(--font-mono); font-size: 10.5px; font-weight: 600;
+      display: inline-flex; align-items: center; gap: 5px;
+    }
+    .live-dot { width: 6px; height: 6px; background: var(--sig-sage-hi); display: inline-block; }
+    .user-chip {
+      height: 28px; padding: 0 9px; background: var(--bg-inset); border: 1px solid var(--border-strong);
+      color: var(--text-primary); font-size: 11.5px; font-weight: 600;
+      display: inline-flex; align-items: center; gap: 6px;
+    }
+    .sq-human { display: inline-block; width: 7px; height: 7px; background: var(--sig-ice-hi); }
+
+    /* OVERLAY SWITCHER DROPDOWN */
+    .ov-dropdown-wrap { position: relative; }
+    .ov-dropdown {
+      position: absolute; top: 34px; right: 0; width: 320px; z-index: 70;
+      background: var(--bg-elevated); border: 1px solid var(--sig-ice-hi);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55); display: flex; flex-direction: column;
+    }
+    .ov-dd-head {
+      padding: 8px 11px; background: var(--bg-surface); border-bottom: 1px solid var(--border-strong);
+      font-family: var(--font-mono); font-size: 10.5px; color: var(--text-secondary);
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    .ov-dd-item {
+      padding: 9px 11px; border-bottom: 1px solid var(--border-subtle); cursor: pointer;
+      display: flex; flex-direction: column; gap: 3px; text-align: left; background: transparent; border-left: 3px solid transparent;
+      color: var(--text-primary); border-right: none; border-top: none; width: 100%;
+    }
+    .ov-dd-item:hover { background: rgba(77, 115, 150, 0.14); }
+    .ov-dd-item.active { border-left-color: var(--sig-ice-hi); background: rgba(77, 115, 150, 0.10); }
+    .ov-dd-foot {
+      padding: 8px 11px; background: var(--bg-inset); display: flex; justify-content: space-between; align-items: center;
+    }
+
+    /* COMMON BADGES & BUTTONS */
+    .badge {
+      display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px;
+      font-family: var(--font-mono); font-size: 10px; font-weight: 700; line-height: 1.25;
+      border: 1px solid transparent; white-space: nowrap;
+    }
+    .b-sage { color: var(--sig-sage-hi); background: var(--sig-sage-tint); border-color: var(--sig-sage); }
+    .b-amber { color: var(--sig-amber-hi); background: var(--sig-amber-tint); border-color: var(--sig-amber); }
+    .b-crimson { color: var(--sig-crimson-hi); background: var(--sig-crimson-tint); border-color: var(--sig-crimson); }
+    .b-ice { color: var(--sig-ice-hi); background: var(--sig-ice-tint); border-color: var(--sig-ice); }
+    .b-slate { color: var(--text-secondary); background: var(--sig-slate-tint); border-color: var(--sig-slate); }
+    .b-agent { color: var(--sig-agent-hi); background: rgba(59, 142, 165, 0.14); border-color: var(--sig-agent); }
+
+    .btn {
+      height: 28px; padding: 0 10px; display: inline-flex; align-items: center; gap: 5px;
+      background: var(--bg-elevated); border: 1px solid var(--border-strong); color: var(--text-primary);
+      font-size: 11.5px; font-weight: 600; cursor: pointer; white-space: nowrap;
+    }
+    .btn:hover:not(:disabled) { border-color: var(--sig-ice-hi); }
+    .btn-sm { height: 24px; padding: 0 8px; font-size: 11px; }
+    .btn-sage-solid { background: #366453; border-color: var(--sig-sage-hi); color: #ECF6F2; font-weight: 700; }
+    .btn-sage-solid:hover { background: #427562; }
+    .btn-ice { background: var(--sig-ice-tint); border-color: var(--sig-ice); color: var(--sig-ice-hi); }
+    .btn-crimson { background: var(--sig-crimson-tint); border-color: var(--sig-crimson); color: var(--sig-crimson-hi); }
+
+    /* MAIN SPLIT: PERSISTENT LEFT DirectoryNavSidebar (268px) + RIGHT EXPLORER */
+    .main-split { display: grid; grid-template-columns: 268px 1fr; min-height: 0; overflow: hidden; }
+
+    /* LEFT SIDEBAR */
+    .dir-sidebar {
+      background: var(--bg-surface); border-right: 1px solid var(--border-strong);
+      display: flex; flex-direction: column; min-height: 0;
+    }
+    .dir-side-head {
+      padding: 10px 12px; background: var(--bg-inset); border-bottom: 1px solid var(--border-subtle);
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .dir-tree { flex: 1; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 3px; }
+    .dir-group-label {
+      padding: 6px 8px 2px 8px; font-family: var(--font-mono); font-size: 10px; font-weight: 700;
+      color: var(--text-muted); letter-spacing: 0.06em; text-transform: uppercase;
+    }
+    .dir-item {
+      padding: 7px 9px; display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      font-size: 12px; color: var(--text-secondary); cursor: pointer; border-left: 2px solid transparent;
+      background: transparent; border-top: none; border-right: none; border-bottom: none; text-align: left; width: 100%;
+    }
+    .dir-item:hover { background: var(--bg-elevated); color: var(--text-primary); }
+    .dir-item.active { background: var(--bg-elevated); color: #DCE5F0; border-left-color: var(--sig-ice-hi); font-weight: 600; }
+
+    /* RIGHT DIRECTORY EXPLORER PANE */
+    .explorer-pane {
+      background: var(--bg-void); display: flex; flex-direction: column; min-width: 0; overflow: hidden;
+    }
+    .space-header {
+      padding: 12px 20px; background: var(--bg-surface); border-bottom: 1px solid var(--border-strong);
+      display: flex; align-items: center; justify-content: space-between; gap: 14px;
+    }
+    .space-tabs {
+      padding: 0 20px; background: var(--bg-inset); border-bottom: 1px solid var(--border-strong);
+      display: flex; align-items: center; gap: 4px; height: 38px; flex-shrink: 0;
+    }
+    .sp-tab {
+      height: 38px; padding: 0 12px; border: none; border-bottom: 2px solid transparent;
+      background: transparent; color: var(--text-secondary); font-size: 12px; font-weight: 600;
+      cursor: pointer; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+    }
+    .sp-tab:hover { color: var(--text-primary); }
+    .sp-tab.active { color: #DCE5F0; border-bottom-color: var(--sig-ice-hi); background: rgba(77, 115, 150, 0.1); }
+
+    .explorer-body { flex: 1; overflow-y: auto; padding: 16px 20px; display: flex; flex-direction: column; gap: 14px; }
+    .filter-strip {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 8px 12px; background: var(--bg-surface); border: 1px solid var(--border-subtle);
+    }
+    .status-pills { display: flex; align-items: center; gap: 6px; }
+    .s-pill {
+      height: 24px; padding: 0 9px; background: var(--bg-inset); border: 1px solid var(--border-strong);
+      color: var(--text-secondary); font-size: 11px; font-weight: 600; cursor: pointer;
+    }
+    .s-pill.active { background: var(--sig-ice-tint); border-color: var(--sig-ice-hi); color: #DCE5F0; }
+
+    /* OVERLAY LIST CARDS */
+    .ov-list { display: flex; flex-direction: column; gap: 10px; }
+    .ov-card {
+      background: var(--bg-surface); border: 1px solid var(--border-strong); border-left: 3px solid var(--sig-ice);
+      padding: 13px 16px; display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    }
+    .ov-card.st-draft { border-left-color: var(--sig-ice-hi); }
+    .ov-card.st-pending { border-left-color: var(--sig-amber-hi); }
+    .ov-card.st-merged { border-left-color: var(--sig-sage-hi); }
+    .ov-card.st-discarded { border-left-color: var(--sig-slate); background: #121A26; }
+    .ov-card-main { display: flex; flex-direction: column; gap: 6px; min-width: 0; flex: 1; }
+    .ov-card-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+
+    /* NEW OVERLAY MODAL */
+    .modal-backdrop {
+      position: absolute; inset: 0; background: rgba(9, 14, 21, 0.76);
+      display: flex; align-items: center; justify-content: center; z-index: 60;
+    }
+    .modal-card {
+      width: 560px; background: var(--bg-elevated); border: 1px solid var(--sig-ice);
+      display: flex; flex-direction: column; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6);
+    }
+    .modal-head {
+      padding: 10px 14px; background: var(--bg-surface); border-bottom: 1px solid var(--border-strong);
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .field-label {
+      font-family: var(--font-mono); font-size: 10.5px; font-weight: 700; color: var(--text-secondary);
+      display: block; margin-bottom: 5px;
+    }
+    .field-input {
+      width: 100%; padding: 7px 10px; background: var(--bg-inset); border: 1px solid var(--border-strong);
+      color: #DCE5F0; font-size: 12.5px;
+    }
+
+    /* WS CONSOLE & TOAST */
+    .ws-console { background: var(--bg-surface); border-top: 1px solid var(--border-strong); display: flex; flex-direction: column; overflow: hidden; }
+    .ws-bar {
+      height: 34px; padding: 0 12px; display: flex; align-items: center; justify-content: space-between;
+      font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary); cursor: pointer; flex-shrink: 0;
+    }
+    .ws-dot { display: inline-block; width: 7px; height: 7px; background: var(--sig-sage-hi); margin-right: 6px; }
+    .ws-log {
+      flex: 1; overflow-y: auto; background: var(--bg-inset); border-top: 1px solid var(--border-subtle);
+      padding: 6px 12px; font-family: var(--font-mono); font-size: 11px; line-height: 1.55; color: var(--text-secondary);
+    }
+    .toast {
+      position: absolute; right: 18px; bottom: 46px; z-index: 80; padding: 8px 14px;
+      background: var(--bg-elevated); border: 1px solid var(--sig-sage-hi); border-left: 4px solid var(--sig-sage-hi);
+      color: #DCE5F0; font-size: 12px; font-weight: 600; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    }
+  </style>
+</head>
+<body>
+<div class="shell-root" id="shellRoot">
+  <!-- 1. TOP HUD (44px) - CONSOLIDATED 3-TAB SHELL -->
+  <header class="top-hud">
+    <div class="hud-left">
+      <div class="brand-mark"><span class="tri tri-pulse">▲</span><span>ERYA // 尔雅</span></div>
+      <div class="hud-hist" aria-label="视图历史">
+        <button class="hist-btn" type="button" title="后退" onclick="toast('已返回上一视图')">←</button>
+        <button class="hist-btn" type="button" title="前进" onclick="toast('已前进至下一视图')">→</button>
+      </div>
+      <button class="cmdk-trigger" type="button" onclick="toast('⌘K 全局检索（支持按目录/描图纸过滤）')">
+        <span>检索</span><span class="keycap">⌘K</span>
+      </button>
+      <nav class="hud-nav" aria-label="核心工作区">
+        <button class="hud-tab active" type="button">知识库</button>
+        <button class="hud-tab" type="button" onclick="toast('切换至：S8-01 关联图谱与描图叠影')">关联图谱</button>
+        <button class="hud-tab" type="button" onclick="toast('切换至：S8-03 审查与待办收件箱')">审查与待办 <span class="hud-badge tabular">6</span></button>
+      </nav>
+    </div>
+
+    <div class="hud-right">
+      <div class="ov-dropdown-wrap">
+        <button class="hud-btn hud-btn-overlay" id="ovSwitcherBtn" type="button" onclick="toggleOvDropdown()">
+          <span id="ovSwitcherLabel">◫ 主底图 (2) ▾</span>
+        </button>
+        <div class="ov-dropdown" id="ovDropdown" hidden>
+          <div class="ov-dd-head">
+            <span>视图层切换 · /markets/us-sec</span>
+            <span class="badge b-ice">rev 4</span>
+          </div>
+          <button class="ov-dd-item active" type="button" onclick="selectOverlayLayer('base', '◫ 主底图 (2) ▾')">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <strong style="font-size:12px;">✓ 主底图 (Production)</strong>
+              <span class="badge b-sage">当前视图</span>
+            </div>
+            <span style="font-size:11px; color:var(--text-secondary);">rev 4 · 802 实体 · 2,410 声明</span>
+          </button>
+          <button class="ov-dd-item" type="button" onclick="selectOverlayLayer('ov-8f2a1c', '◫ 描图纸: SEC 2025Q1 ▾')">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <strong style="font-size:12px;">◫ SEC 2025Q1 批量导入</strong>
+              <span class="badge b-amber">待审批 v3</span>
+            </div>
+            <span style="font-size:11px; color:var(--text-secondary);">+200 实体 · +840 声明 · +310 关系</span>
+          </button>
+          <button class="ov-dd-item" type="button" onclick="selectOverlayLayer('ov-3c9b04', '◫ 描图纸: 供应链核验 ▾')">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <strong style="font-size:12px;">◫ Q1 供应链交叉核验草稿</strong>
+              <span class="badge b-ice">草稿 v1</span>
+            </div>
+            <span style="font-size:11px; color:var(--text-secondary);">+14 实体 · +42 声明 · +18 关系</span>
+          </button>
+          <div class="ov-dd-foot">
+            <button class="btn btn-sm btn-sage-solid" type="button" onclick="openNewOverlayModal()">+ 新建描图纸...</button>
+            <button class="btn btn-sm" type="button" onclick="toggleOvDropdown()">关闭</button>
+          </div>
+        </div>
+      </div>
+
+      <button class="hud-btn hud-btn-create" type="button" onclick="toast('+ 新建词条弹窗（在当前视图写入）')">+ 新建词条</button>
+      <button class="hud-btn" type="button" onclick="toast('🔑 当前生效委托凭据：▲ sec-import-agent')">🔑 委托凭据</button>
+      <div class="live-pill"><span class="live-dot"></span><span>实时 · 已连接</span></div>
+      <div class="user-chip"><span class="sq-human"></span><span>林知夏 (Owner)</span></div>
+    </div>
+  </header>
+
+  <!-- 2. MAIN WORKSPACE: PERSISTENT DirectoryNavSidebar + DIRECTORY EXPLORER -->
+  <main class="main-split">
+    <!-- PERSISTENT LEFT DirectoryNavSidebar -->
+    <aside class="dir-sidebar" aria-label="目录导航侧栏">
+      <div class="dir-side-head">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <span style="font-family:var(--font-mono); font-size:11px; font-weight:700; color:#DCE5F0;">📁 目录空间树</span>
+          <span class="badge b-sage">5 个目录</span>
+        </div>
+        <input type="text" placeholder="过滤目录路径..." oninput="toast('已按路径过滤：' + this.value)" style="width:100%; height:26px; padding:0 8px; background:var(--bg-surface); border:1px solid var(--border-strong); color:#DCE5F0; font-size:11.5px;" />
+      </div>
+      <div class="dir-tree">
+        <div class="dir-group-label">资本市场域 (/markets)</div>
+        <button class="dir-item active" type="button" onclick="selectSpace('/markets/us-sec', this)">
+          <span>📂 /markets/us-sec</span>
+          <span class="badge b-ice">◫ 2</span>
+        </button>
+        <button class="dir-item" type="button" onclick="selectSpace('/markets/hkex', this)">
+          <span>📂 /markets/hkex</span>
+          <span class="badge b-slate">0</span>
+        </button>
+
+        <div class="dir-group-label">法务与合规 (/legal)</div>
+        <button class="dir-item" type="button" onclick="selectSpace('/legal/contracts', this)">
+          <span>📂 /legal/contracts</span>
+          <span class="badge b-slate">◫ 1</span>
+        </button>
+
+        <div class="dir-group-label">自动化管线 (/ops)</div>
+        <button class="dir-item" type="button" onclick="selectSpace('/ops/sec-pipeline', this)">
+          <span>📂 /ops/sec-pipeline</span>
+          <span class="badge b-slate">0</span>
+        </button>
+
+        <div class="dir-group-label">系统根空间</div>
+        <button class="dir-item" type="button" onclick="selectSpace('/root', this)">
+          <span>📂 /root (全局词典)</span>
+          <span class="badge b-slate">0</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- RIGHT PANE: DIRECTORY EXPLORER -->
+    <section class="explorer-pane">
+      <div class="space-header">
+        <div style="display:flex; flex-direction:column; gap:3px;">
+          <div style="display:flex; align-items:center; gap:8px;">
+            <h1 id="spaceTitle" style="margin:0; font-family:var(--font-display); font-size:18px; color:#DCE5F0;">/markets/us-sec</h1>
+            <span class="badge b-ice">底图 rev 4</span>
+            <span class="badge b-amber" id="activeOvCountBadge">◫ 2 个进行中描图纸</span>
+          </div>
+          <span style="font-size:12px; color:var(--text-secondary);">美股 SEC 10-K / 10-Q 披露实体、异常事件与供应链声明知识空间</span>
+        </div>
+        <div style="display:flex; align-items:center; gap:8px;">
+          <button class="btn" type="button" onclick="toast('已刷新 /markets/us-sec 描图纸状态')">↻ 刷新</button>
+          <button class="btn btn-sage-solid" id="btnHeaderNewOverlay" type="button" onclick="openNewOverlayModal()">+ 新建描图纸</button>
+        </div>
+      </div>
+
+      <!-- DIRECTORY EXPLORER TABS -->
+      <div class="space-tabs" role="tablist">
+        <button class="sp-tab" type="button" onclick="switchSpaceTab('entities', this)">实体 <span class="badge b-slate">802</span></button>
+        <button class="sp-tab" type="button" onclick="switchSpaceTab('claims', this)">声明 <span class="badge b-slate">2,410</span></button>
+        <button class="sp-tab" type="button" onclick="switchSpaceTab('rules', this)">规则 <span class="badge b-slate">14</span></button>
+        <button class="sp-tab active" type="button" onclick="switchSpaceTab('overlays', this)">描图纸 <span class="badge b-ice" id="tabOvCount">(2)</span></button>
+        <button class="sp-tab" type="button" onclick="switchSpaceTab('members', this)">人类成员 <span class="badge b-slate">4</span></button>
+        <button class="sp-tab" type="button" onclick="switchSpaceTab('agents', this)">智能体 <span class="badge b-agent">2</span></button>
+        <button class="sp-tab" type="button" onclick="switchSpaceTab('settings', this)">设置</button>
+      </div>
+
+      <!-- EXPLORER BODY: OVERLAYS TAB -->
+      <div class="explorer-body" id="overlaysBody">
+        <div class="filter-strip">
+          <div class="status-pills">
+            <button class="s-pill active" type="button" onclick="filterOverlays('all', this)">全部 (<span id="cntAll">4</span>)</button>
+            <button class="s-pill" type="button" onclick="filterOverlays('draft', this)">草稿 (<span id="cntDraft">1</span>)</button>
+            <button class="s-pill" type="button" onclick="filterOverlays('pending', this)">待审批 (<span id="cntPending">1</span>)</button>
+            <button class="s-pill" type="button" onclick="filterOverlays('merged', this)">已合入 (1)</button>
+            <button class="s-pill" type="button" onclick="filterOverlays('discarded', this)">已撤销 (1)</button>
+          </div>
+          <span style="font-family:var(--font-mono); font-size:11px; color:var(--text-muted);">描图纸改动独立隔离于 Working Buffer，Apply 审批前不污染主底图</span>
+        </div>
+
+        <div class="ov-list" id="overlayList"></div>
+      </div>
+
+      <!-- OTHER TABS PLACEHOLDER -->
+      <div class="explorer-body" id="otherTabBody" hidden>
+        <div class="ov-card">
+          <div class="ov-card-main">
+            <strong id="otherTabTitle" style="font-size:14px; color:#DCE5F0;">实体列表视图</strong>
+            <span style="font-size:12px; color:var(--text-secondary);">当前正在预览 /markets/us-sec 目录空间，点击上方「描图纸 (2)」标签可返回描图纸管理与新建入口。</span>
+          </div>
+          <button class="btn btn-ice" type="button" onclick="switchSpaceTab('overlays', document.querySelectorAll('.sp-tab')[3])">返回描图纸列表</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- NEW OVERLAY MODAL (TOGGLEABLE) -->
+  <div class="modal-backdrop" id="newOverlayModal" hidden>
+    <div class="modal-card" role="dialog" aria-labelledby="newOvModalTitle">
+      <div class="modal-head">
+        <strong id="newOvModalTitle" style="font-family:var(--font-display); font-size:14.5px; color:#DCE5F0;">◫ 新建描图纸 (Tracing Overlay)</strong>
+        <button class="btn btn-sm" type="button" onclick="closeNewOverlayModal()">✕ 关闭</button>
+      </div>
+      <div style="padding:14px; display:flex; flex-direction:column; gap:12px;">
+        <div>
+          <label class="field-label" for="ovTargetSpace">目标目录空间 (Target Space)</label>
+          <select id="ovTargetSpace" class="field-input">
+            <option value="/markets/us-sec" selected>/markets/us-sec (美股 SEC 披露空间 · 底图 rev 4)</option>
+            <option value="/markets/hkex">/markets/hkex (港交所披露空间 · 底图 rev 2)</option>
+            <option value="/legal/contracts">/legal/contracts (法务合规合同空间 · 底图 rev 7)</option>
+            <option value="/ops/sec-pipeline">/ops/sec-pipeline (自动化管线空间 · 底图 rev 1)</option>
+          </select>
+        </div>
+        <div>
+          <label class="field-label" for="ovTitleInput">描图纸标题</label>
+          <input id="ovTitleInput" class="field-input" type="text" placeholder="例如：2025Q2 生物医药并购披露抽取" value="2025Q2 生物医药并购披露核验" />
+        </div>
+        <div>
+          <label class="field-label" for="ovDescInput">描图说明 (支持 Markdown)</label>
+          <textarea id="ovDescInput" class="field-input" rows="4" style="font-family:var(--font-mono); font-size:12px; line-height:1.55;">- 目标：核验 `Form 8-K` 并购事件与关联实体供应链边
+- 约束：仅在描图纸沙盒演进，完成 Dry-Run 推理无冲突后提交 Apply</textarea>
+        </div>
+        <div style="padding:8px 10px; background:var(--bg-inset); border:1px solid var(--border-subtle); font-size:11.5px; color:var(--text-secondary);">
+          创建后将基于 <code style="color:var(--sig-ice-hi);">/markets/us-sec (rev 4)</code> 挂载独立 Working Buffer，支持随时在图谱叠影与词条编辑间切换。
+        </div>
+      </div>
+      <div style="padding:10px 14px; background:var(--bg-surface); border-top:1px solid var(--border-strong); display:flex; justify-content:flex-end; gap:8px;">
+        <button class="btn" type="button" onclick="closeNewOverlayModal()">取消</button>
+        <button class="btn btn-sage-solid" type="button" onclick="createOverlayAndEnter()">创建并进入图谱叠影 →</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- BOTTOM COLLAPSIBLE WS CONSOLE -->
+  <footer class="ws-console">
+    <div class="ws-bar" onclick="toggleWs()">
+      <div><span class="ws-dot"></span><span>/api/v1/ws · LIVE · CURSOR #005130 · 目录 /markets/us-sec · 描图纸索引已同步</span></div>
+      <span id="wsToggleLabel">▲ 展开事件流</span>
+    </div>
+    <div class="ws-log" id="wsLog" hidden>
+      <div>[09:42:10] #005128 OVERLAY_CHECKPOINT ov-8f2a1c -> v3 (林知夏)</div>
+      <div>[09:45:02] #005129 OVERLAY_DRAFT_SAVED ov-3c9b04 -> v1 (林知夏)</div>
+      <div>[09:46:18] #005130 SPACE_INDEX_READY /markets/us-sec (active_overlays=2)</div>
+    </div>
+  </footer>
+  <div class="toast" id="toastEl" hidden></div>
+</div>
+
+<script>
+  let currentFilter = 'all';
+  const overlays = [
+    {
+      id: 'ov-8f2a1c', title: 'SEC 2025Q1 批量导入', status: 'pending', statusLabel: '待审批', ver: 'v3',
+      author: '▲ sec-import-agent · ■ 林知夏', time: '09:42',
+      desc: '覆盖 800 家企业 10-K/10-Q 声明抽取，已完成人工复核 3 条误判关系与旧关联撤回。',
+      stats: ['+200 实体', '+840 声明', '+310 关系', '-12 撤回']
+    },
+    {
+      id: 'ov-3c9b04', title: 'Q1 供应链交叉核验草稿', status: 'draft', statusLabel: '草稿', ver: 'v1',
+      author: '■ 林知夏 (Owner)', time: '09:45',
+      desc: '针对 BURU 与 NMTC 披露的短期流动资金缺口补充供应链上下游实体与依据链接。',
+      stats: ['+14 实体', '+42 声明', '+18 关系']
+    },
+    {
+      id: 'ov-1a7e90', title: '2024Q4 财报实体补录', status: 'merged', statusLabel: '已合入', ver: 'v4',
+      author: '▲ sec-import-agent', time: '昨日 18:20',
+      desc: '已完成 Dry-Run 与 Owner 审批，原子合入底图 rev 4。',
+      stats: ['+86 实体', '+310 声明', '+95 关系']
+    },
+    {
+      id: 'ov-0d4f12', title: '历史内幕关联试探清理', status: 'discarded', statusLabel: '已撤销', ver: 'v2',
+      author: '■ 王法务', time: '12-26',
+      desc: '该批量撤回方案已由人工审查驳回并 Discard，未对底图产生任何影响。',
+      stats: ['-8 关系']
+    }
+  ];
+
+  function toast(msg) {
+    const el = document.getElementById('toastEl');
+    el.textContent = msg; el.hidden = false;
+    clearTimeout(window._t); window._t = setTimeout(() => { el.hidden = true; }, 3200);
+  }
+
+  function renderOverlays() {
+    const list = document.getElementById('overlayList');
+    const items = currentFilter === 'all' ? overlays : overlays.filter(o => o.status === currentFilter);
+    const activeCount = overlays.filter(o => o.status === 'draft' || o.status === 'pending').length;
+    document.getElementById('tabOvCount').textContent = `(${activeCount})`;
+    document.getElementById('activeOvCountBadge').textContent = `◫ ${activeCount} 个进行中描图纸`;
+    document.getElementById('cntAll').textContent = overlays.length;
+    document.getElementById('cntDraft').textContent = overlays.filter(o => o.status === 'draft').length;
+    document.getElementById('cntPending').textContent = overlays.filter(o => o.status === 'pending').length;
+
+    list.innerHTML = items.map(o => {
+      const badgeCls = o.status === 'pending' ? 'b-amber' : o.status === 'draft' ? 'b-ice' : o.status === 'merged' ? 'b-sage' : 'b-slate';
+      const cardCls = o.status === 'pending' ? 'st-pending' : o.status === 'draft' ? 'st-draft' : o.status === 'merged' ? 'st-merged' : 'st-discarded';
+      const statsHtml = o.stats.map(s => {
+        const cls = s.startsWith('-') ? 'b-crimson' : s.includes('关系') ? 'b-ice' : 'b-sage';
+        return `<span class="badge ${cls} tabular">${s}</span>`;
+      }).join('');
+      const canEdit = o.status === 'draft' || o.status === 'pending';
+      return `
+        <article class="ov-card ${cardCls}">
+          <div class="ov-card-main">
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <strong style="font-size:14.5px; color:#DCE5F0;">◫ ${o.title}</strong>
+              <span class="badge ${badgeCls}">${o.statusLabel} ${o.ver}</span>
+              <span style="font-family:var(--font-mono); font-size:10.5px; color:var(--text-muted);">${o.id} · ${o.time}</span>
+            </div>
+            <div style="font-size:12px; color:var(--text-secondary);">${o.desc}</div>
+            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+              ${statsHtml}
+              <span style="font-size:11px; color:var(--text-muted); margin-left:4px;">创建/维护：${o.author}</span>
+            </div>
+          </div>
+          <div class="ov-card-actions">
+            ${canEdit ? `
+              <button class="btn btn-ice" type="button" onclick="toast('已进入 S8-01 图谱叠影：${o.title}')">进入图谱叠影 →</button>
+              <button class="btn" type="button" onclick="toast('已进入 S8-02 词条编辑：${o.title}')">词条编辑</button>
+            ` : `
+              <button class="btn" type="button" onclick="toast('已查看归档快照：${o.title} (${o.ver})')">查看归档快照</button>
+            `}
+          </div>
+        </article>`;
+    }).join('');
+  }
+
+  function filterOverlays(status, btn) {
+    currentFilter = status;
+    document.querySelectorAll('.s-pill').forEach(p => p.classList.remove('active'));
+    btn.classList.add('active');
+    renderOverlays();
+  }
+
+  function switchSpaceTab(tab, btn) {
+    document.querySelectorAll('.sp-tab').forEach(t => t.classList.remove('active'));
+    btn.classList.add('active');
+    const isOv = tab === 'overlays';
+    document.getElementById('overlaysBody').hidden = !isOv;
+    document.getElementById('otherTabBody').hidden = isOv;
+    if (!isOv) {
+      document.getElementById('otherTabTitle').textContent = btn.textContent.trim() + ' — /markets/us-sec';
+    }
+  }
+
+  function selectSpace(path, btn) {
+    document.querySelectorAll('.dir-item').forEach(d => d.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById('spaceTitle').textContent = path;
+    toast('已切换目录空间：' + path);
+  }
+
+  function toggleOvDropdown() {
+    const dd = document.getElementById('ovDropdown');
+    dd.hidden = !dd.hidden;
+  }
+
+  function selectOverlayLayer(id, label) {
+    document.getElementById('ovSwitcherLabel').textContent = label;
+    document.getElementById('ovDropdown').hidden = true;
+    document.querySelectorAll('.ov-dd-item').forEach((el, idx) => {
+      el.classList.toggle('active', (id === 'base' && idx === 0) || (id === 'ov-8f2a1c' && idx === 1) || (id === 'ov-3c9b04' && idx === 2));
+    });
+    toast('已切换顶栏视图层：' + label);
+  }
+
+  function openNewOverlayModal() {
+    document.getElementById('ovDropdown').hidden = true;
+    document.getElementById('newOverlayModal').hidden = false;
+  }
+  function closeNewOverlayModal() {
+    document.getElementById('newOverlayModal').hidden = true;
+  }
+  function createOverlayAndEnter() {
+    const space = document.getElementById('ovTargetSpace').value;
+    const title = document.getElementById('ovTitleInput').value.trim() || '未命名描图纸';
+    const desc = document.getElementById('ovDescInput').value.trim() || '基于当前底图新建的描图纸草稿。';
+    const newId = 'ov-' + Math.random().toString(16).slice(2, 8);
+    overlays.unshift({
+      id: newId, title, status: 'draft', statusLabel: '草稿', ver: 'v1',
+      author: '■ 林知夏 (Owner)', time: '刚刚',
+      desc: `${desc.split('\n')[0]}（目标空间：${space}）`,
+      stats: ['+0 实体', '+0 声明', '+0 关系']
+    });
+    closeNewOverlayModal();
+    renderOverlays();
+    document.getElementById('ovSwitcherLabel').textContent = `◫ 描图纸: ${title.slice(0, 10)} ▾`;
+    toast(`✓ 已创建描图纸「${title}」并准备进入图谱叠影`);
+  }
+
+  function toggleWs() {
+    const root = document.getElementById('shellRoot');
+    const log = document.getElementById('wsLog');
+    const open = root.classList.toggle('ws-open');
+    log.hidden = !open;
+    document.getElementById('wsToggleLabel').textContent = open ? '▼ 收起事件流' : '▲ 展开事件流';
+  }
+
+  renderOverlays();
+</script>
+</body>
+</html>
