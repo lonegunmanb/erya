@@ -241,6 +241,91 @@ const renderEdges = computed(() =>
     .filter((item): item is NonNullable<typeof item> => item !== null),
 )
 
+const focusNeighborhood = computed<{
+  active: boolean
+  nodeIds: Set<string>
+  edgeIds: Set<string>
+}>(() => {
+  const selId = props.selectedId
+  const nodeIds = new Set<string>()
+  const edgeIds = new Set<string>()
+  if (!selId || !props.layout.nodes[selId]) {
+    return { active: false, nodeIds, edgeIds }
+  }
+  const sel = props.layout.nodes[selId]
+  nodeIds.add(selId)
+
+  const claimIds = new Set<string>()
+  if (sel.kind === 'claim') {
+    claimIds.add(selId)
+  } else if (sel.kind === 'observation') {
+    if (sel.parentId && props.layout.nodes[sel.parentId]) {
+      claimIds.add(sel.parentId)
+      nodeIds.add(sel.parentId)
+    }
+  } else {
+    // Entity or opaque: collect all incident relation/standalone claim diamonds.
+    for (const edge of props.layout.edges) {
+      if (edge.from === selId && props.layout.nodes[edge.to]?.kind === 'claim') {
+        claimIds.add(edge.to)
+      } else if (edge.to === selId && props.layout.nodes[edge.from]?.kind === 'claim') {
+        claimIds.add(edge.from)
+      }
+    }
+  }
+
+  for (const cid of claimIds) {
+    nodeIds.add(cid)
+    const claimNode = props.layout.nodes[cid]
+    if (claimNode?.fromEntity && props.layout.nodes[claimNode.fromEntity]) {
+      nodeIds.add(claimNode.fromEntity)
+    }
+    if (claimNode?.toEntity && props.layout.nodes[claimNode.toEntity]) {
+      nodeIds.add(claimNode.toEntity)
+    }
+    if (claimNode?.entityId && props.layout.nodes[claimNode.entityId]) {
+      nodeIds.add(claimNode.entityId)
+    }
+  }
+
+  // Include attached observations for highlighted claims (when selecting a claim or entity).
+  for (const edge of props.layout.edges) {
+    if (edge.kind === 'observation') {
+      if (claimIds.has(edge.from) || claimIds.has(edge.to) || edge.from === selId || edge.to === selId) {
+        nodeIds.add(edge.from)
+        nodeIds.add(edge.to)
+        edgeIds.add(edge.id)
+      }
+    } else if (claimIds.has(edge.from) || claimIds.has(edge.to)) {
+      nodeIds.add(edge.from)
+      nodeIds.add(edge.to)
+      edgeIds.add(edge.id)
+    }
+  }
+
+  return { active: true, nodeIds, edgeIds }
+})
+
+function isEdgeHighlighted(edge: LayoutEdge): boolean {
+  return focusNeighborhood.value.active && focusNeighborhood.value.edgeIds.has(edge.id)
+}
+
+function isEdgeDimmed(edge: LayoutEdge): boolean {
+  return focusNeighborhood.value.active && !focusNeighborhood.value.edgeIds.has(edge.id)
+}
+
+function isNodeRelated(node: LayoutNode): boolean {
+  return (
+    focusNeighborhood.value.active &&
+    node.id !== props.selectedId &&
+    focusNeighborhood.value.nodeIds.has(node.id)
+  )
+}
+
+function isNodeDimmed(node: LayoutNode): boolean {
+  return focusNeighborhood.value.active && !focusNeighborhood.value.nodeIds.has(node.id)
+}
+
 function markerFor(edge: LayoutEdge): string {
   const bucket = edge.statusBucket ?? 'active'
   return `url(#graph-arrow-${bucket})`
@@ -681,6 +766,10 @@ defineExpose({
           <template v-for="item in renderEdges" :key="item.edge.id">
             <line
               class="graph-edge"
+              :class="{
+                'graph-edge--highlighted': isEdgeHighlighted(item.edge),
+                'graph-edge--dimmed': isEdgeDimmed(item.edge),
+              }"
               data-testid="graph-edge"
               :data-edge-id="item.edge.id"
               :data-edge-kind="item.edge.kind"
@@ -689,8 +778,20 @@ defineExpose({
               :y1="item.line.y1.toFixed(2)"
               :x2="item.line.x2.toFixed(2)"
               :y2="item.line.y2.toFixed(2)"
-              :stroke="edgeColor(item.edge)"
-              :stroke-width="item.edge.kind === 'observation' ? 1.2 : 1.5"
+              :stroke="
+                isEdgeHighlighted(item.edge) && (item.edge.statusBucket ?? 'active') === 'active'
+                  ? 'var(--erya-sig-ice-hi, #8db4d6)'
+                  : edgeColor(item.edge)
+              "
+              :stroke-width="
+                isEdgeHighlighted(item.edge)
+                  ? item.edge.kind === 'observation'
+                    ? 1.7
+                    : 2.1
+                  : item.edge.kind === 'observation'
+                    ? 1.2
+                    : 1.5
+              "
               :stroke-dasharray="edgeDash(item.edge)"
               :marker-end="markerFor(item.edge)"
             />
@@ -703,6 +804,8 @@ defineExpose({
               class="graph-node"
               :class="{
                 'graph-node--selected': selectedId === node.id,
+                'graph-node--related': isNodeRelated(node),
+                'graph-node--dimmed': isNodeDimmed(node),
                 'graph-node--root': node.id === layout.rootId,
                 'graph-node--opaque': node.kind === 'opaque',
                 'graph-node--super': node.foldedSuperNode === true,
@@ -1219,6 +1322,27 @@ defineExpose({
 
 .graph-node {
   cursor: grab;
+  transition: opacity 150ms ease;
+}
+
+.graph-node--dimmed {
+  opacity: 0.22;
+}
+
+.graph-node--related {
+  opacity: 1;
+}
+
+.graph-edge {
+  transition: opacity 150ms ease;
+}
+
+.graph-edge--dimmed {
+  opacity: 0.16;
+}
+
+.graph-edge--highlighted {
+  opacity: 0.95;
 }
 
 .graph-canvas.is-dragging .graph-node {
