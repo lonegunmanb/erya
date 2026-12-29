@@ -220,8 +220,10 @@ func ApplySpaceMutationV2(
 }
 
 // ApplySpaceMutationV2WithSnapshot is the snapshot-aware compatibility seam for
-// the Stage 8 evaluation de-duplication path. The next implementation worker
-// will populate the returned snapshot and footprint fallback flag.
+// the Stage 8 evaluation de-duplication path. It returns the post-write
+// snapshot produced by finalization and reports whether mergeMissingTerms
+// inserted historical footprint terms. Callers may reuse the snapshot only
+// when usedFootprintFallback is false and no fact-limit error was hit.
 func ApplySpaceMutationV2WithSnapshot(
 	cat CatalogState,
 	ancestorOntologies []OntologyLayer,
@@ -232,10 +234,25 @@ func ApplySpaceMutationV2WithSnapshot(
 	mut WriteMutation,
 	writeDiffMaxFacts int,
 ) (SpaceState, ApplyResult, *EvalSnapshot, bool, error) {
-	next, result, err := ApplySpaceMutationV2(
-		cat, ancestorOntologies, state, principal, viaSymlink, summary, mut, writeDiffMaxFacts,
-	)
-	return next, result, nil, false, err
+	_ = viaSymlink
+	if mut.IsEmpty() {
+		return state, ApplyResult{}, nil, false, fmt.Errorf("%w: space %q", ErrEmptyMutation, state.SpacePath)
+	}
+	decision, err := evaluateV2WriteGate(cat, principal, state.SpacePath)
+	if err != nil {
+		return state, ApplyResult{}, nil, false, err
+	}
+	switch decision.Outcome {
+	case WriteGateReject:
+		return state, ApplyResult{}, nil, false, writeGateRejectionError(decision)
+	case WriteGatePending:
+		next, result, err := enqueuePendingRevision(ancestorOntologies, state, principal, summary, mut)
+		return next, result, nil, false, err
+	default:
+		return applyDirectV2MutationWithSnapshot(
+			ancestorOntologies, state, principal, summary, mut, writeDiffMaxFacts,
+		)
+	}
 }
 
 func writeGateRejectionError(decision WriteGateDecision) error {
@@ -257,13 +274,27 @@ func applyDirectV2Mutation(
 	mut WriteMutation,
 	writeDiffMaxFacts int,
 ) (SpaceState, ApplyResult, error) {
+	next, result, _, _, err := applyDirectV2MutationWithSnapshot(
+		ancestorOntologies, state, principal, summary, mut, writeDiffMaxFacts,
+	)
+	return next, result, err
+}
+
+func applyDirectV2MutationWithSnapshot(
+	ancestorOntologies []OntologyLayer,
+	state SpaceState,
+	principal protocol.CallerPrincipal,
+	summary string,
+	mut WriteMutation,
+	writeDiffMaxFacts int,
+) (SpaceState, ApplyResult, *EvalSnapshot, bool, error) {
 	committed, rev, err := commitMutationOntoState(
 		ancestorOntologies, state, principal, summary, mut, nil,
 	)
 	if err != nil {
-		return state, ApplyResult{}, err
+		return state, ApplyResult{}, nil, false, err
 	}
-	finalized, flagged, reopened, superseded, err := finalizeSpaceEvaluationWithOptions(
+	finalized, flagged, reopened, superseded, snap, usedFootprintFallback, err := finalizeSpaceEvaluationWithSnapshot(
 		ancestorOntologies, committed, mut.CaseID, EvalOptions{MaxCreatedFacts: writeDiffMaxFacts},
 	)
 	if err != nil {
@@ -273,9 +304,9 @@ func applyDirectV2Mutation(
 				Outcome:     OutcomeCommitted,
 				Revision:    &rev,
 				NeedsReeval: true,
-			}, nil
+			}, nil, usedFootprintFallback, nil
 		}
-		return state, ApplyResult{}, err
+		return state, ApplyResult{}, nil, false, err
 	}
 	return finalized, ApplyResult{
 		Outcome:             OutcomeCommitted,
@@ -283,7 +314,7 @@ func applyDirectV2Mutation(
 		FlaggedReceiptIDs:   flagged,
 		ReopenedInquiries:   reopened,
 		SupersededInquiries: superseded,
-	}, nil
+	}, snap, usedFootprintFallback, nil
 }
 
 func rebuildBoundedAdjacency(ancestors []OntologyLayer, state *SpaceState, caseID string) {
@@ -1200,11 +1231,23 @@ func finalizeSpaceEvaluationWithOptions(
 	caseID string,
 	opts EvalOptions,
 ) (SpaceState, []string, []string, []string, error) {
+	finalized, flagged, reopened, superseded, _, _, err := finalizeSpaceEvaluationWithSnapshot(
+		ancestors, state, caseID, opts,
+	)
+	return finalized, flagged, reopened, superseded, err
+}
+
+func finalizeSpaceEvaluationWithSnapshot(
+	ancestors []OntologyLayer,
+	state SpaceState,
+	caseID string,
+	opts EvalOptions,
+) (SpaceState, []string, []string, []string, *EvalSnapshot, bool, error) {
 	onto := mutationEffectiveOntology(ancestors, state, caseID)
-	mergeMissingTerms(&onto, footprintOntology(state))
+	usedFootprintFallback := mergeMissingTermsWithFallback(&onto, footprintOntology(state))
 	snap, err := EvaluateSpace(onto, nil, state.Ledger, opts)
 	if err != nil {
-		return state, nil, nil, nil, err
+		return state, nil, nil, nil, nil, usedFootprintFallback, err
 	}
 	inquiries, receipts, flagged, reopened, superseded := ReconcileInquiriesAndReceipts(
 		state.Ledger, snap, state.Inquiries, state.Receipts,
@@ -1215,7 +1258,24 @@ func finalizeSpaceEvaluationWithOptions(
 	slices.Sort(reopened)
 	slices.Sort(superseded)
 	state.Adjacency = RebuildSpaceAdjacency(onto, state)
-	return state, flagged, reopened, superseded, nil
+	return state, flagged, reopened, superseded, &snap, usedFootprintFallback, nil
+}
+
+func mergeMissingTermsWithFallback(dst *EffectiveOntology, src EffectiveOntology) bool {
+	if len(src.Terms) == 0 {
+		return false
+	}
+	if dst.Terms == nil {
+		dst.Terms = make(map[string]TermDef)
+	}
+	inserted := false
+	for name, term := range src.Terms {
+		if _, ok := dst.Terms[name]; !ok {
+			dst.Terms[name] = term
+			inserted = true
+		}
+	}
+	return inserted
 }
 
 // ErrAgentObservationRequired reports that an independent or delegated agent

@@ -825,7 +825,7 @@ func resolveRouteParam(r *http.Request, name string) string {
 	if r.URL.RawPath == "" {
 		return raw
 	}
-	decoded, err := url.PathUnescape(raw)
+	decoded, err := url.PathUnescape(raw) //nolint:tmgocheck // chi routes on RawPath when present, so URLParam is still percent-encoded and needs one decode
 	if err != nil {
 		return raw
 	}

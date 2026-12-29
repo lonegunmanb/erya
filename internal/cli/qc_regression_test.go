@@ -388,8 +388,8 @@ func TestCLIV2_QC004_IsolatedMentionDoesNotBlockClaimVisibility(t *testing.T) {
 	if meta := cat.EntityRegistry["ent:claimed"]; meta.Visibility != domain.VisibilityPublic {
 		t.Fatalf("claimed entity visibility = %q, want PUBLIC", meta.Visibility)
 	}
-	if _, exists := cat.EntityRegistry["ent:isolated"]; exists {
-		t.Fatalf("standalone isolated mention was unexpectedly registered")
+	if meta, exists := cat.EntityRegistry["ent:isolated"]; !exists || meta.Visibility != domain.VisibilityPublic {
+		t.Fatalf("isolated mention registry entry = %+v (exists=%t), want PUBLIC", meta, exists)
 	}
 	if meta := cat.EntityRegistry["ent:existing"]; meta.Visibility != domain.VisibilityInternal {
 		t.Fatalf("previously registered entity visibility changed: %+v", meta)
@@ -435,8 +435,8 @@ func TestCLIV2_QC005_IsolatedMentionApprovalDoesNotBlockClaimVisibility(t *testi
 	if meta := cat.EntityRegistry["ent:claimed-review"]; meta.Visibility != domain.VisibilityPublic {
 		t.Fatalf("approved claimed entity visibility = %q, want PUBLIC", meta.Visibility)
 	}
-	if _, exists := cat.EntityRegistry["ent:isolated-review"]; exists {
-		t.Fatalf("standalone isolated mention was unexpectedly registered after approval")
+	if meta, exists := cat.EntityRegistry["ent:isolated-review"]; !exists || meta.Visibility != domain.VisibilityPublic {
+		t.Fatalf("isolated mention registry entry = %+v (exists=%t), want PUBLIC after approval", meta, exists)
 	}
 }
 

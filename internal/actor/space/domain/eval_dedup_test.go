@@ -20,8 +20,6 @@ const (
 	dedupLimit = 5000
 )
 
-type dedupEnvelope = actorrt.PersistedEnvelope[space.SpaceCtrl, space.SpaceDomain]
-
 func dedupReq(f *spaceFixture, summary string, mut domain.WriteMutation, limit int) space.ApplyMutationReq {
 	return space.ApplyMutationReq{SpacePath: dedupPath, Catalog: f.cat, AncestorOntologies: f.layers, Principal: f.admin, WriteDiffMaxFacts: limit, Summary: summary, Mutation: mut}
 }
@@ -32,7 +30,7 @@ func dedupClaimReq(f *spaceFixture, prefix string) space.ApplyMutationReq {
 
 func dedupCache(t *testing.T, a *space.SpaceActor) *space.EvalSnapCache {
 	t.Helper()
-	var env dedupEnvelope
+	var env actorrt.PersistedEnvelope[space.SpaceCtrl, space.SpaceDomain]
 	if err := a.GetStateManager().Get(t.Context(), actorrt.KeyActorEnvelope, &env); err != nil {
 		t.Fatalf("load live actor envelope: %v", err)
 	}
@@ -157,17 +155,24 @@ func testDedupConsecutive(t *testing.T) {
 	}
 	for i := 1; i <= 5; i++ {
 		req := dedupClaimReq(f, fmt.Sprintf("dedup%d", i))
+		probeBefore := space.EvalSnapshotCount()
 		resp, cache := dedupApply(t, f, a, req)
+		probeDelta := space.EvalSnapshotCount() - probeBefore
 		if countEvent(resp.Events, string(domain.EventBeliefChanged)) != 1 {
 			t.Fatalf("write %d: expected one belief transition, got %+v", i, resp.Events)
 		}
-		if i > 1 {
-			t.Run(fmt.Sprintf("write_%d_cache", i), func(t *testing.T) {
-				// PENDING_IMPL: every warm turn reports one evaluation and a hit.
-				t.Skip("pending implementation in next worker")
-				dedupHit(t, cache)
-			})
+		if i == 1 {
+			if probeDelta != 1 {
+				t.Fatalf("write 1 snapshotState evaluations = %d, want 1 (cold pre-write)", probeDelta)
+			}
+			continue
 		}
+		t.Run(fmt.Sprintf("write_%d_cache", i), func(t *testing.T) {
+			dedupHit(t, cache)
+			if probeDelta != 0 {
+				t.Fatalf("write %d snapshotState evaluations = %d, want 0 (warm cache and post-write reuse)", i, probeDelta)
+			}
+		})
 	}
 }
 
@@ -223,8 +228,6 @@ func testDedupFootprint(t *testing.T) {
 		t.Fatalf("merged snapshot must hide the legacy retraction: unmerged=%+v merged=%+v", unmergedDiff, mergedDiff)
 	}
 	dedupEqualJSON(t, "unmerged footprint events", dedupJSON(t, unmergedDiff), dedupJSON(t, resp.Events))
-	// PENDING_IMPL: the seam reports the footprint insertion and returns the merged snapshot.
-	t.Skip("pending implementation in next worker")
 	if !fallback || snapshot == nil || snapshot.Facts[key].Status != domain.StatusSupported {
 		t.Fatalf("snapshot seam = (%+v, %t), want merged snapshot and footprint fallback", snapshot, fallback)
 	}
@@ -247,8 +250,6 @@ func testDedupAncestorKey(t *testing.T) {
 		t.Fatal("new ancestor rule must derive a fact from retained evidence before the write")
 	}
 	_, miss := dedupApply(t, f, a, req)
-	// PENDING_IMPL: unchanged ancestor input hits; changed ancestor ontology misses.
-	t.Skip("pending implementation in next worker")
 	dedupHit(t, control)
 	dedupMiss(t, miss)
 }
@@ -286,20 +287,60 @@ func testDedupBudgetKey(t *testing.T) {
 	if _, err := dedupEval(req, before); !errors.Is(err, domain.ErrEvalFactLimitExceeded) {
 		t.Fatalf("lower budget must trip pre-write evaluation: %v", err)
 	}
+	probeBefore := space.EvalSnapshotCount()
 	resp, err := a.ApplyMutation(t.Context(), req)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if delta := space.EvalSnapshotCount() - probeBefore; delta != 2 {
+		t.Fatalf("budget_key snapshotState evaluations = %d, want 2 (pre-write cap hit plus post-write fallback)", delta)
+	}
 	dedupCheckReeval(t, f, req, resp)
-	// Only the pre-write evaluation trips the guard. Reusing the high-budget
-	// pre-snapshot would incorrectly suppress the reevaluation event.
+	// The pre-write cap hit must not suppress the post-write evaluation: the
+	// deprecated rule lets the committed state evaluate cleanly at budget 10.
 	dedupEvalOK(t, req, dedupState(t, f))
 	cleared := dedupCache(t, a)
-	// PENDING_IMPL: same-budget control hits, but quota-key change evicts the snapshot on fact-limit failure.
-	t.Skip("pending implementation in next worker")
 	dedupHit(t, control)
 	if cleared != nil {
 		t.Fatalf("cache after lower-budget evaluation = %+v, want nil", cleared)
+	}
+}
+
+func testDedupIngestRejection(t *testing.T) {
+	for _, tc := range []struct {
+		method  string
+		wantErr error
+	}{
+		{"observation", domain.ErrInvalidObservation},
+		{"claim", domain.ErrInvalidClaim},
+	} {
+		t.Run(tc.method, func(t *testing.T) {
+			f := newSpaceFixture(t)
+			a := f.actor(dedupPath)
+			_, warm := dedupApply(t, f, a, dedupClaimReq(f, "ingest_rejection_seed"))
+			dedupWarm(t, warm)
+			before := dedupJSON(t, f.envelope(dedupPath))
+			var err error
+			switch tc.method {
+			case "observation":
+				obs := dedupObservationMutation(f, "obs:rejected_ingest").Observations[0]
+				obs.SourceKind = "LEGACY_IMPORT"
+				_, err = a.IngestObservation(t.Context(), space.IngestObservationReq{SpacePath: dedupPath, Catalog: &f.cat, Observation: obs})
+			case "claim":
+				claim := v2SpaceClaimsMutation(dedupPath, "rejected_ingest", 1, f.admin).Claims[0]
+				claim.Predicate = "obsolete_predicate"
+				_, err = a.IngestClaim(t.Context(), space.IngestClaimReq{SpacePath: dedupPath, Catalog: &f.cat, AncestorOntologies: f.layers, Claim: claim})
+			}
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("%s rejection error = %v, want %v", tc.method, err, tc.wantErr)
+			}
+			dedupEqualJSON(t, "persisted envelope after rejected ingestion", before, dedupJSON(t, f.envelope(dedupPath)))
+			if retained := dedupCache(t, a); retained != nil {
+				t.Fatalf("%s rejection left a live eval cache: %+v", tc.method, retained)
+			}
+			_, follow := dedupApply(t, f, a, dedupClaimReq(f, "after_rejected_ingest"))
+			dedupMiss(t, follow)
+		})
 	}
 }
 
@@ -338,8 +379,6 @@ func testDedupCaseKey(t *testing.T) {
 	if slices.ContainsFunc(resp.Events, func(ev domain.CognitiveEvent) bool { return ev.FactKey == keyA || ev.FactKey == keyB }) {
 		t.Fatalf("case switch emitted a spurious transition for retained case evidence: %+v", resp.Events)
 	}
-	// PENDING_IMPL: case A control hits and a CaseID switch misses at the same sequence/revision and other inputs.
-	t.Skip("pending implementation in next worker")
 	dedupHit(t, control)
 	if control.NextSeq != state.NextSeq || control.NextRevID != state.NextRevID || control.CaseID != "case-A" {
 		t.Fatalf("case A cache cannot collide with case B pre-state: %+v", control)
@@ -367,8 +406,6 @@ func testDedupSaveFailure(t *testing.T) {
 	if _, exists := dedupState(t, f).Ledger.Claims["claim:failed_claim:1"]; exists {
 		t.Fatal("failed claim leaked after recovery")
 	}
-	// PENDING_IMPL: failed Save evicts a previously committed snapshot and the next turn recomputes.
-	t.Skip("pending implementation in next worker")
 	dedupWarm(t, warm)
 	if cleared != nil {
 		t.Fatalf("failed Save left a committed cache: %+v", cleared)
@@ -395,8 +432,6 @@ func testDedupFactLimit(t *testing.T) {
 	}
 	cleared := dedupCache(t, a)
 	_, fresh := dedupApply(t, f, a, dedupClaimReq(f, "after_fact_limit"))
-	// PENDING_IMPL: a previously warm, same-budget snapshot is cleared by the fact limit, and recovery recomputes.
-	t.Skip("pending implementation in next worker")
 	dedupWarm(t, warm)
 	if warm.MaxCreatedFacts != 4 || cleared != nil {
 		t.Fatalf("fact-limit cache: warm = %+v, after = %+v", warm, cleared)
@@ -463,8 +498,6 @@ func testDedupSiblings(t *testing.T) {
 			followReq := dedupClaimReq(f, "after_"+name)
 			_, followCache := dedupApply(t, f, a, followReq)
 			fresh := dedupEvalOK(t, followReq, afterSibling)
-			// PENDING_IMPL: siblings evict or refresh the snapshot against the new state; queueing must evict.
-			t.Skip("pending implementation in next worker")
 			dedupWarm(t, warm)
 			if warm.NextSeq != previous.NextSeq || warm.NextRevID != previous.NextRevID {
 				t.Fatalf("pre-sibling cache keyed to wrong state: %+v", warm)
@@ -559,8 +592,6 @@ func testDedupManagerEviction(t *testing.T) {
 			}
 			cleared := dedupCache(t, a)
 			_, fresh := dedupApply(t, f, a, dedupClaimReq(f, "eviction_follow"))
-			// PENDING_IMPL: Remove and Flush each evict an existing committed snapshot.
-			t.Skip("pending implementation in next worker")
 			dedupWarm(t, warm)
 			if cleared != nil {
 				t.Fatalf("%s left a committed snapshot: %+v", name, cleared)
@@ -584,8 +615,6 @@ func testDedupColdStart(t *testing.T) {
 	cold := dedupCache(t, active)
 	_, miss := dedupApply(t, f, active, dedupClaimReq(f, "restart_first"))
 	_, hit := dedupApply(t, f, active, dedupClaimReq(f, "restart_second"))
-	// PENDING_IMPL: reactivation starts without a cache, recomputes on the first write, and hits on the next.
-	t.Skip("pending implementation in next worker")
 	dedupWarm(t, warm)
 	if cold != nil {
 		t.Fatalf("new activation started with a cache: %+v", cold)
@@ -621,8 +650,6 @@ func testDedupClone(t *testing.T) {
 	source.SpacePath, source.NextSeq, source.NextRevID = "/other", 8, 9
 	source.CaseID, source.MaxCreatedFacts, source.AncestorOntologyDigest = "case-B", 4, "changed"
 	source.LastEvalCount, source.CacheHit = 2, false
-	// PENDING_IMPL: Clone preserves cache metadata and isolates every mutated map and slice.
-	t.Skip("pending implementation in next worker")
 	if want := makeCache(); !reflect.DeepEqual(clone.EvalSnapCache, want) {
 		t.Fatalf("cloned cache = %+v, want snapshot and metadata %+v", clone.EvalSnapCache, want)
 	}
@@ -670,7 +697,7 @@ func testDedupWire(t *testing.T) {
 		a := f.actor(dedupPath)
 		dedupApply(t, f, a, dedupClaimReq(f, "wire_envelope"))
 		rt := actorrt.NewRuntime(actorrt.Config[space.SpaceCtrl, space.SpaceDomain]{})
-		saveBytes := func(env dedupEnvelope) json.RawMessage {
+		saveBytes := func(env actorrt.PersistedEnvelope[space.SpaceCtrl, space.SpaceDomain]) json.RawMessage {
 			t.Helper()
 			if err := rt.SaveAtomic(t.Context(), a.GetStateManager(), a.ID(), "wire regression", env); err != nil {
 				t.Fatal(err)
@@ -709,7 +736,8 @@ func TestSpaceEvalDedup_Adversarial(t *testing.T) {
 		name string
 		run  func(*testing.T)
 	}{
-		{"siblings", testDedupSiblings}, {"manager_eviction", testDedupManagerEviction},
+		{"siblings", testDedupSiblings}, {"ingest_rejection", testDedupIngestRejection},
+		{"manager_eviction", testDedupManagerEviction},
 		{"case_key", testDedupCaseKey}, {"ancestor_key", testDedupAncestorKey}, {"budget_key", testDedupBudgetKey},
 		{"cold_start", testDedupColdStart}, {"clone", testDedupClone}, {"footprint", testDedupFootprint},
 		{"save_failure", testDedupSaveFailure}, {"fact_limit", testDedupFactLimit},

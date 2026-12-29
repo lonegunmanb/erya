@@ -40,30 +40,27 @@ func (l *Logic) DecideApplyMutation(
 ) (space.SpaceDomain, space.MutOutcome, *space.ApplyMutationResp, error) {
 	base, err := initializeSpace(dom, req.SpacePath)
 	if err != nil {
-		return dom, space.MutRejected, rejectedMutationResp(err), nil
+		return clearEvalCache(dom), space.MutRejected, rejectedMutationResp(err), nil
 	}
 	diffMax := req.WriteDiffMaxFacts
 	if diffMax <= 0 {
 		diffMax = defaultWriteDiffMaxFacts
 	}
 	evalOpts := domaincore.EvalOptions{MaxCreatedFacts: diffMax}
-	prevSnap, prevErr := snapshotState(req.AncestorOntologies, base.State, req.Mutation.CaseID, evalOpts)
+	prevSnap, cacheHit, evalCount, prevErr := resolvePrevSnap(req, base, diffMax, evalOpts)
 	if prevErr != nil && !errors.Is(prevErr, domaincore.ErrEvalFactLimitExceeded) {
-		return dom, space.MutRejected, rejectedMutationResp(prevErr), nil
+		return clearEvalCache(dom), space.MutRejected, rejectedMutationResp(prevErr), nil
 	}
-	nextState, result, err := applyMutationWithGate(req, base.State, diffMax)
+	nextState, result, applySnap, usedFootprintFallback, err := applyMutationWithGate(req, base.State, diffMax)
 	if err != nil {
-		return dom, space.MutRejected, rejectedMutationResp(err), nil
+		return clearEvalCache(dom), space.MutRejected, rejectedMutationResp(err), nil
 	}
 	committed := result.Outcome == domaincore.OutcomeCommitted
-	needsReeval := false
-	nextSnap := domaincore.EvalSnapshot{}
-	if committed {
-		nextSnap, err = snapshotState(req.AncestorOntologies, nextState, req.Mutation.CaseID, evalOpts)
-		if err != nil && !errors.Is(err, domaincore.ErrEvalFactLimitExceeded) {
-			return dom, space.MutRejected, rejectedMutationResp(err), nil
-		}
-		needsReeval = result.NeedsReeval || prevErr != nil || err != nil
+	nextSnap, needsReeval, evalCount, postErr := resolveNextSnap(
+		req, nextState, result, applySnap, usedFootprintFallback, prevErr, evalOpts, evalCount,
+	)
+	if postErr != nil && !errors.Is(postErr, domaincore.ErrEvalFactLimitExceeded) {
+		return clearEvalCache(dom), space.MutRejected, rejectedMutationResp(postErr), nil
 	}
 	events := mutationEvents(nextState.SpacePath, req, prevSnap, nextSnap, result, needsReeval)
 	nextDom := base.Clone()
@@ -74,6 +71,10 @@ func (l *Logic) DecideApplyMutation(
 	}
 	nextDom.RebuildSchemaIndexes()
 	nextDom.LastEvents = events
+	nextDom.EvalSnapCache = nil
+	if committed && !needsReeval && prevErr == nil && postErr == nil {
+		nextDom.EvalSnapCache = buildEvalSnapCache(req, nextState, diffMax, evalCount, cacheHit, nextSnap)
+	}
 	_ = ctrl
 	outcome := applyOutcome(result.Outcome)
 	if needsReeval {
@@ -87,8 +88,105 @@ func (l *Logic) DecideApplyMutation(
 	}, nil
 }
 
-func applyMutationWithGate(req space.ApplyMutationReq, state domaincore.SpaceState, diffMax int) (domaincore.SpaceState, domaincore.ApplyResult, error) {
-	return domaincore.ApplySpaceMutationV2(
+func resolvePrevSnap(
+	req space.ApplyMutationReq,
+	base space.SpaceDomain,
+	diffMax int,
+	evalOpts domaincore.EvalOptions,
+) (domaincore.EvalSnapshot, bool, int, error) {
+	preKey := evalCacheKey(base.State, diffMax, req.Mutation.CaseID, req.AncestorOntologies)
+	if evalCacheMatches(base.EvalSnapCache, preKey) {
+		return *space.CloneEvalSnapshot(base.EvalSnapCache.Snapshot), true, 0, nil
+	}
+	snap, err := snapshotState(req.AncestorOntologies, base.State, req.Mutation.CaseID, evalOpts)
+	return snap, false, 1, err
+}
+
+func resolveNextSnap(
+	req space.ApplyMutationReq,
+	nextState domaincore.SpaceState,
+	result domaincore.ApplyResult,
+	applySnap *domaincore.EvalSnapshot,
+	usedFootprintFallback bool,
+	prevErr error,
+	evalOpts domaincore.EvalOptions,
+	evalCount int,
+) (domaincore.EvalSnapshot, bool, int, error) {
+	if result.Outcome != domaincore.OutcomeCommitted {
+		return domaincore.EvalSnapshot{}, false, evalCount, nil
+	}
+	if applySnap != nil && !usedFootprintFallback && !result.NeedsReeval && prevErr == nil {
+		return *space.CloneEvalSnapshot(applySnap), false, evalCount + 1, nil
+	}
+	if applySnap != nil || result.NeedsReeval {
+		evalCount++
+	}
+	nextSnap, err := snapshotState(req.AncestorOntologies, nextState, req.Mutation.CaseID, evalOpts)
+	evalCount++
+	needsReeval := result.NeedsReeval || prevErr != nil || err != nil
+	return nextSnap, needsReeval, evalCount, err
+}
+
+func buildEvalSnapCache(
+	req space.ApplyMutationReq,
+	nextState domaincore.SpaceState,
+	diffMax int,
+	evalCount int,
+	cacheHit bool,
+	nextSnap domaincore.EvalSnapshot,
+) *space.EvalSnapCache {
+	return &space.EvalSnapCache{
+		SpacePath:              nextState.SpacePath,
+		NextSeq:                nextState.NextSeq,
+		NextRevID:              nextState.NextRevID,
+		MaxCreatedFacts:        diffMax,
+		CaseID:                 req.Mutation.CaseID,
+		AncestorOntologyDigest: space.AncestorOntologyDigest(req.AncestorOntologies),
+		Snapshot:               space.CloneEvalSnapshot(&nextSnap),
+		LastEvalCount:          evalCount,
+		CacheHit:               cacheHit,
+	}
+}
+
+func clearEvalCache(dom space.SpaceDomain) space.SpaceDomain {
+	dom.EvalSnapCache = nil
+	return dom
+}
+
+func evalCacheKey(
+	state domaincore.SpaceState,
+	maxFacts int,
+	caseID string,
+	ancestors []domaincore.OntologyLayer,
+) space.EvalSnapCache {
+	return space.EvalSnapCache{
+		SpacePath:              state.SpacePath,
+		NextSeq:                state.NextSeq,
+		NextRevID:              state.NextRevID,
+		MaxCreatedFacts:        maxFacts,
+		CaseID:                 caseID,
+		AncestorOntologyDigest: space.AncestorOntologyDigest(ancestors),
+	}
+}
+
+func evalCacheMatches(cached *space.EvalSnapCache, key space.EvalSnapCache) bool {
+	if cached == nil || cached.Snapshot == nil {
+		return false
+	}
+	return cached.SpacePath == key.SpacePath &&
+		cached.NextSeq == key.NextSeq &&
+		cached.NextRevID == key.NextRevID &&
+		cached.MaxCreatedFacts == key.MaxCreatedFacts &&
+		cached.CaseID == key.CaseID &&
+		cached.AncestorOntologyDigest == key.AncestorOntologyDigest
+}
+
+func applyMutationWithGate(
+	req space.ApplyMutationReq,
+	state domaincore.SpaceState,
+	diffMax int,
+) (domaincore.SpaceState, domaincore.ApplyResult, *domaincore.EvalSnapshot, bool, error) {
+	return domaincore.ApplySpaceMutationV2WithSnapshot(
 		req.Catalog, req.AncestorOntologies, state, req.Principal,
 		"", req.Summary, req.Mutation, diffMax,
 	)
@@ -139,23 +237,23 @@ func (l *Logic) DecideReviewPending(
 ) (space.SpaceDomain, space.ReviewOutcome, *space.ReviewPendingResp, error) {
 	base, err := initializeSpace(dom, req.SpacePath)
 	if err != nil {
-		return dom, space.ReviewDenied, rejectedReviewResp(err), nil
+		return clearEvalCache(dom), space.ReviewDenied, rejectedReviewResp(err), nil
 	}
 	caseID := pendingCaseID(base.State, req.PendingID)
 	prevSnap, err := snapshotState(req.AncestorOntologies, base.State, caseID, domaincore.EvalOptions{})
 	if err != nil {
-		return dom, space.ReviewDenied, rejectedReviewResp(err), nil
+		return clearEvalCache(dom), space.ReviewDenied, rejectedReviewResp(err), nil
 	}
 	nextState, result, err := domaincore.ReviewPendingRevision(
 		req.Catalog, req.AncestorOntologies, base.State,
 		req.Reviewer, req.PendingID, req.Approve, req.Comment,
 	)
 	if err != nil {
-		return dom, space.ReviewDenied, rejectedReviewResp(err), nil
+		return clearEvalCache(dom), space.ReviewDenied, rejectedReviewResp(err), nil
 	}
 	nextSnap, err := snapshotState(req.AncestorOntologies, nextState, caseID, domaincore.EvalOptions{})
 	if err != nil {
-		return dom, space.ReviewDenied, rejectedReviewResp(err), nil
+		return clearEvalCache(dom), space.ReviewDenied, rejectedReviewResp(err), nil
 	}
 	events := domaincore.DiffCognitiveEvents(nextState.SpacePath, req.Reviewer, prevSnap, nextSnap, result)
 	nextDom := base.Clone()
@@ -166,9 +264,10 @@ func (l *Logic) DecideReviewPending(
 	}
 	nextDom.RebuildSchemaIndexes()
 	nextDom.LastEvents = events
+	nextDom.EvalSnapCache = nil
 	outcome := reviewOutcome(result.Outcome)
 	if outcome == space.ReviewDenied {
-		return dom, outcome, &space.ReviewPendingResp{Accepted: false}, nil
+		return clearEvalCache(dom), outcome, &space.ReviewPendingResp{Accepted: false}, nil
 	}
 	_ = ctrl
 	return nextDom, outcome, &space.ReviewPendingResp{
@@ -186,24 +285,24 @@ func (l *Logic) DecideRollbackBot(
 	_ = ctrl
 	base, err := initializeSpace(dom, req.SpacePath)
 	if err != nil {
-		return dom, space.RollbackDenied, rejectedRollbackResp(err), nil
+		return clearEvalCache(dom), space.RollbackDenied, rejectedRollbackResp(err), nil
 	}
 	prevSnap, err := snapshotState(req.AncestorOntologies, base.State, "", domaincore.EvalOptions{})
 	if err != nil {
-		return dom, space.RollbackDenied, rejectedRollbackResp(err), nil
+		return clearEvalCache(dom), space.RollbackDenied, rejectedRollbackResp(err), nil
 	}
 	nextState, result, err := domaincore.RollbackAgentBatch(
 		req.Catalog, req.AncestorOntologies, base.State, req.Admin, req.Req,
 	)
 	if err != nil {
-		return dom, space.RollbackDenied, rejectedRollbackResp(err), nil
+		return clearEvalCache(dom), space.RollbackDenied, rejectedRollbackResp(err), nil
 	}
 	if result.RollbackRevision == nil {
-		return dom, space.RollbackNoOp, &space.RollbackBotResp{Accepted: true, Result: result}, nil
+		return clearEvalCache(dom), space.RollbackNoOp, &space.RollbackBotResp{Accepted: true, Result: result}, nil
 	}
 	nextSnap, err := snapshotState(req.AncestorOntologies, nextState, "", domaincore.EvalOptions{})
 	if err != nil {
-		return dom, space.RollbackDenied, rejectedRollbackResp(err), nil
+		return clearEvalCache(dom), space.RollbackDenied, rejectedRollbackResp(err), nil
 	}
 	events := rollbackEvents(nextState.SpacePath, req, result, prevSnap, nextSnap)
 	nextDom := base.Clone()
@@ -214,6 +313,7 @@ func (l *Logic) DecideRollbackBot(
 	}
 	nextDom.RebuildSchemaIndexes()
 	nextDom.LastEvents = events
+	nextDom.EvalSnapCache = nil
 	return nextDom, space.RollbackDone, &space.RollbackBotResp{
 		Accepted: true,
 		Result:   result,
@@ -808,6 +908,7 @@ func snapshotState(
 	caseID string,
 	opts domaincore.EvalOptions,
 ) (domaincore.EvalSnapshot, error) {
+	space.RecordEvalSnapshot()
 	onto := effectiveOntology(ancestors, state, caseID)
 	return domaincore.EvaluateSpace(onto, nil, state.Ledger, opts)
 }
@@ -1065,15 +1166,15 @@ func (l *Logic) IngestObservation(
 	_ = ctrl
 	owner, err := resolveIngestSpacePath(dom, req.SpacePath, req.Observation.SpacePath)
 	if err != nil {
-		return dom, err
+		return clearEvalCache(dom), err
 	}
 	meta, err := normalizeBitemporalMetadata(req.EffectiveInterval, req.KnownAt)
 	if err != nil {
-		return dom, err
+		return clearEvalCache(dom), err
 	}
 	base, err := initializeSpace(dom, owner)
 	if err != nil {
-		return dom, err
+		return clearEvalCache(dom), err
 	}
 	obs := req.Observation
 	obs.SpacePath = owner
@@ -1085,12 +1186,12 @@ func (l *Logic) IngestObservation(
 	}
 	ledger, err := domaincore.AppendObservation(nextState.Ledger, obs)
 	if err != nil {
-		return dom, err
+		return clearEvalCache(dom), err
 	}
 	nextState.Ledger = ledger
 	obsMeta, err := applyBitemporalMetadata(base.ObservationMetadata, obs.ID, meta)
 	if err != nil {
-		return dom, err
+		return clearEvalCache(dom), err
 	}
 	nextDom := base.Clone()
 	nextDom.State = nextState
@@ -1100,6 +1201,7 @@ func (l *Logic) IngestObservation(
 		nextDom.AncestorOntologies = space.CloneOntologyLayers(req.AncestorOntologies)
 	}
 	nextDom.RebuildSchemaIndexes()
+	nextDom.EvalSnapCache = nil
 	return nextDom, nil
 }
 
@@ -1111,15 +1213,15 @@ func (l *Logic) IngestClaim(
 	_ = ctrl
 	owner, err := resolveIngestSpacePath(dom, req.SpacePath)
 	if err != nil {
-		return dom, err
+		return clearEvalCache(dom), err
 	}
 	meta, err := normalizeBitemporalMetadata(req.EffectiveInterval, req.KnownAt)
 	if err != nil {
-		return dom, err
+		return clearEvalCache(dom), err
 	}
 	base, err := initializeSpace(dom, owner)
 	if err != nil {
-		return dom, err
+		return clearEvalCache(dom), err
 	}
 	claim := req.Claim
 	nextState := base.State
@@ -1135,12 +1237,12 @@ func (l *Logic) IngestClaim(
 	onto := effectiveOntology(ancestors, nextState, "")
 	ledger, err := domaincore.AppendClaim(nextState.Ledger, onto, claim)
 	if err != nil {
-		return dom, err
+		return clearEvalCache(dom), err
 	}
 	nextState.Ledger = ledger
 	claimMeta, err := applyBitemporalMetadata(base.ClaimMetadata, claim.ID, meta)
 	if err != nil {
-		return dom, err
+		return clearEvalCache(dom), err
 	}
 	nextDom := base.Clone()
 	nextDom.State = nextState
@@ -1150,6 +1252,7 @@ func (l *Logic) IngestClaim(
 		nextDom.AncestorOntologies = space.CloneOntologyLayers(req.AncestorOntologies)
 	}
 	nextDom.RebuildSchemaIndexes()
+	nextDom.EvalSnapCache = nil
 	return nextDom, nil
 }
 

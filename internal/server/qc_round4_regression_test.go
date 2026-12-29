@@ -233,6 +233,7 @@ func TestQC023_ReusedStateDirIndependentBackendDoesNotReuseProjection(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(srv2.Close)
 	api2 := &testAPI{cluster: cluster2, handler: srv2.Handler()}
 	stage6Setup(t, api2, spacePath)
 	second := v2FactMutation(spacePath, "obs-reused", "claim-reused", "flagged", domain.PolarityPositive,
@@ -338,6 +339,7 @@ func TestQC023_ReplacedBackendSameBackendIDDoesNotReuseMedia(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(srv2.Close)
 	api2 := &testAPI{cluster: cluster2, handler: srv2.Handler()}
 	stage6Setup(t, api2, spacePath)
 	second := v2FactMutation(spacePath, "obs-reused", "claim-reused", "flagged", domain.PolarityPositive,

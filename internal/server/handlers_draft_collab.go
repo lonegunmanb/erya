@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -390,13 +389,7 @@ func (h *draftCollabHandlers) handleGetReceipt(w http.ResponseWriter, r *http.Re
 		return
 	}
 	draftID := strings.TrimSpace(chi.URLParam(r, "draftID"))
-	rawOpID := chi.URLParam(r, "opID")
-	decodedOpID, err := url.PathUnescape(rawOpID)
-	if err != nil {
-		WriteError(w, http.StatusBadRequest, "INVALID_INPUT", "invalid operation_id encoding")
-		return
-	}
-	opID := strings.TrimSpace(decodedOpID)
+	opID := strings.TrimSpace(resolveRouteParam(r, "opID"))
 	ctx := r.Context()
 	target, ok := h.loadAuthorizedDraft(w, ctx, authCtx, cat, draftID, DraftActionRead)
 	if !ok {
