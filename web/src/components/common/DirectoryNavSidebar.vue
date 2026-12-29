@@ -54,6 +54,21 @@ const emit = defineEmits<{
 
 const filterText = ref('')
 const expandedSpaces = ref<Record<string, boolean>>({})
+const visibleEntityLimitBySpace = ref<Record<string, number>>({})
+const DEFAULT_ENTITY_PAGE_SIZE = 80
+
+function entityLimitFor(path: string): number {
+  if (filterText.value.trim() !== '') return 200
+  return visibleEntityLimitBySpace.value[path] ?? DEFAULT_ENTITY_PAGE_SIZE
+}
+
+function showMoreEntities(path: string): void {
+  const current = visibleEntityLimitBySpace.value[path] ?? DEFAULT_ENTITY_PAGE_SIZE
+  visibleEntityLimitBySpace.value = {
+    ...visibleEntityLimitBySpace.value,
+    [path]: current + DEFAULT_ENTITY_PAGE_SIZE,
+  }
+}
 const createOpen = ref(false)
 const newSpacePath = ref('')
 const newSpaceMode = ref('')
@@ -380,7 +395,11 @@ function handleSpaceClick(path: string): void {
         </button>
 
         <ul v-if="isExpanded(row.path) && row.entities.length > 0" class="dir-nav__entities" role="group">
-          <li v-for="item in row.entities" :key="item.entityId" class="dir-nav__entity-item">
+          <li
+            v-for="item in row.entities.slice(0, entityLimitFor(row.path))"
+            :key="item.entityId"
+            class="dir-nav__entity-item"
+          >
             <button
               type="button"
               class="dir-nav__entity-btn"
@@ -398,6 +417,16 @@ function handleSpaceClick(path: string): void {
                 {{ objectKindGlyph(item.objectKind) }}
               </span>
               <span class="dir-nav__entity-label">{{ item.label }}</span>
+            </button>
+          </li>
+          <li v-if="row.entities.length > entityLimitFor(row.path)" class="dir-nav__entity-item">
+            <button
+              type="button"
+              class="dir-nav__more-btn"
+              :style="{ paddingLeft: `${22 + Math.min(row.depth, 4) * 12}px` }"
+              @click="showMoreEntities(row.path)"
+            >
+              显示更多（剩余 {{ row.entities.length - entityLimitFor(row.path) }} 项）…
             </button>
           </li>
         </ul>
@@ -745,5 +774,20 @@ function handleSpaceClick(path: string): void {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.dir-nav__more-btn {
+  width: 100%;
+  padding: 5px 8px;
+  border: none;
+  background: transparent;
+  color: var(--erya-sig-ice-hi);
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dir-nav__more-btn:hover {
+  background: rgba(77, 115, 150, 0.1);
 }
 </style>

@@ -309,12 +309,48 @@ export function buildSpaceGraphPreview(
     })
   }
 
-  const nodes = Array.from(nodeMap.values())
+  const MAX_SPACE_PREVIEW_ENTITIES = 120
+  const MAX_SPACE_PREVIEW_EDGES = 240
+  const MAX_SPACE_PREVIEW_CLAIMS = 80
+  const MAX_SPACE_PREVIEW_OBS = 120
+
+  const allNodes = Array.from(nodeMap.values())
     .map((node) => ({
       ...node,
       total_degree: degreeByEntity.get(node.entity_id) ?? 0,
     }))
     .sort((a, b) => a.entity_id.localeCompare(b.entity_id))
+
+  let nodes = allNodes
+  let keptEdges = edges
+  let keptStandaloneClaims = standaloneClaims
+  let keptObservations = observations
+
+  if (allNodes.length > MAX_SPACE_PREVIEW_ENTITIES) {
+    const byImportance = [...allNodes].sort(
+      (a, b) => (b.total_degree ?? 0) - (a.total_degree ?? 0) || a.entity_id.localeCompare(b.entity_id),
+    )
+    nodes = byImportance
+      .slice(0, MAX_SPACE_PREVIEW_ENTITIES)
+      .sort((a, b) => a.entity_id.localeCompare(b.entity_id))
+    const keptIds = new Set(nodes.map((n) => n.entity_id))
+    keptEdges = edges
+      .filter((e) => keptIds.has(e.from_entity) && keptIds.has(e.to_entity))
+      .slice(0, MAX_SPACE_PREVIEW_EDGES)
+    keptStandaloneClaims = standaloneClaims
+      .filter((c) => !c.entity_id || keptIds.has(c.entity_id))
+      .slice(0, MAX_SPACE_PREVIEW_CLAIMS)
+    const keptObsIds = new Set<string>()
+    for (const e of keptEdges) {
+      for (const id of e.root_obs_ids ?? []) keptObsIds.add(id)
+    }
+    for (const c of keptStandaloneClaims) {
+      for (const id of c.root_obs_ids ?? []) keptObsIds.add(id)
+    }
+    keptObservations = observations
+      .filter((o) => keptObsIds.has(o.obs_id))
+      .slice(0, MAX_SPACE_PREVIEW_OBS)
+  }
 
   let rootEntityId = ''
   let bestDegree = -1
@@ -329,9 +365,9 @@ export function buildSpaceGraphPreview(
   return {
     root_entity_id: rootEntityId,
     nodes,
-    edges,
-    standalone_claims: standaloneClaims,
-    observations,
+    edges: keptEdges,
+    standalone_claims: keptStandaloneClaims,
+    observations: keptObservations,
     visible_footprints: [{ space_path: spacePath }],
   }
 }

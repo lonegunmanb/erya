@@ -814,6 +814,52 @@ function layoutComponentStressMajorization(
     return pos
   }
 
+  // For very large components (> 200 entities), skip O(n^2) all-pairs stress
+  // majorization and lay out deterministically in O(n) BFS concentric rings
+  // so the browser main thread never freezes.
+  if (n > 200) {
+    const orderedLarge: string[] = []
+    const depthOf = new Map<string, number>()
+    const seedLarge = [...compIds].sort(
+      (a, b) => (adj.get(b)?.size ?? 0) - (adj.get(a)?.size ?? 0) || a.localeCompare(b),
+    )[0]
+    depthOf.set(seedLarge, 0)
+    const qLarge = [seedLarge]
+    let head = 0
+    while (head < qLarge.length) {
+      const cur = qLarge[head++]
+      const d = depthOf.get(cur) ?? 0
+      orderedLarge.push(cur)
+      for (const nbr of [...(adj.get(cur) ?? [])].sort()) {
+        if (!depthOf.has(nbr)) {
+          depthOf.set(nbr, d + 1)
+          qLarge.push(nbr)
+        }
+      }
+    }
+    const byLayer = new Map<number, string[]>()
+    for (const id of orderedLarge) {
+      const d = depthOf.get(id) ?? 0
+      const list = byLayer.get(d) ?? []
+      list.push(id)
+      byLayer.set(d, list)
+    }
+    let radius = 0
+    for (const [layer, ids] of [...byLayer.entries()].sort((a, b) => a[0] - b[0])) {
+      if (layer === 0 && ids.length === 1) {
+        pos[ids[0]] = { x: 0, y: 0 }
+        continue
+      }
+      const neededR = Math.max(radius + 190, (ids.length * 165) / (Math.PI * 2))
+      radius = neededR
+      ids.forEach((id, idx) => {
+        const angle = -Math.PI / 2 + (idx * Math.PI * 2) / ids.length
+        pos[id] = { x: Math.cos(angle) * radius * 1.15, y: Math.sin(angle) * radius * 0.85 }
+      })
+    }
+    return pos
+  }
+
   // Deterministic BFS ordering on an initial ellipse to start near planar.
   const ordered: string[] = []
   const seen = new Set<string>()
@@ -866,8 +912,9 @@ function layoutComponentStressMajorization(
     }
   }
 
-  // Monotonic Stress Majorization (45 iterations).
-  for (let iter = 0; iter < 45; iter += 1) {
+  // Monotonic Stress Majorization (adaptive iteration budget to keep < 25ms).
+  const stressIters = n <= 60 ? 45 : n <= 120 ? 22 : 12
+  for (let iter = 0; iter < stressIters; iter += 1) {
     for (let i = 0; i < n; i += 1) {
       let sumW = 0
       let sumX = 0
@@ -900,38 +947,44 @@ function layoutComponentStressMajorization(
     pos[id] = { x: xs[i], y: ys[i] }
   })
 
-  // 2-opt crossing reduction on crossing edge pairs within this component.
-  let currentCrossings = countEntityEdgeCrossings(pos, compPairs)
-  for (let pass = 0; pass < 6 && currentCrossings > 0; pass += 1) {
-    let improved = false
-    for (let i = 0; i < compPairs.length && currentCrossings > 0; i += 1) {
-      for (let j = i + 1; j < compPairs.length && currentCrossings > 0; j += 1) {
-        const [a1, b1] = compPairs[i]
-        const [a2, b2] = compPairs[j]
-        if (a1 === a2 || a1 === b2 || b1 === a2 || b1 === b2) continue
-        if (!segmentsIntersect(pos[a1], pos[b1], pos[a2], pos[b2])) continue
-        const candidates: Array<[string, string]> = [
-          [b1, a2],
-          [b1, b2],
-          [a1, a2],
-          [a1, b2],
-        ]
-        for (const [u, v] of candidates) {
-          const tmp = pos[u]
-          pos[u] = pos[v]
-          pos[v] = tmp
-          const nextCrossings = countEntityEdgeCrossings(pos, compPairs)
-          if (nextCrossings < currentCrossings) {
-            currentCrossings = nextCrossings
-            improved = true
-            break
+  // 2-opt crossing reduction on small/medium components only (strict O(E^2) budget guard
+  // so dense graphs never stall the main thread).
+  if (compPairs.length <= 80) {
+    let currentCrossings = countEntityEdgeCrossings(pos, compPairs)
+    let evalBudget = 200
+    for (let pass = 0; pass < 4 && currentCrossings > 0 && evalBudget > 0; pass += 1) {
+      let improved = false
+      for (let i = 0; i < compPairs.length && currentCrossings > 0 && evalBudget > 0; i += 1) {
+        for (let j = i + 1; j < compPairs.length && currentCrossings > 0 && evalBudget > 0; j += 1) {
+          const [a1, b1] = compPairs[i]
+          const [a2, b2] = compPairs[j]
+          if (a1 === a2 || a1 === b2 || b1 === a2 || b1 === b2) continue
+          if (!segmentsIntersect(pos[a1], pos[b1], pos[a2], pos[b2])) continue
+          const candidates: Array<[string, string]> = [
+            [b1, a2],
+            [b1, b2],
+            [a1, a2],
+            [a1, b2],
+          ]
+          for (const [u, v] of candidates) {
+            if (evalBudget <= 0) break
+            evalBudget -= 1
+            const tmp = pos[u]
+            pos[u] = pos[v]
+            pos[v] = tmp
+            const nextCrossings = countEntityEdgeCrossings(pos, compPairs)
+            if (nextCrossings < currentCrossings) {
+              currentCrossings = nextCrossings
+              improved = true
+              break
+            }
+            pos[v] = pos[u]
+            pos[u] = tmp
           }
-          pos[v] = pos[u]
-          pos[u] = tmp
         }
       }
+      if (!improved) break
     }
-    if (!improved) break
   }
 
   // Push entities away from unrelated edges & enforce real rectangular AABB separation
@@ -939,36 +992,40 @@ function layoutComponentStressMajorization(
   const entityHalfW = 92
   const entityHalfH = 56
   const minEdgeClearance = 68
-  for (let pass = 0; pass < 24; pass += 1) {
+  const aabbPasses = n <= 60 ? 24 : n <= 120 ? 10 : 6
+  const checkEdgeClearance = compPairs.length <= 120
+  for (let pass = 0; pass < aabbPasses; pass += 1) {
     let moved = false
-    for (const id of ordered) {
-      const p = pos[id]
-      for (const [u, v] of compPairs) {
-        if (id === u || id === v) continue
-        const a = pos[u]
-        const b = pos[v]
-        const dist = pointToSegmentDistance(p.x, p.y, a.x, a.y, b.x, b.y)
-        if (dist < minEdgeClearance) {
-          const sx = b.x - a.x
-          const sy = b.y - a.y
-          const sLen = Math.max(Math.hypot(sx, sy), 1)
-          const t = Math.max(0, Math.min(1, ((p.x - a.x) * sx + (p.y - a.y) * sy) / (sLen * sLen)))
-          const projX = a.x + t * sx
-          const projY = a.y + t * sy
-          let nx = p.x - projX
-          let ny = p.y - projY
-          const nLen = Math.hypot(nx, ny)
-          if (nLen < 1e-3) {
-            nx = -sy / sLen
-            ny = sx / sLen
-          } else {
-            nx /= nLen
-            ny /= nLen
+    if (checkEdgeClearance) {
+      for (const id of ordered) {
+        const p = pos[id]
+        for (const [u, v] of compPairs) {
+          if (id === u || id === v) continue
+          const a = pos[u]
+          const b = pos[v]
+          const dist = pointToSegmentDistance(p.x, p.y, a.x, a.y, b.x, b.y)
+          if (dist < minEdgeClearance) {
+            const sx = b.x - a.x
+            const sy = b.y - a.y
+            const sLen = Math.max(Math.hypot(sx, sy), 1)
+            const t = Math.max(0, Math.min(1, ((p.x - a.x) * sx + (p.y - a.y) * sy) / (sLen * sLen)))
+            const projX = a.x + t * sx
+            const projY = a.y + t * sy
+            let nx = p.x - projX
+            let ny = p.y - projY
+            const nLen = Math.hypot(nx, ny)
+            if (nLen < 1e-3) {
+              nx = -sy / sLen
+              ny = sx / sLen
+            } else {
+              nx /= nLen
+              ny /= nLen
+            }
+            const push = (minEdgeClearance - dist) * 0.55
+            p.x += nx * push
+            p.y += ny * push
+            moved = true
           }
-          const push = (minEdgeClearance - dist) * 0.55
-          p.x += nx * push
-          p.y += ny * push
-          moved = true
         }
       }
     }
@@ -1184,11 +1241,13 @@ export function buildNetworkLayout(resp: GraphPreviewResp): LayoutState {
         const t = nodes[diamond.toEntity]
         blocked.push(Math.atan2(t.y - diamond.y, t.x - diamond.x))
       }
-      for (const other of localPlaced) {
-        if (other.id === diamond.id) continue
-        const d = Math.hypot(other.x - diamond.x, other.y - diamond.y)
-        if (d > 1 && d < 140) {
-          blocked.push(Math.atan2(other.y - diamond.y, other.x - diamond.x))
+      if (localPlaced.length <= 200) {
+        for (const other of localPlaced) {
+          if (other.id === diamond.id) continue
+          const d = Math.hypot(other.x - diamond.x, other.y - diamond.y)
+          if (d > 1 && d < 140) {
+            blocked.push(Math.atan2(other.y - diamond.y, other.x - diamond.x))
+          }
         }
       }
       const baseAngle = largestOpenSectorAngle(blocked, -Math.PI / 2)
