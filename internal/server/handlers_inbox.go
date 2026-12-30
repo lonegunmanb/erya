@@ -20,13 +20,14 @@ const (
 )
 
 type inboxHandlers struct {
-	client *ActorClient
-	store  collab.Store
-	wiki   *wikiHandlers
+	client       *ActorClient
+	store        collab.Store
+	wiki         *wikiHandlers
+	overlayStore collab.OverlayStore
 }
 
-func newInboxHandlers(client *ActorClient, store collab.Store, wiki *wikiHandlers) *inboxHandlers {
-	return &inboxHandlers{client: client, store: store, wiki: wiki}
+func newInboxHandlers(client *ActorClient, store collab.Store, wiki *wikiHandlers, overlayStore collab.OverlayStore) *inboxHandlers {
+	return &inboxHandlers{client: client, store: store, wiki: wiki, overlayStore: overlayStore}
 }
 
 func parseCommentTargetKind(raw string) (collab.CommentTargetKind, bool) {

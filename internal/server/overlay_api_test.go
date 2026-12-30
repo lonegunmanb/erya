@@ -1,13 +1,17 @@
 package server_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/lonegunmanb/erya/internal/actorhost"
 	"github.com/lonegunmanb/erya/internal/collab"
@@ -74,9 +78,6 @@ func requireOverlayRoutes(t *testing.T, api *testAPI) {
 	status, raw := overlayRequest(t, api, http.MethodPost, overlayAPIPath, map[string]any{
 		"space_path": "/overlay-test", "title": "test overlay",
 	})
-	if status == http.StatusNotFound {
-		t.Skip("PENDING_IMPL: overlay routes are not mounted; execute contract assertions when implementation lands")
-	}
 	if status != http.StatusCreated {
 		t.Fatalf("create overlay = %d %s, want 201", status, raw)
 	}
@@ -122,7 +123,7 @@ func TestOverlayAPI_BatchImportAndStageOnlyCheckpointFlow(t *testing.T) {
 		items = append(items, overlayEntity(fmt.Sprintf("entity:%03d", i)))
 	}
 	items = append(items, domain.OverlayItem{Kind: domain.ItemWikiDoc, WikiDoc: &domain.OverlayWikiDoc{
-		EntityID: "entity:000", ContentMarkdown: "[[claim:linked_to(entity:000, entity:001)]]",
+		EntityID: "entity:000", ContentMarkdown: "[[claim:linked_to(entity:001)]]",
 	}})
 	for _, batch := range [][]domain.OverlayItem{items[:101], items[101:]} {
 		status, raw := overlayRequest(t, api, http.MethodPost, overlayAPIPath+"/"+id+"/items:batch", overlayItemBatch(batch, true, 0))
@@ -180,18 +181,493 @@ func TestOverlayAPI_WorkingBufferAndPendingReviewContinuation(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("update description while pending: %d %s", status, raw)
 	}
-	for _, comment := range []map[string]any{{"body": "first", "anchor_ref": "entity:working"}, {"body": "reply", "parent_comment_id": "comment-1"}} {
-		comment["space_path"] = "/overlay-test"
-		comment["target_kind"] = collab.CommentTargetOverlay
-		status, raw = overlayRequest(t, api, http.MethodPost, overlayAPIPath+"/"+id+"/comments", comment)
-		if status != http.StatusCreated {
-			t.Fatalf("overlay comment: %d %s", status, raw)
-		}
+	status, raw = overlayRequest(t, api, http.MethodPost, overlayAPIPath+"/"+id+"/comments", map[string]any{
+		"space_path": "/overlay-test", "target_kind": collab.CommentTargetOverlay,
+		"body": "first", "anchor_ref": "entity:working",
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("overlay comment: %d %s", status, raw)
+	}
+	first := stage6Decode[collab.ReviewComment](t, raw)
+	status, raw = overlayRequest(t, api, http.MethodPost, overlayAPIPath+"/"+id+"/comments", map[string]any{
+		"space_path": "/overlay-test", "target_kind": collab.CommentTargetOverlay,
+		"body": "reply", "parent_comment_id": first.CommentID,
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("overlay reply comment: %d %s", status, raw)
+	}
+	reply := stage6Decode[collab.ReviewComment](t, raw)
+	if reply.ParentCommentID != first.CommentID {
+		t.Fatalf("reply parent=%q want %q", reply.ParentCommentID, first.CommentID)
 	}
 	status, raw = overlayRequest(t, api, http.MethodPost, overlayAPIPath+"/"+id+"/items:batch", overlayItemBatch([]domain.OverlayItem{overlayEntity("entity:continued")}, false, 0))
 	if status != http.StatusCreated && status != http.StatusOK {
 		t.Fatalf("pending review continuation: %d %s", status, raw)
 	}
+}
+
+func postOverlayCommentConcurrent(
+	handler http.Handler,
+	path string,
+	headers map[string]string,
+	body map[string]any,
+) (int, []byte, error) {
+	raw, err := json.Marshal(body)
+	if err != nil {
+		return 0, nil, err
+	}
+	req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(raw))
+	req.Header.Set("Content-Type", "application/json")
+	for key, value := range headers {
+		req.Header.Set(key, value)
+	}
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	return rec.Code, rec.Body.Bytes(), nil
+}
+
+func TestOverlayAPI_ConcurrentCommentCreation(t *testing.T) {
+	store := newOverlayStore(t)
+	api, _ := newOverlayRecorderAPI(t, store)
+	requireOverlayRoutes(t, api)
+	id := createOverlayForTest(t, api)
+	path := overlayAPIPath + "/" + id
+	status, raw := overlayRequest(t, api, http.MethodPost, path+"/submit-review", map[string]any{})
+	if status != http.StatusOK {
+		t.Fatalf("submit review: %d %s", status, raw)
+	}
+	commentPath := path + "/comments"
+	bodies := []string{"concurrent alpha", "concurrent beta"}
+	type result struct {
+		status int
+		raw    []byte
+		err    error
+	}
+	results := make([]result, len(bodies))
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i, body := range bodies {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			status, raw, err := postOverlayCommentConcurrent(api.handler, commentPath, adminHeaders(), map[string]any{
+				"space_path": "/overlay-test", "target_kind": collab.CommentTargetOverlay,
+				"body": body, "anchor_ref": "entity:concurrent",
+			})
+			results[i] = result{status: status, raw: raw, err: err}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	seenIDs := make(map[string]bool, len(bodies))
+	for i, res := range results {
+		if res.err != nil {
+			t.Fatalf("concurrent comment %d: %v", i, res.err)
+		}
+		if res.status != http.StatusCreated {
+			t.Fatalf("concurrent comment %d status=%d body=%s want 201", i, res.status, res.raw)
+		}
+		created := stage6Decode[collab.ReviewComment](t, res.raw)
+		if created.CommentID == "" {
+			t.Fatalf("concurrent comment %d has empty id: %s", i, res.raw)
+		}
+		if seenIDs[created.CommentID] {
+			t.Fatalf("concurrent comments collided on id %q", created.CommentID)
+		}
+		seenIDs[created.CommentID] = true
+		if created.Body != bodies[i] {
+			t.Fatalf("concurrent comment %d body=%q want %q", i, created.Body, bodies[i])
+		}
+	}
+	status, raw = overlayRequest(t, api, http.MethodGet, commentPath, nil)
+	if status != http.StatusOK {
+		t.Fatalf("list comments: %d %s", status, raw)
+	}
+	listed := stage6Decode[server.CommentsResp](t, raw).Comments
+	if len(listed) != len(bodies) {
+		t.Fatalf("listed comments=%d want %d: %s", len(listed), len(bodies), raw)
+	}
+	gotBodies := make(map[string]bool, len(listed))
+	for _, comment := range listed {
+		gotBodies[comment.Body] = true
+	}
+	for _, body := range bodies {
+		if !gotBodies[body] {
+			t.Fatalf("GET comments missing body %q: %+v", body, listed)
+		}
+	}
+}
+
+func TestOverlayAPI_WikiDocCrossSpaceAndUnregisteredRejected(t *testing.T) {
+	store := newOverlayStore(t)
+	api, _ := newOverlayRecorderAPI(t, store)
+	stage6Setup(t, api, "/overlay-test", "/other")
+	v2Call(t, api, http.MethodPost, "/api/v1/entities", adminHeaders(), map[string]any{
+		"entity_id": "entity:foreign", "owner_space_path": "/other",
+		"object_kind": domain.ObjectKindEntity, "visibility": domain.VisibilityPublic,
+	}, http.StatusCreated)
+	v2Call(t, api, http.MethodPost, "/api/v1/entities", adminHeaders(), map[string]any{
+		"entity_id": "entity:local-base", "owner_space_path": "/overlay-test",
+		"object_kind": domain.ObjectKindEntity, "visibility": domain.VisibilityPublic,
+	}, http.StatusCreated)
+	id := createOverlayForTest(t, api)
+	path := overlayAPIPath + "/" + id
+	status, raw := overlayRequest(t, api, http.MethodPost, path+"/items:batch", overlayItemBatch([]domain.OverlayItem{
+		overlayEntity("entity:local-valid"),
+		{Kind: domain.ItemWikiDoc, WikiDoc: &domain.OverlayWikiDoc{EntityID: "entity:local-base", ContentMarkdown: "local base doc"}},
+	}, true, 0))
+	if status != http.StatusOK {
+		t.Fatalf("local base catalog wiki doc: %d %s", status, raw)
+	}
+	status, raw = overlayRequest(t, api, http.MethodPost, path+"/items:batch", overlayItemBatch([]domain.OverlayItem{overlayEntity("entity:seed-rev")}, false, 0))
+	if status != http.StatusCreated {
+		t.Fatalf("seed revision: %d %s", status, raw)
+	}
+	status, raw = overlayRequest(t, api, http.MethodPost, path+"/items:batch", overlayItemBatch([]domain.OverlayItem{overlayEntity("entity:seed-working")}, true, 0))
+	if status != http.StatusOK {
+		t.Fatalf("seed working: %d %s", status, raw)
+	}
+	storeAPI := overlayStoreFrom(store)
+	workingBefore, err := storeAPI.GetWorkingOps(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revisionsBefore, err := storeAPI.ListOverlayRevisions(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	workingBeforeJSON, err := json.Marshal(workingBefore)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revisionsBeforeJSON, err := json.Marshal(revisionsBefore)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rejected := []struct {
+		name   string
+		method string
+		path   string
+		body   any
+	}{
+		{
+			"foreign wiki doc", http.MethodPost, path + "/items:batch",
+			overlayItemBatch([]domain.OverlayItem{
+				overlayEntity("entity:valid-local"),
+				{Kind: domain.ItemWikiDoc, WikiDoc: &domain.OverlayWikiDoc{EntityID: "entity:foreign", ContentMarkdown: "foreign doc"}},
+			}, true, 0),
+		},
+		{
+			"unregistered wiki doc", http.MethodPost, path + "/items:batch",
+			overlayItemBatch([]domain.OverlayItem{
+				overlayEntity("entity:valid-local-2"),
+				{Kind: domain.ItemWikiDoc, WikiDoc: &domain.OverlayWikiDoc{EntityID: "entity:unregistered", ContentMarkdown: "unregistered doc"}},
+			}, true, 0),
+		},
+		{
+			"working foreign wiki doc", http.MethodPut, path + "/working",
+			map[string]any{"ops": []domain.OverlayItemOp{
+				{Kind: domain.OverlayUpsert, Item: ptrOverlayItem(overlayEntity("entity:valid-working"))},
+				{Kind: domain.OverlayUpsert, Item: ptrOverlayItem(domain.OverlayItem{
+					Kind: domain.ItemWikiDoc, WikiDoc: &domain.OverlayWikiDoc{EntityID: "entity:foreign", ContentMarkdown: "foreign working doc"},
+				})},
+			}},
+		},
+	}
+	for _, tc := range rejected {
+		t.Run(tc.name, func(t *testing.T) {
+			status, raw := overlayRequest(t, api, tc.method, tc.path, tc.body)
+			assertOverlayError(t, status, raw, http.StatusBadRequest, "INVALID_INPUT")
+			workingAfter, err := storeAPI.GetWorkingOps(t.Context(), id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			workingAfterJSON, err := json.Marshal(workingAfter)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(workingAfterJSON, workingBeforeJSON) {
+				t.Fatalf("rejected %s changed working ops: before=%s after=%s", tc.name, workingBeforeJSON, workingAfterJSON)
+			}
+			revisionsAfter, err := storeAPI.ListOverlayRevisions(t.Context(), id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			revisionsAfterJSON, err := json.Marshal(revisionsAfter)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(revisionsAfterJSON, revisionsBeforeJSON) {
+				t.Fatalf("rejected %s changed revisions: before=%s after=%s", tc.name, revisionsBeforeJSON, revisionsAfterJSON)
+			}
+		})
+	}
+}
+
+func TestOverlayAPI_DirectWikiDocValidatesCommittedSnapshot(t *testing.T) {
+	store := newOverlayStore(t)
+	api, _ := newOverlayRecorderAPI(t, store)
+	requireOverlayRoutes(t, api)
+	storeAPI := overlayStoreFrom(store)
+
+	t.Run("working delete does not block direct wiki commit", func(t *testing.T) {
+		id := createOverlayForTest(t, api)
+		path := overlayAPIPath + "/" + id
+		status, raw := overlayRequest(t, api, http.MethodPost, path+"/items:batch", overlayItemBatch([]domain.OverlayItem{overlayEntity("entity:committed")}, false, 0))
+		if status != http.StatusCreated && status != http.StatusOK {
+			t.Fatalf("commit entity: %d %s", status, raw)
+		}
+		status, raw = overlayRequest(t, api, http.MethodPut, path+"/working", map[string]any{
+			"ops": []domain.OverlayItemOp{{Kind: domain.OverlayDelete, ItemKey: "ENTITY_REG:entity:committed"}},
+		})
+		if status != http.StatusOK {
+			t.Fatalf("stage working delete: %d %s", status, raw)
+		}
+		status, raw = overlayRequest(t, api, http.MethodPost, path+"/items:batch", overlayItemBatch([]domain.OverlayItem{
+			{Kind: domain.ItemWikiDoc, WikiDoc: &domain.OverlayWikiDoc{EntityID: "entity:committed", ContentMarkdown: "committed doc"}},
+		}, false, 1))
+		if status != http.StatusCreated && status != http.StatusOK {
+			t.Fatalf("direct wiki commit over staged delete: %d %s", status, raw)
+		}
+		meta, err := storeAPI.GetOverlay(t.Context(), id)
+		if err != nil || meta.CurrentRev != 2 {
+			t.Fatalf("overlay after direct wiki commit: meta=%+v err=%v, want current_rev=2", meta, err)
+		}
+		v2, err := storeAPI.LoadOverlayMaterializedItems(t.Context(), id, 2, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc, ok := v2["WIKI_DOC:entity:committed"]
+		if !ok || doc.Kind != domain.ItemWikiDoc || doc.WikiDoc == nil || doc.WikiDoc.ContentMarkdown != "committed doc" {
+			t.Fatalf("v2 wiki doc=%+v ok=%v, want committed doc", doc, ok)
+		}
+		working, err := storeAPI.GetWorkingOps(t.Context(), id)
+		if err != nil || len(working) != 1 || working[0].Kind != domain.OverlayDelete || working[0].ItemKey != "ENTITY_REG:entity:committed" {
+			t.Fatalf("working after direct wiki commit=%+v err=%v, want staged delete preserved", working, err)
+		}
+	})
+
+	t.Run("working registration does not satisfy direct wiki commit", func(t *testing.T) {
+		id := createOverlayForTest(t, api)
+		path := overlayAPIPath + "/" + id
+		status, raw := overlayRequest(t, api, http.MethodPost, path+"/items:batch", overlayItemBatch([]domain.OverlayItem{overlayEntity("entity:staged")}, true, 0))
+		if status != http.StatusOK {
+			t.Fatalf("stage entity: %d %s", status, raw)
+		}
+		status, raw = overlayRequest(t, api, http.MethodPost, path+"/items:batch", overlayItemBatch([]domain.OverlayItem{
+			{Kind: domain.ItemWikiDoc, WikiDoc: &domain.OverlayWikiDoc{EntityID: "entity:staged", ContentMarkdown: "staged doc"}},
+		}, false, 0))
+		assertOverlayError(t, status, raw, http.StatusBadRequest, "INVALID_INPUT")
+		meta, err := storeAPI.GetOverlay(t.Context(), id)
+		if err != nil || meta.CurrentRev != 0 {
+			t.Fatalf("overlay after rejected direct wiki commit: meta=%+v err=%v, want current_rev=0", meta, err)
+		}
+		working, err := storeAPI.GetWorkingOps(t.Context(), id)
+		if err != nil || len(working) != 1 || working[0].Kind != domain.OverlayUpsert || working[0].ItemKey != "ENTITY_REG:entity:staged" {
+			t.Fatalf("working after rejected direct wiki commit=%+v err=%v, want staged registration preserved", working, err)
+		}
+		revisions, err := storeAPI.ListOverlayRevisions(t.Context(), id)
+		if err != nil || len(revisions) != 0 {
+			t.Fatalf("revisions after rejected direct wiki commit=%+v err=%v, want none", revisions, err)
+		}
+	})
+
+	t.Run("stale direct wiki commit reports stale revision", func(t *testing.T) {
+		id := createOverlayForTest(t, api)
+		path := overlayAPIPath + "/" + id
+		status, raw := overlayRequest(t, api, http.MethodPost, path+"/items:batch", overlayItemBatch([]domain.OverlayItem{overlayEntity("entity:stale")}, false, 0))
+		if status != http.StatusCreated && status != http.StatusOK {
+			t.Fatalf("commit entity: %d %s", status, raw)
+		}
+		status, raw = overlayRequest(t, api, http.MethodPost, path+"/items:batch", overlayItemBatch([]domain.OverlayItem{
+			{Kind: domain.ItemWikiDoc, WikiDoc: &domain.OverlayWikiDoc{EntityID: "entity:stale", ContentMarkdown: "stale doc"}},
+		}, false, 0))
+		assertOverlayError(t, status, raw, http.StatusConflict, "STALE_OVERLAY_REVISION")
+		meta, err := storeAPI.GetOverlay(t.Context(), id)
+		if err != nil || meta.CurrentRev != 1 {
+			t.Fatalf("overlay after stale direct wiki commit: meta=%+v err=%v, want current_rev=1", meta, err)
+		}
+		revisions, err := storeAPI.ListOverlayRevisions(t.Context(), id)
+		if err != nil || len(revisions) != 1 {
+			t.Fatalf("revisions after stale direct wiki commit=%+v err=%v, want 1", revisions, err)
+		}
+	})
+}
+
+type overlayMetaPauseKey struct{}
+
+type overlayMetaPauseStore struct {
+	collab.OverlayStore
+	observed chan struct{}
+	resume   chan struct{}
+	once     sync.Once
+	release  sync.Once
+}
+
+func (s *overlayMetaPauseStore) GetOverlay(ctx context.Context, overlayID string) (domain.OverlayMeta, error) {
+	meta, err := s.OverlayStore.GetOverlay(ctx, overlayID)
+	if err == nil && ctx.Value(overlayMetaPauseKey{}) == true {
+		s.once.Do(func() { close(s.observed) })
+		select {
+		case <-s.resume:
+		case <-ctx.Done():
+			return domain.OverlayMeta{}, ctx.Err()
+		}
+	}
+	return meta, err
+}
+
+func (s *overlayMetaPauseStore) releasePaused() {
+	s.release.Do(func() { close(s.resume) })
+}
+
+func newOverlayAPIWithStore(t *testing.T, store collab.Store, overlayStore collab.OverlayStore) *testAPI {
+	t.Helper()
+	cluster, err := actorhost.NewMemCluster("user:admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := server.NewServer(cluster.Invoker(), server.Options{CollabStore: store, OverlayStore: overlayStore})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		srv.Close()
+		if err := cluster.WaitOutboxDrained(testOutboxDrainTimeout); err != nil {
+			t.Errorf("WaitOutboxDrained: %v", err)
+		}
+		if err := cluster.Close(); err != nil {
+			t.Errorf("Close: %v", err)
+		}
+	})
+	return &testAPI{handler: srv.Handler()}
+}
+
+func TestOverlayAPI_CheckpointImportSnapshotRace(t *testing.T) {
+	for _, stageOnly := range []bool{true, false} {
+		name := "staged"
+		if !stageOnly {
+			name = "direct"
+		}
+		t.Run(name, func(t *testing.T) {
+			store := newOverlayStore(t)
+			paused := &overlayMetaPauseStore{
+				OverlayStore: overlayStoreFrom(store),
+				observed:     make(chan struct{}),
+				resume:       make(chan struct{}),
+			}
+			api := newOverlayAPIWithStore(t, store, paused)
+			requireOverlayRoutes(t, api)
+			storeAPI := overlayStoreFrom(store)
+			id := createOverlayForTest(t, api)
+			path := overlayAPIPath + "/" + id
+			status, raw := overlayRequest(t, api, http.MethodPost, path+"/items:batch", overlayItemBatch([]domain.OverlayItem{overlayEntity("entity:one")}, false, 0))
+			if status != http.StatusCreated && status != http.StatusOK {
+				t.Fatalf("commit entity:one: %d %s", status, raw)
+			}
+			status, raw = overlayRequest(t, api, http.MethodPost, path+"/items:batch", overlayItemBatch([]domain.OverlayItem{overlayEntity("entity:two")}, true, 0))
+			if status != http.StatusOK {
+				t.Fatalf("stage entity:two: %d %s", status, raw)
+			}
+
+			payload, err := json.Marshal(overlayItemBatch([]domain.OverlayItem{overlayEntity("entity:three")}, stageOnly, 1))
+			if err != nil {
+				t.Fatal(err)
+			}
+			type outcome struct {
+				status int
+				raw    []byte
+			}
+			resultCh := make(chan outcome, 1)
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+				ctx = context.WithValue(ctx, overlayMetaPauseKey{}, true)
+				req := httptest.NewRequestWithContext(ctx, http.MethodPost, path+"/items:batch", bytes.NewReader(payload))
+				req.Header.Set("Content-Type", "application/json")
+				for key, value := range adminHeaders() {
+					req.Header.Set(key, value)
+				}
+				rec := httptest.NewRecorder()
+				api.handler.ServeHTTP(rec, req)
+				resultCh <- outcome{status: rec.Code, raw: rec.Body.Bytes()}
+			}()
+			defer paused.releasePaused()
+			select {
+			case <-paused.observed:
+			case <-time.After(5 * time.Second):
+				t.Fatal("paused import did not read overlay metadata")
+			}
+			status, raw = overlayRequest(t, api, http.MethodPost, path+"/checkpoint", map[string]any{"expected_overlay_rev": 1})
+			if status != http.StatusCreated && status != http.StatusOK {
+				t.Fatalf("concurrent checkpoint: %d %s", status, raw)
+			}
+			paused.releasePaused()
+			var got outcome
+			select {
+			case got = <-resultCh:
+			case <-time.After(10 * time.Second):
+				t.Fatal("paused import did not finish after checkpoint")
+			}
+			if stageOnly {
+				if got.status != http.StatusOK {
+					t.Fatalf("staged import after checkpoint: %d %s, want 200", got.status, got.raw)
+				}
+				working, err := storeAPI.GetWorkingOps(t.Context(), id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(working) != 1 || working[0].Kind != domain.OverlayUpsert || working[0].ItemKey != "ENTITY_REG:entity:three" {
+					t.Fatalf("working after staged import=%+v, want only ENTITY_REG:entity:three", working)
+				}
+			} else {
+				assertOverlayError(t, got.status, got.raw, http.StatusConflict, "STALE_OVERLAY_REVISION")
+				revisions, err := storeAPI.ListOverlayRevisions(t.Context(), id)
+				if err != nil || len(revisions) != 2 {
+					t.Fatalf("revisions after stale direct import=%+v err=%v, want 2 (no extra revision)", revisions, err)
+				}
+				meta, err := storeAPI.GetOverlay(t.Context(), id)
+				if err != nil || meta.CurrentRev != 2 {
+					t.Fatalf("overlay after stale direct import: meta=%+v err=%v, want current_rev=2", meta, err)
+				}
+			}
+		})
+	}
+}
+
+func TestOverlayAPI_DiscardCreatorAfterWriteRevocation(t *testing.T) {
+	store := newOverlayStore(t)
+	api, _ := newOverlayRecorderAPI(t, store)
+	requireOverlayRoutes(t, api)
+	alice := headersFor(protocol.PrincipalUser, "user:alice")
+	bob := headersFor(protocol.PrincipalUser, "user:bob")
+	grantTestPermission(t, api, adminHeaders(), "/overlay-test", "user:alice", int(domain.PermRead|domain.PermWrite))
+	grantTestPermission(t, api, adminHeaders(), "/overlay-test", "user:bob", int(domain.PermRead))
+	status, raw := stage6Record(t, api.handler, http.MethodPost, overlayAPIPath, alice, map[string]any{
+		"space_path": "/overlay-test", "title": "alice overlay",
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("alice create overlay: %d %s", status, raw)
+	}
+	created := stage6Decode[server.OverlayDetail](t, raw)
+	if created.AuthorPrincipal.IdentityID != "user:alice" {
+		t.Fatalf("overlay author=%+v want user:alice", created.AuthorPrincipal)
+	}
+	grantTestPermission(t, api, adminHeaders(), "/overlay-test", "user:alice", int(domain.PermRead))
+	path := overlayAPIPath + "/" + created.OverlayID
+	status, raw = stage6Record(t, api.handler, http.MethodPost, path+"/discard", bob, map[string]any{})
+	assertOverlayError(t, status, raw, http.StatusForbidden, "FORBIDDEN")
+	status, raw = stage6Record(t, api.handler, http.MethodPost, path+"/discard", alice, map[string]any{})
+	if status != http.StatusOK {
+		t.Fatalf("creator discard after write revocation: %d %s", status, raw)
+	}
+	discarded := stage6Decode[server.OverlayDetail](t, raw)
+	if discarded.Status != domain.OverlayDiscarded {
+		t.Fatalf("discarded status=%q want %q", discarded.Status, domain.OverlayDiscarded)
+	}
+	status, raw = stage6Record(t, api.handler, http.MethodPost, path+"/discard", alice, map[string]any{})
+	assertOverlayError(t, status, raw, http.StatusConflict, "OVERLAY_TERMINAL")
 }
 
 func TestOverlayAPI_RollbackAndDiffBetweenRevisions(t *testing.T) {
@@ -246,7 +722,8 @@ func TestOverlayAPI_StaleRevisionAndDescriptionCAS(t *testing.T) {
 }
 
 func TestOverlayAPI_AuthzMaskingAndDelegationConstraints(t *testing.T) {
-	api, _ := newOverlayRecorderAPI(t, newOverlayStore(t))
+	store := newOverlayStore(t)
+	api, _ := newOverlayRecorderAPI(t, store)
 	requireOverlayRoutes(t, api)
 	id := createOverlayForTest(t, api) // user:admin is the distinct overlay owner.
 	path := overlayAPIPath + "/" + id
@@ -260,12 +737,50 @@ func TestOverlayAPI_AuthzMaskingAndDelegationConstraints(t *testing.T) {
 	assertOverlayError(t, status, raw, http.StatusForbidden, "AGENT_MODE_READ_ONLY")
 
 	// A draft-pinned delegation cannot authorize an overlay write, even when its
-	// principal otherwise has draft:write. The worker fixture supplies this token.
+	// principal otherwise has draft:write.
+	delegationStore, ok := store.(collab.DelegationStore)
+	if !ok {
+		t.Fatal("overlay store does not implement DelegationStore")
+	}
+	now := time.Now().UTC()
+	issuedPinned, err := delegationStore.CreateDelegation(t.Context(), collab.CreateDelegationRequest{
+		OwnerUserID: "user:admin",
+		AgentID:     spaceTestAgentID,
+		Scopes:      []collab.DelegationScope{collab.DelegationScopeDraftRead, collab.DelegationScopeDraftWrite},
+		DraftID:     "draft-pinned-overlay-test",
+		SpacePrefix: "/overlay-test",
+		Now:         now,
+		ExpiresAt:   now.Add(time.Hour),
+	})
+	if err != nil {
+		t.Fatalf("create draft-pinned delegation: %v", err)
+	}
+	pinnedHeaders := headersFor(protocol.PrincipalAgent, spaceTestAgentID)
+	pinnedHeaders[server.HeaderDelegationToken] = issuedPinned.Token
 	status, raw = stage6Record(t, api.handler, http.MethodPut, path+"/working",
-		map[string]string{server.HeaderDelegationToken: "draft-pinned-overlay-test"},
+		pinnedHeaders,
 		map[string]any{"ops": []domain.OverlayItemOp{{Kind: domain.OverlayUpsert, Item: ptrOverlayItem(overlayEntity("entity:pinned"))}}})
 	assertOverlayError(t, status, raw, http.StatusForbidden, "DELEGATION_DRAFT_PINNED")
 
+	issuedOutOfScope, err := delegationStore.CreateDelegation(t.Context(), collab.CreateDelegationRequest{
+		OwnerUserID: "user:admin",
+		AgentID:     spaceTestAgentID,
+		Scopes:      []collab.DelegationScope{collab.DelegationScopeDraftRead, collab.DelegationScopeDraftWrite},
+		SpacePrefix: "/other",
+		Now:         now,
+		ExpiresAt:   now.Add(time.Hour),
+	})
+	if err != nil {
+		t.Fatalf("create out-of-scope delegation: %v", err)
+	}
+	outOfScopeHeaders := headersFor(protocol.PrincipalAgent, spaceTestAgentID)
+	outOfScopeHeaders[server.HeaderDelegationToken] = issuedOutOfScope.Token
+	status, raw = stage6Record(t, api.handler, http.MethodPut, path+"/working",
+		outOfScopeHeaders,
+		map[string]any{"ops": []domain.OverlayItemOp{{Kind: domain.OverlayUpsert, Item: ptrOverlayItem(overlayEntity("entity:out-of-scope"))}}})
+	assertOverlayError(t, status, raw, http.StatusForbidden, "DELEGATION_SCOPE_DENIED")
+
+	grantTestPermission(t, api, adminHeaders(), "/overlay-test", "user:non-owner", int(domain.PermRead|domain.PermWrite))
 	status, raw = stage6Record(t, api.handler, http.MethodPatch, path+"/description",
 		headersFor(protocol.PrincipalUser, "user:non-owner"), map[string]any{"expected_description_version": 1, "description_markdown": "denied"})
 	assertOverlayError(t, status, raw, http.StatusForbidden, "FORBIDDEN")
@@ -355,9 +870,6 @@ func TestOverlayAPI_Adversarial(t *testing.T) {
 func TestOverlayAPI_NilStoreFailsClosed(t *testing.T) {
 	api, _ := newOverlayRecorderAPI(t, nil)
 	status, raw := overlayRequest(t, api, http.MethodGet, overlayAPIPath, nil)
-	if status == http.StatusNotFound {
-		t.Skip("PENDING_IMPL: overlay routes are not mounted; execute contract assertions when implementation lands")
-	}
 	assertOverlayError(t, status, raw, http.StatusServiceUnavailable, "OVERLAY_STORE_UNAVAILABLE")
 }
 
