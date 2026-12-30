@@ -279,16 +279,23 @@ func discoverComposes(root string) ([]string, error) {
 
 func discoverStandaloneTLA(root string) ([]string, error) {
 	var all []string
-	for _, sub := range []string{"draftsession", "processspawn"} {
+	for _, sub := range []string{"draftsession", "processspawn", "overlaylifecycle"} {
 		dir := filepath.Join(root, "verification", "tla", sub)
-		if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
-			continue
-		} else if err != nil {
+		if _, err := os.Stat(dir); err != nil {
 			return nil, fmt.Errorf("stat standalone TLA directory %s: %w", dir, err)
 		}
 		matches, err := filepath.Glob(filepath.Join(dir, "*.tla"))
 		if err != nil {
 			return nil, fmt.Errorf("glob standalone TLA files in %s: %w", dir, err)
+		}
+		if len(matches) == 0 {
+			return nil, fmt.Errorf("standalone TLA directory %s contains no .tla models", dir)
+		}
+		for _, match := range matches {
+			cfgPath := strings.TrimSuffix(match, ".tla") + ".cfg"
+			if _, err := os.Stat(cfgPath); err != nil {
+				return nil, fmt.Errorf("standalone TLA model %s missing config %s: %w", match, cfgPath, err)
+			}
 		}
 		all = append(all, matches...)
 	}

@@ -1023,8 +1023,21 @@ func TestSpawnSaga_QCRegressions(t *testing.T) {
 		// Clear fault, recover and activate, then verify all three routes expose the instance.
 		faultWire.failPendingRead.Store(false)
 		report, err := srv.RecoverPendingSpawns(t.Context(), spawnSpace)
-		if err != nil || len(report.Recovered) != 1 || !report.Recovered[0].Activated {
-			t.Fatalf("RecoverPendingSpawns after fault cleared = %+v, err=%v", report, err)
+		if err != nil {
+			t.Fatalf("RecoverPendingSpawns after fault cleared err=%v", err)
+		}
+		if report.PendingFound == 1 {
+			if len(report.Recovered) != 1 || !report.Recovered[0].Activated {
+				t.Fatalf("RecoverPendingSpawns after fault cleared = %+v", report)
+			}
+		} else {
+			if report.PendingFound != 0 || len(report.Failed) != 0 {
+				t.Fatalf("RecoverPendingSpawns after fault cleared = %+v", report)
+			}
+			active, aerr := f.cluster.Space(spawnSpace).ListActiveProcessSpawns(t.Context(), space.ListProcessSpawnsReq{})
+			if aerr != nil || len(active.Spawns) != 1 || active.Spawns[0].ReservedInstanceID != id {
+				t.Fatalf("active spawns after automatic startup recovery = %+v, err=%v; want %s", active, aerr, id)
+			}
 		}
 		_, cat = f.getCatalogHTTP()
 		if _, ok := cat.EntityRegistry[id]; !ok {

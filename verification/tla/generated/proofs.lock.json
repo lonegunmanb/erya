@@ -22,6 +22,13 @@
       "distinct_states": 15,
       "verified_at_utc": "2026-12-20T01:10:11Z"
     },
+    "OverlayLifecycle": {
+      "spec_name": "OverlayLifecycle",
+      "sha256": "a4ca1bc24b0a9ff8d73fea1275baaa4b6193301783eea058d933c5ac7e67af5e",
+      "states_generated": 633547,
+      "distinct_states": 80853,
+      "verified_at_utc": "2026-12-30T22:15:51Z"
+    },
     "PeerLink": {
       "spec_name": "PeerLink",
       "sha256": "35e3fedc908595f1ee4f42a72d3a6f7b4a1eaebcef544ee7649a8d043ede5493",
