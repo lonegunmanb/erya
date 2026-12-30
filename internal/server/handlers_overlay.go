@@ -43,6 +43,9 @@ func registerOverlayRoutes(r chi.Router, h *overlayHandlers) {
 		r.Get("/overlays/{overlayID}/comments", h.handleListOverlayComments)
 		r.Post("/overlays/{overlayID}/comments", h.handleAddOverlayComment)
 		r.Post("/overlays/{overlayID}/comments/{commentID}/resolve", h.handleResolveOverlayComment)
+		r.Post("/overlays/{overlayID}/eval", h.handleOverlayEval)
+		r.Get("/overlays/{overlayID}/graph-diff", h.handleOverlayGraphDiff)
+		r.Get("/overlays/{overlayID}/entities/{entityID}", h.handleOverlayEntityRead)
 	})
 }
 

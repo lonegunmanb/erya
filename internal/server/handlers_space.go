@@ -65,6 +65,9 @@ func (s *spaceServer) handleApplyMutation(w http.ResponseWriter, r *http.Request
 	) {
 		return
 	}
+	if strings.TrimSpace(req.Mutation.CaseID) != "" {
+		w.Header().Set("Deprecation", "true")
+	}
 	if strings.TrimSpace(req.Summary) == "" {
 		WriteError(w, http.StatusBadRequest, "INVALID_INPUT", "summary must not be blank")
 		return
@@ -496,6 +499,9 @@ func (s *spaceServer) handleQuerySpace(w http.ResponseWriter, r *http.Request) {
 	var req spaceQueryRequest
 	if !decodeOrFail(w, r, &req, "space_path", "kind") {
 		return
+	}
+	if strings.TrimSpace(req.CaseID) != "" {
+		w.Header().Set("Deprecation", "true")
 	}
 	norm, err := domain.NormalizeSpacePath(req.SpacePath)
 	if err != nil {

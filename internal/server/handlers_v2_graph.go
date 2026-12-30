@@ -509,6 +509,9 @@ func (h *v2Handlers) handleEval(w http.ResponseWriter, r *http.Request) {
 		"mode", "viewer_space_path", "root_entity_ids") {
 		return
 	}
+	if strings.TrimSpace(req.CaseID) != "" {
+		w.Header().Set("Deprecation", "true")
+	}
 	if err := validateScopeRequest(req); err != nil {
 		writeV2DomainError(w, err)
 		return
