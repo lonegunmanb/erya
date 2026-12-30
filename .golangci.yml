@@ -15,6 +15,9 @@ linters:
     - gosec
     - rowserrcheck
     - sqlclosecheck
+  disable:
+    # tmgocheck's unbounded_make_cap analyzer clones exponential path state on
+    # large packages, stalling check-go-quality; re-enable once it scales.
     - tmgocheck
   settings:
     custom:

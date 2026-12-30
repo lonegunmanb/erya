@@ -30,6 +30,7 @@ type Options struct {
 	NibDelegator      domain.NibDelegator
 	BlobStore         blob.BlobStore
 	CollabStore       collab.Store
+	OverlayStore      collab.OverlayStore
 	DelegationStore   collab.DelegationStore
 	Now               func() time.Time
 	SessionTTL        time.Duration
@@ -106,15 +107,13 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 	replay := newProcessReplayHandler(client, coordinator, wikiStore)
 	assignURIWorkspaceID(wsID, wiki, replay)
 	spawnGov.workspaceID = wsID
-	inbox := newInboxHandlers(client, wikiStore, wiki)
+	inbox, overlayHandlers := newServerOverlayHandlers(client, wikiStore, wiki, opts)
 	uriResolver, jsonldExporter, err := newServerURIHandlers(wsID, client, opts)
 	if err != nil {
 		return nil, err
 	}
 	apiAuth := mcpDelegationAwareAuthenticator(opts.Authenticator, delegationStore, opts.Now)
-	router := chi.NewRouter()
-	configureWebUI(router)
-	router.Get("/healthz", handleHealthz)
+	router := newConfiguredRouter()
 	router.Route("/api/v1", func(r chi.Router) {
 		r.Group(func(r chi.Router) {
 			r.Use(PrincipalOrReadOnlySessionMiddleware(apiAuth, sessions))
@@ -127,6 +126,7 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 			r.Use(DelegationMiddleware(delegationStore, opts.Now))
 			registerCoreAPIRoutes(r, handlers, spaces, archive, graph, events, searchHandlers, inbox, spawnSaga)
 			registerV2AndCollabRoutes(r, v2, sessionHandlers, blobHandlers, wiki, draftAuthz, draftCollab, replay, spawnSaga, spawnGov)
+			registerOverlayRoutes(r, overlayHandlers)
 			registerURIRoutes(r, uriResolver, jsonldExporter)
 		})
 	})
@@ -158,6 +158,40 @@ func resolveDelegationStore(opts Options) collab.DelegationStore {
 		return delegationStore
 	}
 	return nil
+}
+
+func resolveOverlayStore(opts Options) collab.OverlayStore {
+	if opts.OverlayStore != nil {
+		return opts.OverlayStore
+	}
+	if opts.CollabStore != nil {
+		overlayStore, _ := opts.CollabStore.(collab.OverlayStore)
+		return overlayStore
+	}
+	return nil
+}
+
+func newConfiguredRouter() chi.Router {
+	router := chi.NewRouter()
+	configureWebUI(router)
+	router.Get("/healthz", handleHealthz)
+	return router
+}
+
+func newServerOverlayHandlers(
+	client *ActorClient,
+	wikiStore collab.Store,
+	wiki *wikiHandlers,
+	opts Options,
+) (*inboxHandlers, *overlayHandlers) {
+	overlayStore := resolveOverlayStore(opts)
+	var comments collab.ReviewCommentStore
+	if opts.CollabStore != nil {
+		comments, _ = opts.CollabStore.(collab.ReviewCommentStore)
+	}
+	inbox := newInboxHandlers(client, wikiStore, wiki, overlayStore)
+	overlay := newOverlayHandlers(newOverlayService(client, overlayStore, comments, opts.Now))
+	return inbox, overlay
 }
 
 func initSpawnAndWiki(

@@ -94,6 +94,7 @@ func New(opts Options) (*Server, error) {
 	hub.bindServer(mcpSrv)
 
 	registerV2Tools(mcpSrv, api)
+	registerOverlayTools(mcpSrv, api)
 	registerFormalEventResources(mcpSrv, api)
 	registerDraftTools(mcpSrv, api, opts.Awareness, wsID)
 	registerDraftResources(mcpSrv, api, opts.Awareness, wsID)

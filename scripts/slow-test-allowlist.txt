@@ -7,6 +7,7 @@ internal/actor/space/domain TestSpaceActor_QueryEntitySlice_ContinuationBeyondSc
 internal/actor/space/domain TestSpaceActor_QueryActiveClaims_ContinuationBeyondScanCapAndTombstonePrefix # heavy tombstone/scan-cap traversal under -race
 internal/blob TestBlobStore_RejectsHighEntryZIPWithinQuota # 5000-entry ZIP archive generation and scan under -race
 internal/blob TestBlobStore_RejectsInconsistentCentralDirectoryWithinQuota # 5000-entry ZIP archive generation and scan under -race
+internal/collab TestOverlayStore_Contract # full SQLite overlay store contract suite under -race
 tools/specgen TestGenGo_Adversarial # multi-subtest codegen + go/packages AST compilation under -race
 tools/hookspurity TestHooksPurity_ActorDomainAllFiveViolations # go/packages AST analysis across actor domain under -race
 tools/hookspurity TestHooksPurity_ValidInternalDomain # go/packages AST analysis across internal/domain under -race

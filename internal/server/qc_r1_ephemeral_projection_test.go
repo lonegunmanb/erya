@@ -10,7 +10,14 @@ import (
 )
 
 func TestQCReproClosedServersReleaseProjection(t *testing.T) {
+	probe, err := actorhost.NewMemCluster("user:admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = probe.Close() }()
+
 	keys := make([]string, 0, 4)
+	clusters := make([]*actorhost.MemCluster, 0, 4)
 	for range 4 {
 		func() {
 			cluster, err := actorhost.NewMemCluster("user:admin")
@@ -37,16 +44,13 @@ func TestQCReproClosedServersReleaseProjection(t *testing.T) {
 				t.Fatal("missing backend key")
 			}
 			keys = append(keys, "invoker:"+key)
+			clusters = append(clusters, cluster)
 		}()
 	}
+	clusters = nil
 	runtime.GC()
 	runtime.GC()
 
-	probe, err := actorhost.NewMemCluster("user:admin")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = probe.Close() }()
 	projection := observationProjectionForInvoker(probe.Invoker())
 	sharedProjectionRegistry.mu.Lock()
 	for _, key := range keys {
