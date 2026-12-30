@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -74,7 +75,7 @@ func requireOverlayRoutes(t *testing.T, api *testAPI) {
 		"space_path": "/overlay-test", "title": "test overlay",
 	})
 	if status == http.StatusNotFound {
-		t.Skip("pending implementation in next worker")
+		t.Skip("PENDING_IMPL: overlay routes are not mounted; execute contract assertions when implementation lands")
 	}
 	if status != http.StatusCreated {
 		t.Fatalf("create overlay = %d %s, want 201", status, raw)
@@ -247,25 +248,32 @@ func TestOverlayAPI_StaleRevisionAndDescriptionCAS(t *testing.T) {
 func TestOverlayAPI_AuthzMaskingAndDelegationConstraints(t *testing.T) {
 	api, _ := newOverlayRecorderAPI(t, newOverlayStore(t))
 	requireOverlayRoutes(t, api)
-	id := createOverlayForTest(t, api)
-	for _, tc := range []struct {
-		name, path string
-		headers    map[string]string
-	}{
-		{"unreadable overlay is masked", overlayAPIPath + "/" + id, headersFor(protocol.PrincipalUser, "user:no-read")},
-		{"draft pinned delegation", overlayAPIPath + "/" + id + "/working", agentHeaders("batch")},
-		{"read only agent", overlayAPIPath, agentHeaders("batch")},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			status, raw := stage6Record(t, api.handler, http.MethodGet, tc.path, tc.headers, nil)
-			if status != http.StatusNotFound && status != http.StatusForbidden {
-				t.Fatalf("authorization response: %d %s", status, raw)
-			}
-		})
-	}
-	status, raw := overlayRequest(t, api, http.MethodPatch, overlayAPIPath+"/"+id+"/description", map[string]any{"expected_description_version": 1, "description_markdown": "owner only"})
-	if status != http.StatusOK && status != http.StatusForbidden {
-		t.Fatalf("description author/owner gate: %d %s", status, raw)
+	id := createOverlayForTest(t, api) // user:admin is the distinct overlay owner.
+	path := overlayAPIPath + "/" + id
+
+	status, raw := stage6Record(t, api.handler, http.MethodGet, path,
+		headersFor(protocol.PrincipalUser, "user:no-read"), nil)
+	assertOverlayError(t, status, raw, http.StatusNotFound, "NOT_FOUND")
+
+	status, raw = stage6Record(t, api.handler, http.MethodPost, overlayAPIPath,
+		agentHeaders("readonly-create"), map[string]any{"space_path": "/overlay-test", "title": "agent overlay"})
+	assertOverlayError(t, status, raw, http.StatusForbidden, "AGENT_MODE_READ_ONLY")
+
+	// A draft-pinned delegation cannot authorize an overlay write, even when its
+	// principal otherwise has draft:write. The worker fixture supplies this token.
+	status, raw = stage6Record(t, api.handler, http.MethodPut, path+"/working",
+		map[string]string{server.HeaderDelegationToken: "draft-pinned-overlay-test"},
+		map[string]any{"ops": []domain.OverlayItemOp{{Kind: domain.OverlayUpsert, Item: ptrOverlayItem(overlayEntity("entity:pinned"))}}})
+	assertOverlayError(t, status, raw, http.StatusForbidden, "DELEGATION_DRAFT_PINNED")
+
+	status, raw = stage6Record(t, api.handler, http.MethodPatch, path+"/description",
+		headersFor(protocol.PrincipalUser, "user:non-owner"), map[string]any{"expected_description_version": 1, "description_markdown": "denied"})
+	assertOverlayError(t, status, raw, http.StatusForbidden, "FORBIDDEN")
+
+	status, raw = overlayRequest(t, api, http.MethodPatch, path+"/description",
+		map[string]any{"expected_description_version": 1, "description_markdown": "owner update"})
+	if status != http.StatusOK {
+		t.Fatalf("overlay owner description update: %d %s", status, raw)
 	}
 }
 
@@ -280,6 +288,22 @@ func TestOverlayAPI_Adversarial(t *testing.T) {
 	requireOverlayRoutes(t, api)
 	id := createOverlayForTest(t, api)
 	path := overlayAPIPath + "/" + id
+	// Seed non-empty state and capture persisted working data plus revision history
+	// so rejected mixed batches cannot hide a partially committed prefix.
+	seed := overlayItemBatch([]domain.OverlayItem{overlayEntity("entity:seed")}, true, 0)
+	status, raw := overlayRequest(t, api, http.MethodPost, path+"/items:batch", seed)
+	if status != http.StatusOK {
+		t.Fatalf("seed working buffer: %d %s", status, raw)
+	}
+	storeAPI := overlayStoreFrom(store)
+	workingBefore, err := storeAPI.GetWorkingOps(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revisionsBefore, err := storeAPI.ListOverlayRevisions(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
 	cases := []struct {
 		name, method, path string
 		body               any
@@ -288,16 +312,26 @@ func TestOverlayAPI_Adversarial(t *testing.T) {
 	}{
 		{"over 1000 items", http.MethodPost, path + "/items:batch", overlayItemBatch(make([]domain.OverlayItem, 1001), true, 0), http.StatusRequestEntityTooLarge, "PAYLOAD_TOO_LARGE"},
 		{"over 4 MiB", http.MethodPost, path + "/items:batch", strings.Repeat("x", (4<<20)+1), http.StatusRequestEntityTooLarge, "PAYLOAD_TOO_LARGE"},
-		{"wiki syntax error", http.MethodPost, path + "/items:batch", overlayItemBatch([]domain.OverlayItem{{Kind: domain.ItemWikiDoc, WikiDoc: &domain.OverlayWikiDoc{EntityID: "entity:bad", ContentMarkdown: "[[claim:unknown(a,b)]]"}}}, true, 0), http.StatusBadRequest, "INVALID_WIKI_SYNTAX"},
-		{"cross space entity", http.MethodPost, path + "/items:batch", overlayItemBatch([]domain.OverlayItem{{Kind: domain.ItemEntityReg, EntityReg: &domain.EntityMeta{EntityID: "entity:foreign", OwnerSpacePath: "/other"}}}, true, 0), http.StatusBadRequest, "INVALID_INPUT"},
+		{"wiki syntax error", http.MethodPost, path + "/items:batch", overlayItemBatch([]domain.OverlayItem{overlayEntity("entity:valid-prefix"), {Kind: domain.ItemWikiDoc, WikiDoc: &domain.OverlayWikiDoc{EntityID: "entity:bad", ContentMarkdown: "[[claim:unknown(a,b)]]"}}}, true, 0), http.StatusBadRequest, "INVALID_WIKI_SYNTAX"},
+		{"cross space entity", http.MethodPost, path + "/items:batch", overlayItemBatch([]domain.OverlayItem{overlayEntity("entity:valid-prefix-2"), {Kind: domain.ItemEntityReg, EntityReg: &domain.EntityMeta{EntityID: "entity:foreign", OwnerSpacePath: "/other"}}}, true, 0), http.StatusBadRequest, "INVALID_INPUT"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			status, raw := overlayRequest(t, api, tc.method, tc.path, tc.body)
 			assertOverlayError(t, status, raw, tc.wantStatus, tc.wantCode)
+			if tc.name == "wiki syntax error" || tc.name == "cross space entity" {
+				workingAfter, err := storeAPI.GetWorkingOps(t.Context(), id)
+				if err != nil || !reflect.DeepEqual(workingAfter, workingBefore) {
+					t.Fatalf("rejected batch changed working ops: before=%+v after=%+v err=%v", workingBefore, workingAfter, err)
+				}
+				revisionsAfter, err := storeAPI.ListOverlayRevisions(t.Context(), id)
+				if err != nil || !reflect.DeepEqual(revisionsAfter, revisionsBefore) {
+					t.Fatalf("rejected batch changed revisions: before=%+v after=%+v err=%v", revisionsBefore, revisionsAfter, err)
+				}
+			}
 		})
 	}
-	status, raw := overlayRequest(t, api, http.MethodPost, path+"/discard", map[string]any{})
+	status, raw = overlayRequest(t, api, http.MethodPost, path+"/discard", map[string]any{})
 	if status != http.StatusOK {
 		t.Fatalf("discard: %d %s", status, raw)
 	}
@@ -308,6 +342,10 @@ func TestOverlayAPI_Adversarial(t *testing.T) {
 		{http.MethodPut, "/working", map[string]any{"ops": []domain.OverlayItemOp{{Kind: domain.OverlayUpsert, Item: ptrOverlayItem(overlayEntity("entity:terminal"))}}}},
 		{http.MethodPost, "/rollback", map[string]any{"target_rev": 1, "expected_overlay_rev": 0}},
 		{http.MethodPost, "/comments", map[string]any{"space_path": "/overlay-test", "target_kind": collab.CommentTargetOverlay, "body": "too late"}},
+		{http.MethodPost, "/checkpoint", map[string]any{"expected_overlay_rev": 0}},
+		{http.MethodPost, "/items:batch", overlayItemBatch([]domain.OverlayItem{overlayEntity("entity:terminal-batch")}, false, 0)},
+		{http.MethodPatch, "/description", map[string]any{"expected_description_version": 1, "description_markdown": "too late"}},
+		{http.MethodPost, "/comments/comment-1/resolve", map[string]any{"resolved": true}},
 	} {
 		status, raw = overlayRequest(t, api, request.method, path+request.suffix, request.body)
 		assertOverlayError(t, status, raw, http.StatusConflict, "OVERLAY_TERMINAL")
@@ -318,7 +356,7 @@ func TestOverlayAPI_NilStoreFailsClosed(t *testing.T) {
 	api, _ := newOverlayRecorderAPI(t, nil)
 	status, raw := overlayRequest(t, api, http.MethodGet, overlayAPIPath, nil)
 	if status == http.StatusNotFound {
-		t.Skip("pending implementation in next worker")
+		t.Skip("PENDING_IMPL: overlay routes are not mounted; execute contract assertions when implementation lands")
 	}
 	assertOverlayError(t, status, raw, http.StatusServiceUnavailable, "OVERLAY_STORE_UNAVAILABLE")
 }
