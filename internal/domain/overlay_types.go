@@ -2,6 +2,8 @@ package domain
 
 import (
 	"errors"
+	"slices"
+	"strings"
 
 	"github.com/lonegunmanb/erya/internal/protocol"
 )
@@ -16,13 +18,12 @@ const (
 )
 
 var (
-	ErrInvalidOverlayID             = errors.New("invalid overlay ID")
-	ErrOverlayEmpty                 = errors.New("overlay is empty")
-	ErrOverlayTerminal              = errors.New("overlay is in a terminal state")
-	ErrSpaceArchived                = errors.New("space is archived")
-	ErrOverlayReviewRequired        = errors.New("overlay requires review")
-	ErrStaleOverlayRevision         = errors.New("stale overlay revision")
-	errOverlayPendingImplementation = errors.New("overlay behavior pending implementation")
+	ErrInvalidOverlayID      = errors.New("invalid overlay ID")
+	ErrOverlayEmpty          = errors.New("overlay is empty")
+	ErrOverlayTerminal       = errors.New("overlay is in a terminal state")
+	ErrSpaceArchived         = errors.New("space is archived")
+	ErrOverlayReviewRequired = errors.New("overlay requires review")
+	ErrStaleOverlayRevision  = errors.New("stale overlay revision")
 )
 
 type OverlayMeta struct {
@@ -114,8 +115,143 @@ type OverlayItemOp struct {
 	Item    *OverlayItem      `json:"item,omitempty"`
 }
 
-func ValidateOverlayID(string) error { return errOverlayPendingImplementation }
+const (
+	overlayIDPrefix = "ov_"
+	overlayIDHexLen = 12
+)
 
-func (OverlayItem) ItemKey() string { return "" }
+func ValidateOverlayID(id string) error {
+	if len(id) != len(overlayIDPrefix)+overlayIDHexLen || !strings.HasPrefix(id, overlayIDPrefix) {
+		return ErrInvalidOverlayID
+	}
+	for i := len(overlayIDPrefix); i < len(id); i++ {
+		c := id[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
+			return ErrInvalidOverlayID
+		}
+	}
+	return nil
+}
 
-func CloneOverlayItem(OverlayItem) OverlayItem { return OverlayItem{} }
+func (item OverlayItem) ItemKey() string {
+	id := item.overlayItemID()
+	if id == "" {
+		if item.Kind == "" {
+			return ""
+		}
+		return string(item.Kind)
+	}
+	return string(item.Kind) + ":" + id
+}
+
+func (item OverlayItem) overlayItemID() string {
+	switch item.Kind {
+	case ItemEntityReg:
+		if item.EntityReg != nil {
+			return item.EntityReg.EntityID
+		}
+	case ItemWikiDoc:
+		if item.WikiDoc != nil {
+			return item.WikiDoc.EntityID
+		}
+	case ItemObservation:
+		if item.Observation != nil {
+			return item.Observation.ID
+		}
+	case ItemClaim:
+		if item.Claim != nil {
+			return item.Claim.ID
+		}
+	case ItemMention:
+		if item.Mention != nil {
+			return item.Mention.ID
+		}
+	case ItemMentionLink:
+		if item.MentionLink != nil {
+			return item.MentionLink.ID
+		}
+	case ItemTombstone:
+		if item.Tombstone != nil {
+			return item.Tombstone.ID
+		}
+	case ItemPeerLinkPropose:
+		if item.PeerLinkPropose != nil {
+			return item.PeerLinkPropose.LinkID
+		}
+	case ItemPeerLinkRevoke:
+		if item.PeerLinkRevoke != nil {
+			return item.PeerLinkRevoke.LinkID
+		}
+	case ItemTermDef:
+		if item.TermDef != nil {
+			return item.TermDef.Name
+		}
+	case ItemRuleDef:
+		if item.RuleDef != nil {
+			return item.RuleDef.ID
+		}
+	case ItemPrincipleCard:
+		if item.PrincipleCard != nil {
+			return item.PrincipleCard.ID
+		}
+	}
+	return ""
+}
+
+func CloneOverlayItem(item OverlayItem) OverlayItem {
+	out := OverlayItem{Kind: item.Kind}
+	if item.EntityReg != nil {
+		cloned := *item.EntityReg
+		out.EntityReg = &cloned
+	}
+	if item.WikiDoc != nil {
+		cloned := *item.WikiDoc
+		cloned.RetractLinks = slices.Clone(item.WikiDoc.RetractLinks)
+		out.WikiDoc = &cloned
+	}
+	if item.Observation != nil {
+		cloned := *item.Observation
+		cloned.CitesObsIDs = slices.Clone(item.Observation.CitesObsIDs)
+		cloned.Timestamps = slices.Clone(item.Observation.Timestamps)
+		out.Observation = &cloned
+	}
+	if item.Claim != nil {
+		cloned := *item.Claim
+		cloned.ArgMentionIDs = slices.Clone(item.Claim.ArgMentionIDs)
+		cloned.ScalarArgIndexes = slices.Clone(item.Claim.ScalarArgIndexes)
+		out.Claim = &cloned
+	}
+	if item.Mention != nil {
+		cloned := *item.Mention
+		out.Mention = &cloned
+	}
+	if item.MentionLink != nil {
+		cloned := *item.MentionLink
+		out.MentionLink = &cloned
+	}
+	if item.Tombstone != nil {
+		cloned := *item.Tombstone
+		out.Tombstone = &cloned
+	}
+	if item.PeerLinkPropose != nil {
+		cloned := *item.PeerLinkPropose
+		out.PeerLinkPropose = &cloned
+	}
+	if item.PeerLinkRevoke != nil {
+		cloned := *item.PeerLinkRevoke
+		out.PeerLinkRevoke = &cloned
+	}
+	if item.TermDef != nil {
+		cloned := cloneTermDef(*item.TermDef)
+		out.TermDef = &cloned
+	}
+	if item.RuleDef != nil {
+		cloned := cloneRuleDef(*item.RuleDef)
+		out.RuleDef = &cloned
+	}
+	if item.PrincipleCard != nil {
+		cloned := clonePrincipleCard(*item.PrincipleCard)
+		out.PrincipleCard = &cloned
+	}
+	return out
+}

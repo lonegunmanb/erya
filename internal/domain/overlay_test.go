@@ -39,19 +39,10 @@ func TestOverlayDomain_Adversarial(t *testing.T) {
 		{"diff_has_independent_sorted_change_sets", testOverlayDiff},
 		{"apply_gate_delegates_to_v2_write_gate", testOverlayApplyGate},
 		{"terminal_and_pending_lifecycle", testOverlayLifecycle},
+		{"qc_round1_regressions", testOverlayQCRegressions},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, tc.run)
-	}
-}
-
-// Keep the guard switchable so static analysis can check the pending assertions.
-var overlayImplementationPending = true
-
-func overlayPending(t *testing.T) {
-	t.Helper()
-	if overlayImplementationPending {
-		t.Skip("pending implementation in next worker")
 	}
 }
 
@@ -155,8 +146,6 @@ func testOverlayRollbackRoundtrip(t *testing.T) {
 	redo := ComputeRollbackDelta(v4, v3)
 	v5, err5 := MaterializeOverlayItems(append(v4chain, overlayRevision(5, 4, 3, redo...)), nil)
 	overlayAssertJSON(t, loaded, history)
-	// PENDING_IMPL: exact snapshots, ordered inverse operations, and preserved history.
-	overlayPending(t)
 	for _, err := range []error{err1, err3, err4, err5} {
 		overlayErrorIs(t, err, nil)
 	}
@@ -189,8 +178,6 @@ func testOverlayWorkingBuffer(t *testing.T) {
 	wantWorking := overlayJSON(t, map[string]OverlayItem{reg.ItemKey: *reg.Item, edit.ItemKey: *edit.Item})
 	staged, stagedErr := MaterializeOverlayItems(chain, []OverlayItemOp{edit, {Kind: OverlayDelete, ItemKey: other.ItemKey}})
 	committed, committedErr := MaterializeOverlayItems(chain, nil)
-	// PENDING_IMPL: distinct key namespaces, buffer precedence, and no shared slices or pointers.
-	overlayPending(t)
 	for _, err := range []error{stagedErr, committedErr} {
 		overlayErrorIs(t, err, nil)
 	}
@@ -216,8 +203,6 @@ func testOverlayRevisionOrder(t *testing.T) {
 			op := overlayUpsert(overlayWiki("task:a", "no partial result", 0), "task:a")
 			first, second := overlayRevision(tc.revs[0], 0, 0, op), overlayRevision(tc.revs[1], tc.revs[0], 0)
 			got, err := MaterializeOverlayItems([]OverlayRevisionDelta{first, second}, nil)
-			// PENDING_IMPL: reject the whole malformed chain.
-			overlayPending(t)
 			if err == nil || len(got) != 0 {
 				t.Fatalf("materialized revisions %v as %v with error %v", tc.revs, got, err)
 			}
@@ -232,8 +217,6 @@ func testOverlayModel(t *testing.T) {
 		for i, id := range ids {
 			got[i] = ValidateOverlayID(id)
 		}
-		// PENDING_IMPL: accept only the exact overlay ID shape.
-		overlayPending(t)
 		overlayErrorIs(t, got[0], nil)
 		for i, err := range got[1:] {
 			if !errors.Is(err, ErrInvalidOverlayID) {
@@ -255,8 +238,6 @@ func testOverlayModel(t *testing.T) {
 		for i, item := range items {
 			clones[i] = CloneOverlayItem(item)
 		}
-		// PENDING_IMPL: clone nested mutable data for every slice-bearing payload.
-		overlayPending(t)
 		overlayAssertJSON(t, clones, want)
 		clones[0].WikiDoc.RetractLinks[0].Reason = "changed"
 		clones[1].TermDef.Roles[0].EntityKind = "changed"
@@ -334,8 +315,6 @@ func testOverlayApplyPlan(t *testing.T) {
 	}
 	plan, err := BuildOverlayApplyPlan(overlayTestPath, space, cat, items)
 	again, againErr := BuildOverlayApplyPlan(overlayTestPath, space, cat, maps.Clone(items))
-	// PENDING_IMPL: deterministic term order, independent cards, and no dropped/duplicated batch rows.
-	overlayPending(t)
 	overlayErrorIs(t, err, nil)
 	overlayErrorIs(t, againErr, nil)
 	overlayAssertJSON(t, again, overlayJSON(t, plan))
@@ -397,8 +376,6 @@ func testOverlaySynthesis(t *testing.T) {
 			got, err := SynthesizeOverlaySpaceState(base, nil, items)
 			overlayAssertJSON(t, base, before)
 			overlayAssertJSON(t, items, input)
-			// PENDING_IMPL: merge and index the new edge, with seq floor and deep clone.
-			overlayPending(t)
 			overlayErrorIs(t, err, nil)
 			seq := max(nextSeq, 1)
 			if got.NextSeq != seq+1 || got.Ledger.Observations[obs.ID].Seq != seq || got.Ledger.Claims[claim.ID].Seq != seq {
@@ -487,8 +464,6 @@ func testOverlayPlanBoundaries(t *testing.T) {
 			overlayAssertJSON(t, base, beforeBase)
 			overlayAssertJSON(t, cat, beforeCat)
 			overlayAssertJSON(t, items, beforeItems)
-			// PENDING_IMPL: reject mixed valid and prohibited input as a batch.
-			overlayPending(t)
 			if err == nil {
 				t.Fatal("plan accepted invalid item")
 			}
@@ -508,8 +483,6 @@ func testOverlayPlanBoundaries(t *testing.T) {
 		overlayPut(items, OverlayItem{Kind: ItemPeerLinkRevoke, PeerLinkRevoke: &revoke}, revoke.LinkID)
 		overlayPut(items, OverlayItem{Kind: ItemRuleDef, RuleDef: &rule}, rule.ID)
 		got, err := BuildOverlayApplyPlan(overlayTestPath, base, cat, items)
-		// PENDING_IMPL: legitimate paired writes and target-side revokes belong in separate buckets.
-		overlayPending(t)
 		overlayErrorIs(t, err, nil)
 		overlayAssertJSON(t, got.WikiDocs, overlayJSON(t, []OverlayWikiDoc{*doc.WikiDoc}))
 		overlayAssertJSON(t, got.Entities, overlayJSON(t, []EntityMeta{reg}))
@@ -539,8 +512,6 @@ func testOverlaySoftDrift(t *testing.T) {
 			items := make(map[string]OverlayItem)
 			overlayPut(items, overlayWiki("task:a", "edit", 2), "task:a")
 			got := DetectOverlayConflicts(tc.base, space, CatalogState{}, map[string]uint64{"task:a": 2}, items)
-			// PENDING_IMPL: soft drift compares committed revision IDs, and is not a conflict.
-			overlayPending(t)
 			if got.SoftDrift != tc.drift || len(got.Conflicts) != 0 {
 				t.Fatalf("drift report = %+v, want soft drift %v and no conflicts", got, tc.drift)
 			}
@@ -552,8 +523,6 @@ func overlayCheckConflict(t *testing.T, space SpaceState, cat CatalogState, wiki
 	t.Helper()
 	key := overlayFixtureKey(item, id)
 	got := DetectOverlayConflicts(3, space, cat, wikiVersions, map[string]OverlayItem{key: item})
-	// PENDING_IMPL: require the exact kind and key, and no false positives on controls.
-	overlayPending(t)
 	if want == "" {
 		if len(got.Conflicts) != 0 {
 			t.Fatalf("unexpected conflicts: %+v", got.Conflicts)
@@ -703,8 +672,6 @@ func testOverlayTargetConflicts(t *testing.T) {
 			t.Fatal("target unexpectedly exists in base")
 		}
 		got := DetectOverlayConflicts(0, space, CatalogState{}, nil, items)
-		// PENDING_IMPL: targets created in the same overlay must be accepted.
-		overlayPending(t)
 		if len(got.Conflicts) != 0 {
 			t.Fatalf("in-overlay target conflicts = %+v", got.Conflicts)
 		}
@@ -794,8 +761,6 @@ func testOverlayDiff(t *testing.T) {
 	from[sameKey], to[sameKey] = same, overlayWiki("task:same", "unchanged", 2)
 	got := DiffOverlayItemMaps(from, to)
 	reverse := DiffOverlayItemMaps(to, from)
-	// PENDING_IMPL: explicit key sets distinguish payload changes from pointer changes.
-	overlayPending(t)
 	for _, group := range groups {
 		slices.Sort(group)
 	}
@@ -853,8 +818,6 @@ func testOverlayApplyGate(t *testing.T) {
 				t.Fatalf("V2 gate fixture: got %+v, %v; want %s", decision, gateErr, tc.decision)
 			}
 			got := EvaluateOverlayApplyGate(cat, meta, tc.actor, 4, 1)
-			// PENDING_IMPL: reuse V2 write-gate outcomes without granting author privileges.
-			overlayPending(t)
 			overlayErrorIs(t, got, tc.want)
 		})
 	}
@@ -877,8 +840,6 @@ func testOverlayApplyGate(t *testing.T) {
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				got := EvaluateOverlayApplyGate(tc.catalog, meta, owner, tc.expected, tc.count)
-				// PENDING_IMPL: fail closed before applying to a stale or ineligible overlay.
-				overlayPending(t)
 				overlayErrorIs(t, got, tc.want)
 			})
 		}
@@ -904,8 +865,6 @@ func testOverlayLifecycle(t *testing.T) {
 			for _, check := range checks {
 				t.Run(check.name, func(t *testing.T) {
 					got := check.run()
-					// PENDING_IMPL: terminal states reject every write, pending permits edits but not resubmission.
-					overlayPending(t)
 					switch {
 					case status == OverlayApplied, status == OverlayDiscarded:
 						overlayErrorIs(t, got, ErrOverlayTerminal)
@@ -932,8 +891,6 @@ func testOverlayLifecycle(t *testing.T) {
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				got := ValidateOverlayRollback(meta, tc.expected, tc.target)
-				// PENDING_IMPL: a rollback requires current CAS and an earlier positive revision.
-				overlayPending(t)
 				if tc.stale {
 					overlayErrorIs(t, got, ErrStaleOverlayRevision)
 				} else if got == nil {
@@ -946,8 +903,6 @@ func testOverlayLifecycle(t *testing.T) {
 		chain := []OverlayRevisionDelta{overlayRevision(1, 0, 0)}
 		items, foldErr := MaterializeOverlayItems(chain, nil)
 		_, err := BuildOverlayApplyPlan(overlayTestPath, overlaySpace(t), cat, items)
-		// PENDING_IMPL: an empty folded map cannot produce an apply plan.
-		overlayPending(t)
 		overlayErrorIs(t, foldErr, nil)
 		overlayErrorIs(t, err, ErrOverlayEmpty)
 	})
@@ -977,8 +932,6 @@ func testOverlayCombinedConflicts(t *testing.T) {
 		items[key], wanted[key] = tc.item, tc.kind
 	}
 	got := DetectOverlayConflicts(7, space, cat, map[string]uint64{"task:a": 3}, items)
-	// PENDING_IMPL: conflict detection must not short-circuit or erase the drift signal.
-	overlayPending(t)
 	if !got.SoftDrift || len(got.Conflicts) != len(wanted) {
 		t.Fatalf("report = %+v; want soft drift and all three conflicts", got)
 	}
@@ -1011,10 +964,269 @@ func testOverlayHistoricalAdjacency(t *testing.T) {
 	before := overlayJSON(t, base)
 	got, err := SynthesizeOverlaySpaceState(base, nil, overlayOntologyItems())
 	overlayAssertJSON(t, base, before)
-	// PENDING_IMPL: rebuild adjacency with missing terms from the footprint ontology.
-	overlayPending(t)
 	overlayErrorIs(t, err, nil)
 	if !slices.Equal(got.Adjacency.NeighborsByEntity["old:a"], control.NeighborsByEntity["old:a"]) {
 		t.Fatalf("historical edge missing from rebuilt adjacency: %+v", got.Adjacency.NeighborsByEntity)
 	}
+}
+
+func testOverlayQCRegressions(t *testing.T) {
+	t.Run("upsert_key_must_match_payload", func(t *testing.T) {
+		prior := overlayWiki("task:a", "draft a", 0)
+		first := overlayRevision(1, 0, 0, overlayUpsert(prior, "task:a"))
+		var working []OverlayItemOp
+		if err := json.Unmarshal([]byte(`[{"op":"UPSERT","item_key":"WIKI_DOC:task:a","item":{"kind":"WIKI_DOC","wiki_doc":{"entity_id":"task:b","content_markdown":"draft b"}}}]`), &working); err != nil {
+			t.Fatal(err)
+		}
+		got, err := MaterializeOverlayItems([]OverlayRevisionDelta{first}, working)
+		overlayErrorIs(t, err, ErrInvalidInput)
+		if got != nil {
+			t.Fatalf("contradictory upsert produced partial result: %v", got)
+		}
+		valid := overlayWiki("task:b", "draft b", 0)
+		got, err = MaterializeOverlayItems([]OverlayRevisionDelta{first}, []OverlayItemOp{{Kind: OverlayUpsert, Item: &valid}})
+		overlayErrorIs(t, err, nil)
+		if _, ok := got["WIKI_DOC:task:b"]; !ok || len(got) != 2 {
+			t.Fatalf("omitted key did not use canonical slot: %v", got)
+		}
+		noIdentity := OverlayItem{Kind: ItemWikiDoc, WikiDoc: &OverlayWikiDoc{ContentMarkdown: "missing id"}}
+		if got, err = MaterializeOverlayItems(nil, []OverlayItemOp{{Kind: OverlayUpsert, Item: &noIdentity}}); !errors.Is(err, ErrInvalidInput) || got != nil {
+			t.Fatalf("identity-less upsert returned %v, %v", got, err)
+		}
+	})
+
+	t.Run("plan_rejects_nonempty_archive_batch_id", func(t *testing.T) {
+		base := overlaySpace(t)
+		obs := overlayObservation("record")
+		base.Ledger.Observations[obs.ID] = obs
+		tomb := overlayTombstone("withdraw", TargetObservation, obs.ID)
+		tomb.ArchiveBatchID = " "
+		item := OverlayItem{Kind: ItemTombstone, Tombstone: &tomb}
+		if _, err := BuildOverlayApplyPlan(overlayTestPath, base, CatalogState{}, map[string]OverlayItem{item.ItemKey(): item}); !errors.Is(err, ErrInvalidInput) {
+			t.Fatalf("whitespace archive batch id returned %v", err)
+		}
+		tomb.ArchiveBatchID = ""
+		item.Tombstone = &tomb
+		plan, err := BuildOverlayApplyPlan(overlayTestPath, base, CatalogState{}, map[string]OverlayItem{item.ItemKey(): item})
+		overlayErrorIs(t, err, nil)
+		if len(plan.Mutation.Tombstones) != 1 || plan.Mutation.Tombstones[0].ArchiveBatchID != "" {
+			t.Fatalf("empty archive batch id was not accepted cleanly: %+v", plan.Mutation.Tombstones)
+		}
+	})
+
+	t.Run("synthesis_preserves_ledger_replays_and_rejects_collisions", func(t *testing.T) {
+		base := overlaySpace(t)
+		base.NextSeq = 3
+		obs := overlayObservation("record")
+		obs.Seq = 1
+		mention := overlayMention(obs.ID, "a")
+		mention.Seq = 1
+		claim := overlayClaim("claim:1", obs.ID)
+		claim.ArgMentionIDs = []string{mention.ID}
+		claim.Seq = 1
+		link := MentionLink{ID: "link:1", ObsID: obs.ID, LeftMentionID: mention.ID, RightMentionID: mention.ID, Kind: MentionPossiblySame, Author: overlayOwner(), Seq: 1}
+		tomb := overlayTombstone("tomb:1", TargetClaim, "claim:other")
+		tomb.Seq = 1
+		base.Ledger.Observations[obs.ID] = obs
+		base.Ledger.Mentions[mention.ID] = mention
+		base.Ledger.Claims[claim.ID] = claim
+		base.Ledger.MentionLinks[link.ID] = link
+		base.Ledger.Tombstones[tomb.ID] = tomb
+
+		replayObs, replayMention, replayClaim, replayLink, replayTomb := obs, mention, claim, link, tomb
+		replayObs.Seq, replayMention.Seq, replayClaim.Seq, replayLink.Seq, replayTomb.Seq = 0, 0, 0, 0, 0
+		replays := map[string]OverlayItem{
+			(OverlayItem{Kind: ItemObservation, Observation: &replayObs}).ItemKey():  {Kind: ItemObservation, Observation: &replayObs},
+			(OverlayItem{Kind: ItemMention, Mention: &replayMention}).ItemKey():      {Kind: ItemMention, Mention: &replayMention},
+			(OverlayItem{Kind: ItemClaim, Claim: &replayClaim}).ItemKey():            {Kind: ItemClaim, Claim: &replayClaim},
+			(OverlayItem{Kind: ItemMentionLink, MentionLink: &replayLink}).ItemKey(): {Kind: ItemMentionLink, MentionLink: &replayLink},
+			(OverlayItem{Kind: ItemTombstone, Tombstone: &replayTomb}).ItemKey():     {Kind: ItemTombstone, Tombstone: &replayTomb},
+		}
+		before := overlayJSON(t, base)
+		next, err := SynthesizeOverlaySpaceState(base, nil, replays)
+		overlayErrorIs(t, err, nil)
+		overlayAssertJSON(t, base, before)
+		if next.Ledger.Observations[obs.ID].Seq != 1 || next.Ledger.Mentions[mention.ID].Seq != 1 ||
+			next.Ledger.Claims[claim.ID].Seq != 1 || next.Ledger.MentionLinks[link.ID].Seq != 1 ||
+			next.Ledger.Tombstones[tomb.ID].Seq != 1 || !IsObservationActive(next.Ledger, obs.ID, 1) {
+			t.Fatalf("ledger replay changed stored rows or historical visibility: %+v", next.Ledger)
+		}
+
+		conflictObs, conflictMention, conflictClaim, conflictLink, conflictTomb := obs, mention, claim, link, tomb
+		conflictObs.Excerpt = "changed"
+		conflictMention.SurfaceText = "changed"
+		conflictClaim.Polarity = PolarityNegative
+		conflictLink.ObsID = "other-obs"
+		conflictTomb.Reason = "changed"
+		for _, tc := range []struct {
+			name string
+			item OverlayItem
+		}{
+			{"observation", OverlayItem{Kind: ItemObservation, Observation: &conflictObs}},
+			{"mention", OverlayItem{Kind: ItemMention, Mention: &conflictMention}},
+			{"claim", OverlayItem{Kind: ItemClaim, Claim: &conflictClaim}},
+			{"mention_link", OverlayItem{Kind: ItemMentionLink, MentionLink: &conflictLink}},
+			{"tombstone", OverlayItem{Kind: ItemTombstone, Tombstone: &conflictTomb}},
+		} {
+			t.Run("conflict_"+tc.name, func(t *testing.T) {
+				got, err := SynthesizeOverlaySpaceState(base, nil, map[string]OverlayItem{tc.item.ItemKey(): tc.item})
+				if !errors.Is(err, ErrConflictingID) {
+					t.Fatalf("conflicting %s replay returned %v", tc.name, err)
+				}
+				if got.SpacePath != "" || len(got.Ledger.Observations) != 0 || len(got.Ontology.Terms) != 0 {
+					t.Fatalf("conflicting %s replay returned partial state: %+v", tc.name, got)
+				}
+				overlayAssertJSON(t, base, before)
+			})
+		}
+	})
+
+	t.Run("synthesis_derives_claim_scalar_indexes", func(t *testing.T) {
+		base, cat := overlaySpace(t), overlayCatalog(t, AgentModeAutopilot)
+		items := overlayOntologyItems()
+		term := TermDef{Name: "labeled", Kind: TermPredicate, Lifecycle: LifecycleActive, OriginSpace: overlayTestPath, Roles: []RoleDef{
+			{Name: "task", EntityKind: "task"}, {Name: "label", EntityKind: "string"},
+		}}
+		obs := overlayObservation("obs")
+		left := overlayMention(obs.ID, "a")
+		claim := overlayClaim("claim:label", obs.ID)
+		claim.Predicate = term.Name
+		overlayPut(items, OverlayItem{Kind: ItemTermDef, TermDef: &term}, term.Name)
+		overlayPut(items, OverlayItem{Kind: ItemObservation, Observation: &obs}, obs.ID)
+		overlayPut(items, OverlayItem{Kind: ItemMention, Mention: &left}, left.ID)
+		overlayPut(items, OverlayItem{Kind: ItemClaim, Claim: &claim}, claim.ID)
+		plan, err := BuildOverlayApplyPlan(overlayTestPath, base, cat, items)
+		overlayErrorIs(t, err, nil)
+		committed, _, err := ApplySpaceMutation(cat, nil, base, overlayOwner(), "", "labels", plan.Mutation)
+		overlayErrorIs(t, err, nil)
+		next, err := SynthesizeOverlaySpaceState(base, nil, items)
+		overlayErrorIs(t, err, nil)
+		want := committed.Ledger.Claims[claim.ID].ScalarArgIndexes
+		if !slices.Equal(want, []int{1}) || !slices.Equal(next.Ledger.Claims[claim.ID].ScalarArgIndexes, want) {
+			t.Fatalf("synthetic scalar indexes = %v; committed = %v", next.Ledger.Claims[claim.ID].ScalarArgIndexes, want)
+		}
+		if slices.Contains(next.Adjacency.EntityClaims["obs:b"], claim.ID) {
+			t.Fatalf("synthetic entity claim index treats scalar obs:b as an entity: %v", next.Adjacency.EntityClaims["obs:b"])
+		}
+		if !slices.Contains(next.Adjacency.EntityClaims[obs.ID+":a"], claim.ID) {
+			t.Fatalf("synthetic entity claim index missing entity argument: %v", next.Adjacency.EntityClaims)
+		}
+	})
+
+	t.Run("synthesis_registers_rules_with_derived_metadata", func(t *testing.T) {
+		base := overlaySpace(t)
+		items := overlayOntologyItems()
+		rule := overlayRule(overlayTestPath)
+		rule.HeadPredicate, rule.HeadArity = "", 0
+		overlayPut(items, OverlayItem{Kind: ItemRuleDef, RuleDef: &rule}, rule.ID)
+		next, err := SynthesizeOverlaySpaceState(base, nil, items)
+		overlayErrorIs(t, err, nil)
+		got := next.Ontology.Rules[rule.ID]
+		if got.HeadPredicate != "relates" || got.HeadArity != 2 {
+			t.Fatalf("synthetic rule head = %q/%d; want relates/2", got.HeadPredicate, got.HeadArity)
+		}
+		badItems := maps.Clone(items)
+		badRule := rule
+		badRule.MangleClause = "relates(X, Y) :- undeclared(X, Y)."
+		overlayPut(badItems, OverlayItem{Kind: ItemRuleDef, RuleDef: &badRule}, badRule.ID)
+		before := overlayJSON(t, base)
+		bad, err := SynthesizeOverlaySpaceState(base, nil, badItems)
+		if err == nil {
+			t.Fatal("synthesis accepted a rule with an undeclared body predicate")
+		}
+		if bad.SpacePath != "" || len(bad.Ontology.Terms) != 0 || len(bad.Ontology.Rules) != 0 {
+			t.Fatalf("failed synthesis returned partial state: %+v", bad)
+		}
+		overlayAssertJSON(t, base, before)
+	})
+
+	t.Run("inactive_target_replay_is_not_treated_as_created", func(t *testing.T) {
+		base := overlaySpace(t)
+		obs := overlayObservation("record")
+		base.Ledger.Observations[obs.ID] = obs
+		prior := overlayTombstone("first", TargetObservation, obs.ID)
+		base.Ledger.Tombstones[prior.ID] = prior
+		retry := overlayTombstone("second", TargetObservation, obs.ID)
+		obsItem := OverlayItem{Kind: ItemObservation, Observation: &obs}
+		tombItem := OverlayItem{Kind: ItemTombstone, Tombstone: &retry}
+		report := DetectOverlayConflicts(0, base, CatalogState{}, nil, map[string]OverlayItem{
+			obsItem.ItemKey(): obsItem, tombItem.ItemKey(): tombItem,
+		})
+		if len(report.Conflicts) != 1 || report.Conflicts[0].Kind != ConflictTargetMissing {
+			t.Fatalf("inactive replay conflicts = %+v", report.Conflicts)
+		}
+		positiveBase := overlaySpace(t)
+		fresh := overlayObservation("fresh")
+		freshTomb := overlayTombstone("withdraw-fresh", TargetObservation, fresh.ID)
+		freshObsItem := OverlayItem{Kind: ItemObservation, Observation: &fresh}
+		freshTombItem := OverlayItem{Kind: ItemTombstone, Tombstone: &freshTomb}
+		positive := DetectOverlayConflicts(0, positiveBase, CatalogState{}, nil, map[string]OverlayItem{
+			freshObsItem.ItemKey(): freshObsItem, freshTombItem.ItemKey(): freshTombItem,
+		})
+		if len(positive.Conflicts) != 0 {
+			t.Fatalf("genuinely new target produced conflicts: %+v", positive.Conflicts)
+		}
+	})
+
+	t.Run("rule_replay_without_derived_head_is_compatible", func(t *testing.T) {
+		base := overlaySpace(t)
+		for _, item := range overlayOntologyItems() {
+			if item.TermDef != nil {
+				base.Ontology.Terms[item.TermDef.Name] = *item.TermDef
+			}
+		}
+		rule := overlayRule(overlayTestPath)
+		rule.HeadPredicate, rule.HeadArity = "", 0
+		var err error
+		base.Ontology, err = RegisterRule(nil, base.Ontology, rule)
+		overlayErrorIs(t, err, nil)
+		item := OverlayItem{Kind: ItemRuleDef, RuleDef: &rule}
+		report := DetectOverlayConflicts(0, base, CatalogState{}, nil, map[string]OverlayItem{item.ItemKey(): item})
+		if len(report.Conflicts) != 0 {
+			t.Fatalf("identical rule replay produced conflicts: %+v", report.Conflicts)
+		}
+		swapped := rule
+		swapped.MangleClause = "relates(Y, X) :- assigns(X, Y)."
+		swappedItem := OverlayItem{Kind: ItemRuleDef, RuleDef: &swapped}
+		report = DetectOverlayConflicts(0, base, CatalogState{}, nil, map[string]OverlayItem{swappedItem.ItemKey(): swappedItem})
+		if len(report.Conflicts) != 1 || report.Conflicts[0].Kind != ConflictOntology {
+			t.Fatalf("changed rule clause conflicts = %+v", report.Conflicts)
+		}
+	})
+
+	t.Run("wiki_claim_retraction_checks_target_activity", func(t *testing.T) {
+		base := overlaySpace(t)
+		obs := overlayObservation("record")
+		claim := overlayClaim("claim:publication", obs.ID)
+		base.Ledger.Observations[obs.ID] = obs
+		base.Ledger.Claims[claim.ID] = claim
+		withdrawal := overlayTombstone("withdraw-source", TargetObservation, obs.ID)
+		base.Ledger.Tombstones[withdrawal.ID] = withdrawal
+		doc := overlayWiki("task:a", "revised page", 2)
+		doc.WikiDoc.RetractLinks = []OverlayRetractLink{{Kind: "claim", ClaimID: claim.ID, Reason: "superseded"}}
+		items := map[string]OverlayItem{doc.ItemKey(): doc}
+		report := DetectOverlayConflicts(0, base, CatalogState{}, map[string]uint64{"task:a": 2}, items)
+		if len(report.Conflicts) != 1 || report.Conflicts[0].Kind != ConflictTargetMissing || report.Conflicts[0].ItemKey != doc.ItemKey() {
+			t.Fatalf("stale wiki claim retraction conflicts = %+v", report.Conflicts)
+		}
+		activeBase := overlaySpace(t)
+		activeObs := overlayObservation("active")
+		activeClaim := overlayClaim("claim:active", activeObs.ID)
+		activeBase.Ledger.Observations[activeObs.ID] = activeObs
+		activeBase.Ledger.Claims[activeClaim.ID] = activeClaim
+		activeDoc := overlayWiki("task:a", "revised page", 2)
+		activeDoc.WikiDoc.RetractLinks = []OverlayRetractLink{{Kind: "claim", ClaimID: activeClaim.ID, Reason: "superseded"}}
+		activeReport := DetectOverlayConflicts(0, activeBase, CatalogState{}, map[string]uint64{"task:a": 2}, map[string]OverlayItem{activeDoc.ItemKey(): activeDoc})
+		if len(activeReport.Conflicts) != 0 {
+			t.Fatalf("active wiki claim retraction produced conflicts: %+v", activeReport.Conflicts)
+		}
+		both := DetectOverlayConflicts(0, base, CatalogState{}, map[string]uint64{"task:a": 3}, items)
+		kinds := make(map[OverlayConflictKind]bool, len(both.Conflicts))
+		for _, conflict := range both.Conflicts {
+			kinds[conflict.Kind] = true
+		}
+		if len(both.Conflicts) != 2 || !kinds[ConflictWikiVersion] || !kinds[ConflictTargetMissing] {
+			t.Fatalf("combined wiki conflicts = %+v", both.Conflicts)
+		}
+	})
 }
