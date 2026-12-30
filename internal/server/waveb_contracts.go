@@ -164,12 +164,37 @@ type InboxItem struct {
 	Target                 *InboxPeerEndpoint            `json:"target,omitempty"`
 	Predicate              string                        `json:"predicate,omitempty"`
 	IsModificationReview   bool                          `json:"is_modification_review,omitempty"`
+	OverlayID              string                        `json:"overlay_id,omitempty"`
+	Title                  string                        `json:"title,omitempty"`
+	CurrentRev             uint64                        `json:"current_rev,omitempty"`
+	DescriptionExcerpt     string                        `json:"description_excerpt,omitempty"`
+	ChangeSummary          string                        `json:"change_summary,omitempty"`
 }
 
 // MarshalJSON always emits the structured Wiki edit lists for WIKI_PROPOSAL
 // items, including empty arrays when no edits remain after redaction.
 func (item InboxItem) MarshalJSON() ([]byte, error) {
 	type inboxItemAlias InboxItem
+	if item.Kind == InboxOverlay {
+		// Overlay cards have no peer/wiki edit arrays. Keep their wire shape
+		// deterministic and free of irrelevant null collections.
+		type overlayInboxItem struct {
+			Kind                   InboxKind `json:"kind"`
+			SpacePath              string    `json:"space_path"`
+			OverlayID              string    `json:"overlay_id"`
+			Title                  string    `json:"title"`
+			CurrentRev             uint64    `json:"current_rev"`
+			DescriptionExcerpt     string    `json:"description_excerpt"`
+			ChangeSummary          string    `json:"change_summary"`
+			UnresolvedCommentCount *int      `json:"unresolved_comment_count"`
+		}
+		return json.Marshal(overlayInboxItem{
+			Kind: item.Kind, SpacePath: item.SpacePath, OverlayID: item.OverlayID,
+			Title: item.Title, CurrentRev: item.CurrentRev,
+			DescriptionExcerpt: item.DescriptionExcerpt, ChangeSummary: item.ChangeSummary,
+			UnresolvedCommentCount: item.UnresolvedCommentCount,
+		})
+	}
 	if item.Kind != InboxWikiProposal {
 		return json.Marshal(inboxItemAlias(item))
 	}

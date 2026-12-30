@@ -283,7 +283,7 @@ func parseInboxLimit(raw string) (int, bool) {
 
 func validInboxKind(kind InboxKind) bool {
 	switch kind {
-	case InboxPeerLinkSource, InboxPeerLinkTarget, InboxSpacePending, InboxWikiProposal:
+	case InboxPeerLinkSource, InboxPeerLinkTarget, InboxSpacePending, InboxWikiProposal, InboxOverlay:
 		return true
 	default:
 		return false
@@ -784,6 +784,8 @@ func inboxItemSortID(item InboxItem) string {
 		return item.LinkID
 	case InboxSpacePending:
 		return item.SpacePath + "\x00" + item.PendingID
+	case InboxOverlay:
+		return item.OverlayID
 	default:
 		return item.ProposalID
 	}
