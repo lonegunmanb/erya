@@ -132,6 +132,7 @@ const (
 	InboxPeerLinkTarget InboxKind = "PEER_LINK_TARGET"
 	InboxSpacePending   InboxKind = "SPACE_PENDING"
 	InboxWikiProposal   InboxKind = "WIKI_PROPOSAL"
+	InboxOverlay        InboxKind = "OVERLAY"
 )
 
 // InboxPeerEndpoint describes the visible side of a peer link review.
