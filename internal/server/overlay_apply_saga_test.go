@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sync"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/lonegunmanb/erya/internal/actor/space"
 	"github.com/lonegunmanb/erya/internal/actorhost"
 	"github.com/lonegunmanb/erya/internal/collab"
 	"github.com/lonegunmanb/erya/internal/domain"
@@ -24,12 +26,13 @@ import (
 // failAfter lets the underlying actor commit before the transport reports an error,
 // modelling a crash after Step 3's durable mutation.
 type faultRecordingInvoker struct {
-	inner     relay.ActorInvoker
-	failType  string
-	failAfter bool
-	armed     bool
-	mu        sync.Mutex
-	calls     []actorCall
+	inner      relay.ActorInvoker
+	failType   string
+	failAfter  bool
+	armed      bool
+	beforeFail func()
+	mu         sync.Mutex
+	calls      []actorCall
 }
 
 func (f *faultRecordingInvoker) InvokeActor(ctx context.Context, actorType, actorID, method string, payload []byte) ([]byte, error) {
@@ -39,8 +42,12 @@ func (f *faultRecordingInvoker) InvokeActor(ctx context.Context, actorType, acto
 	if shouldFail {
 		f.armed = false
 	}
+	beforeFail := f.beforeFail
 	f.mu.Unlock()
 	if shouldFail && !f.failAfter {
+		if beforeFail != nil {
+			beforeFail()
+		}
 		return nil, errors.New("injected " + method + " failure")
 	}
 	response, err := f.inner.InvokeActor(ctx, actorType, actorID, method, payload)
@@ -74,7 +81,7 @@ func faultOverlayFixture(t *testing.T, checkpoint []domain.OverlayItem, failType
 			t.Errorf("Close: %v", err)
 		}
 	})
-	api := &testAPI{handler: srv.Handler()}
+	api := &testAPI{handler: srv.Handler(), cluster: cluster}
 	requireOverlayRoutes(t, api)
 	id := createOverlayForTest(t, api)
 	if len(checkpoint) > 0 {
@@ -84,6 +91,7 @@ func faultOverlayFixture(t *testing.T, checkpoint []domain.OverlayItem, failType
 		}
 	}
 	spy.mu.Lock()
+	spy.calls = nil
 	spy.armed = true
 	spy.mu.Unlock()
 	return api, store, spy, id
@@ -92,7 +100,25 @@ func faultOverlayFixture(t *testing.T, checkpoint []domain.OverlayItem, failType
 func overlayApplyFixture(t *testing.T, checkpoint []domain.OverlayItem) (*testAPI, collab.Store, *recordingInvoker, string) {
 	t.Helper()
 	store := newOverlayStore(t)
-	api, invoker := newOverlayRecorderAPI(t, store)
+	cluster, err := actorhost.NewMemCluster("user:admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	invoker := &recordingInvoker{inner: cluster.Invoker()}
+	srv, err := server.NewServer(invoker, server.Options{CollabStore: store, OverlayStore: overlayStoreFrom(store)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		srv.Close()
+		if err := cluster.WaitOutboxDrained(testOutboxDrainTimeout); err != nil {
+			t.Errorf("WaitOutboxDrained: %v", err)
+		}
+		if err := cluster.Close(); err != nil {
+			t.Errorf("Close: %v", err)
+		}
+	})
+	api := &testAPI{handler: srv.Handler(), cluster: cluster}
 	requireOverlayRoutes(t, api)
 	id := createOverlayForTest(t, api)
 	if len(checkpoint) != 0 {
@@ -101,6 +127,7 @@ func overlayApplyFixture(t *testing.T, checkpoint []domain.OverlayItem) (*testAP
 			t.Fatalf("checkpoint overlay items: %d %s", status, raw)
 		}
 	}
+	invoker.reset()
 	return api, store, invoker, id
 }
 
@@ -135,7 +162,7 @@ func overlayApplyRouteRegistered(t *testing.T, api *testAPI, id string) bool {
 func skipPendingApplyRoute(t *testing.T, api *testAPI, id string) {
 	t.Helper()
 	if !overlayApplyRouteRegistered(t, api, id) {
-		t.Skip("pending implementation in next worker")
+		t.Fatalf("apply route not registered for overlay %s", id)
 	}
 }
 
@@ -156,6 +183,12 @@ func TestOverlayApply_CommitsEntireOverlayInSingleSpaceMutation(t *testing.T) {
 	for i := range 50 {
 		items = append(items, overlayEntity(fmt.Sprintf("entity:apply:%02d", i)))
 	}
+	relatedTo := spaceTerm("related_to", domain.TermPredicate, []domain.RoleDef{
+		{Name: "left", EntityKind: "person"},
+		{Name: "right", EntityKind: "person"},
+	}, false)
+	relatedTo.OriginSpace = "/overlay-test"
+	items = append(items, domain.OverlayItem{Kind: domain.ItemTermDef, TermDef: &relatedTo})
 	items = append(items, domain.OverlayItem{Kind: domain.ItemWikiDoc, WikiDoc: &domain.OverlayWikiDoc{
 		EntityID: "entity:apply:00", ContentMarkdown: "saga acceptance wiki",
 	}})
@@ -285,7 +318,7 @@ func TestOverlayApply_DelegationRequiresWikiPublishAndReviewRequiredBlocksNonOwn
 	t.Run("review-required non-owner", func(t *testing.T) {
 		api, store, invoker, id := overlayApplyFixture(t, nil)
 		setSpaceAgentMode(t, api, "/overlay-test", domain.AgentModeReviewRequired)
-		grantTestPermission(t, api, adminHeaders(), "/overlay-test", "user:reviewer", int(domain.PermAll))
+		grantTestPermission(t, api, adminHeaders(), "/overlay-test", "user:reviewer", int(domain.PermRead|domain.PermWrite))
 		status, raw := overlayRequestAs(t, api, userHeaders("user:reviewer"), http.MethodPost, overlayAPIPath+"/"+id+"/apply", map[string]any{"expected_overlay_rev": 0})
 		skipPendingApplyRoute(t, api, id)
 		assertAPIError(t, status, http.StatusForbidden, server.ErrCodeOverlayReviewRequired, raw)
@@ -372,7 +405,7 @@ func TestInboxOverlay_AggregatesCleanlyAndClearsAfterApplyOrDiscard(t *testing.T
 			}
 			status, raw = overlayRequest(t, api, http.MethodGet, "/api/v1/inbox?kind=OVERLAY", nil)
 			if status != http.StatusOK {
-				t.Skip("pending implementation in next worker")
+				t.Fatalf("overlay inbox: %d %s", status, raw)
 			}
 			var payload struct {
 				Items []json.RawMessage `json:"items"`
@@ -381,7 +414,7 @@ func TestInboxOverlay_AggregatesCleanlyAndClearsAfterApplyOrDiscard(t *testing.T
 				t.Fatalf("decode overlay inbox: %v (%s)", err, raw)
 			}
 			if len(payload.Items) != 1 {
-				t.Skip("pending implementation in next worker")
+				t.Fatalf("overlay inbox returned %d items: %s", len(payload.Items), raw)
 			}
 			assertOverlayInboxCard(t, payload.Items[0], id)
 			status, raw = overlayRequest(t, api, http.MethodGet, "/api/v1/inbox?kind=OVERLAY&entity_id=entity:inbox", nil)
@@ -471,9 +504,12 @@ func TestOverlayApply_Adversarial(t *testing.T) {
 	// Probe 4: replay after a simulated Step 3 failure and terminal idempotency.
 	// Probe 5: HTTP JSON boundary and nil OverlayStore Inbox degradation.
 	t.Run("step three crash resume and duplicate replay", func(t *testing.T) {
-		api, store, invoker, id := overlayApplyFixture(t, []domain.OverlayItem{overlayEntity("entity:resume")})
+		api, store, invoker, id := overlayApplyFixture(t, []domain.OverlayItem{
+			overlayEntity("entity:resume"),
+			{Kind: domain.ItemObservation, Observation: &domain.Observation{ID: "obs:resume", SpacePath: "/overlay-test", SourceID: "source:resume", SourceKind: domain.SourceDirectRecord, Excerpt: "resume", Author: adminPrincipal}},
+		})
 		if !overlayApplyRouteRegistered(t, api, id) {
-			t.Skip("pending implementation in next worker")
+			t.Fatalf("apply route not registered for overlay %s", id)
 		}
 		status, raw := triggerOverlayApply(t, api, id, 1)
 		if status != http.StatusOK && status != http.StatusInternalServerError {
@@ -496,7 +532,12 @@ func TestOverlayApply_Adversarial(t *testing.T) {
 			EntityID: "entity:drift", BaseVersion: 1, ContentMarkdown: "overlay content",
 		}}})
 		if !overlayApplyRouteRegistered(t, api, id) {
-			t.Skip("pending implementation in next worker")
+			t.Fatalf("apply route not registered for overlay %s", id)
+		}
+		if _, err := store.PutWikiDocument(t.Context(), 0, collab.WikiDocument{
+			EntityID: "entity:drift", ContentMarkdown: "base content", AuthorPrincipal: adminPrincipal, Summary: "base",
+		}); err != nil {
+			t.Fatalf("seed base wiki: %v", err)
 		}
 		// Advance an unrelated base row: this is soft drift and must remain applyable.
 		v2ApplyMutation(t, api, adminHeaders(), "/overlay-test", "unrelated base drift", domain.WriteMutation{
@@ -515,16 +556,26 @@ func TestOverlayApply_Adversarial(t *testing.T) {
 		}
 
 		// A second overlay with a same-Wiki base change must conflict before Saga creation.
-		secondAPI, secondStore, secondInvoker, secondID := overlayApplyFixture(t, []domain.OverlayItem{{Kind: domain.ItemWikiDoc, WikiDoc: &domain.OverlayWikiDoc{EntityID: "entity:drift", BaseVersion: 1, ContentMarkdown: "conflict"}}})
+		secondAPI, secondStore, secondInvoker, secondID := overlayApplyFixture(t, []domain.OverlayItem{
+			overlayEntity("entity:drift"),
+			{Kind: domain.ItemWikiDoc, WikiDoc: &domain.OverlayWikiDoc{EntityID: "entity:drift", BaseVersion: 1, ContentMarkdown: "conflict"}},
+		})
+		if _, err := secondStore.PutWikiDocument(t.Context(), 0, collab.WikiDocument{
+			EntityID: "entity:drift", ContentMarkdown: "base v1", AuthorPrincipal: adminPrincipal, Summary: "base v1",
+		}); err != nil {
+			t.Fatalf("seed second base wiki: %v", err)
+		}
+		if _, err := secondStore.PutWikiDocument(t.Context(), 1, collab.WikiDocument{
+			EntityID: "entity:drift", ContentMarkdown: "base v2", AuthorPrincipal: adminPrincipal, Summary: "base v2",
+		}); err != nil {
+			t.Fatalf("seed second conflicting wiki: %v", err)
+		}
 		v2ApplyMutation(t, secondAPI, adminHeaders(), "/overlay-test", "same wiki drift", domain.WriteMutation{
 			Observations: []domain.Observation{{ID: "obs:same-wiki", SpacePath: "/overlay-test", SourceID: "source:drift", SourceKind: domain.SourceDirectRecord, Excerpt: "same wiki drift", Author: adminPrincipal}},
 		}, http.StatusOK)
+		secondInvoker.reset()
 		status, raw = triggerOverlayApply(t, secondAPI, secondID, 1)
 		if status != http.StatusConflict {
-			// The implementation may use a separate fixture store; keep the trigger visible while pending.
-			if !overlayApplyRouteRegistered(t, secondAPI, secondID) {
-				t.Skip("pending implementation in next worker")
-			}
 			t.Fatalf("same-Wiki conflict: %d %s", status, raw)
 		}
 		assertAPIError(t, status, http.StatusConflict, "OVERLAY_CONFLICT", raw)
@@ -537,12 +588,9 @@ func TestOverlayApply_Adversarial(t *testing.T) {
 		t.Run("registration failure is FAILED with zero applied revision", func(t *testing.T) {
 			api, store, spy, id := faultOverlayFixture(t, []domain.OverlayItem{overlayEntity("entity:register-fail")}, "RegisterEntity", false)
 			if !overlayApplyRouteRegistered(t, api, id) {
-				t.Skip("pending implementation in next worker")
+				t.Fatalf("apply route not registered for overlay %s", id)
 			}
 			status, raw := triggerOverlayApply(t, api, id, 1)
-			if status == http.StatusNotFound {
-				t.Skip("pending implementation in next worker")
-			}
 			if status < http.StatusInternalServerError {
 				t.Fatalf("registration failure status=%d body=%s", status, raw)
 			}
@@ -559,14 +607,14 @@ func TestOverlayApply_Adversarial(t *testing.T) {
 			}
 		})
 		t.Run("post-mutation failure resumes without duplicate mutation", func(t *testing.T) {
-			api, store, spy, id := faultOverlayFixture(t, []domain.OverlayItem{overlayEntity("entity:post-mutation-fail")}, "ApplyMutation", true)
+			api, store, spy, id := faultOverlayFixture(t, []domain.OverlayItem{
+				overlayEntity("entity:post-mutation-fail"),
+				{Kind: domain.ItemObservation, Observation: &domain.Observation{ID: "obs:post-mutation-fail", SpacePath: "/overlay-test", SourceID: "source:post-mutation-fail", SourceKind: domain.SourceDirectRecord, Excerpt: "post-mutation", Author: adminPrincipal}},
+			}, "ApplyMutation", true)
 			if !overlayApplyRouteRegistered(t, api, id) {
-				t.Skip("pending implementation in next worker")
+				t.Fatalf("apply route not registered for overlay %s", id)
 			}
 			status, raw := triggerOverlayApply(t, api, id, 1)
-			if status == http.StatusNotFound {
-				t.Skip("pending implementation in next worker")
-			}
 			if status < http.StatusInternalServerError {
 				t.Fatalf("post-mutation failure status=%d body=%s", status, raw)
 			}
@@ -635,7 +683,7 @@ func TestOverlayApply_PreconditionsHaveZeroStepOneSideEffects(t *testing.T) {
 		stage6Setup(t, api, "/overlay-test")
 		path := overlayAPIPath + "/ov_000000000000/apply"
 		if routes, ok := api.handler.(chi.Routes); !ok || !routes.Match(chi.NewRouteContext(), http.MethodPost, path) {
-			t.Skip("pending implementation in next worker")
+			t.Fatalf("apply route not registered for %s", path)
 		}
 		status, raw := overlayRequest(t, api, http.MethodPost, path, map[string]any{"expected_overlay_rev": 0})
 		assertAPIError(t, status, http.StatusServiceUnavailable, server.ErrCodeOverlayStoreUnavailable, raw)
@@ -699,6 +747,182 @@ func TestOverlayApply_SagaFailureBoundaryPersistsNoRollback(t *testing.T) {
 	if err != nil || got.Phase != collab.OverlaySagaSpaceMutated || got.AppliedRevisionID != 42 {
 		t.Fatalf("post-mutation saga rolled back: %+v, err=%v", got, err)
 	}
+}
+
+func TestOverlayApply_RecoveryRequiresCurrentWriteAuthorization(t *testing.T) {
+	items := []domain.OverlayItem{
+		overlayEntity("entity:auth-recovery"),
+		{Kind: domain.ItemObservation, Observation: &domain.Observation{
+			ID: "obs:auth-recovery", SpacePath: "/overlay-test", SourceID: "source:auth-recovery",
+			SourceKind: domain.SourceDirectRecord, Excerpt: "authorized mutation", Author: adminPrincipal,
+		}},
+		{Kind: domain.ItemWikiDoc, WikiDoc: &domain.OverlayWikiDoc{
+			EntityID: "entity:auth-recovery", ContentMarkdown: "protected wiki content",
+		}},
+	}
+	api, store, spy, id := faultOverlayFixture(t, items, "ApplyMutation", true)
+	grantTestPermission(t, api, adminHeaders(), "/overlay-test", "user:overlay-publisher",
+		int(domain.PermRead|domain.PermWrite|domain.PermGovern))
+
+	operationID := "qc001-recovery-auth"
+	status, raw := triggerOverlayApplyAs(t, api, userHeaders("user:overlay-publisher"), id, 1, operationID)
+	if status < http.StatusInternalServerError {
+		t.Fatalf("drive saga to SPACE_MUTATED status=%d body=%s", status, raw)
+	}
+	saga, err := overlayStoreFrom(store).GetOverlayApplySaga(t.Context(), id)
+	if err != nil || saga.Phase != collab.OverlaySagaSpaceMutated || saga.AppliedRevisionID == 0 {
+		t.Fatalf("post-Step-3 saga=%+v err=%v", saga, err)
+	}
+	if _, err := store.GetWikiDocument(t.Context(), "entity:auth-recovery", 0); !errors.Is(err, collab.ErrNotFound) {
+		t.Fatalf("wiki document should not exist before Step 4: err=%v", err)
+	}
+	appliedRev := saga.AppliedRevisionID
+	mutationCalls := faultSpaceMutationCalls(spy)
+
+	grantTestPermission(t, api, adminHeaders(), "/overlay-test", "user:overlay-publisher", int(domain.PermRead))
+	status, raw = triggerOverlayApplyAs(t, api, userHeaders("user:overlay-publisher"), id, 1, operationID)
+	assertAPIError(t, status, http.StatusForbidden, server.ErrCodeOverlayReviewRequired, raw)
+	if _, err := store.GetWikiDocument(t.Context(), "entity:auth-recovery", 0); !errors.Is(err, collab.ErrNotFound) {
+		t.Fatalf("unauthorized recovery added wiki document version: err=%v", err)
+	}
+	deniedSaga, err := overlayStoreFrom(store).GetOverlayApplySaga(t.Context(), id)
+	if err != nil || deniedSaga.Phase != collab.OverlaySagaSpaceMutated || deniedSaga.AppliedRevisionID != appliedRev {
+		t.Fatalf("unauthorized recovery altered resumable saga=%+v err=%v", deniedSaga, err)
+	}
+	if got := faultSpaceMutationCalls(spy); got != mutationCalls {
+		t.Fatalf("unauthorized recovery invoked SpaceActor.ApplyMutation: got %d want %d", got, mutationCalls)
+	}
+
+	grantTestPermission(t, api, adminHeaders(), "/overlay-test", "user:overlay-publisher",
+		int(domain.PermRead|domain.PermWrite|domain.PermGovern))
+	status, raw = triggerOverlayApplyAs(t, api, userHeaders("user:overlay-publisher"), id, 1, operationID)
+	if status != http.StatusOK {
+		t.Fatalf("authorized recovery status=%d body=%s", status, raw)
+	}
+	recovered, err := overlayStoreFrom(store).GetOverlayApplySaga(t.Context(), id)
+	if err != nil || recovered.Phase != collab.OverlaySagaCompleted || recovered.AppliedRevisionID != appliedRev {
+		t.Fatalf("authorized recovery saga=%+v err=%v", recovered, err)
+	}
+	doc, err := store.GetWikiDocument(t.Context(), "entity:auth-recovery", 0)
+	if err != nil || doc.Version != 1 || doc.ContentMarkdown != "protected wiki content" {
+		t.Fatalf("authorized recovery wiki=%+v err=%v", doc, err)
+	}
+	if got := faultSpaceMutationCalls(spy); got != mutationCalls {
+		t.Fatalf("authorized recovery re-ran Step 3: ApplyMutation calls=%d want %d", got, mutationCalls)
+	}
+	meta, err := overlayStoreFrom(store).GetOverlay(t.Context(), id)
+	if err != nil || meta.Status != domain.OverlayApplied || meta.AppliedRevisionID != appliedRev {
+		t.Fatalf("authorized recovery overlay=%+v err=%v", meta, err)
+	}
+}
+
+func TestOverlayApply_UnrelatedRevisionDoesNotAdvanceSaga(t *testing.T) {
+	items := []domain.OverlayItem{
+		overlayEntity("entity:qc002"),
+		{Kind: domain.ItemObservation, Observation: &domain.Observation{
+			ID: "obs:overlay-qc002", SpacePath: "/overlay-test", SourceID: "source:overlay-qc002",
+			SourceKind: domain.SourceDirectRecord, Excerpt: "overlay mutation", Author: adminPrincipal,
+		}},
+	}
+	api, store, spy, id := faultOverlayFixture(t, items, "ApplyMutation", false)
+	var unrelatedOnce sync.Once
+	var unrelatedRevID uint64
+	spy.mu.Lock()
+	spy.beforeFail = func() {
+		unrelatedOnce.Do(func() {
+			v2ApplyMutation(t, api, adminHeaders(), "/overlay-test", "unrelated concurrent mutation", domain.WriteMutation{
+				Observations: []domain.Observation{{
+					ID: "obs:unrelated-qc002", SpacePath: "/overlay-test", SourceID: "source:unrelated-qc002",
+					SourceKind: domain.SourceDirectRecord, Excerpt: "unrelated concurrent", Author: adminPrincipal,
+				}},
+			}, http.StatusOK)
+			for _, rev := range overlayApplySpaceState(t, api).Revisions {
+				if rev.Summary == "unrelated concurrent mutation" {
+					unrelatedRevID = rev.RevID
+					break
+				}
+			}
+		})
+	}
+	spy.mu.Unlock()
+
+	status, raw := triggerOverlayApply(t, api, id, 1)
+	if status < http.StatusInternalServerError {
+		t.Fatalf("pre-commit failure with unrelated advance status=%d body=%s", status, raw)
+	}
+	if unrelatedRevID == 0 {
+		t.Fatal("unrelated mutation did not produce a revision")
+	}
+	failedSaga, err := overlayStoreFrom(store).GetOverlayApplySaga(t.Context(), id)
+	if err != nil {
+		t.Fatalf("load saga after failed attempt: %v", err)
+	}
+	if failedSaga.Phase == collab.OverlaySagaSpaceMutated ||
+		failedSaga.Phase == collab.OverlaySagaWikiAndLinksApplied ||
+		failedSaga.Phase == collab.OverlaySagaCompleted ||
+		failedSaga.AppliedRevisionID != 0 {
+		t.Fatalf("unrelated revision advanced saga: %+v (unrelated rev %d)", failedSaga, unrelatedRevID)
+	}
+	afterFailure := overlayApplySpaceState(t, api)
+	if _, exists := afterFailure.Ledger.Observations["obs:overlay-qc002"]; exists {
+		t.Fatal("overlay mutation appeared despite pre-commit failure")
+	}
+	if _, exists := afterFailure.Ledger.Observations["obs:unrelated-qc002"]; !exists {
+		t.Fatal("unrelated mutation missing after failure")
+	}
+
+	status, raw = triggerOverlayApply(t, api, id, 1)
+	if status != http.StatusOK {
+		t.Fatalf("retry Apply status=%d body=%s", status, raw)
+	}
+	saga, err := overlayStoreFrom(store).GetOverlayApplySaga(t.Context(), id)
+	if err != nil || saga.Phase != collab.OverlaySagaCompleted || saga.AppliedRevisionID == 0 {
+		t.Fatalf("completed retry saga=%+v err=%v", saga, err)
+	}
+	if saga.AppliedRevisionID == unrelatedRevID {
+		t.Fatalf("saga reported unrelated revision %d as applied", unrelatedRevID)
+	}
+	meta, err := overlayStoreFrom(store).GetOverlay(t.Context(), id)
+	if err != nil || meta.Status != domain.OverlayApplied || meta.AppliedRevisionID != saga.AppliedRevisionID {
+		t.Fatalf("overlay after retry=%+v err=%v", meta, err)
+	}
+	finalState := overlayApplySpaceState(t, api)
+	overlayObs, exists := finalState.Ledger.Observations["obs:overlay-qc002"]
+	if !exists || overlayObs.Excerpt != "overlay mutation" {
+		t.Fatalf("overlay mutation missing after retry: %+v", overlayObs)
+	}
+	if _, exists := finalState.Ledger.Observations["obs:unrelated-qc002"]; !exists {
+		t.Fatal("unrelated mutation was lost during retry")
+	}
+	var appliedRevision *domain.Revision
+	for i := range finalState.Revisions {
+		if finalState.Revisions[i].RevID == saga.AppliedRevisionID {
+			appliedRevision = &finalState.Revisions[i]
+			break
+		}
+	}
+	if appliedRevision == nil {
+		t.Fatalf("applied revision %d not found in space history", saga.AppliedRevisionID)
+	}
+	if !slices.Contains(appliedRevision.AddedObsIDs, "obs:overlay-qc002") {
+		t.Fatalf("applied revision %d does not contain overlay mutation: %+v", saga.AppliedRevisionID, appliedRevision)
+	}
+	if slices.Contains(appliedRevision.AddedObsIDs, "obs:unrelated-qc002") {
+		t.Fatalf("applied revision %d matches unrelated mutation: %+v", saga.AppliedRevisionID, appliedRevision)
+	}
+}
+
+func overlayApplySpaceState(t *testing.T, api *testAPI) *domain.SpaceState {
+	t.Helper()
+	raw := v2Call(t, api, http.MethodPost, "/api/v1/spaces/query", adminHeaders(), map[string]any{
+		"space_path": "/overlay-test",
+		"kind":       space.QueryRawState,
+	}, http.StatusOK)
+	resp := stage6Decode[space.QuerySpaceResp](t, raw)
+	if resp.State == nil {
+		t.Fatalf("RAW_STATE missing for /overlay-test: %+v", resp)
+	}
+	return resp.State
 }
 
 func faultSpaceMutationCalls(spy *faultRecordingInvoker) int {

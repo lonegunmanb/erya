@@ -39,6 +39,7 @@ func registerOverlayRoutes(r chi.Router, h *overlayHandlers) {
 		r.Get("/overlays/{overlayID}/diff", h.handleDiffRevisions)
 		r.Post("/overlays/{overlayID}/rollback", h.handleRollback)
 		r.Post("/overlays/{overlayID}/submit-review", h.handleSubmitReview)
+		r.Post("/overlays/{overlayID}/apply", h.handleApplyOverlay)
 		r.Post("/overlays/{overlayID}/discard", h.handleDiscard)
 		r.Get("/overlays/{overlayID}/comments", h.handleListOverlayComments)
 		r.Post("/overlays/{overlayID}/comments", h.handleAddOverlayComment)
@@ -472,6 +473,33 @@ func (h *overlayHandlers) handleSubmitReview(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	WriteJSON(w, http.StatusOK, detail)
+}
+
+func (h *overlayHandlers) handleApplyOverlay(w http.ResponseWriter, r *http.Request) {
+	authCtx, principal, ok := overlayCaller(r, w)
+	if !ok {
+		return
+	}
+	body, fields, ok := readOverlayJSON(w, r)
+	if !ok {
+		return
+	}
+	if !requireOverlayFields(w, fields, "expected_overlay_rev") {
+		return
+	}
+	var req overlayApplyReq
+	if !unmarshalOverlayBody(w, body, &req) {
+		return
+	}
+	resp, oerr := h.service.ApplyOverlay(
+		r.Context(), authCtx, principal, resolveRouteParam(r, "overlayID"),
+		req.ExpectedOverlayRev, req.OperationID, req.ApplySummary,
+	)
+	if oerr != nil {
+		writeOverlayFailure(w, oerr)
+		return
+	}
+	WriteJSON(w, http.StatusOK, resp)
 }
 
 func (h *overlayHandlers) handleDiscard(w http.ResponseWriter, r *http.Request) {

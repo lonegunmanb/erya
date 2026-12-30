@@ -344,6 +344,12 @@ func (h *inboxHandlers) handleInbox(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	candidates = append(candidates, wikiCandidates...)
+	overlayCandidates, err := h.overlayCandidates(ctx, cat, principal, governed, filter)
+	if err != nil {
+		writeInternalError(w)
+		return
+	}
+	candidates = append(candidates, overlayCandidates...)
 	items, err = h.selectAndHydrateInbox(ctx, cat, principal, candidates, filter.limit)
 	if err != nil {
 		writeInternalError(w)
@@ -579,6 +585,143 @@ func (h *inboxHandlers) wikiProposalCandidates(
 		}
 	}
 	return candidates, nil
+}
+
+func (h *inboxHandlers) overlayCandidates(
+	ctx context.Context,
+	_ domain.CatalogState,
+	_ protocol.CallerPrincipal,
+	governed map[string]bool,
+	filter inboxFilter,
+) ([]inboxCandidate, error) {
+	if h.overlayStore == nil {
+		return nil, nil
+	}
+	if filter.kind != "" && filter.kind != InboxOverlay {
+		return nil, nil
+	}
+	spaces := overlayCandidateSpaces(governed, filter)
+	candidates := make([]inboxCandidate, 0)
+	for _, spacePath := range spaces {
+		metas, err := h.overlayStore.ListOverlays(ctx, spacePath, []domain.OverlayStatus{domain.OverlayPendingReview})
+		if err != nil {
+			if errors.Is(err, collab.ErrNotFound) {
+				continue
+			}
+			return nil, err
+		}
+		for _, meta := range metas {
+			ok, matchErr := h.overlayMetaMatchesFilter(ctx, meta, spacePath, filter)
+			if matchErr != nil {
+				return nil, matchErr
+			}
+			if !ok {
+				continue
+			}
+			candidates = append(candidates, h.overlayInboxCandidate(ctx, meta, spacePath))
+		}
+	}
+	return candidates, nil
+}
+
+func overlayCandidateSpaces(governed map[string]bool, filter inboxFilter) []string {
+	spaces := make([]string, 0, len(governed))
+	for path := range governed {
+		if filter.space != "" && path != filter.space {
+			continue
+		}
+		spaces = append(spaces, path)
+	}
+	sort.Strings(spaces)
+	return spaces
+}
+
+func (h *inboxHandlers) overlayMetaMatchesFilter(
+	ctx context.Context,
+	meta domain.OverlayMeta,
+	spacePath string,
+	filter inboxFilter,
+) (bool, error) {
+	if meta.Status != domain.OverlayPendingReview {
+		return false, nil
+	}
+	if meta.SpacePath != "" && meta.SpacePath != spacePath {
+		return false, nil
+	}
+	if filter.entity == "" {
+		return true, nil
+	}
+	items, err := h.overlayStore.LoadOverlayMaterializedItems(ctx, meta.OverlayID, 0, false)
+	if errors.Is(err, collab.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return overlayItemsReferenceEntity(items, filter.entity), nil
+}
+
+func (h *inboxHandlers) overlayInboxCandidate(
+	ctx context.Context,
+	meta domain.OverlayMeta,
+	spacePath string,
+) inboxCandidate {
+	item := InboxItem{
+		Kind:               InboxOverlay,
+		SpacePath:          spacePath,
+		OverlayID:          meta.OverlayID,
+		Title:              meta.Title,
+		CurrentRev:         meta.CurrentRev,
+		DescriptionExcerpt: overlayDescriptionExcerpt(meta.DescriptionMarkdown),
+		ChangeSummary:      h.overlayChangeSummary(ctx, meta),
+	}
+	target := collab.CommentTarget{
+		Kind:      collab.CommentTargetOverlay,
+		ID:        meta.OverlayID,
+		SpacePath: spacePath,
+	}
+	return inboxCandidate{item: item, commentTarget: &target}
+}
+
+func (h *inboxHandlers) overlayChangeSummary(ctx context.Context, meta domain.OverlayMeta) string {
+	revisions, err := h.overlayStore.ListOverlayRevisions(ctx, meta.OverlayID)
+	if err == nil && len(revisions) > 0 {
+		if summary := strings.TrimSpace(revisions[len(revisions)-1].Summary); summary != "" {
+			return summary
+		}
+	}
+	return "rev " + strconv.FormatUint(meta.CurrentRev, 10)
+}
+
+func overlayDescriptionExcerpt(markdown string) string {
+	excerpt := strings.Join(strings.Fields(markdown), " ")
+	runes := []rune(excerpt)
+	const maxExcerptRunes = 120
+	if len(runes) <= maxExcerptRunes {
+		return excerpt
+	}
+	return string(runes[:maxExcerptRunes]) + "…"
+}
+
+func overlayItemsReferenceEntity(items map[string]domain.OverlayItem, entityID string) bool {
+	for _, item := range items {
+		switch item.Kind {
+		case domain.ItemEntityReg:
+			if item.EntityReg != nil && item.EntityReg.EntityID == entityID {
+				return true
+			}
+		case domain.ItemWikiDoc:
+			if item.WikiDoc != nil && item.WikiDoc.EntityID == entityID {
+				return true
+			}
+		case domain.ItemPeerLinkPropose:
+			if item.PeerLinkPropose != nil &&
+				(item.PeerLinkPropose.SourceEntityID == entityID || item.PeerLinkPropose.TargetEntityID == entityID) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func wikiInboxSpaceScopes(
