@@ -177,10 +177,10 @@ func overlayMCPTools(t *testing.T, h http.Handler, hdr http.Header) []overlayToo
 
 func overlayPending(t *testing.T, h http.Handler, hdr http.Header, tool string, r overlayRPCReply) {
 	t.Helper()
-	// PENDING_IMPL: Run the actual tool call first. A partial registration or
-	// any failure from a registered tool must reach the assertions below.
+	// Run the actual tool call first. A partial registration or any failure
+	// from a registered tool must reach the assertions below.
 	if r.unknown(tool) && len(overlayMCPTools(t, h, hdr)) == 0 {
-		t.Skip("pending implementation in next worker")
+		t.Fatalf("overlay tool %q is not registered", tool)
 	}
 }
 
@@ -508,7 +508,11 @@ func testOverlayWorkingHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := f.base(t, overlayMCPSpace)
-	id := f.seed(t, overlayMCPSpace).OverlayID
+	created := overlayCall(t, f.h, agent, "overlay_create", overlayArgs{
+		"space_path": overlayMCPSpace, "title": "Agent working history overlay",
+	})
+	overlayPending(t, f.h, agent, "overlay_create", created)
+	id := overlayDecode[server.OverlayDetail](t, created.text(t, false)).OverlayID
 	call := func(name string, args overlayArgs) overlayRPCReply {
 		t.Helper()
 		args["overlay_id"] = id
@@ -776,10 +780,6 @@ func TestMCPOverlayTools_RegistersExactlyTwentyTools(t *testing.T) {
 	tools := overlayMCPTools(t, h, hdr)
 	if n := spy.callCount.Load(); n != 0 {
 		t.Fatalf("tools/list dispatched %d REST calls", n)
-	}
-	// PENDING_IMPL: the real tools/list route is available before overlay registration.
-	if len(tools) == 0 {
-		t.Skip("pending implementation in next worker")
 	}
 	want := overlayDelegationCalls(overlayMCPSpace, "ov_0123456789ab", "entity:one", "comment-1", 1)
 	if len(tools) != 20 {
