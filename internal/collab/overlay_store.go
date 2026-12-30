@@ -2,14 +2,10 @@ package collab
 
 import (
 	"context"
-	"errors"
 
 	"github.com/lonegunmanb/erya/internal/domain"
 	"github.com/lonegunmanb/erya/internal/protocol"
 )
-
-// ErrOverlayStoreNotImplemented marks the SQLite overlay methods reserved for the next implementation worker.
-var ErrOverlayStoreNotImplemented = errors.New("collab: overlay store implementation pending")
 
 // ReviewCommentStore is the portable review-thread persistence contract.
 type ReviewCommentStore interface {

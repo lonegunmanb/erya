@@ -32,7 +32,9 @@ func RunOverlayStoreContractSuite(t *testing.T, factory func(t *testing.T) (Over
 		{"one_thousand_item_batch_and_incremental_delta_size", func(f overlayFixture, _ ReviewCommentStore) { testOverlayBatch(f, nil) }},
 		{"empty_checkpoint", testOverlayEmptyCheckpoint},
 		{"invalid_include_working", testOverlayMaterialization},
+		{"materialization_snapshot_during_checkpoint", testOverlayMaterializeSnapshotDuringCheckpoint},
 		{"saga_applied_revision_monotonicity", testOverlaySagaMonotonicity},
+		{"saga_creation_timestamp_normalization", testOverlaySagaCreationTimestamp},
 		{"multiple_authors_overlay_comment_thread", testOverlayCommentThread},
 		{"metadata_and_transition_cas", testOverlayMetadata},
 		{"diff_and_explicit_buffer_clear", func(f overlayFixture, _ ReviewCommentStore) { testOverlayDiffAndClear(f, nil) }},
@@ -57,17 +59,8 @@ type overlayFixture struct {
 	id    string
 }
 
-func contractPending(t *testing.T, err error) {
-	t.Helper()
-	if errors.Is(err, ErrOverlayStoreNotImplemented) {
-		// PENDING_IMPL: run persistence assertions once the invoked method is implemented.
-		t.Skip("pending implementation in next worker")
-	}
-}
-
 func contractOK(t *testing.T, action string, err error) {
 	t.Helper()
-	contractPending(t, err)
 	if err != nil {
 		t.Fatalf("%s: %v", action, err)
 	}
@@ -75,7 +68,6 @@ func contractOK(t *testing.T, action string, err error) {
 
 func contractError(t *testing.T, action string, got, want error) {
 	t.Helper()
-	contractPending(t, got)
 	if !errors.Is(got, want) {
 		t.Fatalf("%s: error = %v, want %v", action, got, want)
 	}
@@ -83,7 +75,6 @@ func contractError(t *testing.T, action string, got, want error) {
 
 func contractRejected(t *testing.T, action string, err error) {
 	t.Helper()
-	contractPending(t, err)
 	if err == nil {
 		t.Fatalf("%s: unexpectedly succeeded", action)
 	}
@@ -169,39 +160,22 @@ func overlayDelete(id string) domain.OverlayItemOp {
 
 func testOverlayCheckpoint(f overlayFixture, _ ReviewCommentStore) {
 	t, ctx := f.t, f.t.Context()
-	// Run every checkpoint entrypoint before the pending marker. A stub backend may
-	// return the sentinel for each call, but an unexpected error must still fail.
-	pending := false
-	call := func(action string, err error) {
-		t.Helper()
-		if errors.Is(err, ErrOverlayStoreNotImplemented) {
-			pending = true
-			return
-		}
-		if err != nil {
-			t.Fatalf("%s: %v", action, err)
-		}
-	}
 	_, err := f.createIn(contractSpace)
-	call("create checkpoint overlay", err)
+	contractOK(t, "create checkpoint overlay", err)
 	initial := overlayUpsert("entity-1", "one")
 	seed, err := f.store.CommitOverlayRevision(ctx, f.id, 0, []domain.OverlayItemOp{initial}, contractUser, "initial", false)
-	call("seed checkpoint v1", err)
+	contractOK(t, "seed checkpoint v1", err)
 	last := overlayUpsert("entity-1", "edit-0")
 	for i := range 3 {
 		last = overlayUpsert("entity-1", fmt.Sprintf("edit-%d", i))
-		call("stage checkpoint edit", f.store.StageWorkingOps(ctx, f.id, []domain.OverlayItemOp{last}, contractUser.IdentityID))
+		contractOK(t, "stage checkpoint edit", f.store.StageWorkingOps(ctx, f.id, []domain.OverlayItemOp{last}, contractUser.IdentityID))
 	}
 	stagedMeta, metaErr := f.store.GetOverlay(ctx, f.id)
-	call("read staged checkpoint metadata", metaErr)
+	contractOK(t, "read staged checkpoint metadata", metaErr)
 	stagedWorking, workingErr := f.store.GetWorkingOps(ctx, f.id)
-	call("read staged checkpoint working ops", workingErr)
+	contractOK(t, "read staged checkpoint working ops", workingErr)
 	checkpoint, err := f.store.CommitOverlayRevision(ctx, f.id, 1, nil, contractUser, "checkpoint", true)
-	call("checkpoint staged edits", err)
-	if pending {
-		// PENDING_IMPL: run persistence assertions once the invoked methods are implemented.
-		t.Skip("pending implementation in next worker")
-	}
+	contractOK(t, "checkpoint staged edits", err)
 	if seed.Rev != 1 || stagedMeta.CurrentRev != 1 || len(stagedWorking) != 1 || !reflect.DeepEqual(stagedWorking[0], last) {
 		t.Fatalf("staged checkpoint state = meta=%+v working=%+v seed=%+v, want v1 and last edit", stagedMeta, stagedWorking, seed)
 	}
@@ -343,13 +317,9 @@ func testOverlayCommitCAS(f overlayFixture, _ ReviewCommentStore) {
 			winner = i
 		case errors.Is(err, domain.ErrStaleOverlayRevision):
 			stale++
-		case errors.Is(err, ErrOverlayStoreNotImplemented):
 		default:
 			t.Fatalf("racing commit %d: %v", i, err)
 		}
-	}
-	for _, err := range results {
-		contractPending(t, err)
 	}
 	if winner < 0 || stale != 1 {
 		t.Fatalf("racing commits = %v, want one success and one stale revision", results)
@@ -389,10 +359,16 @@ func (f overlayFixture) startedSaga() OverlayApplySaga {
 	return OverlayApplySaga{OverlayID: f.id, SpacePath: contractSpace, OperationID: "op-A", OverlayRev: 1, Phase: OverlaySagaStarted}
 }
 
-func (f overlayFixture) wantSaga(want OverlayApplySaga) {
+func (f overlayFixture) readSaga() OverlayApplySaga {
 	f.t.Helper()
 	got, err := f.store.GetOverlayApplySaga(f.t.Context(), f.id)
 	contractOK(f.t, "read apply saga", err)
+	return got
+}
+
+func (f overlayFixture) wantSaga(want OverlayApplySaga) {
+	f.t.Helper()
+	got := f.readSaga()
 	if got.OverlayID != want.OverlayID || got.SpacePath != want.SpacePath || got.OperationID != want.OperationID || got.OverlayRev != want.OverlayRev || got.Phase != want.Phase || got.AppliedRevisionID != want.AppliedRevisionID {
 		f.t.Fatalf("stored saga = %+v, want identity, phase and applied revision from %+v", got, want)
 	}
@@ -432,8 +408,6 @@ func testOverlaySagaFence(t *testing.T, factory func(*testing.T) (OverlayStore, 
 				func() error { return f.changeStatus(0, domain.OverlayDraft, domain.OverlayDiscarded) },
 			)
 			applyErr, discardErr := results[0], results[1]
-			contractPending(f.t, applyErr)
-			contractPending(f.t, discardErr)
 			if (applyErr == nil) == (discardErr == nil) {
 				f.t.Fatalf("apply=%v discard=%v, want exactly one success", applyErr, discardErr)
 			}
@@ -471,6 +445,45 @@ func testOverlaySagaFence(t *testing.T, factory func(*testing.T) (OverlayStore, 
 			f.wantSaga(saga)
 			f.transition(0, domain.OverlayDraft, domain.OverlayDiscarded)
 		}},
+		{"failed_saga_retry_blocked_after_discard", func(f overlayFixture, saga OverlayApplySaga) {
+			ctx := f.t.Context()
+			contractOK(f.t, "start saga before failure", f.store.UpsertOverlayApplySaga(ctx, saga))
+			failed := saga
+			failed.Phase = OverlaySagaFailed
+			contractOK(f.t, "persist failure before discard", f.store.UpsertOverlayApplySaga(ctx, failed))
+			stored := f.readSaga()
+			f.transition(0, domain.OverlayDraft, domain.OverlayDiscarded)
+			contractRejected(f.t, "retry failed operation after discard", f.store.UpsertOverlayApplySaga(ctx, saga))
+			if got := f.readSaga(); !reflect.DeepEqual(got, stored) {
+				f.t.Fatalf("rejected retry changed failed saga: got %+v, want %+v", got, stored)
+			}
+		}},
+		{"failed_saga_retry_blocked_after_new_revision", func(f overlayFixture, saga OverlayApplySaga) {
+			ctx := f.t.Context()
+			contractOK(f.t, "start saga before failure", f.store.UpsertOverlayApplySaga(ctx, saga))
+			failed := saga
+			failed.Phase = OverlaySagaFailed
+			contractOK(f.t, "persist failure before revision advance", f.store.UpsertOverlayApplySaga(ctx, failed))
+			stored := f.readSaga()
+			f.commit(1, false, overlayUpsert("entity-1", "v2"))
+			contractRejected(f.t, "retry failed operation at obsolete revision", f.store.UpsertOverlayApplySaga(ctx, saga))
+			if got := f.readSaga(); !reflect.DeepEqual(got, stored) {
+				f.t.Fatalf("rejected retry changed failed saga: got %+v, want %+v", got, stored)
+			}
+		}},
+		{"failed_saga_retry_allowed_on_eligible_draft", func(f overlayFixture, saga OverlayApplySaga) {
+			ctx := f.t.Context()
+			contractOK(f.t, "start saga before failure", f.store.UpsertOverlayApplySaga(ctx, saga))
+			failed := saga
+			failed.Phase = OverlaySagaFailed
+			contractOK(f.t, "persist failure on eligible draft", f.store.UpsertOverlayApplySaga(ctx, failed))
+			stored := f.readSaga()
+			contractOK(f.t, "restart same operation on eligible draft", f.store.UpsertOverlayApplySaga(ctx, saga))
+			restarted := f.readSaga()
+			if restarted.Phase != OverlaySagaStarted || restarted.AppliedRevisionID != 0 || restarted.CreatedAt != stored.CreatedAt {
+				f.t.Fatalf("restarted saga = %+v, want STARTED with preserved creation time from %+v", restarted, stored)
+			}
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store, _ := factory(t)
@@ -489,7 +502,7 @@ func testOverlaySagaMonotonicity(f overlayFixture, _ ReviewCommentStore) {
 	saga := f.startedSaga()
 	contractOK(t, "start saga op-A", f.store.UpsertOverlayApplySaga(ctx, saga))
 	f.wantSaga(saga)
-	saga.Phase, saga.AppliedRevisionID = OverlaySagaSpaceMutated, 42
+	saga.Phase, saga.AppliedRevisionID, saga.RegisteredEntityIDs = OverlaySagaSpaceMutated, 42, []string{"entity-1"}
 	contractOK(t, "advance saga op-A", f.store.UpsertOverlayApplySaga(ctx, saga))
 	f.wantSaga(saga)
 
@@ -497,7 +510,7 @@ func testOverlaySagaMonotonicity(f overlayFixture, _ ReviewCommentStore) {
 		replay := saga
 		replay.AppliedRevisionID = id
 		// Either reject the replay or accept it without changing the stored ID.
-		contractPending(t, f.store.UpsertOverlayApplySaga(ctx, replay))
+		_ = f.store.UpsertOverlayApplySaga(ctx, replay)
 		f.wantSaga(saga)
 	}
 
@@ -508,6 +521,85 @@ func testOverlaySagaMonotonicity(f overlayFixture, _ ReviewCommentStore) {
 		contractRejected(t, fmt.Sprintf("competing saga %s at v%d", rival.OperationID, rival.OverlayRev), f.store.UpsertOverlayApplySaga(ctx, rival))
 		f.wantSaga(saga)
 	}
+
+	durable := f.readSaga()
+	for _, phase := range []OverlayApplySagaPhase{OverlaySagaStarted, OverlaySagaFailed} {
+		stale := f.startedSaga()
+		stale.Phase = phase
+		contractRejected(t, fmt.Sprintf("replay stale %s after space mutation", phase), f.store.UpsertOverlayApplySaga(ctx, stale))
+		if got := f.readSaga(); !reflect.DeepEqual(got, durable) {
+			t.Fatalf("stale %s replay changed durable saga: got %+v, want %+v", phase, got, durable)
+		}
+	}
+	contractRejected(t, "discard after space mutation", f.changeStatus(0, domain.OverlayDraft, domain.OverlayDiscarded))
+	if got := f.meta(); got.Status != domain.OverlayDraft {
+		t.Fatalf("discard after space mutation changed status to %s", got.Status)
+	}
+	if got := f.readSaga(); !reflect.DeepEqual(got, durable) {
+		t.Fatalf("rejected discard changed saga: got %+v, want %+v", got, durable)
+	}
+
+	pureWiki := overlayFixture{t: t, store: f.store, id: "ov_000000000002"}
+	pureWiki.create()
+	pureWiki.commit(0, false, overlayUpsert("entity-wiki", "v1"))
+	wikiStart := pureWiki.startedSaga()
+	contractOK(t, "start pure wiki saga", pureWiki.store.UpsertOverlayApplySaga(ctx, wikiStart))
+	wikiProgressed := wikiStart
+	wikiProgressed.Phase = OverlaySagaSpaceMutated
+	wikiProgressed.AppliedRevisionID = 0
+	wikiProgressed.AppliedWikiEntities = []string{"entity-wiki"}
+	contractOK(t, "advance pure wiki saga", pureWiki.store.UpsertOverlayApplySaga(ctx, wikiProgressed))
+	wikiDurable := pureWiki.readSaga()
+	if wikiDurable.Phase != OverlaySagaSpaceMutated || wikiDurable.AppliedRevisionID != 0 || len(wikiDurable.RegisteredEntityIDs) != 0 || !slices.Equal(wikiDurable.AppliedWikiEntities, []string{"entity-wiki"}) {
+		t.Fatalf("pure wiki durable saga = %+v", wikiDurable)
+	}
+	for _, phase := range []OverlayApplySagaPhase{OverlaySagaStarted, OverlaySagaFailed} {
+		stale := pureWiki.startedSaga()
+		stale.Phase = phase
+		contractRejected(t, fmt.Sprintf("replay stale pure wiki %s", phase), pureWiki.store.UpsertOverlayApplySaga(ctx, stale))
+		if got := pureWiki.readSaga(); !reflect.DeepEqual(got, wikiDurable) {
+			t.Fatalf("stale pure wiki %s replay changed saga: got %+v, want %+v", phase, got, wikiDurable)
+		}
+	}
+	contractRejected(t, "discard after pure wiki space mutation", pureWiki.changeStatus(0, domain.OverlayDraft, domain.OverlayDiscarded))
+	if got := pureWiki.meta(); got.Status != domain.OverlayDraft {
+		t.Fatalf("pure wiki discard changed status to %s", got.Status)
+	}
+}
+
+func testOverlaySagaCreationTimestamp(f overlayFixture, _ ReviewCommentStore) {
+	t, ctx := f.t, f.t.Context()
+	f.create()
+	f.commit(0, false, overlayUpsert("entity-1", "v1"))
+	saga := f.startedSaga()
+	saga.CreatedAt = "2026-12-30T09:00:00.125+08:00"
+	contractOK(t, "start saga with offset creation timestamp", f.store.UpsertOverlayApplySaga(ctx, saga))
+	const canonical = "2026-12-30T01:00:00.125000000Z"
+	stored := f.readSaga()
+	if stored.CreatedAt != canonical {
+		t.Fatalf("stored creation timestamp = %q, want %q", stored.CreatedAt, canonical)
+	}
+	stored.Phase = OverlaySagaEntitiesRegistered
+	stored.CreatedAt = "2031-01-01T00:00:00Z"
+	contractOK(t, "update saga with new caller creation timestamp", f.store.UpsertOverlayApplySaga(ctx, stored))
+	updated := f.readSaga()
+	if updated.CreatedAt != canonical || updated.Phase != OverlaySagaEntitiesRegistered {
+		t.Fatalf("updated saga = %+v, want canonical creation timestamp %q and ENTITIES_REGISTERED", updated, canonical)
+	}
+	invalid := updated
+	invalid.Phase = OverlaySagaSpaceMutated
+	invalid.CreatedAt = "not-a-timestamp"
+	contractRejected(t, "reject invalid creation timestamp on update", f.store.UpsertOverlayApplySaga(ctx, invalid))
+	if got := f.readSaga(); !reflect.DeepEqual(got, updated) {
+		t.Fatalf("invalid timestamp update changed saga: got %+v, want %+v", got, updated)
+	}
+	invalidStart := overlayFixture{t: t, store: f.store, id: "ov_000000000002"}
+	invalidStart.create()
+	invalidStart.commit(0, false, overlayUpsert("entity-2", "v1"))
+	invalidSaga := invalidStart.startedSaga()
+	invalidSaga.CreatedAt = "not-a-timestamp"
+	contractRejected(t, "reject invalid creation timestamp on start", invalidStart.store.UpsertOverlayApplySaga(ctx, invalidSaga))
+	invalidStart.wantNoSaga()
 }
 
 func testOverlayBatch(f overlayFixture, wantRows func(rev uint64, count int)) {
@@ -549,6 +641,67 @@ func testOverlayEmptyCheckpoint(f overlayFixture, _ ReviewCommentStore) {
 	}
 	if got := f.revisions(); len(got) != 0 {
 		f.t.Fatalf("empty checkpoint created revisions: %+v", got)
+	}
+
+	a := overlayUpsert("A", "v1")
+	f.commit(0, false, a)
+	missing := overlayDelete("missing")
+	f.stage(missing)
+	before := f.revisions()
+	_, err = f.store.CommitOverlayRevision(f.t.Context(), f.id, 1, nil, contractUser, "no-op checkpoint", true)
+	contractError(f.t, "nonempty no-op checkpoint", err, domain.ErrOverlayEmpty)
+	if got := f.meta().CurrentRev; got != 1 {
+		f.t.Fatalf("nonempty no-op checkpoint advanced to revision %d", got)
+	}
+	if got := f.revisions(); len(got) != 1 || !slices.Equal(got, before) {
+		f.t.Fatalf("nonempty no-op checkpoint changed history: %+v", got)
+	}
+	f.wantItems(1, false, a)
+	f.wantWorking()
+
+	f.stage(missing)
+	_, err = f.store.CommitOverlayRevision(f.t.Context(), f.id, 1, []domain.OverlayItemOp{missing}, contractUser, "explicit no-op", false)
+	contractError(f.t, "explicit no-op with clearWorking=false", err, domain.ErrOverlayEmpty)
+	f.wantWorking(missing)
+	_, err = f.store.CommitOverlayRevision(f.t.Context(), f.id, 0, nil, contractUser, "stale no-op checkpoint", true)
+	contractError(f.t, "stale no-op checkpoint", err, domain.ErrStaleOverlayRevision)
+	f.wantWorking(missing)
+	_, err = f.store.CommitOverlayRevision(f.t.Context(), f.id, 1, nil, contractUser, "clear no-op checkpoint", true)
+	contractError(f.t, "clear no-op checkpoint", err, domain.ErrOverlayEmpty)
+	f.wantWorking()
+}
+
+func testOverlayMaterializeSnapshotDuringCheckpoint(f overlayFixture, _ ReviewCommentStore) {
+	t, ctx := f.t, f.t.Context()
+	a, b := overlayUpsert("A", "v1"), overlayUpsert("B", "staged")
+	for attempt := range 100 {
+		fixture := overlayFixture{t: t, store: f.store, id: fmt.Sprintf("ov_%012x", attempt+1)}
+		fixture.create()
+		fixture.commit(0, false, a)
+		fixture.stage(b)
+		outcomes := raceOverlayCalls(
+			func() error {
+				items, err := f.store.LoadOverlayMaterializedItems(ctx, fixture.id, 0, true)
+				if err != nil {
+					return err
+				}
+				if _, ok := items[a.ItemKey]; !ok {
+					return fmt.Errorf("saved A disappeared during atomic checkpoint: %v", items)
+				}
+				if _, ok := items[b.ItemKey]; !ok {
+					return fmt.Errorf("staged B disappeared during atomic checkpoint: %v", items)
+				}
+				return nil
+			},
+			func() error {
+				_, err := f.store.CommitOverlayRevision(ctx, fixture.id, 1, nil, contractUser, "checkpoint B", true)
+				return err
+			},
+		)
+		contractOK(t, "checkpoint", outcomes[1])
+		contractOK(t, fmt.Sprintf("materialized view %d", attempt), outcomes[0])
+		fixture.wantWorking()
+		fixture.wantItems(2, false, a, b)
 	}
 }
 
@@ -677,9 +830,6 @@ func testOverlayMetadata(f overlayFixture, _ ReviewCommentStore) {
 		return err
 	}
 	results := raceOverlayCalls(func() error { return call(0) }, func() error { return call(1) })
-	for _, err := range results {
-		contractPending(t, err)
-	}
 	if (results[0] == nil) == (results[1] == nil) {
 		t.Fatalf("description CAS results = %v, want exactly one success", results)
 	}
@@ -859,4 +1009,144 @@ func TestOverlayStore_Adversarial(t *testing.T) {
 			t.Fatalf("reopened clear working = %+v, err=%v", got, err)
 		}
 	})
+}
+
+func TestQCEmptyCheckpointCleanup(t *testing.T) {
+	store, _ := sqliteOverlayStoreFactory(t)
+	f := overlayFixture{t: t, store: store, id: contractOverlayID}
+	f.create()
+	f.commit(0, false, overlayUpsert("A", "v1"))
+	f.stage(overlayDelete("missing"))
+	_, err := store.CommitOverlayRevision(t.Context(), f.id, 1, nil, contractUser, "checkpoint", true)
+	contractError(t, "no net changes", err, domain.ErrOverlayEmpty)
+	if got := f.meta().CurrentRev; got != 1 {
+		t.Fatalf("current revision = %d, want 1", got)
+	}
+	f.wantWorking()
+}
+
+func TestQCMaterializeSnapshot(t *testing.T) {
+	store, _ := sqliteOverlayStoreFactory(t)
+	for attempt := range 100 {
+		f := overlayFixture{t: t, store: store, id: fmt.Sprintf("ov_%012x", attempt+1)}
+		f.create()
+		a, b := overlayUpsert("A", "v1"), overlayUpsert("B", "staged")
+		f.commit(0, false, a)
+		f.stage(b)
+		outcomes := raceOverlayCalls(
+			func() error {
+				items, err := store.LoadOverlayMaterializedItems(t.Context(), f.id, 0, true)
+				if err != nil {
+					return err
+				}
+				if _, ok := items[b.ItemKey]; !ok {
+					return fmt.Errorf("staged B disappeared during atomic checkpoint: %v", items)
+				}
+				return nil
+			},
+			func() error {
+				_, err := store.CommitOverlayRevision(t.Context(), f.id, 1, nil, contractUser, "checkpoint B", true)
+				return err
+			},
+		)
+		contractOK(t, "checkpoint", outcomes[1])
+		contractOK(t, fmt.Sprintf("materialized view %d", attempt), outcomes[0])
+	}
+}
+
+func TestQCPhaseReplay(t *testing.T) {
+	for _, phase := range []OverlayApplySagaPhase{OverlaySagaStarted, OverlaySagaFailed} {
+		t.Run(string(phase), func(t *testing.T) {
+			store, _ := sqliteOverlayStoreFactory(t)
+			f := overlayFixture{t: t, store: store, id: contractOverlayID}
+			f.create()
+			f.commit(0, false, overlayUpsert("A", "v1"))
+			start := f.startedSaga()
+			contractOK(t, "start", store.UpsertOverlayApplySaga(t.Context(), start))
+			progressed := start
+			progressed.Phase = OverlaySagaSpaceMutated
+			progressed.AppliedRevisionID = 42
+			progressed.RegisteredEntityIDs = []string{"A"}
+			contractOK(t, "persist after base mutation", store.UpsertOverlayApplySaga(t.Context(), progressed))
+			stale := start
+			stale.Phase = phase
+			_ = store.UpsertOverlayApplySaga(t.Context(), stale)
+			got, err := store.GetOverlayApplySaga(t.Context(), f.id)
+			contractOK(t, "read durable checkpoint", err)
+			if got.Phase != progressed.Phase || got.AppliedRevisionID != 42 || len(got.RegisteredEntityIDs) != 1 {
+				t.Fatalf("stale %s replay changed durable checkpoint to phase=%s applied=%d registered=%v", phase, got.Phase, got.AppliedRevisionID, got.RegisteredEntityIDs)
+			}
+		})
+	}
+}
+
+func TestQCRetryFence(t *testing.T) {
+	for _, name := range []string{"discarded", "new_revision"} {
+		t.Run(name, func(t *testing.T) {
+			store, _ := sqliteOverlayStoreFactory(t)
+			f := overlayFixture{t: t, store: store, id: contractOverlayID}
+			f.create()
+			f.commit(0, false, overlayUpsert("A", "v1"))
+			start := f.startedSaga()
+			contractOK(t, "start", store.UpsertOverlayApplySaga(t.Context(), start))
+			failed := start
+			failed.Phase = OverlaySagaFailed
+			contractOK(t, "record failure before mutating", store.UpsertOverlayApplySaga(t.Context(), failed))
+			if name == "discarded" {
+				f.transition(0, domain.OverlayDraft, domain.OverlayDiscarded)
+			} else {
+				f.commit(1, false, overlayUpsert("A", "v2"))
+			}
+			contractRejected(t, "replay same STARTED after overlay eligibility changed", store.UpsertOverlayApplySaga(t.Context(), start))
+			f.wantSaga(failed)
+		})
+	}
+}
+
+func TestQCSagaTimestamp(t *testing.T) {
+	store, _ := sqliteOverlayStoreFactory(t)
+	f := overlayFixture{t: t, store: store, id: contractOverlayID}
+	f.create()
+	f.commit(0, false, overlayUpsert("A", "v1"))
+	start := f.startedSaga()
+	start.CreatedAt = "2026-12-30T09:00:00.125+08:00"
+	contractOK(t, "persist creation timestamp with offset", store.UpsertOverlayApplySaga(t.Context(), start))
+	got, err := store.GetOverlayApplySaga(t.Context(), f.id)
+	contractOK(t, "read stored creation timestamp", err)
+	if got.CreatedAt != "2026-12-30T01:00:00.125000000Z" {
+		t.Fatalf("stored CreatedAt=%q, want 2026-12-30T01:00:00.125000000Z", got.CreatedAt)
+	}
+}
+
+func TestOverlayStore_SagaTimestampPersistenceRegression(t *testing.T) {
+	store, _ := sqliteOverlayStoreFactory(t)
+	f := overlayFixture{t: t, store: store, id: contractOverlayID}
+	f.create()
+	f.commit(0, false, overlayUpsert("A", "v1"))
+	start := f.startedSaga()
+	start.CreatedAt = "2026-12-30T09:00:00.125+08:00"
+	contractOK(t, "persist offset creation timestamp", store.UpsertOverlayApplySaga(t.Context(), start))
+	rawStore, ok := store.(*sqliteStore)
+	if !ok {
+		t.Fatal("SQLite raw timestamp oracle used with non-SQLite store")
+	}
+	readRawCreatedAt := func() string {
+		t.Helper()
+		var raw string
+		if err := rawStore.db.QueryRowContext(t.Context(), `SELECT created_at FROM overlay_apply_sagas WHERE overlay_id = ?`, f.id).Scan(&raw); err != nil {
+			t.Fatalf("read raw saga created_at: %v", err)
+		}
+		return raw
+	}
+	const canonical = "2026-12-30T01:00:00.125000000Z"
+	if got := readRawCreatedAt(); got != canonical {
+		t.Fatalf("persisted CreatedAt=%q, want %q", got, canonical)
+	}
+	updated := f.readSaga()
+	updated.Phase = OverlaySagaEntitiesRegistered
+	updated.CreatedAt = "2031-01-01T00:00:00Z"
+	contractOK(t, "update saga with caller-supplied creation timestamp", store.UpsertOverlayApplySaga(t.Context(), updated))
+	if got := readRawCreatedAt(); got != canonical {
+		t.Fatalf("persisted CreatedAt after update=%q, want preserved %q", got, canonical)
+	}
 }
