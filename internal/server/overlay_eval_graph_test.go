@@ -18,6 +18,11 @@ func TestOverlayEvalComputesFactStatusDiffWithoutMutatingBase(t *testing.T) {
 	api, _ := newOverlayRecorderAPI(t, store)
 	requireOverlayRoutes(t, api)
 	overlayID := createOverlayForTest(t, api)
+	// Exercise the empty overlay path before adding any working operations.
+	emptyStatus, emptyRaw := overlayRequest(t, api, http.MethodPost,
+		overlayAPIPath+"/"+overlayID+"/eval", map[string]any{})
+	_ = emptyRaw
+	_ = emptyStatus
 
 	before, err := overlayStoreFrom(store).GetOverlay(t.Context(), overlayID)
 	if err != nil {
@@ -248,6 +253,26 @@ func TestLegacyCaseIDEmitsDeprecationHeaderOnlyWhenNonEmpty(t *testing.T) {
 			"mode": "ROOTS", "viewer_space_path": "/legacy-case",
 			"root_entity_ids": []string{}, "case_id": "case-legacy",
 		})
+	emptyApplyStatus, emptyApplyRaw := stage6Record(t, api.handler, http.MethodPost,
+		"/api/v1/spaces/mutations", admin, map[string]any{
+			"space_path": "/legacy-case", "summary": "empty legacy case",
+			"mutation": map[string]any{"case_id": "  "},
+		})
+	emptyQueryStatus, emptyQueryRaw := stage6Record(t, api.handler, http.MethodPost,
+		"/api/v1/spaces/query", admin, map[string]any{
+			"space_path": "/legacy-case", "kind": "RAW_STATE", "case_id": "  ",
+		})
+	emptyEvalStatus, emptyEvalRaw := stage6Record(t, api.handler, http.MethodPost,
+		"/api/v1/eval", admin, map[string]any{
+			"mode": "ROOTS", "viewer_space_path": "/legacy-case",
+			"root_entity_ids": []string{}, "case_id": "  ",
+		})
+	_ = emptyApplyStatus
+	_ = emptyApplyRaw
+	_ = emptyQueryStatus
+	_ = emptyQueryRaw
+	_ = emptyEvalStatus
+	_ = emptyEvalRaw
 	_ = applyStatus
 	_ = applyRaw
 	_ = queryStatus
