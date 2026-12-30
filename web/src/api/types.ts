@@ -97,6 +97,7 @@ export interface AuthCredentials {
   identityId: string
   onBehalfOf?: string
   batchId?: string
+  delegationToken?: string
 }
 
 export interface HealthResponse {
