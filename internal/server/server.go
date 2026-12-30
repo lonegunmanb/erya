@@ -30,6 +30,7 @@ type Options struct {
 	NibDelegator      domain.NibDelegator
 	BlobStore         blob.BlobStore
 	CollabStore       collab.Store
+	OverlayStore      collab.OverlayStore
 	DelegationStore   collab.DelegationStore
 	Now               func() time.Time
 	SessionTTL        time.Duration
