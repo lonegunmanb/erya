@@ -110,6 +110,10 @@ func buildRootCmd(rt *Runtime) *cobra.Command {
 			}
 			rt.opts = cfg
 			rt.client = nil
+			if f := cmd.Flags().Lookup("case"); f != nil && f.Changed && f.Deprecated == "" {
+				_ = cmd.Flags().MarkDeprecated("case", "use 'erya overlay' instead")
+				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Flag --case has been deprecated, use 'erya overlay' instead")
+			}
 			return nil
 		},
 	}
@@ -139,6 +143,7 @@ func buildRootCmd(rt *Runtime) *cobra.Command {
 		newInboxCmd(rt),
 		newResolveCmd(rt),
 		newMCPCmd(rt),
+		newOverlayCmd(rt),
 	)
 	root.SetHelpCommand(newHelpCmd(root))
 	return root
@@ -209,6 +214,7 @@ func registerGlobalFlags(root *cobra.Command) {
 	flags.String("on-behalf-of", "", "user identity an agent acts for (env ERYA_ON_BEHALF_OF)")
 	flags.String("batch-id", "", "caller batch id (env ERYA_BATCH_ID)")
 	flags.String("token", "", "bearer token for authenticated servers (env ERYA_TOKEN)")
+	flags.String("delegation-token", "", "delegation credential token")
 	flags.Bool("json", false, "render output as JSON (env ERYA_JSON)")
 	flags.Duration("timeout", DefaultTimeout, "HTTP request timeout (env ERYA_TIMEOUT)")
 }

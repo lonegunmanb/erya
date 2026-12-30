@@ -640,7 +640,7 @@ func TestCLIV2_EvalBudgetWireAndDelegatedOutput(t *testing.T) {
 				t.Fatalf("max_hops = %q, want %q", got, tc.want)
 			}
 			result := decodeCLIJSON[v2CLIEval](t, res.stdout)
-			if result.Status != domain.EvalDelegatedToNib || result.DelegationTaskID != "task-038" || result.Publishable || res.stderr != "" {
+			if result.Status != domain.EvalDelegatedToNib || result.DelegationTaskID != "task-038" || result.Publishable || !strings.Contains(res.stderr, "Flag --case has been deprecated") || !strings.Contains(res.stderr, "use 'erya overlay' instead") {
 				t.Fatalf("unexpected delegation output: stdout=%q stderr=%q", res.stdout, res.stderr)
 			}
 		})
