@@ -57,6 +57,7 @@ func TestQC011_FreshCacheColdPreviewHydratesDurableProjectionWithoutRawState(t *
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(srv2.Close)
 	api2 := &testAPI{cluster: api1.cluster, handler: srv2.Handler()}
 	status, raw := api2.do(t, http.MethodPost, "/api/v1/entities/preview", admin, domain.GraphPreviewReq{EntityID: entityID})
 	if status != http.StatusOK {
@@ -113,6 +114,7 @@ func TestQC011_MissingProjectionCatchesUpOutsidePreview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(srv2.Close)
 	api2 := &testAPI{cluster: api1.cluster, handler: srv2.Handler()}
 	before := counter.rawStateCount()
 	status, raw := api2.do(t, http.MethodPost, "/api/v1/entities/preview", admin, domain.GraphPreviewReq{EntityID: entityID})

@@ -7,8 +7,9 @@ import (
 
 // SpaceState is the complete durable state of one space directory.
 type SpaceState struct {
-	SpacePath     string                     `json:"space_path"`
-	Ontology      OntologyLayer              `json:"ontology"`
+	SpacePath string        `json:"space_path"`
+	Ontology  OntologyLayer `json:"ontology"`
+	// Deprecated: use Stage 8 Overlay API instead
 	CaseOverlays  map[string]OntologyLayer   `json:"case_overlays,omitempty"`
 	Ledger        SpaceLedger                `json:"ledger"`
 	Inquiries     map[string]Inquiry         `json:"inquiries,omitempty"`

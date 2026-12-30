@@ -2,6 +2,7 @@ package space
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"weak"
 
@@ -75,70 +77,111 @@ type spaceQueryStateManager struct {
 
 	mu             sync.Mutex
 	envelopeStaged bool
+	pendingEval    *EvalSnapCache
+	committedEval  *EvalSnapCache
 }
 
 var _ actor.StateManagerContext = (*spaceQueryStateManager)(nil)
 
-func (m *spaceQueryStateManager) markEnvelopeStaged() {
+func evalSnapCacheFromEnvelope(value any) *EvalSnapCache {
+	switch env := value.(type) {
+	case actorrt.PersistedEnvelope[SpaceCtrl, SpaceDomain]:
+		return env.Domain.EvalSnapCache.Clone()
+	case *actorrt.PersistedEnvelope[SpaceCtrl, SpaceDomain]:
+		if env == nil {
+			return nil
+		}
+		return env.Domain.EvalSnapCache.Clone()
+	default:
+		return nil
+	}
+}
+
+func (m *spaceQueryStateManager) stageEnvelope(value any) {
 	m.mu.Lock()
 	m.envelopeStaged = true
+	m.pendingEval = evalSnapCacheFromEnvelope(value)
 	m.mu.Unlock()
 }
 
-func (m *spaceQueryStateManager) clearEnvelopeStaged() {
+func (m *spaceQueryStateManager) clearEvalCache() {
 	m.mu.Lock()
-	m.envelopeStaged = false
+	m.pendingEval = nil
+	m.committedEval = nil
 	m.mu.Unlock()
 }
 
-func (m *spaceQueryStateManager) consumeEnvelopeStaged() bool {
+func (m *spaceQueryStateManager) backfillEvalCache(reply any) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	staged := m.envelopeStaged
-	m.envelopeStaged = false
-	return staged
+	committed := m.committedEval
+	m.mu.Unlock()
+	if env, ok := reply.(*actorrt.PersistedEnvelope[SpaceCtrl, SpaceDomain]); ok && env != nil {
+		env.Domain.EvalSnapCache = committed.Clone()
+	}
 }
 
 func (m *spaceQueryStateManager) Add(ctx context.Context, stateName string, value any) error {
 	if err := m.inner.Add(ctx, stateName, value); err != nil {
+		if stateName == actorrt.KeyActorEnvelope {
+			m.clearEvalCache()
+		}
 		return err
 	}
 	if stateName == actorrt.KeyActorEnvelope {
-		m.markEnvelopeStaged()
+		m.stageEnvelope(value)
 	}
 	return nil
 }
 
 func (m *spaceQueryStateManager) Get(ctx context.Context, stateName string, reply any) error {
-	return m.inner.Get(ctx, stateName, reply)
+	if err := m.inner.Get(ctx, stateName, reply); err != nil {
+		return err
+	}
+	if stateName == actorrt.KeyActorEnvelope {
+		m.backfillEvalCache(reply)
+	}
+	return nil
 }
 
 func (m *spaceQueryStateManager) Set(ctx context.Context, stateName string, value any) error {
 	if err := m.inner.Set(ctx, stateName, value); err != nil {
+		if stateName == actorrt.KeyActorEnvelope {
+			m.clearEvalCache()
+		}
 		return err
 	}
 	if stateName == actorrt.KeyActorEnvelope {
-		m.markEnvelopeStaged()
+		m.stageEnvelope(value)
 	}
 	return nil
 }
 
 func (m *spaceQueryStateManager) SetWithTTL(ctx context.Context, stateName string, value any, ttl time.Duration) error {
 	if err := m.inner.SetWithTTL(ctx, stateName, value, ttl); err != nil {
+		if stateName == actorrt.KeyActorEnvelope {
+			m.clearEvalCache()
+		}
 		return err
 	}
 	if stateName == actorrt.KeyActorEnvelope {
-		m.markEnvelopeStaged()
+		m.stageEnvelope(value)
 	}
 	return nil
 }
 
 func (m *spaceQueryStateManager) Remove(ctx context.Context, stateName string) error {
 	if err := m.inner.Remove(ctx, stateName); err != nil {
+		if stateName == actorrt.KeyActorEnvelope {
+			m.clearEvalCache()
+		}
 		return err
 	}
 	if stateName == actorrt.KeyActorEnvelope {
-		m.markEnvelopeStaged()
+		m.mu.Lock()
+		m.envelopeStaged = true
+		m.pendingEval = nil
+		m.committedEval = nil
+		m.mu.Unlock()
 	}
 	return nil
 }
@@ -149,18 +192,54 @@ func (m *spaceQueryStateManager) Contains(ctx context.Context, stateName string)
 
 func (m *spaceQueryStateManager) Save(ctx context.Context) error {
 	if err := m.inner.Save(ctx); err != nil {
-		m.clearEnvelopeStaged()
+		m.mu.Lock()
+		m.envelopeStaged = false
+		m.pendingEval = nil
+		m.committedEval = nil
+		m.mu.Unlock()
 		return err
 	}
-	if m.consumeEnvelopeStaged() {
+	m.mu.Lock()
+	staged := m.envelopeStaged
+	if staged {
+		m.committedEval = m.pendingEval
+		m.pendingEval = nil
+		m.envelopeStaged = false
+	}
+	m.mu.Unlock()
+	if staged {
 		m.cache.invalidate()
 	}
 	return nil
 }
 
 func (m *spaceQueryStateManager) Flush(ctx context.Context) {
-	m.clearEnvelopeStaged()
+	m.mu.Lock()
+	m.envelopeStaged = false
+	m.pendingEval = nil
+	m.committedEval = nil
+	m.mu.Unlock()
 	m.inner.Flush(ctx)
+}
+
+// evalSnapshotProbe counts full-space snapshotState evaluations performed by
+// the space domain logic. Tests use it to assert evaluation de-duplication
+// and fallback invariants independently of the self-reported LastEvalCount.
+var evalSnapshotProbe atomic.Int64
+
+// RecordEvalSnapshot increments the snapshotState evaluation probe.
+func RecordEvalSnapshot() { evalSnapshotProbe.Add(1) }
+
+// EvalSnapshotCount returns the cumulative snapshotState evaluation count.
+func EvalSnapshotCount() int64 { return evalSnapshotProbe.Load() }
+
+// discardActorEvalCache clears the actor-side committed evaluation snapshot
+// after a rejected ingest turn without changing durable state or the returned
+// error. Flush propagates through host state-manager wrappers down to
+// spaceQueryStateManager, which drops the transient eval cache and discards
+// any uncommitted staged state.
+func discardActorEvalCache(ctx context.Context, sm actor.StateManagerContext) {
+	sm.Flush(ctx)
 }
 
 func (a *SpaceActor) SetStateManager(sm actor.StateManagerContext) {
@@ -268,8 +347,112 @@ func cloneMetadataMap(in map[string]BitemporalMetadata) map[string]BitemporalMet
 	return out
 }
 
+// EvalSnapCache is the transient, save-committed evaluation observation used
+// by the Stage 8 mutation de-duplication path. It is excluded from wire and
+// actor-envelope JSON and is keyed by the full evaluation input tuple.
+type EvalSnapCache struct {
+	SpacePath              string               `json:"-"`
+	NextSeq                uint64               `json:"-"`
+	NextRevID              uint64               `json:"-"`
+	MaxCreatedFacts        int                  `json:"-"`
+	CaseID                 string               `json:"-"`
+	AncestorOntologyDigest string               `json:"-"`
+	Snapshot               *domain.EvalSnapshot `json:"-"`
+	LastEvalCount          int                  `json:"-"`
+	CacheHit               bool                 `json:"-"`
+}
+
+// Clone deep-copies the cache and its immutable evaluation snapshot.
+func (c *EvalSnapCache) Clone() *EvalSnapCache {
+	if c == nil {
+		return nil
+	}
+	out := *c
+	out.Snapshot = CloneEvalSnapshot(c.Snapshot)
+	return &out
+}
+
+// CloneEvalSnapshot deep-copies every map and slice in an evaluation snapshot.
+func CloneEvalSnapshot(s *domain.EvalSnapshot) *domain.EvalSnapshot {
+	if s == nil {
+		return nil
+	}
+	out := &domain.EvalSnapshot{
+		AsOfSeq:              s.AsOfSeq,
+		Mentions:             cloneMentionResolution(s.Mentions),
+		RuleHitCounts:        maps.Clone(s.RuleHitCounts),
+		SafeFactKeys:         maps.Clone(s.SafeFactKeys),
+		UnsafeRootsByFactKey: cloneSnapshotStringSliceMap(s.UnsafeRootsByFactKey),
+	}
+	if s.Facts != nil {
+		out.Facts = make(map[string]domain.GroundedFact, len(s.Facts))
+		for key, fact := range s.Facts {
+			out.Facts[key] = cloneGroundedFact(fact)
+		}
+	}
+	if s.OrderedFacts != nil {
+		out.OrderedFacts = make([]domain.GroundedFact, len(s.OrderedFacts))
+		for i, fact := range s.OrderedFacts {
+			out.OrderedFacts[i] = cloneGroundedFact(fact)
+		}
+	}
+	return out
+}
+
+func cloneGroundedFact(fact domain.GroundedFact) domain.GroundedFact {
+	fact.Args = slices.Clone(fact.Args)
+	fact.SupportingRootObsIDs = slices.Clone(fact.SupportingRootObsIDs)
+	fact.RefutingRootObsIDs = slices.Clone(fact.RefutingRootObsIDs)
+	fact.TriggeredRuleIDs = slices.Clone(fact.TriggeredRuleIDs)
+	return fact
+}
+
+func cloneMentionResolution(m domain.MentionResolution) domain.MentionResolution {
+	out := domain.MentionResolution{
+		CanonicalByMention: maps.Clone(m.CanonicalByMention),
+		ClusterMembers:     cloneSnapshotStringSliceMap(m.ClusterMembers),
+		PossiblySamePairs:  slices.Clone(m.PossiblySamePairs),
+	}
+	if m.Conflicts != nil {
+		out.Conflicts = make([]domain.ConflictCluster, len(m.Conflicts))
+		for i, cluster := range m.Conflicts {
+			out.Conflicts[i] = domain.ConflictCluster{
+				Members:         slices.Clone(cluster.Members),
+				ViolatedLinkIDs: slices.Clone(cluster.ViolatedLinkIDs),
+			}
+		}
+	}
+	return out
+}
+
+func cloneSnapshotStringSliceMap(in map[string][]string) map[string][]string {
+	if in == nil {
+		return nil
+	}
+	out := make(map[string][]string, len(in))
+	for key, values := range in {
+		out[key] = slices.Clone(values)
+	}
+	return out
+}
+
+// AncestorOntologyDigest returns a deterministic digest of the ancestor
+// ontology layers used by an evaluation. Empty layers yield an empty digest.
+func AncestorOntologyDigest(layers []domain.OntologyLayer) string {
+	if len(layers) == 0 {
+		return ""
+	}
+	raw, err := json.Marshal(layers)
+	if err != nil {
+		return "marshal-error"
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(raw))
+}
+
 type SpaceDomain struct {
 	State domain.SpaceState `json:"state"`
+	// EvalSnapCache is transient and deliberately omitted from persisted JSON.
+	EvalSnapCache *EvalSnapCache `json:"-"`
 	// LastEvents carries the freshly decided events into the outgoing outbox
 	// transformer during the same SaveAtomic turn and is persisted on the
 	// same top-level field as Slice 038 so rollback readers stay compatible.
@@ -394,6 +577,7 @@ func isSchemaDependencyPredicate(predicate string) bool {
 func (d SpaceDomain) Clone() SpaceDomain {
 	out := SpaceDomain{
 		State:                    d.State.Clone(),
+		EvalSnapCache:            d.EvalSnapCache.Clone(),
 		QueryIndex:               domain.CloneQueryIndex(d.QueryIndex),
 		ObservationMetadata:      cloneMetadataMap(d.ObservationMetadata),
 		ClaimMetadata:            cloneMetadataMap(d.ClaimMetadata),
@@ -612,6 +796,7 @@ func (a *SpaceActor) IngestObservation(ctx context.Context, req IngestObservatio
 	}
 	nextDom, err := logic.IngestObservation(env.Control, domCopy, req)
 	if err != nil {
+		discardActorEvalCache(ctx, sm)
 		a.turnMu.Unlock()
 		return nil, err
 	}
@@ -660,6 +845,7 @@ func (a *SpaceActor) IngestClaim(ctx context.Context, req IngestClaimReq) (*Inge
 	}
 	nextDom, err := logic.IngestClaim(env.Control, domCopy, req)
 	if err != nil {
+		discardActorEvalCache(ctx, sm)
 		a.turnMu.Unlock()
 		return nil, err
 	}

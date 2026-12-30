@@ -299,78 +299,136 @@ func (h *v2Handlers) handleRegisterEntity(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	var req catalog.RegisterEntityReq
-	if !decodeV2OrFail(w, r, &req, "entity_id", "owner_space_path") {
+	req, ownerPath, kind, ok := decodeRegisterEntityReq(w, r)
+	if !ok {
 		return
 	}
-	if strings.TrimSpace(req.EntityID) == "" {
-		WriteError(w, http.StatusBadRequest, "INVALID_INPUT", "entity_id is required")
+	snap, ownerNode, ok := h.loadRegisterEntityOwner(w, r, principal, ownerPath)
+	if !ok {
 		return
 	}
-	ownerPath, err := domain.NormalizeSpacePath(req.OwnerSpacePath)
-	if err != nil {
-		WriteError(w, http.StatusBadRequest, "INVALID_SPACE_PATH", "invalid space path")
+	if !authorizeRegisterEntity(w, snap.Catalog, principal, ownerPath) {
 		return
 	}
-	kind, err := domain.NormalizeObjectKind(req.ObjectKind)
-	if err != nil {
-		WriteError(w, http.StatusBadRequest, "INVALID_INPUT", "invalid object kind")
+	if !checkExistingRegisterEntity(w, snap.Catalog, principal, req.EntityID, ownerPath, kind) {
 		return
 	}
-	if req.Visibility != "" && !req.Visibility.Valid() {
-		WriteError(w, http.StatusBadRequest, "INVALID_INPUT", "invalid visibility")
-		return
-	}
-	snap, err := h.client.GetCatalogSnapshotPreservingArchived(r.Context(), catalog.GetCatalogReq{Caller: &principal})
-	if err != nil {
-		writeInternalError(w)
-		return
-	}
-	ownerNode, exists := snap.Catalog.Spaces[ownerPath]
-	if !exists || ownerNode.Archived {
-		WriteError(w, http.StatusNotFound, "SPACE_NOT_FOUND", "space not found")
-		return
-	}
-	perm, permErr := domain.EffectivePermissions(snap.Catalog, principal, ownerPath)
-	if permErr != nil || !perm.Has(domain.PermWrite) {
-		WriteError(w, http.StatusForbidden, "PERMISSION_DENIED", "permission denied")
-		return
-	}
-	if principal.Kind == protocol.PrincipalAgent {
-		mode, modeErr := domain.EffectiveAgentMode(snap.Catalog, ownerPath)
-		if modeErr != nil || mode == domain.AgentModeReadOnly {
-			WriteError(w, http.StatusForbidden, ErrCodeAgentModeReadOnly, "agent writes are forbidden in read-only spaces")
-			return
-		}
-	}
-	if existing, exists := snap.Catalog.EntityRegistry[req.EntityID]; exists {
-		if existingOwner := existing.OwnerSpacePath; existingOwner != "" && existingOwner != ownerPath {
-			ownerPerm, ownerPermErr := domain.EffectivePermissions(snap.Catalog, principal, existingOwner)
-			if ownerPermErr != nil || !ownerPerm.Has(domain.PermWrite) {
-				WriteError(w, http.StatusForbidden, "PERMISSION_DENIED", "permission denied")
-				return
-			}
-		}
-		if existing.Archived {
-			WriteError(w, http.StatusConflict, "ENTITY_ARCHIVED", "entity is archived")
-			return
-		}
-		if existing.EffectiveObjectKind() != kind {
-			WriteError(w, http.StatusConflict, "OBJECT_KIND_IMMUTABLE", "entity object_kind is immutable")
-			return
-		}
-	}
-	if req.Visibility == "" && ownerNode.DefaultObjectVisibility != "" {
-		req.Visibility = ownerNode.DefaultObjectVisibility
-	}
-	req.OwnerSpacePath = ownerPath
-	req.ObjectKind = kind
+	applyRegisterEntityDefaults(&req, ownerNode, ownerPath, kind)
 	resp, err := h.client.RegisterEntity(r.Context(), req)
 	if err != nil {
 		writeV2DomainError(w, err)
 		return
 	}
 	WriteJSON(w, http.StatusCreated, resp)
+}
+
+func decodeRegisterEntityReq(
+	w http.ResponseWriter,
+	r *http.Request,
+) (catalog.RegisterEntityReq, string, domain.ObjectKind, bool) {
+	var req catalog.RegisterEntityReq
+	if !decodeV2OrFail(w, r, &req, "entity_id", "owner_space_path") {
+		return req, "", "", false
+	}
+	if strings.TrimSpace(req.EntityID) == "" {
+		WriteError(w, http.StatusBadRequest, "INVALID_INPUT", "entity_id is required")
+		return req, "", "", false
+	}
+	ownerPath, err := domain.NormalizeSpacePath(req.OwnerSpacePath)
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "INVALID_SPACE_PATH", "invalid space path")
+		return req, "", "", false
+	}
+	kind, err := domain.NormalizeObjectKind(req.ObjectKind)
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "INVALID_INPUT", "invalid object kind")
+		return req, "", "", false
+	}
+	if req.Visibility != "" && !req.Visibility.Valid() {
+		WriteError(w, http.StatusBadRequest, "INVALID_INPUT", "invalid visibility")
+		return req, "", "", false
+	}
+	return req, ownerPath, kind, true
+}
+
+func (h *v2Handlers) loadRegisterEntityOwner(
+	w http.ResponseWriter,
+	r *http.Request,
+	principal protocol.CallerPrincipal,
+	ownerPath string,
+) (*catalog.GetCatalogResp, domain.SpaceNode, bool) {
+	snap, err := h.client.GetCatalogSnapshotPreservingArchived(r.Context(), catalog.GetCatalogReq{Caller: &principal})
+	if err != nil {
+		writeInternalError(w)
+		return nil, domain.SpaceNode{}, false
+	}
+	ownerNode, exists := snap.Catalog.Spaces[ownerPath]
+	if !exists || ownerNode.Archived {
+		WriteError(w, http.StatusNotFound, "SPACE_NOT_FOUND", "space not found")
+		return nil, domain.SpaceNode{}, false
+	}
+	return snap, ownerNode, true
+}
+
+func authorizeRegisterEntity(
+	w http.ResponseWriter,
+	cat domain.CatalogState,
+	principal protocol.CallerPrincipal,
+	ownerPath string,
+) bool {
+	perm, permErr := domain.EffectivePermissions(cat, principal, ownerPath)
+	if permErr != nil || !perm.Has(domain.PermWrite) {
+		WriteError(w, http.StatusForbidden, "PERMISSION_DENIED", "permission denied")
+		return false
+	}
+	if principal.Kind == protocol.PrincipalAgent {
+		mode, modeErr := domain.EffectiveAgentMode(cat, ownerPath)
+		if modeErr != nil || mode == domain.AgentModeReadOnly {
+			WriteError(w, http.StatusForbidden, ErrCodeAgentModeReadOnly, "agent writes are forbidden in read-only spaces")
+			return false
+		}
+	}
+	return true
+}
+
+func checkExistingRegisterEntity(
+	w http.ResponseWriter,
+	cat domain.CatalogState,
+	principal protocol.CallerPrincipal,
+	entityID, ownerPath string,
+	kind domain.ObjectKind,
+) bool {
+	if existing, exists := cat.EntityRegistry[entityID]; exists {
+		if existingOwner := existing.OwnerSpacePath; existingOwner != "" && existingOwner != ownerPath {
+			ownerPerm, ownerPermErr := domain.EffectivePermissions(cat, principal, existingOwner)
+			if ownerPermErr != nil || !ownerPerm.Has(domain.PermWrite) {
+				WriteError(w, http.StatusForbidden, "PERMISSION_DENIED", "permission denied")
+				return false
+			}
+		}
+		if existing.Archived {
+			WriteError(w, http.StatusConflict, "ENTITY_ARCHIVED", "entity is archived")
+			return false
+		}
+		if existing.EffectiveObjectKind() != kind {
+			WriteError(w, http.StatusConflict, "OBJECT_KIND_IMMUTABLE", "entity object_kind is immutable")
+			return false
+		}
+	}
+	return true
+}
+
+func applyRegisterEntityDefaults(
+	req *catalog.RegisterEntityReq,
+	ownerNode domain.SpaceNode,
+	ownerPath string,
+	kind domain.ObjectKind,
+) {
+	if req.Visibility == "" && ownerNode.DefaultObjectVisibility != "" {
+		req.Visibility = ownerNode.DefaultObjectVisibility
+	}
+	req.OwnerSpacePath = ownerPath
+	req.ObjectKind = kind
 }
 
 func (h *v2Handlers) handleMoveEntity(w http.ResponseWriter, r *http.Request) {

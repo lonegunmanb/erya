@@ -587,7 +587,9 @@ func TestSQLiteFTS5_Adversarial(t *testing.T) {
 	if err := b.ReplaceSpaceDocuments(ctx, "not a space", nil); err == nil {
 		t.Fatalf("ReplaceSpaceDocuments with invalid space path succeeded, want error")
 	}
-	if _, err := search.OpenSQLiteFTS5(ctx, filepath.Join(t.TempDir(), "missing", "dir", "x.db")); err == nil {
+	missingBackend, err := search.OpenSQLiteFTS5(ctx, filepath.Join(t.TempDir(), "missing", "dir", "x.db"))
+	if err == nil {
+		_ = missingBackend.Close()
 		t.Fatalf("OpenSQLiteFTS5 in missing directory succeeded, want error")
 	}
 }

@@ -123,6 +123,65 @@ var collabSchema = []string{
 	)`,
 	`CREATE INDEX IF NOT EXISTS idx_wiki_proposals_entity_status ON wiki_proposals(entity_id, status)`,
 	`CREATE INDEX IF NOT EXISTS idx_review_comments_target ON review_comments(target_kind, target_id, space_path)`,
+	`CREATE TABLE IF NOT EXISTS overlays (
+		overlay_id TEXT PRIMARY KEY,
+		space_path TEXT NOT NULL,
+		title TEXT NOT NULL,
+		description_markdown TEXT NOT NULL DEFAULT '',
+		description_version INTEGER NOT NULL DEFAULT 1,
+		author_principal TEXT NOT NULL,
+		base_rev_id INTEGER NOT NULL DEFAULT 0,
+		status TEXT NOT NULL,
+		current_rev INTEGER NOT NULL DEFAULT 0,
+		applied_revision_id INTEGER NOT NULL DEFAULT 0,
+		created_at TEXT NOT NULL,
+		updated_at TEXT NOT NULL,
+		updated_by TEXT NOT NULL DEFAULT ''
+	)`,
+	`CREATE INDEX IF NOT EXISTS idx_overlays_space_status ON overlays(space_path, status)`,
+	`CREATE TABLE IF NOT EXISTS overlay_revisions (
+		overlay_id TEXT NOT NULL,
+		rev INTEGER NOT NULL,
+		parent_rev INTEGER NOT NULL,
+		restored_from_rev INTEGER NOT NULL DEFAULT 0,
+		author_principal TEXT NOT NULL,
+		summary TEXT NOT NULL,
+		item_count INTEGER NOT NULL,
+		created_at TEXT NOT NULL,
+		PRIMARY KEY (overlay_id, rev)
+	)`,
+	`CREATE TABLE IF NOT EXISTS overlay_revision_items (
+		overlay_id TEXT NOT NULL,
+		rev INTEGER NOT NULL,
+		item_key TEXT NOT NULL,
+		op TEXT NOT NULL,
+		item_json TEXT NOT NULL DEFAULT '',
+		PRIMARY KEY (overlay_id, rev, item_key)
+	)`,
+	`CREATE TABLE IF NOT EXISTS overlay_working_items (
+		overlay_id TEXT NOT NULL,
+		item_key TEXT NOT NULL,
+		op TEXT NOT NULL,
+		item_json TEXT NOT NULL DEFAULT '',
+		editor TEXT NOT NULL DEFAULT '',
+		updated_at TEXT NOT NULL,
+		PRIMARY KEY (overlay_id, item_key)
+	)`,
+	`CREATE TABLE IF NOT EXISTS overlay_apply_sagas (
+		overlay_id TEXT PRIMARY KEY,
+		operation_id TEXT NOT NULL,
+		space_path TEXT NOT NULL,
+		overlay_rev INTEGER NOT NULL,
+		phase TEXT NOT NULL,
+		applied_revision_id INTEGER NOT NULL DEFAULT 0,
+		base_rev_before INTEGER NOT NULL DEFAULT 0,
+		soft_drift INTEGER NOT NULL DEFAULT 0,
+		registered_entity_ids_json TEXT NOT NULL DEFAULT '[]',
+		applied_wiki_entities_json TEXT NOT NULL DEFAULT '[]',
+		last_error TEXT NOT NULL DEFAULT '',
+		created_at TEXT NOT NULL,
+		updated_at TEXT NOT NULL
+	)`,
 }
 
 const proposalApprovalLeaseTTL = 30 * time.Second
