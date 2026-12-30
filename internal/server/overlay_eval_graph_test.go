@@ -797,7 +797,6 @@ func TestLegacyCaseIDEmitsDeprecationHeaderOnlyWhenNonEmpty(t *testing.T) {
 					} else {
 						overlayViewResponse{status: rec.Code, body: rec.Body.Bytes()}.requireStatus(t, http.StatusOK)
 						if strings.TrimSpace(tc.value) != "" {
-							want = []string{"true"}
 							// PENDING_IMPL: all three successful legacy routes must emit Deprecation: true.
 							t.Skip("pending implementation in next worker")
 						}
