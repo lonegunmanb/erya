@@ -18,7 +18,7 @@ export interface OverlayRevision { [key: string]: unknown }
 export interface OverlayItem { [key: string]: unknown }
 export interface OverlayItemOp { [key: string]: unknown }
 export interface OverlayComment { [key: string]: unknown }
-export interface OverlayApiOptions { signal?: AbortSignal; delegationToken?: string }
+export interface OverlayApiOptions { signal?: AbortSignal; delegationToken?: string; headers?: Record<string, string> }
 export interface OverlayListQuery { space_path?: string; space?: string; status?: string }
 export interface CreateOverlayInput { space_path: string; title: string; description_markdown?: string }
 export interface UpdateOverlayDescriptionInput { expected_description_version: number; description_markdown: string }
@@ -109,7 +109,7 @@ export class HttpOverlayApi implements OverlayApi {
     this.client = client ?? new EryaApiClient({ getCredentials: () => activeCredentials() })
   }
   private request<T>(method: string, url: string, options: OverlayApiOptions = {}, body?: unknown, params?: URLSearchParams): Promise<T> {
-    return this.client.request<T>(method, url, { body, params, signal: options.signal, delegationToken: options.delegationToken })
+    return this.client.request<T>(method, url, { body, params, signal: options.signal, delegationToken: options.delegationToken, headers: options.headers })
   }
   createOverlay(input: CreateOverlayInput, options?: OverlayApiOptions) { return this.request<OverlayMeta>('POST', '/api/v1/overlays', options, input) }
   listOverlays(input: OverlayListQuery = {}, options?: OverlayApiOptions) { return this.request<OverlayMeta[]>('GET', '/api/v1/overlays', options, undefined, query(input)) }

@@ -4,9 +4,9 @@ withDefaults(defineProps<{ overlay?: OverlayMeta | null }>(), { overlay: null })
 defineEmits<{ (event: 'exit'): void }>()
 </script>
 <template>
-  <div v-if="overlay" class="overlay-context-banner" data-testid="overlay-context-banner">
+  <div v-if="overlay" class="overlay-context-banner" data-testid="overlay-context-banner" style="min-height: 44px; background: linear-gradient(90deg, rgba(77, 115, 150, 0.16), rgba(66, 117, 98, 0.12)); border-bottom: 1px solid #4D7396;">
     <div><strong>描图纸模式 · {{ overlay.title }}</strong><span class="badge">{{ overlay.status }}</span><span class="badge">目录 {{ overlay.space_path }}</span><span v-if="overlay.soft_drift" class="badge">软漂移</span></div>
-    <div class="overlay-context-actions"><slot /><button type="button" @click="$emit('exit')">退出描图</button></div>
+    <div class="overlay-context-actions"><slot name="actions" /><button type="button" @click="$emit('exit')">退出描图</button></div>
   </div>
 </template>
 <style scoped>

@@ -33,7 +33,16 @@ async function submit(): Promise<void> {
     const id = String((overlay as { overlay_id?: string }).overlay_id ?? '')
     await router.push({ path: '/graph', query: { space: selectedSpace.value, ...(id ? { overlay: id } : {}) } })
   } catch (caught) {
-    error.value = caught instanceof Error ? caught.message : '创建描图纸失败'
+    if (caught instanceof Error && 'code' in caught) {
+      const code = String((caught as Error & { code?: unknown }).code)
+      error.value = code === 'AGENT_MODE_READ_ONLY'
+        ? '当前智能体为只读模式，无法创建描图纸'
+        : code === 'OVERLAY_STORE_UNAVAILABLE'
+          ? '描图纸服务暂不可用，请稍后重试'
+          : caught.message
+    } else {
+      error.value = caught instanceof Error ? caught.message : '创建描图纸失败'
+    }
   } finally { submitting.value = false }
 }
 </script>
