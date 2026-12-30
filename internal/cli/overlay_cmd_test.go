@@ -17,15 +17,10 @@ import (
 // seams and a loopback HTTP endpoint, matching the CLI's production wiring.
 func overlayCLIRun(t *testing.T, endpoint string, stdin string, args ...string) (string, string, error) {
 	t.Helper()
-	root := NewRootCmd()
 	fullArgs := []string{"--server", endpoint, "--principal-kind", "USER", "--identity", "user:overlay-test"}
 	fullArgs = append(fullArgs, args...)
 	var stdout, stderr bytes.Buffer
-	root.SetArgs(fullArgs)
-	root.SetIn(strings.NewReader(stdin))
-	root.SetOut(&stdout)
-	root.SetErr(&stderr)
-	err := root.ExecuteContext(context.Background())
+	err := ExecuteContext(context.Background(), fullArgs, strings.NewReader(stdin), &stdout, &stderr)
 	return stdout.String(), stderr.String(), err
 }
 
@@ -39,7 +34,7 @@ func overlayCLIServer(t *testing.T, handler http.HandlerFunc) *httptest.Server {
 func TestOverlayCLI_StreamingImportStageOnlyAndAutoAdvanceRev(t *testing.T) {
 	var requests []map[string]any
 	endpoint := overlayCLIServer(t, func(w http.ResponseWriter, r *http.Request) {
-		defer r.Body.Close()
+		defer func() { _ = r.Body.Close() }()
 		var body map[string]any
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			t.Errorf("decode request: %v", err)
@@ -57,7 +52,7 @@ func TestOverlayCLI_StreamingImportStageOnlyAndAutoAdvanceRev(t *testing.T) {
 	for i := 0; i < 550; i++ {
 		fmt.Fprintf(&ndjson, `{"kind":"wiki","entity_id":"person:%03d","markdown":"record %03d"}`+"\n", i, i)
 	}
-	_, _, err := overlayCLIRun(t, endpoint.URL, ndjson.String(), "overlay", "import", "ov-1", "--file", "-", "--batch-size", "200", "--stage-only", "--checkpoint", "--expected-rev", "0")
+	_, _, err := overlayCLIRun(t, endpoint.URL, ndjson.String(), "overlay", "import", "ov-1", "--file", "-", "--batch-size", "200", "--stage-only", "--checkpoint", "--summary", "stage checkpoint", "--expected-rev", "0")
 	if err != nil {
 		t.Fatalf("import: %v", err)
 	}
@@ -74,12 +69,15 @@ func TestOverlayCLI_StreamingImportStageOnlyAndAutoAdvanceRev(t *testing.T) {
 			t.Fatalf("batch %d request = %#v", i, requests[i])
 		}
 	}
+	if fmt.Sprint(requests[3]["expected_overlay_rev"]) != "0" || requests[3]["summary"] != "stage checkpoint" {
+		t.Fatalf("checkpoint request = %#v", requests[3])
+	}
 }
 
 func TestOverlayCLI_ImportAutoAdvancesExpectedRevision(t *testing.T) {
 	var expected []any
 	endpoint := overlayCLIServer(t, func(w http.ResponseWriter, r *http.Request) {
-		defer r.Body.Close()
+		defer func() { _ = r.Body.Close() }()
 		var body map[string]any
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			t.Errorf("decode request: %v", err)
@@ -100,15 +98,52 @@ func TestOverlayCLI_ImportAutoAdvancesExpectedRevision(t *testing.T) {
 	}
 }
 
-func TestOverlayCLI_FullLifecycleIncludingEntityGraphDiffCommentsAndDelegation(t *testing.T) {
-	var delegationSeen bool
-	endpoint := overlayCLIServer(t, func(w http.ResponseWriter, r *http.Request) {
-		delegationSeen = delegationSeen || r.Header.Get("X-Erya-Delegation-Token") == "delegate-test"
+func TestOverlayCLI_EvalAndGraphDiffWireContract(t *testing.T) {
+	var evalBody map[string]any
+	var evalMethod, evalPath string
+	evalServer := overlayCLIServer(t, func(w http.ResponseWriter, r *http.Request) {
+		evalMethod, evalPath = r.Method, r.URL.Path
+		defer func() { _ = r.Body.Close() }()
+		_ = json.NewDecoder(r.Body).Decode(&evalBody)
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = fmt.Fprintln(w, `{}`)
 	})
+	_, _, err := overlayCLIRun(t, evalServer.URL, "", "overlay", "eval", "ov-1", "--rev", "2", "--include-working", "--max-created-facts", "123")
+	if err != nil {
+		t.Fatalf("eval: %v", err)
+	}
+	if evalMethod != http.MethodPost || evalPath != "/api/v1/overlays/ov-1/eval" {
+		t.Fatalf("eval request = %s %s", evalMethod, evalPath)
+	}
+	if fmt.Sprint(evalBody["rev"]) != "2" || evalBody["include_working"] != true || fmt.Sprint(evalBody["max_created_facts"]) != "123" {
+		t.Fatalf("eval body = %#v", evalBody)
+	}
+
+	var graphQuery map[string][]string
+	var graphMethod, graphPath string
+	graphServer := overlayCLIServer(t, func(w http.ResponseWriter, r *http.Request) {
+		graphMethod, graphPath, graphQuery = r.Method, r.URL.Path, r.URL.Query()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintln(w, `{}`)
+	})
+	_, _, err = overlayCLIRun(t, graphServer.URL, "", "overlay", "graph-diff", "ov-1", "--rev", "2", "--include-working", "--center-entity", "person:a", "--diff-only=false", "--max-nodes", "50")
+	if err != nil {
+		t.Fatalf("graph-diff: %v", err)
+	}
+	if graphMethod != http.MethodGet || graphPath != "/api/v1/overlays/ov-1/graph-diff" {
+		t.Fatalf("graph-diff request = %s %s", graphMethod, graphPath)
+	}
+	for key, want := range map[string]string{"rev": "2", "include_working": "true", "center_entity_id": "person:a", "diff_only": "false", "max_nodes": "50"} {
+		if got := graphQuery[key]; len(got) != 1 || got[0] != want {
+			t.Fatalf("graph-diff query %s = %v, want %q", key, got, want)
+		}
+	}
+}
+
+func TestOverlayCLI_FullLifecycleIncludingEntityGraphDiffCommentsAndDelegation(t *testing.T) {
+	var delegationSeen bool
 	var seen []string
-	endpoint = overlayCLIServer(t, func(w http.ResponseWriter, r *http.Request) {
+	endpoint := overlayCLIServer(t, func(w http.ResponseWriter, r *http.Request) {
 		delegationSeen = delegationSeen || r.Header.Get("X-Erya-Delegation-Token") == "delegate-test"
 		seen = append(seen, r.Method+" "+r.URL.Path)
 		w.Header().Set("Content-Type", "application/json")
@@ -147,7 +182,7 @@ func TestOverlayCLI_FullLifecycleIncludingEntityGraphDiffCommentsAndDelegation(t
 	if len(seen) != len(commands) {
 		t.Fatalf("requests=%d want %d", len(seen), len(commands))
 	}
-	for i, want := range []string{"POST /api/v1/overlays", "GET /api/v1/overlays", "GET /api/v1/overlays/ov-1", "PATCH /api/v1/overlays/ov-1/description", "GET /api/v1/overlays/ov-1/comments", "POST /api/v1/overlays/ov-1/comments", "POST /api/v1/overlays/ov-1/comments/c-1/resolve", "GET /api/v1/overlays/ov-1/entities/person:a", "GET /api/v1/overlays/ov-1/graph-diff", "GET /api/v1/overlays/ov-1/eval", "GET /api/v1/overlays/ov-1/revisions", "GET /api/v1/overlays/ov-1/diff", "DELETE /api/v1/overlays/ov-1/working", "POST /api/v1/overlays/ov-1/submit-review", "POST /api/v1/overlays/ov-1/rollback", "POST /api/v1/overlays/ov-1/apply", "POST /api/v1/overlays/ov-1/discard"} {
+	for i, want := range []string{"POST /api/v1/overlays", "GET /api/v1/overlays", "GET /api/v1/overlays/ov-1", "PATCH /api/v1/overlays/ov-1/description", "GET /api/v1/overlays/ov-1/comments", "POST /api/v1/overlays/ov-1/comments", "POST /api/v1/overlays/ov-1/comments/c-1/resolve", "GET /api/v1/overlays/ov-1/entities/person:a", "GET /api/v1/overlays/ov-1/graph-diff", "POST /api/v1/overlays/ov-1/eval", "GET /api/v1/overlays/ov-1/revisions", "GET /api/v1/overlays/ov-1/diff", "DELETE /api/v1/overlays/ov-1/working", "POST /api/v1/overlays/ov-1/submit-review", "POST /api/v1/overlays/ov-1/rollback", "POST /api/v1/overlays/ov-1/apply", "POST /api/v1/overlays/ov-1/discard"} {
 		if seen[i] != want {
 			t.Errorf("request[%d]=%q want %q", i, seen[i], want)
 		}
@@ -187,7 +222,7 @@ func TestOverlayCLI_ImportMalformedNDJSONAndSpaceCaseDeprecation(t *testing.T) {
 		endpoint := overlayCLIServer(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprintln(w, `{}`) })
 		input := "{\"kind\":\"wiki\"}\n{\"kind\":\"wiki\"}\nnot-json\n"
 		stdout, stderr, err := overlayCLIRun(t, endpoint.URL, input, "overlay", "import", "ov-1", "--file", "-", "--batch-size", "2", "--stage-only")
-		if err == nil || stdout != "" || !strings.Contains(err.Error(), "line 3") {
+		if err == nil || stdout != "" || !strings.Contains(stderr, "line 3") || !strings.Contains(err.Error(), "line 3") {
 			t.Fatalf("malformed import stdout=%q stderr=%q err=%v", stdout, stderr, err)
 		}
 	})
@@ -215,7 +250,7 @@ func TestOverlayCLI_Adversarial(t *testing.T) {
 			t.Fatal(err)
 		}
 		endpoint := overlayCLIServer(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprintln(w, `{}`) })
-		_, _, emptyErr := overlayCLIRun(t, endpoint.URL, "", "overlay", "import", "ov-1", "--file", path)
+		_, _, emptyErr := overlayCLIRun(t, endpoint.URL, "", "overlay", "import", "ov-1", "--file", path, "--stage-only")
 		_, _, limitErr := overlayCLIRun(t, endpoint.URL, "", "overlay", "import", "ov-1", "--file", path, "--batch-size", "1001")
 		if ExitCode(emptyErr) != ExitUsage || ExitCode(limitErr) != ExitUsage {
 			t.Fatalf("empty error=%v, batch limit error=%v; want ExitUsage", emptyErr, limitErr)
@@ -224,10 +259,10 @@ func TestOverlayCLI_Adversarial(t *testing.T) {
 
 	t.Run("large line is not truncated", func(t *testing.T) {
 		const markdown = "large "
-		line := `{"kind":"wiki","entity_id":"person:large","markdown":"` + strings.Repeat("x", 70*1024) + `"}` + "\n"
+		line := `{"kind":"wiki","entity_id":"person:large","markdown":"` + markdown + strings.Repeat("x", 70*1024) + `"}` + "\n"
 		var got int
 		endpoint := overlayCLIServer(t, func(w http.ResponseWriter, r *http.Request) {
-			defer r.Body.Close()
+			defer func() { _ = r.Body.Close() }()
 			var body map[string]any
 			if err := json.NewDecoder(r.Body).Decode(&body); err == nil {
 				if items, ok := body["items"].([]any); ok && len(items) > 0 {

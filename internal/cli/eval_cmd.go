@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 
@@ -65,6 +66,8 @@ func registerEvalFlags(cmd *cobra.Command, flags *evalFlags) {
 	f.IntVar(&flags.maxFacts, "max-facts", 0, "maximum facts read")
 	f.IntVar(&flags.maxRows, "max-rows", 0, "maximum rows scanned")
 	f.StringVar(&flags.caseID, "case", "", "case id for the evaluation")
+	_ = f.MarkDeprecated("case", "use 'erya overlay' instead")
+	f.SetOutput(io.Discard)
 	f.BoolVar(&flags.allowIncomplete, "allow-incomplete", false, "exit 0 on INCOMPLETE_BUDGET_EXCEEDED")
 }
 

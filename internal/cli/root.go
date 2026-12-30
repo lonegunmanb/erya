@@ -110,9 +110,8 @@ func buildRootCmd(rt *Runtime) *cobra.Command {
 			}
 			rt.opts = cfg
 			rt.client = nil
-			if f := cmd.Flags().Lookup("case"); f != nil && f.Changed && f.Deprecated == "" {
-				_ = cmd.Flags().MarkDeprecated("case", "use 'erya overlay' instead")
-				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Flag --case has been deprecated, use 'erya overlay' instead")
+			if f := cmd.Flags().Lookup("case"); f != nil && f.Changed && f.Deprecated != "" {
+				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Flag --%s has been deprecated, %s\n", f.Name, f.Deprecated)
 			}
 			return nil
 		},

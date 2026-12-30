@@ -265,6 +265,8 @@ func newSpaceQueryCmd(rt *Runtime) *cobra.Command {
 	cmd.Flags().StringVar(&kind, "kind", string(space.QueryEvalSnapshot),
 		"query kind: EVAL_SNAPSHOT, REVISION_DIFF, REPLAY_RULE, RAW_STATE, REVISIONS, ACTIVE_CLAIMS")
 	cmd.Flags().StringVar(&caseID, "case", "", "case id for the query")
+	_ = cmd.Flags().MarkDeprecated("case", "use 'erya overlay' instead")
+	cmd.Flags().SetOutput(io.Discard)
 	cmd.Flags().Uint64Var(&asOfSeq, "as-of-seq", 0, "evaluate the snapshot as of journal sequence")
 	cmd.Flags().Uint64Var(&fromRev, "from-rev", 0, "first revision id for REVISION_DIFF")
 	cmd.Flags().Uint64Var(&toRev, "to-rev", 0, "last revision id for REVISION_DIFF")
