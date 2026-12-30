@@ -82,6 +82,7 @@ type CommentTargetKind string
 const (
 	CommentTargetSpacePending CommentTargetKind = "SPACE_PENDING"
 	CommentTargetWikiProposal CommentTargetKind = "WIKI_PROPOSAL"
+	CommentTargetOverlay      CommentTargetKind = "OVERLAY"
 )
 
 // CommentTarget keys a space pending thread by space and ID, or a wiki thread by
