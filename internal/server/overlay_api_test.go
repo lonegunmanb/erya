@@ -958,8 +958,6 @@ func testOverlayAPIKeyedDetail(t *testing.T) {
 	}
 	status, raw = overlayRequest(t, api, http.MethodPost, overlayAPIPath, body)
 	t.Logf("replay: %d %s", status, raw)
-	// PENDING_IMPL: CE-34 retry returns live detail for the original ID with 200 OK.
-	t.Skip("pending implementation in next worker")
 	replay := requireKeyedOverlayCreate(t, status, raw, http.StatusOK)
 	if replay != want || replay.IdempotencyKey != key || first.IdempotencyKey != key {
 		t.Fatalf("first/replay = %+v / %+v, want replay matching GET %+v and key %q in both", first, replay, want, key)
@@ -1041,8 +1039,6 @@ func testOverlayAPIKeyConflicts(t *testing.T) {
 			}
 			status, raw = stage6Record(t, api.handler, http.MethodPost, overlayAPIPath, conflictHeaders, conflictBody)
 			t.Logf("conflicting retry: %d %s", status, raw)
-			// PENDING_IMPL: an authorized caller cannot reuse another principal or payload's key.
-			t.Skip("pending implementation in next worker")
 			assertOverlayError(t, status, raw, http.StatusConflict, "IDEMPOTENCY_CONFLICT")
 			if bytes.Contains(raw, []byte(first.OverlayID)) || bytes.Contains(raw, []byte(first.DescriptionMarkdown)) {
 				t.Fatalf("conflict leaked original overlay details: %s", raw)
@@ -1071,8 +1067,6 @@ func testOverlayAPIInvalidKeys(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			status, raw := overlayRequest(t, api, http.MethodPost, overlayAPIPath, keyedOverlayBody(space, tc.key))
 			t.Logf("invalid key response: %d %s", status, raw)
-			// PENDING_IMPL: invalid key rejected before a row is inserted.
-			t.Skip("pending implementation in next worker")
 			assertOverlayError(t, status, raw, http.StatusBadRequest, "INVALID_INPUT")
 			if err := domain.ValidateOverlayIdempotencyKey(tc.key); err == nil {
 				t.Fatalf("domain validator accepted %q", tc.key)
@@ -1094,8 +1088,6 @@ func testOverlayAPIKeyLimit(t *testing.T) {
 	first := requireKeyedOverlayCreate(t, status, raw, http.StatusCreated)
 	status, raw = overlayRequest(t, api, http.MethodPost, overlayAPIPath, body)
 	t.Logf("first ID: %s; replay: %d %s", first.OverlayID, status, raw)
-	// PENDING_IMPL: a 128-character key containing all allowed character classes survives round trip.
-	t.Skip("pending implementation in next worker")
 	replay := requireKeyedOverlayCreate(t, status, raw, http.StatusOK)
 	for _, valid := range []string{"", key} {
 		if err := domain.ValidateOverlayIdempotencyKey(valid); err != nil {
@@ -1139,8 +1131,6 @@ func testOverlayAPIKeyTerminal(t *testing.T) {
 			}
 			status, raw = overlayRequest(t, api, http.MethodPost, overlayAPIPath, body)
 			t.Logf("terminal retry: %d %s", status, raw)
-			// PENDING_IMPL: POST returns the current terminal detail instead of creating a draft.
-			t.Skip("pending implementation in next worker")
 			replay := requireKeyedOverlayCreate(t, status, raw, http.StatusOK)
 			if replay != want || replay.IdempotencyKey != "ingest:terminal" {
 				t.Fatalf("terminal replay = %+v, want %+v", replay, want)
@@ -1187,8 +1177,6 @@ func testOverlayAPIKeyConcurrency(t *testing.T) {
 	for _, rec := range results {
 		t.Logf("concurrent POST: %d %s", rec.Code, rec.Body.Bytes())
 	}
-	// PENDING_IMPL: the concurrent batch returns one 201 and nine 200s for the same ID.
-	t.Skip("pending implementation in next worker")
 	var totalCreated int
 	var firstID string
 	for _, rec := range results {

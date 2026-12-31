@@ -1206,8 +1206,6 @@ func testOverlayKeyScope(f overlayFixture, _ ReviewCommentStore) {
 	req.OverlayID = "ov_000000000005"
 	replay, created, err := f.store.CreateOverlay(t.Context(), req)
 	t.Logf("initial IDs: %s %s %s %s; replay: %s, created=%t, err=%v", first.OverlayID, sibling.OverlayID, blank1.OverlayID, blank2.OverlayID, replay.OverlayID, created, err)
-	// PENDING_IMPL: key persistence and replay are required by Slice 106.
-	t.Skip("pending implementation in next worker")
 	if err != nil || created || first.IdempotencyKey != req.IdempotencyKey || sibling.IdempotencyKey != req.IdempotencyKey || replay != first {
 		t.Fatalf("replay = %+v, created=%t, err=%v; initial=%+v sibling=%+v", replay, created, err, first, sibling)
 	}
@@ -1234,8 +1232,6 @@ func testOverlayKeyConflicts(f overlayFixture, _ ReviewCommentStore) {
 			tc.change(&mismatch)
 			_, created, err := f.store.CreateOverlay(t.Context(), mismatch)
 			t.Logf("conflicting retry: created=%t, err=%v", created, err)
-			// PENDING_IMPL: a mismatched payload or principal cannot claim or leak an existing overlay.
-			t.Skip("pending implementation in next worker")
 			contractError(t, "conflicting retry", err, ErrIdempotencyConflict)
 			if created {
 				t.Fatal("conflict reported a new overlay")
@@ -1274,8 +1270,6 @@ func testOverlayKeyTerminal(f overlayFixture, _ ReviewCommentStore) {
 			req.OverlayID = fmt.Sprintf("ov_%012x", 2*i+2)
 			replay, created, err := f.store.CreateOverlay(t.Context(), req)
 			t.Logf("terminal retry: id=%s, status=%s, created=%t, err=%v", replay.OverlayID, replay.Status, created, err)
-			// PENDING_IMPL: replay preserves the terminal state and original overlay.
-			t.Skip("pending implementation in next worker")
 			if err != nil || created || replay != want || replay.IdempotencyKey != req.IdempotencyKey {
 				t.Fatalf("terminal replay = %+v, created=%t, err=%v; want %+v", replay, created, err, want)
 			}
@@ -1342,8 +1336,6 @@ func testOverlayKeyConcurrency(f overlayFixture, _ ReviewCommentStore) {
 	for _, result := range results {
 		f.t.Logf("concurrent create: id=%s, created=%t, err=%v", result.meta.OverlayID, result.created, result.err)
 	}
-	// PENDING_IMPL: exactly one concurrent caller creates, all others see the winner.
-	f.t.Skip("pending implementation in next worker")
 	winner := requireOverlayKeyRace(f.t, results)
 	requireOverlayKeyRows(f.t, f.store, contractSpace, winner)
 }
@@ -1363,8 +1355,6 @@ func TestOverlayStore_Idempotency_Adversarial(t *testing.T) {
 		for _, result := range results {
 			t.Logf("concurrent create: id=%s, created=%t, err=%v", result.meta.OverlayID, result.created, result.err)
 		}
-		// PENDING_IMPL: cross-connection retries must resolve a shared database key to one durable overlay.
-		t.Skip("pending implementation in next worker")
 		winner := requireOverlayKeyRace(t, results)
 		contractOK(t, "close first connection", left.Close())
 		contractOK(t, "close second connection", right.Close())
@@ -1429,8 +1419,6 @@ func testOverlayLegacyKeyMigration(t *testing.T) {
 	var ddl string
 	err = store.db.QueryRowContext(ctx, `SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_overlays_space_idempotency'`).Scan(&ddl)
 	t.Logf("index lookup: ddl=%q, err=%v", ddl, err)
-	// PENDING_IMPL: migration installs the partial unique index and preserves the old row on reopen.
-	t.Skip("pending implementation in next worker")
 	contractOK(t, "read migrated index", err)
 	normalizedDDL := strings.ToUpper(strings.Join(strings.Fields(ddl), " "))
 	if !strings.HasPrefix(normalizedDDL, "CREATE UNIQUE INDEX ") || !strings.Contains(normalizedDDL, " WHERE ") {

@@ -187,12 +187,16 @@ func (h *overlayHandlers) handleCreateOverlay(w http.ResponseWriter, r *http.Req
 	if !unmarshalOverlayBody(w, body, &req) {
 		return
 	}
-	detail, _, oerr := h.service.CreateOverlay(r.Context(), authCtx, principal, overlayCreateRequest(req))
+	detail, created, oerr := h.service.CreateOverlay(r.Context(), authCtx, principal, overlayCreateRequest(req))
 	if oerr != nil {
 		writeOverlayFailure(w, oerr)
 		return
 	}
-	WriteJSON(w, http.StatusCreated, detail)
+	status := http.StatusOK
+	if created {
+		status = http.StatusCreated
+	}
+	WriteJSON(w, status, detail)
 }
 
 func parseOverlayStatusFilter(raw []string) ([]domain.OverlayStatus, bool) {

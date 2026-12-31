@@ -291,6 +291,9 @@ func (s *OverlayService) CreateOverlay(
 	if err != nil {
 		return OverlayDetail{}, false, overlayErr(http.StatusBadRequest, "INVALID_INPUT", "invalid space path")
 	}
+	if err := domain.ValidateOverlayIdempotencyKey(req.IdempotencyKey); err != nil {
+		return OverlayDetail{}, false, overlayErr(http.StatusBadRequest, "INVALID_INPUT", "invalid idempotency key")
+	}
 	title := strings.TrimSpace(req.Title)
 	if title == "" {
 		return OverlayDetail{}, false, overlayErr(http.StatusBadRequest, "INVALID_INPUT", "title is required")
@@ -342,6 +345,13 @@ func (s *OverlayService) CreateOverlay(
 	})
 	if err != nil {
 		return OverlayDetail{}, false, overlayStoreFailure(err)
+	}
+	if !created {
+		detail, derr := s.detailFor(ctx, meta)
+		if derr != nil {
+			return OverlayDetail{}, false, derr
+		}
+		return detail, false, nil
 	}
 	return OverlayDetail{OverlayMeta: meta}, created, nil
 }
@@ -635,6 +645,8 @@ func overlayStoreFailure(err error) *overlayError {
 		return overlayErr(http.StatusConflict, ErrCodeOverlayTerminal, "overlay is in a terminal state")
 	case errors.Is(err, domain.ErrStaleOverlayRevision):
 		return overlayErr(http.StatusConflict, ErrCodeStaleOverlayRevision, "stale overlay revision")
+	case errors.Is(err, collab.ErrIdempotencyConflict):
+		return overlayErr(http.StatusConflict, ErrCodeIdempotencyConflict, "idempotency key reused with different payload")
 	case errors.Is(err, domain.ErrOverlayReviewRequired):
 		return overlayErr(http.StatusForbidden, ErrCodeOverlayReviewRequired, "overlay requires review")
 	case errors.Is(err, domain.ErrSpaceArchived):

@@ -126,6 +126,7 @@ var collabSchema = []string{
 	`CREATE TABLE IF NOT EXISTS overlays (
 		overlay_id TEXT PRIMARY KEY,
 		space_path TEXT NOT NULL,
+		idempotency_key TEXT NOT NULL DEFAULT '',
 		title TEXT NOT NULL,
 		description_markdown TEXT NOT NULL DEFAULT '',
 		description_version INTEGER NOT NULL DEFAULT 1,
@@ -287,6 +288,41 @@ func initCollabSchema(ctx context.Context, db *sql.DB) error {
 	}
 	if err := ensureUserDraftMetadataColumns(ctx, db); err != nil {
 		return err
+	}
+	if err := ensureOverlayIdempotencyColumn(ctx, db); err != nil {
+		return err
+	}
+	return nil
+}
+
+func ensureOverlayIdempotencyColumn(ctx context.Context, db *sql.DB) error {
+	rows, err := db.QueryContext(ctx, `PRAGMA table_info(overlays)`)
+	if err != nil {
+		return fmt.Errorf("collab: inspect overlays columns: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	hasIdempotencyKey := false
+	for rows.Next() {
+		var cid, notNull, pk int
+		var name, columnType string
+		var defaultValue sql.NullString
+		if err := rows.Scan(&cid, &name, &columnType, &notNull, &defaultValue, &pk); err != nil {
+			return fmt.Errorf("collab: scan overlays columns: %w", err)
+		}
+		if name == "idempotency_key" {
+			hasIdempotencyKey = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("collab: iterate overlays columns: %w", err)
+	}
+	if !hasIdempotencyKey {
+		if _, err := db.ExecContext(ctx, `ALTER TABLE overlays ADD COLUMN idempotency_key TEXT NOT NULL DEFAULT ''`); err != nil {
+			return fmt.Errorf("collab: add overlays idempotency key column: %w", err)
+		}
+	}
+	if _, err := db.ExecContext(ctx, `CREATE UNIQUE INDEX IF NOT EXISTS idx_overlays_space_idempotency ON overlays(space_path, idempotency_key) WHERE idempotency_key <> ''`); err != nil {
+		return fmt.Errorf("collab: create overlays space idempotency index: %w", err)
 	}
 	return nil
 }
