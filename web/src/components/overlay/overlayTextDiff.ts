@@ -13,14 +13,23 @@ export interface OverlayDiffToken extends OverlayTextToken {
 export interface InlineTokenDiff {
   before: OverlayDiffToken[]
   after: OverlayDiffToken[]
+  merged: OverlayDiffToken[]
 }
 
 export interface ParagraphDiff {
   index: number
+  beforeIndex?: number
+  afterIndex?: number
   before: string
   after: string
   kind: 'unchanged' | 'modified' | 'added' | 'deleted'
   inline: InlineTokenDiff
+}
+
+export interface DeletedParagraphGhost {
+  paragraph: string
+  beforeIndex: number
+  insertionIndex: number
 }
 
 const PRIMITIVE = /\[\[[^\]\r\n]+\]\]/g
@@ -44,9 +53,8 @@ export function tokenizeEryaText(text: string): OverlayTextToken[] {
 
 function tokenizePlainText(text: string): OverlayTextToken[] {
   return text
-    .split(/(\s+)/)
-    .filter(Boolean)
-    .map((value) => ({ value, kind: /^\s+$/.test(value) ? 'space' : 'word' }))
+    .match(/\s+|[^\s，。！？；：、,.!?;:()（）\[\]【】"“”'‘’]+|[，。！？；：、,.!?;:()（）\[\]【】"“”'‘’]/g)
+    ?.map((value) => ({ value, kind: /^\s+$/.test(value) ? 'space' : 'word' })) ?? []
 }
 
 function comparable(tokens: OverlayTextToken[]): string[] {
@@ -67,27 +75,36 @@ export function diffInlineTokens(beforeText: string, afterText: string): InlineT
   }
   const oldTokens: OverlayDiffToken[] = []
   const newTokens: OverlayDiffToken[] = []
+  const merged: OverlayDiffToken[] = []
   let i = 0
   let j = 0
   while (i < before.length || j < after.length) {
     if (i < before.length && j < after.length && left[i] === right[j]) {
+      const equal = { ...after[j], state: 'equal' as const }
       oldTokens.push({ ...before[i], state: 'equal' })
-      newTokens.push({ ...after[j], state: 'equal' })
+      newTokens.push(equal)
+      merged.push(equal)
       i += 1
       j += 1
-    } else if (j < after.length && (i === before.length || table[i][j + 1] >= table[i + 1][j])) {
-      newTokens.push({ ...after[j], state: 'added' })
+    } else if (j < after.length && (i === before.length || table[i + 1][j] < table[i][j + 1])) {
+      const added = { ...after[j], state: 'added' as const }
+      newTokens.push(added)
+      merged.push(added)
       j += 1
     } else {
-      oldTokens.push({ ...before[i], state: 'removed' })
+      const removed = { ...before[i], state: 'removed' as const }
+      oldTokens.push(removed)
+      merged.push(removed)
       i += 1
     }
   }
-  return { before: oldTokens, after: newTokens }
+  return { before: oldTokens, after: newTokens, merged }
 }
 
 export function splitOverlayParagraphs(markdown: string): string[] {
-  return markdown.replace(/\r\n/g, '\n').split(/\n\s*\n/).filter((paragraph, index, all) => paragraph !== '' || all.length === 1 || index < all.length - 1)
+  const normalized = markdown.replace(/\r\n/g, '\n')
+  if (normalized.trim() === '') return []
+  return normalized.split(/\n\s*\n/).filter((paragraph) => paragraph.trim() !== '')
 }
 
 /** Align equal paragraphs with LCS, then pair unmatched neighbors as modifications. */
@@ -129,12 +146,72 @@ export function diffOverlayText(beforeMarkdown: string, afterMarkdown: string): 
     const oldText = pair.before?.text ?? ''
     const newText = pair.after?.text ?? ''
     const kind = pair.before === undefined ? 'added' : pair.after === undefined ? 'deleted' : oldText === newText ? 'unchanged' : 'modified'
-    return { index: pair.before?.index ?? pair.after?.index ?? 0, before: oldText, after: newText, kind, inline: diffInlineTokens(oldText, newText) }
+    return {
+      index: pair.before?.index ?? pair.after?.index ?? 0,
+      beforeIndex: pair.before?.index,
+      afterIndex: pair.after?.index,
+      before: oldText,
+      after: newText,
+      kind,
+      inline: diffInlineTokens(oldText, newText),
+    }
   })
 }
 
 export const alignParagraphs = diffOverlayText
 export const diffOverlayMarkdown = diffOverlayText
+
+/**
+ * Pair each deleted baseline paragraph with the insertion index implied by the
+ * aligned neighbors that remain in the current document.
+ */
+export function deletedParagraphGhosts(beforeMarkdown: string, afterMarkdown: string): DeletedParagraphGhost[] {
+  const diff = diffOverlayText(beforeMarkdown, afterMarkdown)
+  const nextAfterIndexes = new Array<number>(diff.length).fill(-1)
+  let nextAfterIndex = -1
+  for (let index = diff.length - 1; index >= 0; index -= 1) {
+    nextAfterIndexes[index] = nextAfterIndex
+    if (diff[index].afterIndex !== undefined) nextAfterIndex = diff[index].afterIndex as number
+  }
+
+  const ghosts: DeletedParagraphGhost[] = []
+  let lastAfterIndex = -1
+  for (let index = 0; index < diff.length; index += 1) {
+    const item = diff[index]
+    if (item.afterIndex !== undefined) {
+      lastAfterIndex = item.afterIndex
+      continue
+    }
+    if (item.kind !== 'deleted') continue
+    const insertionIndex = lastAfterIndex >= 0
+      ? lastAfterIndex + 1
+      : nextAfterIndexes[index] >= 0 ? nextAfterIndexes[index] : 0
+    ghosts.push({
+      paragraph: item.before,
+      beforeIndex: item.beforeIndex ?? item.index,
+      insertionIndex,
+    })
+  }
+  return ghosts
+}
+
+/** Merge deleted ghosts while keeping one entry per deleted paragraph occurrence. */
+export function mergeDeletedParagraphGhosts(
+  primary: readonly DeletedParagraphGhost[],
+  secondary: readonly DeletedParagraphGhost[],
+): DeletedParagraphGhost[] {
+  const merged = [...primary]
+  const remaining = new Map<string, number>()
+  for (const ghost of primary) {
+    remaining.set(ghost.paragraph, (remaining.get(ghost.paragraph) ?? 0) + 1)
+  }
+  for (const ghost of secondary) {
+    const count = remaining.get(ghost.paragraph) ?? 0
+    if (count > 0) remaining.set(ghost.paragraph, count - 1)
+    else merged.push(ghost)
+  }
+  return merged
+}
 
 export function restoreParagraph(_current: string, baseline: string): string {
   return baseline
@@ -145,6 +222,11 @@ export function restoreDeletedParagraph(paragraphs: readonly string[], index: nu
   const safeIndex = Math.max(0, Math.min(index, next.length))
   next.splice(safeIndex, 0, restored)
   return next
+}
+
+/** Return the deleted paragraph texts in display order from a paragraph diff. */
+export function deletedParagraphsFromDiff(paragraphs: readonly ParagraphDiff[]): string[] {
+  return paragraphs.filter((item) => item.kind === 'deleted').map((item) => item.before)
 }
 
 export const restoreDeletedBlock = restoreDeletedParagraph
