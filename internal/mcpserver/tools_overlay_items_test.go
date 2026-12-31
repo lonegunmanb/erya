@@ -41,7 +41,7 @@ func TestMCPOverlayItemsListPassthrough(t *testing.T) {
 	const id = "ov_0123456789ab"
 	const page = `{"items":[{"item_key":"CLAIM:claim-example","redacted":true,"item":{"kind":"CLAIM","claim":{"id":"claim-example","arg_mention_ids":["person:公共","[REDACTED]"]}}}],"total":9,"limit":2,"offset":3,"rev":7,"include_working":true}`
 	spy := newAPISpy(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("kind") == "claim" {
+		if values, supplied := r.URL.Query()["kind"]; supplied && (len(values) != 1 || values[0] != "CLAIM") {
 			server.WriteError(w, http.StatusBadRequest, "INVALID_INPUT", "invalid kind")
 			return
 		}
@@ -53,14 +53,14 @@ func TestMCPOverlayItemsListPassthrough(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(srv.Close)
-	h, hdr := srv.Handler(), http.Header{
-		"Authorization":              {"Bearer test-authorization"},
-		server.HeaderDelegationToken: {"test-delegation"},
-		server.HeaderPrincipalKind:   {string(protocol.PrincipalAgent)},
-		server.HeaderIdentityID:      {overlayMCPAgent},
-		server.HeaderOnBehalfOf:      {overlayMCPWriter},
-		server.HeaderBatchID:         {"batch-105"},
-	}
+	h := srv.Handler()
+	hdr := make(http.Header)
+	hdr.Set("Authorization", "Bearer test-authorization")
+	hdr.Set(server.HeaderDelegationToken, "test-delegation")
+	hdr.Set(server.HeaderPrincipalKind, string(protocol.PrincipalAgent))
+	hdr.Set(server.HeaderIdentityID, overlayMCPAgent)
+	hdr.Set(server.HeaderOnBehalfOf, overlayMCPWriter)
+	hdr.Set(server.HeaderBatchID, "batch-105")
 	for _, tc := range []struct {
 		name  string
 		args  overlayArgs
@@ -73,6 +73,8 @@ func TestMCPOverlayItemsListPassthrough(t *testing.T) {
 			url.Values{"rev": {"0"}, "include_working": {"false"}, "offset": {"0"}}, false},
 		{"omitted_options", overlayArgs{"overlay_id": id}, url.Values{}, false},
 		{"rest_input_error", overlayArgs{"overlay_id": id, "kind": "claim"}, url.Values{"kind": {"claim"}}, true},
+		{"kind_keeps_leading_space", overlayArgs{"overlay_id": id, "kind": " CLAIM"}, url.Values{"kind": {" CLAIM"}}, true},
+		{"kind_keeps_whitespace_only", overlayArgs{"overlay_id": id, "kind": " "}, url.Values{"kind": {" "}}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			before := spy.callCount.Load()
@@ -101,6 +103,24 @@ func TestMCPOverlayItemsListPassthrough(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("null_optional_arguments_rejected", func(t *testing.T) {
+		for _, option := range []string{"limit", "offset", "rev", "include_working", "kind"} {
+			t.Run(option, func(t *testing.T) {
+				before := spy.callCount.Load()
+				res := overlayCall(t, h, hdr, mcpOverlayItemsTool, overlayArgs{"overlay_id": id, option: nil})
+				mcpOverlayItemsPending(t, h, hdr, spy, before, res)
+				if res.Error == nil {
+					res.requireError(t, "INVALID_INPUT")
+				} else if res.Error.Code != -32602 {
+					t.Fatalf("null %s error = %+v; want INVALID_INPUT or invalid params", option, res.Error)
+				}
+				if got := spy.callCount.Load(); got != before {
+					t.Fatalf("null %s dispatched %d REST calls; want 0", option, got-before)
+				}
+			})
+		}
+	})
 
 	t.Run("registration_and_required_id", func(t *testing.T) {
 		before := spy.callCount.Load()
@@ -174,8 +194,7 @@ func mcpOverlayItemsPending(t *testing.T, h http.Handler, hdr http.Header, spy *
 	if got := spy.callCount.Load(); got != before {
 		t.Fatalf("tools/list dispatched %d downstream calls", got-before)
 	}
-	// PENDING_IMPL: advertise the tool and forward one authenticated GET per valid call.
-	t.Skip("pending implementation in next worker")
+	t.Fatal("overlay_items_list MCP tool is not implemented")
 }
 
 func TestMCPOverlayItemsListVaultRedaction(t *testing.T) {
@@ -294,9 +313,8 @@ func TestMCPOverlayItemsListVaultRedaction(t *testing.T) {
 	rest := overlayHTTPRequest(t, f.h, restHeaders, http.MethodGet, fmt.Sprintf("%s/items?limit=%d", path, limit), nil)
 	low := overlayCall(t, f.h, agent, mcpOverlayItemsTool, overlayArgs{"overlay_id": id, "limit": limit})
 	high := overlayCall(t, f.h, f.owner, mcpOverlayItemsTool, overlayArgs{"overlay_id": id, "limit": limit})
-	// PENDING_IMPL: the delegated tool response must match REST, with vault fields removed and a post-filter total.
 	if low.unknown(mcpOverlayItemsTool) && high.unknown(mcpOverlayItemsTool) && rest.Code == http.StatusNotImplemented {
-		t.Skip("pending implementation in next worker")
+		t.Fatal("overlay_items_list endpoint is not implemented")
 	}
 	lowRaw := assertMCPOverlayItemsParity(t, low, rest.Code, rest.Body.Bytes(), secrets)
 	lowPage := readMCPOverlayItemsPage(t, lowRaw, 4, limit)

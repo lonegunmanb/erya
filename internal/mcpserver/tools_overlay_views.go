@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -31,6 +32,31 @@ type overlayEntityGetInput struct {
 	EntityID       string  `json:"entity_id" jsonschema:"Target entity ID"`
 	Rev            *uint64 `json:"rev,omitempty" jsonschema:"Overlay revision to read (omit or 0 for latest)"`
 	IncludeWorking *bool   `json:"include_working,omitempty" jsonschema:"Include uncommitted Working Buffer changes"`
+}
+
+type overlayItemsListInput struct {
+	OverlayID      string  `json:"overlay_id" jsonschema:"Target overlay ID"`
+	Rev            *uint64 `json:"rev,omitempty" jsonschema:"Overlay revision to read (omit or 0 for latest)"`
+	IncludeWorking *bool   `json:"include_working,omitempty" jsonschema:"Include uncommitted Working Buffer changes"`
+	Kind           string  `json:"kind,omitempty" jsonschema:"Optional uppercase overlay item kind filter"`
+	Limit          *int    `json:"limit,omitempty" jsonschema:"Maximum number of items to return (default 200, max 500)"`
+	Offset         *int    `json:"offset,omitempty" jsonschema:"Number of filtered items to skip (default 0)"`
+	KindSet        bool    `json:"-"`
+}
+
+func overlayItemsListSchema() map[string]any {
+	return map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"overlay_id":      map[string]any{"type": "string", "description": "Target overlay ID"},
+			"rev":             map[string]any{"type": "integer", "description": "Overlay revision to read (omit or 0 for latest)"},
+			"include_working": map[string]any{"type": "boolean", "description": "Include uncommitted Working Buffer changes"},
+			"kind":            map[string]any{"type": "string", "description": "Optional uppercase overlay item kind filter"},
+			"limit":           map[string]any{"type": "integer", "description": "Maximum number of items to return (default 200, max 500)"},
+			"offset":          map[string]any{"type": "integer", "description": "Number of filtered items to skip (default 0)"},
+		},
+		"required": []string{"overlay_id"},
+	}
 }
 
 type overlayCommentListInput struct {
@@ -71,6 +97,7 @@ type overlayCommentResolveInput struct {
 
 func registerOverlayViewTools(s *mcp.Server, api *restPassthrough) {
 	registerOverlayReadTools(s, api)
+	registerOverlayItemsListTool(s, api)
 	registerOverlayCommentTools(s, api)
 }
 
@@ -143,6 +170,157 @@ func registerOverlayReadTools(s *mcp.Server, api *restPassthrough) {
 		path := overlayPath(id) + "/entities/" + url.PathEscape(entityID)
 		return api.callTool(ctx, req.Extra, http.MethodGet, path, q, nil)
 	})
+
+}
+
+func registerOverlayItemsListTool(s *mcp.Server, api *restPassthrough) {
+	s.AddTool(&mcp.Tool{
+		Name:        "overlay_items_list",
+		Description: "List redacted overlay items with kind filter and post-filter pagination (GET /api/v1/overlays/{overlayID}/items)",
+		InputSchema: overlayItemsListSchema(),
+	}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		in, bad := decodeOverlayItemsListInput(req)
+		if bad != nil {
+			return bad, nil
+		}
+		id, res, _, _ := requireOverlayID(in.OverlayID)
+		if res != nil {
+			return res, nil
+		}
+		res, _, err := api.callTool(ctx, req.Extra, http.MethodGet, overlayPath(id)+"/items", overlayItemsListQuery(in), nil)
+		return res, err
+	})
+}
+
+func decodeOverlayItemsListInput(req *mcp.CallToolRequest) (overlayItemsListInput, *mcp.CallToolResult) {
+	var in overlayItemsListInput
+	if req.Params == nil || len(req.Params.Arguments) == 0 {
+		return in, nil
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(req.Params.Arguments, &raw); err != nil || raw == nil {
+		return overlayItemsListInput{}, overlayItemsListSchemaError()
+	}
+	if value, ok := raw["overlay_id"]; ok {
+		parsed, valid := overlayJSONString(value)
+		if !valid {
+			return overlayItemsListInput{}, overlayItemsListSchemaError()
+		}
+		in.OverlayID = parsed
+	}
+	if value, ok := raw["rev"]; ok {
+		parsed, valid := overlayJSONUint(value)
+		if !valid {
+			return overlayItemsListInput{}, overlayItemsListSchemaError()
+		}
+		in.Rev = &parsed
+	}
+	if value, ok := raw["include_working"]; ok {
+		parsed, valid := overlayJSONBool(value)
+		if !valid {
+			return overlayItemsListInput{}, overlayItemsListSchemaError()
+		}
+		in.IncludeWorking = &parsed
+	}
+	if value, ok := raw["kind"]; ok {
+		parsed, valid := overlayJSONString(value)
+		if !valid {
+			return overlayItemsListInput{}, overlayItemsListSchemaError()
+		}
+		in.Kind = parsed
+		in.KindSet = true
+	}
+	if value, ok := raw["limit"]; ok {
+		parsed, valid := overlayJSONInt(value)
+		if !valid {
+			return overlayItemsListInput{}, overlayItemsListSchemaError()
+		}
+		in.Limit = &parsed
+	}
+	if value, ok := raw["offset"]; ok {
+		parsed, valid := overlayJSONInt(value)
+		if !valid {
+			return overlayItemsListInput{}, overlayItemsListSchemaError()
+		}
+		in.Offset = &parsed
+	}
+	return in, nil
+}
+
+func overlayItemsListSchemaError() *mcp.CallToolResult {
+	res, _, _ := jsonToolResult(map[string]any{
+		"status":  http.StatusBadRequest,
+		"code":    "INVALID_INPUT",
+		"message": "overlay_items_list arguments must match the advertised schema",
+	}, true)
+	return res
+}
+
+func overlayJSONString(raw json.RawMessage) (string, bool) {
+	trimmed := strings.TrimSpace(string(raw))
+	if len(trimmed) == 0 || trimmed[0] != '"' {
+		return "", false
+	}
+	var value string
+	if err := json.Unmarshal([]byte(trimmed), &value); err != nil {
+		return "", false
+	}
+	return value, true
+}
+
+func overlayJSONBool(raw json.RawMessage) (bool, bool) {
+	switch strings.TrimSpace(string(raw)) {
+	case "true":
+		return true, true
+	case "false":
+		return false, true
+	default:
+		return false, false
+	}
+}
+
+func overlayJSONUint(raw json.RawMessage) (uint64, bool) {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" {
+		return 0, false
+	}
+	value, err := strconv.ParseUint(trimmed, 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return value, true
+}
+
+func overlayJSONInt(raw json.RawMessage) (int, bool) {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" {
+		return 0, false
+	}
+	value, err := strconv.Atoi(trimmed)
+	if err != nil {
+		return 0, false
+	}
+	return value, true
+}
+
+func overlayItemsListQuery(in overlayItemsListInput) url.Values {
+	q := make(url.Values)
+	if in.Rev != nil {
+		q.Set("rev", strconv.FormatUint(*in.Rev, 10))
+	}
+	if in.IncludeWorking != nil {
+		q.Set("include_working", strconv.FormatBool(*in.IncludeWorking))
+	}
+	if in.KindSet {
+		q.Set("kind", in.Kind)
+	}
+	if in.Limit != nil {
+		q.Set("limit", strconv.Itoa(*in.Limit))
+	}
+	if in.Offset != nil {
+		q.Set("offset", strconv.Itoa(*in.Offset))
+	}
+	return q
 }
 
 func registerOverlayCommentTools(s *mcp.Server, api *restPassthrough) {

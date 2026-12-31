@@ -44,10 +44,9 @@ func overlayItemsGET(t *testing.T, api *testAPI, path, query string, hdr map[str
 func requireOverlayItemsImplemented(t *testing.T, res overlayViewResponse) {
 	t.Helper()
 	res.requireRouteRegistered(t)
-	// PENDING_IMPL: return the documented items or the applicable API error.
 	if res.status == http.StatusNotImplemented {
 		assertOverlayError(t, res.status, res.body, http.StatusNotImplemented, "NOT_IMPLEMENTED")
-		t.Skip("pending implementation in next worker")
+		t.Fatal("overlay items endpoint is not implemented")
 	}
 }
 
@@ -206,6 +205,7 @@ func TestOverlayItemsAPI_InvalidQuery(t *testing.T) {
 	}
 	for _, tc := range []struct{ name, query string }{
 		{"unknown_kind", "kind=NO_SUCH_KIND"}, {"lowercase_kind", "kind=claim"}, {"noncanonical_kind", "kind=%20CLAIM"},
+		{"empty_kind", "kind="}, {"empty_limit", "limit="}, {"empty_offset", "offset="},
 		{"zero_limit", "limit=0"}, {"negative_limit", "limit=-1"}, {"fractional_limit", "limit=1.5"}, {"text_limit", "limit=no"},
 		{"negative_offset", "offset=-1"}, {"text_offset", "offset=no"}, {"fractional_offset", "offset=1.5"},
 		{"negative_revision", "rev=-1"}, {"fractional_revision", "rev=1.0"}, {"future_revision", "rev=3"},
@@ -216,6 +216,10 @@ func TestOverlayItemsAPI_InvalidQuery(t *testing.T) {
 			assertOverlayError(t, res.status, res.body, http.StatusBadRequest, "INVALID_INPUT")
 		})
 	}
+	t.Run("omitted_parameters_use_defaults", func(t *testing.T) {
+		page := readOverlayItemsPage(t, overlayItemsGET(t, api, path, "", adminHeaders()), 2, 200, 0, 2, false)
+		requireOverlayItemsKeys(t, page, "ENTITY_REG:person:rev-1", "ENTITY_REG:person:rev-2")
+	})
 }
 
 const (
@@ -707,16 +711,33 @@ func TestOverlayItemsAPI_DelegatedDescriptionUpdate(t *testing.T) {
 	}
 }
 
+func TestOverlayItemsAPI_DelegatedCreatorCeilingDowngrade(t *testing.T) {
+	t.Parallel()
+	f := newOverlayItemsAuthFixture(t)
+	hdr := f.delegation(t, itemsCreator, itemsAgent, overlayViewSpace, "", collab.DelegationScopeDraftWrite)
+	created := f.create(t, overlayViewSpace, hdr)
+	before := f.meta(t, created.OverlayID)
+	if before.AuthorPrincipal.IdentityID != itemsAgent || before.AuthorPrincipal.OnBehalfOfUser != itemsCreator {
+		t.Fatalf("overlay was not created through the delegated agent: %+v", before.AuthorPrincipal)
+	}
+	setAgentCeiling(t, f.api, itemsAgent, domain.PermRead, []string{overlayViewSpace})
+	res := f.patch(t, created.OverlayID, hdr, before.DescriptionVersion, "downgraded delegated edit")
+	assertOverlayError(t, res.status, res.body, http.StatusForbidden, "FORBIDDEN")
+	after := f.meta(t, created.OverlayID)
+	if after.DescriptionMarkdown != before.DescriptionMarkdown || after.DescriptionVersion != before.DescriptionVersion {
+		t.Fatalf("denied delegated edit changed description metadata: before=%+v after=%+v", before, after)
+	}
+}
+
 func (f overlayItemsAuthFixture) requireDelegatedDescriptionUpdate(t *testing.T, before domain.OverlayMeta, hdr map[string]string) domain.OverlayMeta {
 	t.Helper()
 	id := before.OverlayID
 	const revised = "Reviewed notes: 溯源"
 	res := f.patch(t, id, hdr, before.DescriptionVersion, revised)
 	persisted := f.meta(t, id)
-	// PENDING_IMPL: eligible creator/governor delegations may update and must record the agent.
 	if res.status == http.StatusForbidden && bytes.Contains(res.body, []byte("only overlay author or space governor may edit description")) && persisted == before {
 		assertOverlayError(t, res.status, res.body, http.StatusForbidden, "FORBIDDEN")
-		t.Skip("pending implementation in next worker")
+		t.Fatal("eligible delegated agent was denied description update")
 	}
 	res.requireStatus(t, http.StatusOK)
 	wire := stage6Decode[domain.OverlayMeta](t, res.body)
@@ -777,10 +798,9 @@ func TestOverlayItemsAPI_TerminalDescription(t *testing.T) {
 				if got := f.meta(t, id); got != before {
 					t.Fatalf("terminal delegated patch mutated metadata: %+v", got)
 				}
-				// PENDING_IMPL: terminal status takes effect after a qualified delegation passes the gate.
 				if res.status == http.StatusForbidden && bytes.Contains(res.body, []byte("only overlay author or space governor may edit description")) {
 					assertOverlayError(t, res.status, res.body, http.StatusForbidden, "FORBIDDEN")
-					t.Skip("pending implementation in next worker")
+					t.Fatal("qualified delegation was denied before terminal status check")
 				}
 				assertOverlayError(t, res.status, res.body, http.StatusConflict, "OVERLAY_TERMINAL")
 			})
@@ -803,26 +823,85 @@ func TestOverlayItemsAPI_Adversarial(t *testing.T) {
 }
 
 func testOverlayItemsLatestSnapshot(t *testing.T) {
-	store := newOverlayStore(t)
-	paused := &overlayMetaPauseStore{
-		OverlayStore: overlayStoreFrom(store), observed: make(chan struct{}), resume: make(chan struct{}),
-	}
-	api, _ := newOverlayViewAPI(t, store, paused)
-	stage6Setup(t, api, overlayViewSpace)
-	path := overlayAPIPath + "/" + createOverlayForTest(t, api)
-	a, b := overlayEntity("person:items-snapshot-a"), overlayEntity("person:items-snapshot-b")
-	overlayViewBatch(t, api, path, 0, false, []domain.OverlayItem{a})
+	t.Run("empty_overlay_first_batch", func(t *testing.T) {
+		store := newOverlayStore(t)
+		paused := &overlayMetaPauseStore{
+			OverlayStore: overlayStoreFrom(store), observed: make(chan struct{}), resume: make(chan struct{}),
+		}
+		api, _ := newOverlayViewAPI(t, store, paused)
+		stage6Setup(t, api, overlayViewSpace)
+		path := overlayAPIPath + "/" + createOverlayForTest(t, api)
+		first := overlayEntity("person:items-snapshot-first")
+		raced := overlayItemsPausedGET(t, api, paused, path, "", adminHeaders(), func() {
+			overlayViewBatch(t, api, path, 0, false, []domain.OverlayItem{first})
+		})
+		raced.requireStatus(t, http.StatusOK)
+		page := readOverlayItemsPage(t, raced, 1, 200, 0, 1, false)
+		requireOverlayItemsKeys(t, page, first.ItemKey())
+		latest := readOverlayItemsPage(t, overlayItemsGET(t, api, path, "", adminHeaders()), 1, 200, 0, 1, false)
+		requireOverlayItemsKeys(t, latest, first.ItemKey())
+	})
+	t.Run("sibling_batch_without_working", func(t *testing.T) {
+		store := newOverlayStore(t)
+		paused := &overlayMetaPauseStore{
+			OverlayStore: overlayStoreFrom(store), observed: make(chan struct{}), resume: make(chan struct{}),
+		}
+		api, _ := newOverlayViewAPI(t, store, paused)
+		stage6Setup(t, api, overlayViewSpace)
+		path := overlayAPIPath + "/" + createOverlayForTest(t, api)
+		a, b := overlayEntity("person:items-snapshot-a"), overlayEntity("person:items-snapshot-b")
+		overlayViewBatch(t, api, path, 0, false, []domain.OverlayItem{a})
+		raced := overlayItemsPausedGET(t, api, paused, path, "", adminHeaders(), func() {
+			overlayViewBatch(t, api, path, 1, false, []domain.OverlayItem{b})
+		})
+		raced.requireStatus(t, http.StatusOK)
+		page := readOverlayItemsPage(t, raced, 2, 200, 0, 2, false)
+		requireOverlayItemsKeys(t, page, a.ItemKey(), b.ItemKey())
+		historic := readOverlayItemsPage(t, overlayItemsGET(t, api, path, "?rev=1", adminHeaders()), 1, 200, 0, 1, false)
+		requireOverlayItemsKeys(t, historic, a.ItemKey())
+	})
+	t.Run("working_view_checkpointed", func(t *testing.T) {
+		store := newOverlayStore(t)
+		paused := &overlayMetaPauseStore{
+			OverlayStore: overlayStoreFrom(store), observed: make(chan struct{}), resume: make(chan struct{}),
+		}
+		api, _ := newOverlayViewAPI(t, store, paused)
+		stage6Setup(t, api, overlayViewSpace)
+		path := overlayAPIPath + "/" + createOverlayForTest(t, api)
+		committed := overlayEntity("person:items-snapshot-committed")
+		checkpointed := overlayEntity("person:items-snapshot-checkpointed")
+		overlayViewBatch(t, api, path, 0, false, []domain.OverlayItem{committed})
+		overlayViewBatch(t, api, path, 1, true, []domain.OverlayItem{checkpointed})
+		raced := overlayItemsPausedGET(t, api, paused, path, "?include_working=true", adminHeaders(), func() {
+			overlayViewBatch(t, api, path, 1, false, []domain.OverlayItem{checkpointed})
+		})
+		raced.requireStatus(t, http.StatusOK)
+		page := readOverlayItemsPage(t, raced, 2, 200, 0, 2, true)
+		requireOverlayItemsKeys(t, page, committed.ItemKey(), checkpointed.ItemKey())
+		latest := readOverlayItemsPage(t, overlayItemsGET(t, api, path, "", adminHeaders()), 2, 200, 0, 2, false)
+		requireOverlayItemsKeys(t, latest, committed.ItemKey(), checkpointed.ItemKey())
+	})
+}
 
+func overlayItemsPausedGET(
+	t *testing.T,
+	api *testAPI,
+	paused *overlayMetaPauseStore,
+	path, query string,
+	hdr map[string]string,
+	during func(),
+) overlayViewResponse {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.WithValue(t.Context(), overlayMetaPauseKey{}, true), 10*time.Second)
 	result := make(chan overlayViewResponse, 1)
 	done := make(chan struct{})
-	itemsPath := path + "/items"
+	itemsPath := path + "/items" + query
 	router := api.handler.(chi.Routes)
-	registered := router.Match(chi.NewRouteContext(), http.MethodGet, itemsPath)
+	registered := router.Match(chi.NewRouteContext(), http.MethodGet, path+"/items")
 	go func() {
 		defer close(done)
 		req := httptest.NewRequestWithContext(ctx, http.MethodGet, itemsPath, nil)
-		for key, value := range adminHeaders() {
+		for key, value := range hdr {
 			req.Header.Set(key, value)
 		}
 		rec := httptest.NewRecorder()
@@ -842,27 +921,15 @@ func testOverlayItemsLatestSnapshot(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("latest GET did not reach the metadata read")
 	}
-	overlayViewBatch(t, api, path, 1, false, []domain.OverlayItem{b})
+	during()
 	paused.releasePaused()
-	var raced overlayViewResponse
 	select {
-	case raced = <-result:
+	case res := <-result:
+		return res
 	case <-ctx.Done():
 		t.Fatal("latest GET did not finish after the sibling commit")
+		return overlayViewResponse{}
 	}
-	raced.requireStatus(t, http.StatusOK)
-	switch page := stage6Decode[overlayItemsPage](t, raced.body); {
-	case page.Rev != nil && *page.Rev == 1:
-		requireOverlayItemsKeys(t, readOverlayItemsPage(t, raced, 1, 200, 0, 1, false), a.ItemKey())
-	case page.Rev != nil && *page.Rev == 2:
-		requireOverlayItemsKeys(t, readOverlayItemsPage(t, raced, 2, 200, 0, 2, false), a.ItemKey(), b.ItemKey())
-	default:
-		t.Fatalf("latest GET returned neither valid snapshot: %s", raced.body)
-	}
-	latest := readOverlayItemsPage(t, overlayItemsGET(t, api, path, "", adminHeaders()), 2, 200, 0, 2, false)
-	requireOverlayItemsKeys(t, latest, a.ItemKey(), b.ItemKey())
-	historic := readOverlayItemsPage(t, overlayItemsGET(t, api, path, "?rev=1", adminHeaders()), 1, 200, 0, 1, false)
-	requireOverlayItemsKeys(t, historic, a.ItemKey())
 }
 
 func testOverlayItemsDescriptionDenied(t *testing.T) {
@@ -1048,6 +1115,32 @@ func testOverlayItemsReadGate(t *testing.T) {
 	})
 }
 
+func TestOverlayItemsAPI_DelegatedReadMasked404(t *testing.T) {
+	t.Parallel()
+	f := newOverlayItemsAuthFixture(t)
+	createTestSpaces(t, f.api, adminHeaders(), "/items-other", "/items-hidden")
+	overlayViewGrant(t, f.api, itemsWriter, "/items-other", domain.PermRead)
+	setAgentCeiling(t, f.api, itemsAgent, domain.PermRead, []string{"/items-other", overlayViewSpace})
+	hidden := f.create(t, "/items-hidden", adminHeaders())
+	hiddenPath := overlayAPIPath + "/" + hidden.OverlayID
+	hiddenItem := domain.OverlayItem{Kind: domain.ItemEntityReg, EntityReg: &domain.EntityMeta{
+		EntityID: "person:items-hidden-reader", OwnerSpacePath: "/items-hidden", ObjectKind: domain.ObjectKindEntity,
+	}}
+	overlayViewBatch(t, f.api, hiddenPath, 0, false, []domain.OverlayItem{hiddenItem})
+	readable := f.create(t, overlayViewSpace, adminHeaders())
+	readablePath := overlayAPIPath + "/" + readable.OverlayID
+	overlayViewBatch(t, f.api, readablePath, 0, false, []domain.OverlayItem{overlayEntity("person:items-readable-gate")})
+	hdr := f.delegation(t, itemsWriter, itemsAgent, "/items-other", "", collab.DelegationScopeDraftRead)
+	existingDenied := overlayItemsGET(t, f.api, hiddenPath, "", hdr)
+	missingDenied := overlayItemsGET(t, f.api, overlayAPIPath+"/ov_000000000001", "", hdr)
+	assertOverlayMasked(t, existingDenied, missingDenied)
+	if bytes.Contains(existingDenied.body, []byte(hiddenItem.ItemKey())) {
+		t.Fatalf("masked unreadable overlay leaked an item key: %s", existingDenied.body)
+	}
+	readableDenied := overlayItemsGET(t, f.api, readablePath, "", hdr)
+	assertOverlayError(t, readableDenied.status, readableDenied.body, http.StatusForbidden, server.ErrCodeDelegationScopeDenied)
+}
+
 func testOverlayItemsLimit(t *testing.T) {
 	const id = "ov_010000000105"
 	store := &overlayBulkGraphStore{
@@ -1077,5 +1170,377 @@ func testOverlayItemsLimit(t *testing.T) {
 	}
 	if len(store.loads) != 2 || !store.loads[0].includeWorking || !store.loads[1].includeWorking {
 		t.Fatalf("want one working snapshot read per page, got %+v", store.loads)
+	}
+}
+
+func createOverlayItemsOverlay(t *testing.T, api *testAPI, spacePath string) domain.OverlayMeta {
+	t.Helper()
+	res := overlayViewRequest(t, api, http.MethodPost, overlayAPIPath, adminHeaders(), map[string]string{
+		"space_path": spacePath, "title": "Items security fixture", "description_markdown": "fixture",
+	})
+	res.requireStatus(t, http.StatusCreated)
+	return stage6Decode[domain.OverlayMeta](t, res.body)
+}
+
+func overlayItemsEntityReg(entityID, ownerSpace string, visibility domain.Visibility) domain.OverlayItem {
+	return domain.OverlayItem{Kind: domain.ItemEntityReg, EntityReg: &domain.EntityMeta{
+		EntityID: entityID, OwnerSpacePath: ownerSpace, ObjectKind: domain.ObjectKindEntity, Visibility: visibility,
+	}}
+}
+
+func TestOverlayItemsAPI_StalePayloadArmHidden(t *testing.T) {
+	t.Parallel()
+	store := newOverlayStore(t)
+	os := overlayStoreFrom(store)
+	api, _ := newOverlayViewAPI(t, store, os)
+	stage6Setup(t, api, overlayViewSpace, "/vault", itemsVaultPath)
+	overlayViewGrant(t, api, adminPrincipal.IdentityID, itemsVaultPath, domain.PermAll)
+	setTestVaultFence(t, api, adminHeaders(), itemsVaultPath, true)
+	overlayRegisterEntity(t, api, itemsVaultPath, itemsVaultEntity, domain.VisibilityPublic)
+	const readerID = "user:items-stale-reader"
+	overlayViewGrant(t, api, readerID, "/", domain.PermRead)
+	reader := headersFor(protocol.PrincipalUser, readerID)
+	id := createOverlayItemsOverlay(t, api, overlayViewSpace).OverlayID
+	path := overlayAPIPath + "/" + id
+	term := overlayItemsTerm("items_stale_payload")
+	hidden := *overlayPeerItem("stale-payload-link", itemsVaultEntity, itemsVaultPath, itemsVaultEntity).PeerLinkPropose
+	term.PeerLinkPropose = &hidden
+	overlayItemsCommitFixture(t, os, id, 0, term)
+	res := overlayItemsGET(t, api, path, "", reader)
+	page := readOverlayItemsPage(t, res, 1, 200, 0, 1, false)
+	requireOverlayItemsKeys(t, page, term.ItemKey())
+	row := page.Items[0]
+	if row.Item.TermDef == nil || row.Item.PeerLinkPropose != nil || *row.Redacted {
+		t.Fatalf("term row did not hide stale payload arm: %+v", row)
+	}
+	for _, secret := range []string{hidden.LinkID, itemsVaultPath, itemsVaultEntity} {
+		if bytes.Contains(res.body, []byte(secret)) {
+			t.Fatalf("stale payload arm leaked %q: %s", secret, res.body)
+		}
+	}
+}
+
+func TestOverlayItemsAPI_ProposalStoredPathVisibility(t *testing.T) {
+	t.Parallel()
+	const familyVault = "/family/secret"
+	store := newOverlayStore(t)
+	os := overlayStoreFrom(store)
+	api, _ := newOverlayViewAPI(t, store, os)
+	stage6Setup(t, api, overlayViewSpace, "/family", familyVault)
+	overlayViewGrant(t, api, adminPrincipal.IdentityID, familyVault, domain.PermAll)
+	setTestVaultFence(t, api, adminHeaders(), familyVault, true)
+	overlayRegisterEntity(t, api, familyVault, itemsVaultEntity, domain.VisibilityPublic)
+	overlayRegisterEntity(t, api, overlayViewSpace, itemsPublicSource, domain.VisibilityPublic)
+	overlayRegisterEntity(t, api, "/general", itemsPublicTarget, domain.VisibilityPublic)
+	const readerID = "user:items-proposal-reader"
+	overlayViewGrant(t, api, readerID, "/", domain.PermRead)
+	reader := headersFor(protocol.PrincipalUser, readerID)
+	id := createOverlayItemsOverlay(t, api, overlayViewSpace).OverlayID
+	path := overlayAPIPath + "/" + id
+	stale := *overlayPeerItem("stale-vault-path-edge", itemsPublicSource, familyVault, itemsVaultEntity).PeerLinkPropose
+	stale.SourceSpacePath, stale.TargetSpacePath, stale.EvidenceOriginSpace, stale.EvidenceClaimID = overlayViewSpace, familyVault, overlayViewSpace, ""
+	control := *overlayPeerItem("readable-control-edge", itemsPublicSource, "/general", itemsPublicTarget).PeerLinkPropose
+	control.SourceSpacePath, control.TargetSpacePath, control.EvidenceOriginSpace, control.EvidenceClaimID = overlayViewSpace, "/general", overlayViewSpace, ""
+	overlayItemsCommitFixture(t, os, id, 0,
+		domain.OverlayItem{Kind: domain.ItemPeerLinkPropose, PeerLinkPropose: &stale},
+		domain.OverlayItem{Kind: domain.ItemPeerLinkPropose, PeerLinkPropose: &control})
+	v2Call(t, api, http.MethodPost, "/api/v1/entities/move", adminHeaders(), map[string]any{
+		"entity_id": itemsVaultEntity, "from_space_path": familyVault, "to_space_path": "/family", "new_visibility": "PUBLIC",
+	}, http.StatusOK)
+	cat, _ := fetchCatalog(t, api, adminHeaders())
+	if meta := cat.Catalog.EntityRegistry[itemsVaultEntity]; meta.OwnerSpacePath != "/family" {
+		t.Fatalf("target move did not update authoritative owner: %+v", meta)
+	}
+	res := overlayItemsGET(t, api, path, "?kind=PEER_LINK_PROPOSE", reader)
+	page := readOverlayItemsPage(t, res, 1, 200, 0, 1, false)
+	requireOverlayItemsKeys(t, page, "PEER_LINK_PROPOSE:"+control.LinkID)
+	if row := page.Items[0]; *row.Redacted || !reflect.DeepEqual(row.Item.PeerLinkPropose, &control) {
+		t.Fatalf("readable control proposal changed: %+v", row)
+	}
+	for _, secret := range []string{stale.LinkID, familyVault, itemsVaultEntity} {
+		if bytes.Contains(res.body, []byte(secret)) {
+			t.Fatalf("stored proposal path leaked %q: %s", secret, res.body)
+		}
+	}
+}
+
+func TestOverlayItemsAPI_WikiAndRegistrationOwnerChange(t *testing.T) {
+	t.Parallel()
+	const parent, child = "/family", "/family/child"
+	store := newOverlayStore(t)
+	os := overlayStoreFrom(store)
+	api, _ := newOverlayViewAPI(t, store, os)
+	stage6Setup(t, api, parent, child)
+	const readerID = "user:items-child-reader"
+	overlayViewGrant(t, api, readerID, child, domain.PermRead)
+	reader := headersFor(protocol.PrincipalUser, readerID)
+	const hiddenEntity, localEntity = "person:items-hoisted-entity", "person:items-local-control"
+	overlayRegisterEntity(t, api, child, hiddenEntity, domain.VisibilityPublic)
+	id := createOverlayItemsOverlay(t, api, child).OverlayID
+	path := overlayAPIPath + "/" + id
+	const hiddenBody, localBody = "hidden hoisted wiki body secret", "visible local wiki body"
+	overlayItemsCommitFixture(t, os, id, 0,
+		overlayItemsEntityReg(hiddenEntity, child, domain.VisibilityPublic),
+		overlayWikiItem(hiddenEntity, hiddenBody, 0, false),
+		overlayItemsEntityReg(localEntity, child, domain.VisibilityPublic),
+		overlayWikiItem(localEntity, localBody, 0, false))
+	v2Call(t, api, http.MethodPost, "/api/v1/entities/move", adminHeaders(), map[string]any{
+		"entity_id": hiddenEntity, "from_space_path": child, "to_space_path": parent, "new_visibility": "PUBLIC",
+	}, http.StatusOK)
+	cat, _ := fetchCatalog(t, api, adminHeaders())
+	if meta := cat.Catalog.EntityRegistry[hiddenEntity]; meta.OwnerSpacePath != parent {
+		t.Fatalf("entity move did not update authoritative owner: %+v", meta)
+	}
+	res := overlayItemsGET(t, api, path, "", reader)
+	page := readOverlayItemsPage(t, res, 2, 200, 0, 1, false)
+	requireOverlayItemsKeys(t, page, "ENTITY_REG:"+localEntity, "WIKI_DOC:"+localEntity)
+	for _, row := range page.Items {
+		if *row.Redacted {
+			t.Fatalf("visible local control was marked redacted: %+v", row)
+		}
+	}
+	for _, secret := range []string{hiddenEntity, hiddenBody} {
+		if bytes.Contains(res.body, []byte(secret)) {
+			t.Fatalf("hoisted entity leaked %q: %s", secret, res.body)
+		}
+	}
+}
+
+func TestOverlayItemsAPI_WikiPrivateClaimBindings(t *testing.T) {
+	t.Parallel()
+	store := newOverlayStore(t)
+	os := overlayStoreFrom(store)
+	api, _ := newOverlayViewAPI(t, store, os)
+	seedOverlayItemsPrivacyBase(t, api)
+	const readerID = "user:items-wiki-binding-reader"
+	overlayViewGrant(t, api, readerID, "/", domain.PermRead)
+	reader := headersFor(protocol.PrincipalUser, readerID)
+	id := createOverlayItemsOverlay(t, api, overlayViewSpace).OverlayID
+	path := overlayAPIPath + "/" + id
+	const privateReason = "private wiki claim retraction secret"
+	markdown := fmt.Sprintf("[[rel:took_part->%s#clm:%s#lnk:%s|private binding]] [[rel:took_part->%s#clm:%s#lnk:%s|visible binding]]",
+		itemsPublicTarget, itemsVaultClaim, itemsVaultWikiLink, itemsPublicTarget, itemsPublicClaim, itemsPublicWiki)
+	publicRetract := domain.OverlayRetractLink{Kind: "retract", ClaimID: itemsPublicClaim, Reason: "public claim retraction"}
+	privateRetract := domain.OverlayRetractLink{Kind: "retract", ClaimID: itemsVaultClaim, Reason: privateReason}
+	wiki := overlayWikiItem(itemsPublicSource, markdown, 0, false)
+	wiki.WikiDoc.RetractLinks = []domain.OverlayRetractLink{privateRetract, publicRetract}
+	overlayItemsCommitFixture(t, os, id, 0, wiki)
+	res := overlayItemsGET(t, api, path, "?kind=WIKI_DOC", reader)
+	page := readOverlayItemsPage(t, res, 1, 200, 0, 1, false)
+	requireOverlayItemsKeys(t, page, wiki.ItemKey())
+	row := page.Items[0]
+	if !*row.Redacted || row.Item.WikiDoc == nil {
+		t.Fatalf("wiki row did not flag private bindings as redacted: %+v", row)
+	}
+	doc := row.Item.WikiDoc
+	if !strings.Contains(doc.ContentMarkdown, itemsPublicClaim) || !strings.Contains(doc.ContentMarkdown, itemsPublicWiki) {
+		t.Fatalf("visible Markdown bindings were removed: %q", doc.ContentMarkdown)
+	}
+	if !strings.Contains(doc.ContentMarkdown, "#clm:redacted") || !strings.Contains(doc.ContentMarkdown, "#lnk:redacted") {
+		t.Fatalf("private Markdown bindings were not masked: %q", doc.ContentMarkdown)
+	}
+	if !slices.Equal(doc.RetractLinks, []domain.OverlayRetractLink{publicRetract}) {
+		t.Fatalf("visible claim retraction was not the only one retained: %+v", doc.RetractLinks)
+	}
+	for _, secret := range []string{itemsVaultClaim, itemsVaultWikiLink, privateReason} {
+		if bytes.Contains(res.body, []byte(secret)) {
+			t.Fatalf("wiki response leaked %q: %s", secret, res.body)
+		}
+	}
+}
+
+func TestOverlayItemsAPI_TombstoneVisibilityIndependentOfActivity(t *testing.T) {
+	t.Parallel()
+	store := newOverlayStore(t)
+	os := overlayStoreFrom(store)
+	api, _ := newOverlayViewAPI(t, store, os)
+	stage6Setup(t, api, overlayViewSpace, "/vault")
+	overlayViewGrant(t, api, adminPrincipal.IdentityID, "/vault", domain.PermAll)
+	setTestVaultFence(t, api, adminHeaders(), "/vault", true)
+	overlayRegisterEntity(t, api, "/vault", itemsVaultEntity, domain.VisibilityPublic)
+	const readerID = "user:items-tombstone-reader"
+	overlayViewGrant(t, api, readerID, "/", domain.PermRead)
+	reader := headersFor(protocol.PrincipalUser, readerID)
+	const (
+		publicObs         = "obs-items-tombstone-public"
+		withdrawnPublic   = "obs-items-tombstone-withdrawn"
+		localMention      = "person:items-tombstone-local"
+		hiddenLink        = "mention-link-items-tombstone-hidden"
+		baseWithdrawalID  = "items-base-public-withdrawal"
+		hiddenTombReason  = "hidden mention link withdrawal secret"
+		publicTombReason  = "public observation withdrawal reason"
+		restoreTombReason = "public withdrawal reversal reason"
+	)
+	v2ApplyMutation(t, api, adminHeaders(), overlayViewSpace, "seed withdrawn public observation", domain.WriteMutation{
+		Observations: []domain.Observation{spaceTestObservation(withdrawnPublic, overlayViewSpace, "withdrawn public observation", adminPrincipal)},
+	}, http.StatusOK)
+	v2ApplyMutation(t, api, adminHeaders(), overlayViewSpace, "withdraw public observation", domain.WriteMutation{
+		Tombstones: []domain.Tombstone{{ID: baseWithdrawalID, TargetKind: domain.TargetObservation,
+			TargetID: withdrawnPublic, Reason: "base public withdrawal secret", Author: adminPrincipal}},
+	}, http.StatusOK)
+	id := createOverlayItemsOverlay(t, api, overlayViewSpace).OverlayID
+	path := overlayAPIPath + "/" + id
+	obs := spaceTestObservation(publicObs, overlayViewSpace, "public overlay observation", adminPrincipal)
+	mention := spaceTestMention(localMention, publicObs, "person", "Local mention")
+	link := domain.MentionLink{ID: hiddenLink, ObsID: publicObs, LeftMentionID: localMention, RightMentionID: itemsVaultEntity,
+		Kind: domain.MentionPossiblySame, Author: adminPrincipal}
+	hiddenTomb := domain.Tombstone{ID: "tomb-link-hidden", TargetKind: domain.TargetMentionLink,
+		TargetID: hiddenLink, Reason: hiddenTombReason, Author: adminPrincipal}
+	publicTomb := domain.Tombstone{ID: "tomb-public-observation", TargetKind: domain.TargetObservation,
+		TargetID: publicObs, Reason: publicTombReason, Author: adminPrincipal}
+	restoreTomb := domain.Tombstone{ID: "tomb-public-restore", TargetKind: domain.TargetTombstone,
+		TargetID: baseWithdrawalID, Reason: restoreTombReason, Author: adminPrincipal}
+	overlayItemsCommitFixture(t, os, id, 0,
+		domain.OverlayItem{Kind: domain.ItemObservation, Observation: &obs},
+		domain.OverlayItem{Kind: domain.ItemMention, Mention: &mention},
+		domain.OverlayItem{Kind: domain.ItemMentionLink, MentionLink: &link},
+		domain.OverlayItem{Kind: domain.ItemTombstone, Tombstone: &hiddenTomb},
+		domain.OverlayItem{Kind: domain.ItemTombstone, Tombstone: &publicTomb},
+		domain.OverlayItem{Kind: domain.ItemTombstone, Tombstone: &restoreTomb})
+	res := overlayItemsGET(t, api, path, "?kind=TOMBSTONE", reader)
+	res.requireStatus(t, http.StatusOK)
+	page := stage6Decode[overlayItemsPage](t, res.body)
+	if page.Total == nil || *page.Total != len(page.Items) {
+		t.Fatalf("tombstone total does not match post-filter rows: %s", res.body)
+	}
+	rows := make(map[string]overlayItemsRow, len(page.Items))
+	for _, row := range page.Items {
+		rows[row.Key] = row
+	}
+	if row, ok := rows["TOMBSTONE:tomb-link-hidden"]; ok {
+		tomb := row.Item.Tombstone
+		if row.Redacted == nil || !*row.Redacted || tomb == nil || tomb.TargetID != "[REDACTED]" || tomb.Reason != "[REDACTED]" {
+			t.Fatalf("hidden-endpoint link tombstone was not masked: %+v", row)
+		}
+	}
+	publicRow, ok := rows["TOMBSTONE:tomb-public-observation"]
+	if !ok || publicRow.Redacted == nil || *publicRow.Redacted || publicRow.Item.Tombstone == nil ||
+		publicRow.Item.Tombstone.TargetID != publicObs || publicRow.Item.Tombstone.Reason != publicTombReason {
+		t.Fatalf("public observation tombstone was hidden or masked: %+v", publicRow)
+	}
+	restoreRow, ok := rows["TOMBSTONE:tomb-public-restore"]
+	if !ok || restoreRow.Redacted == nil || *restoreRow.Redacted || restoreRow.Item.Tombstone == nil ||
+		restoreRow.Item.Tombstone.TargetID != baseWithdrawalID || restoreRow.Item.Tombstone.Reason != restoreTombReason {
+		t.Fatalf("public withdrawal reversal was hidden or masked: %+v", restoreRow)
+	}
+	for _, secret := range []string{hiddenLink, hiddenTombReason, "base public withdrawal secret"} {
+		if bytes.Contains(res.body, []byte(secret)) {
+			t.Fatalf("tombstone response leaked %q: %s", secret, res.body)
+		}
+	}
+}
+
+func TestOverlayItemsAPI_SelectedRevisionAliasCanonicalization(t *testing.T) {
+	t.Parallel()
+	store := newOverlayStore(t)
+	os := overlayStoreFrom(store)
+	api, _ := newOverlayViewAPI(t, store, os)
+	stage6Setup(t, api, overlayViewSpace, "/vault", itemsVaultPath)
+	overlayViewGrant(t, api, adminPrincipal.IdentityID, itemsVaultPath, domain.PermAll)
+	setTestVaultFence(t, api, adminHeaders(), itemsVaultPath, true)
+	overlayRegisterEntity(t, api, itemsVaultPath, itemsVaultEntity, domain.VisibilityPublic)
+	const readerID = "user:items-alias-reader"
+	overlayViewGrant(t, api, readerID, "/", domain.PermRead)
+	reader := headersFor(protocol.PrincipalUser, readerID)
+	id := createOverlayItemsOverlay(t, api, overlayViewSpace).OverlayID
+	path := overlayAPIPath + "/" + id
+	const (
+		obsID       = "obs-items-alias"
+		aliasID     = "person:items-alias-local"
+		otherID     = "person:items-alias-other"
+		claimID     = "claim-items-alias"
+		aliasLinkID = "mention-link-items-alias"
+		sameAsID    = "working-alias-same-as"
+	)
+	obs := spaceTestObservation(obsID, overlayViewSpace, "alias source", adminPrincipal)
+	alias := spaceTestMention(aliasID, obsID, "person", "Alias")
+	other := spaceTestMention(otherID, obsID, "person", "Other")
+	claim := spaceTestClaim(claimID, obsID, "items_alias_pred", []string{aliasID, itemsVaultEntity, "label:alias"}, domain.PolarityPositive, adminPrincipal)
+	claim.ScalarArgIndexes = []int{1, 2}
+	aliasLink := domain.MentionLink{ID: aliasLinkID, ObsID: obsID, LeftMentionID: aliasID, RightMentionID: otherID,
+		Kind: domain.MentionPossiblySame, Author: adminPrincipal}
+	overlayItemsCommitFixture(t, os, id, 0,
+		domain.OverlayItem{Kind: domain.ItemObservation, Observation: &obs},
+		domain.OverlayItem{Kind: domain.ItemMention, Mention: &alias},
+		domain.OverlayItem{Kind: domain.ItemMention, Mention: &other},
+		domain.OverlayItem{Kind: domain.ItemClaim, Claim: &claim},
+		domain.OverlayItem{Kind: domain.ItemMentionLink, MentionLink: &aliasLink})
+	sameAs := domain.MentionLink{ID: sameAsID, ObsID: obsID, LeftMentionID: itemsVaultEntity, RightMentionID: aliasID,
+		Kind: domain.MentionSameAs, Author: adminPrincipal}
+	overlayViewBatch(t, api, path, 1, true, []domain.OverlayItem{{Kind: domain.ItemMentionLink, MentionLink: &sameAs}})
+	workingClaim := readOverlayItemsPage(t, overlayItemsGET(t, api, path, "?include_working=true&kind=CLAIM", reader), 1, 200, 0, 1, true)
+	requireOverlayItemsKeys(t, workingClaim, "CLAIM:"+claimID)
+	if row := workingClaim.Items[0]; row.Redacted == nil || !*row.Redacted || row.Item.Claim == nil ||
+		!slices.Equal(row.Item.Claim.ArgMentionIDs, []string{"[REDACTED]", itemsVaultEntity, "label:alias"}) {
+		t.Fatalf("working claim did not mask alias while preserving scalar collision: %+v", row)
+	}
+	workingLinks := readOverlayItemsPage(t, overlayItemsGET(t, api, path, "?include_working=true&kind=MENTION_LINK", reader), 2, 200, 0, 1, true)
+	aliasRow, ok := overlayItemsRowByKey(workingLinks.Items, "MENTION_LINK:"+aliasLinkID)
+	if !ok || aliasRow.Redacted == nil || !*aliasRow.Redacted || aliasRow.Item.MentionLink == nil ||
+		aliasRow.Item.MentionLink.LeftMentionID != "[REDACTED]" || aliasRow.Item.MentionLink.RightMentionID != otherID {
+		t.Fatalf("working mention link did not mask alias endpoint: %+v", aliasRow)
+	}
+	committedClaim := readOverlayItemsPage(t, overlayItemsGET(t, api, path, "?kind=CLAIM", reader), 1, 200, 0, 1, false)
+	if row := committedClaim.Items[0]; row.Redacted == nil || *row.Redacted || row.Item.Claim == nil ||
+		!slices.Equal(row.Item.Claim.ArgMentionIDs, []string{aliasID, itemsVaultEntity, "label:alias"}) {
+		t.Fatalf("committed claim without SAME_AS changed the readable alias: %+v", row)
+	}
+	committedLinks := readOverlayItemsPage(t, overlayItemsGET(t, api, path, "?kind=MENTION_LINK", reader), 1, 200, 0, 1, false)
+	if row := committedLinks.Items[0]; row.Redacted == nil || *row.Redacted || row.Item.MentionLink == nil ||
+		row.Item.MentionLink.LeftMentionID != aliasID || row.Item.MentionLink.RightMentionID != otherID {
+		t.Fatalf("committed mention link without SAME_AS changed the readable alias: %+v", row)
+	}
+}
+
+func overlayItemsRowByKey(rows []overlayItemsRow, key string) (overlayItemsRow, bool) {
+	for _, row := range rows {
+		if row.Key == key {
+			return row, true
+		}
+	}
+	return overlayItemsRow{}, false
+}
+
+func TestOverlayItemsAPI_LocalCitationsSurviveSynthesisFailure(t *testing.T) {
+	t.Parallel()
+	store := newOverlayStore(t)
+	os := overlayStoreFrom(store)
+	api, _ := newOverlayViewAPI(t, store, os)
+	stage6Setup(t, api, overlayViewSpace, "/vault", itemsVaultPath)
+	overlayViewGrant(t, api, adminPrincipal.IdentityID, itemsVaultPath, domain.PermAll)
+	setTestVaultFence(t, api, adminHeaders(), itemsVaultPath, true)
+	vaultObs := spaceTestObservation(itemsVaultObs, itemsVaultPath, "vault observation", adminPrincipal)
+	v2ApplyMutation(t, api, adminHeaders(), itemsVaultPath, "seed vault citation target", domain.WriteMutation{
+		Observations: []domain.Observation{vaultObs},
+	}, http.StatusOK)
+	const readerID = "user:items-citation-reader"
+	overlayViewGrant(t, api, readerID, "/", domain.PermRead)
+	reader := headersFor(protocol.PrincipalUser, readerID)
+	id := createOverlayItemsOverlay(t, api, overlayViewSpace).OverlayID
+	path := overlayAPIPath + "/" + id
+	const localA, localB, incompleteClaim = "obs-items-local-a", "obs-items-local-b", "claim-items-incomplete"
+	obsA := spaceTestObservation(localA, overlayViewSpace, "local observation A", adminPrincipal)
+	obsB := spaceTestObservation(localB, overlayViewSpace, "local observation B", adminPrincipal)
+	obsB.CitesObsIDs = []string{localA, itemsVaultObs}
+	incomplete := spaceTestClaim(incompleteClaim, localA, "items_undefined_predicate", []string{"person:items-incomplete-local"}, domain.PolarityPositive, adminPrincipal)
+	overlayViewBatch(t, api, path, 0, true, []domain.OverlayItem{
+		{Kind: domain.ItemObservation, Observation: &obsA},
+		{Kind: domain.ItemObservation, Observation: &obsB},
+		{Kind: domain.ItemClaim, Claim: &incomplete},
+	})
+	res := overlayItemsGET(t, api, path, "?kind=OBSERVATION&include_working=true", reader)
+	page := readOverlayItemsPage(t, res, 2, 200, 0, 0, true)
+	requireOverlayItemsKeys(t, page, "OBSERVATION:"+localA, "OBSERVATION:"+localB)
+	rowA, _ := overlayItemsRowByKey(page.Items, "OBSERVATION:"+localA)
+	if *rowA.Redacted || rowA.Item.Observation == nil || !slices.Equal(rowA.Item.Observation.CitesObsIDs, obsA.CitesObsIDs) {
+		t.Fatalf("readable local observation changed: %+v", rowA)
+	}
+	rowB, _ := overlayItemsRowByKey(page.Items, "OBSERVATION:"+localB)
+	if !*rowB.Redacted || rowB.Item.Observation == nil ||
+		!slices.Equal(rowB.Item.Observation.CitesObsIDs, []string{localA, "[REDACTED]"}) {
+		t.Fatalf("local citation was not preserved with only the vault citation masked: %+v", rowB)
+	}
+	if bytes.Contains(res.body, []byte(itemsVaultObs)) {
+		t.Fatalf("observation response leaked vault citation: %s", res.body)
 	}
 }

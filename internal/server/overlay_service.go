@@ -223,13 +223,28 @@ func (s *OverlayService) loadOverlayForDescription(
 	if aerr := rejectReadOnlyAgent(cat, principal, meta.SpacePath); aerr != nil {
 		return overlayAccess{}, aerr
 	}
-	if !overlayIsCreator(principal, meta) && !perm.Has(domain.PermGovern) {
+	allowed := false
+	if authCtx.Delegation != nil && principal.Kind == protocol.PrincipalAgent {
+		allowed = perm.Has(domain.PermWrite) && overlayDelegatedDescriptionOwnerAllowed(cat, authCtx.Delegation.OwnerUserID, meta)
+	} else {
+		allowed = overlayIsCreator(principal, meta) || perm.Has(domain.PermGovern)
+	}
+	if !allowed {
 		return overlayAccess{}, overlayErr(http.StatusForbidden, ErrCodeForbidden, "only overlay author or space governor may edit description")
 	}
 	if meta.Status == domain.OverlayApplied || meta.Status == domain.OverlayDiscarded {
 		return overlayAccess{}, overlayErr(http.StatusConflict, ErrCodeOverlayTerminal, "overlay is in a terminal state")
 	}
 	return overlayAccess{meta: meta, catalog: cat, perm: perm}, nil
+}
+
+func overlayDelegatedDescriptionOwnerAllowed(cat domain.CatalogState, ownerUserID string, meta domain.OverlayMeta) bool {
+	owner := protocol.CallerPrincipal{Kind: protocol.PrincipalUser, IdentityID: ownerUserID}
+	if overlayIsCreator(owner, meta) || meta.AuthorPrincipal.OnBehalfOfUser == owner.IdentityID {
+		return true
+	}
+	perm, err := domain.EffectivePermissions(cat, owner, meta.SpacePath)
+	return err == nil && perm.Has(domain.PermGovern)
 }
 
 func (s *OverlayService) detailFor(ctx context.Context, meta domain.OverlayMeta) (OverlayDetail, *overlayError) {
