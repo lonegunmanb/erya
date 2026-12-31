@@ -41,8 +41,10 @@ const baseline = ref<'base' | 'previous'>('base')
 const hideOld = ref(false)
 const deletedExpanded = ref(true)
 const deletedParagraphs = ref<string[]>([])
+const deletedPositions = ref<number[]>([])
 const editableMarkdown = ref('')
-const statusText = ref('● 已自动暂存至描图纸 · 未合入底图')
+const statusText = ref('● 暂存中 · Working Buffer 未生成 Checkpoint')
+const hydrated = ref(false)
 const errorText = ref('')
 const loading = ref(false)
 let debounceTimer: ReturnType<typeof setTimeout> | undefined
@@ -68,6 +70,9 @@ async function loadEntity(): Promise<void> {
     deletedParagraphs.value = diffOverlayText(entity.value.base_markdown ?? '', entity.value.content_markdown ?? '')
       .filter((item) => item.kind === 'deleted')
       .map((item) => item.before)
+    deletedPositions.value = diffOverlayText(entity.value.base_markdown ?? '', entity.value.content_markdown ?? '')
+      .filter((item) => item.kind === 'deleted')
+      .map((item) => item.index)
     if (currentRevision.value > 1) {
       previous.value = await api.value.getOverlayEntity(overlayId.value, entityId.value, { rev: currentRevision.value - 1, include_working: false }) as OverlayEntity
     } else {
@@ -77,6 +82,7 @@ async function loadEntity(): Promise<void> {
   } catch (error) {
     errorText.value = error instanceof Error ? error.message : '加载描图词条失败'
   } finally {
+    hydrated.value = true
     loading.value = false
   }
 }
@@ -138,11 +144,13 @@ async function revertEntity(): Promise<void> {
 
 function restoreDeleted(paragraph: string, index: number): void {
   if (readOnly.value) return
-  const paragraphs = editableMarkdown.value.split(/\n\s*\n/)
+  const paragraphs = editableMarkdown.value.split(/\n\s*\n/).filter(Boolean)
   const restored = restoreParagraph('', paragraph)
-  paragraphs.splice(index, 0, restored)
+  const insertion = Math.min(deletedPositions.value[index] ?? paragraphs.length, paragraphs.length)
+  paragraphs.splice(insertion, 0, restored)
   editableMarkdown.value = paragraphs.join('\n\n')
   deletedParagraphs.value.splice(index, 1)
+  deletedPositions.value.splice(index, 1)
   scheduleWorkingSave()
 }
 
@@ -151,7 +159,7 @@ function openExternalOverlay(): void {
 }
 
 watch(editableMarkdown, () => {
-  if (mode.value === 'live') scheduleWorkingSave()
+  if (hydrated.value && mode.value === 'live') scheduleWorkingSave()
 })
 onMounted(loadEntity)
 onUnmounted(() => { if (debounceTimer) clearTimeout(debounceTimer) })
@@ -194,12 +202,12 @@ onUnmounted(() => { if (debounceTimer) clearTimeout(debounceTimer) })
               <div class="del-marker">⊘ 已删除 {{ deletedParagraphs.length }} 段
                 <span><button type="button" @click="deletedExpanded = !deletedExpanded">[{{ deletedExpanded ? '收起' : '展开查看' }}]</button></span>
               </div>
-              <div v-if="deletedExpanded" class="del-ghost-block">
-                <span>{{ deletedParagraphs[0] }}</span><button type="button" @click="restoreDeleted(deletedParagraphs[0], 0)">[恢复此段]</button>
-              </div>
+              <template v-if="deletedExpanded"><div v-for="(paragraph, index) in deletedParagraphs" :key="`live-deleted-${index}`" class="del-ghost-block">
+                <span>{{ paragraph }}</span><button type="button" @click="restoreDeleted(paragraph, index)">[恢复此段]</button>
+              </div></template>
             </div>
           </div>
-          <OverlayDiffPane v-else-if="mode === 'diff'" :baseline-markdown="baselineText" :current-markdown="currentText" :baseline-label="baseLabel" :current-label="`改后 (描图 v${currentRevision})`" :deleted-paragraphs="deletedExpanded ? deletedParagraphs : []" @restore-deleted="restoreDeleted" />
+          <OverlayDiffPane v-else-if="mode === 'diff'" :baseline-markdown="baselineText" :current-markdown="currentText" :baseline-label="baseLabel" :current-label="`改后 (描图 v${currentRevision})`" :deleted-paragraphs="deletedParagraphs" :deleted-expanded="deletedExpanded" @toggle-deleted="deletedExpanded = !deletedExpanded" @restore-deleted="restoreDeleted" />
           <textarea v-else v-model="editableMarkdown" class="source-editor" :readonly="readOnly" data-testid="overlay-source" />
           <div class="tracing-watermark">TRACING OVERLAY · {{ overlayId }} · v{{ currentRevision }} · 不影响底图</div>
         </div>
@@ -210,7 +218,7 @@ onUnmounted(() => { if (debounceTimer) clearTimeout(debounceTimer) })
         </footer>
         <p v-if="errorText" class="error-text" role="alert">{{ errorText }}</p>
       </section>
-      <aside class="insp-col" data-testid="overlay-inspector"><header>描图改动与依据检视</header><div>词条版本基线 · 底图 v{{ entity.base_version ?? 0 }}</div><div>叠影状态 · {{ entity.overlay_status ?? 'MODIFIED' }}</div></aside>
+      <aside class="insp-col" data-testid="overlay-inspector"><header>描图改动与依据检视</header><div>词条版本基线 · 底图 v{{ entity.base_version ?? 0 }}</div><div>叠影状态 · {{ entity.overlay_status ?? 'MODIFIED' }}</div><div v-if="entity.in_overlay_space === false" class="inspector-readonly">只读提示：词条不在当前描图空间，当前仅提供只读参照。</div></aside>
     </div>
   </section>
 </template>

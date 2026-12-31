@@ -8,16 +8,19 @@ const props = withDefaults(defineProps<{
   baselineLabel?: string
   currentLabel?: string
   deletedParagraphs?: string[]
+  deletedExpanded?: boolean
 }>(), {
   baselineMarkdown: '',
   currentMarkdown: '',
   baselineLabel: '改前 (底图)',
   currentLabel: '改后 (描图)',
   deletedParagraphs: () => [],
+  deletedExpanded: true,
 })
 
 const emit = defineEmits<{
   (event: 'restore-deleted', paragraph: string, index: number): void
+  (event: 'toggle-deleted'): void
 }>()
 
 const paragraphs = computed<ParagraphDiff[]>(() => diffOverlayText(props.baselineMarkdown, props.currentMarkdown))
@@ -59,11 +62,11 @@ function renderTokens(tokens: OverlayDiffToken[]): string {
       <div v-else-if="paragraph.kind === 'deleted'" class="diff-line-del">- {{ renderTokens(paragraph.inline.before) }}</div>
     </div>
     <div v-if="deletedParagraphs.length" class="deleted-ghosts">
-      <div class="del-marker">⊘ 已删除 {{ deletedParagraphs.length }} 段</div>
-      <div v-for="(paragraph, index) in deletedParagraphs" :key="`deleted-${index}`" class="del-ghost-block">
+      <div class="del-marker">⊘ 已删除 {{ deletedParagraphs.length }} 段 <button type="button" class="toggle-deleted" @click="emit('toggle-deleted')">[{{ deletedExpanded ? '收起' : '展开查看' }}]</button></div>
+      <template v-if="deletedExpanded"><div v-for="(paragraph, index) in deletedParagraphs" :key="`deleted-${index}`" class="del-ghost-block">
         <span>{{ paragraph }}</span>
         <button type="button" class="restore-deleted" @click="emit('restore-deleted', paragraph, index)">[恢复此段]</button>
-      </div>
+      </div></template>
     </div>
   </section>
 </template>
