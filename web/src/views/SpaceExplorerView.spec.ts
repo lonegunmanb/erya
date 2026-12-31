@@ -356,7 +356,7 @@ describe('SpaceExplorerView', () => {
     ])
   })
 
-  it('renders all 5 center tabs including claims pagination, permissions, and reused settings panel', async () => {
+  it('renders all 7 center tabs including overlays, claims pagination, permissions, and reused settings panel', async () => {
     const api = new FakeSpaceApi(makeCatalog())
     api.claims = Array.from({ length: 25 }, (_, index) => ({
       id: `claim:${index}`,
@@ -373,6 +373,7 @@ describe('SpaceExplorerView', () => {
       '⬡ 实体列表',
       '◇ 声明与关系',
       'λ 推理规则',
+      '◫ 描图纸 (0)',
       '■ 人类用户权限',
       '▲ AI 助手权限',
       '⚙ 目录设置',

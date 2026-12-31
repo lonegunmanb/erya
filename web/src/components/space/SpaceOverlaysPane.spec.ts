@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { defineComponent, h, nextTick } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { resetSessionState, sessionState } from '../../api/session'
 import type { OverlayApi, OverlayMeta } from '../../api/overlay'
 import SpaceExplorerView from '../../views/SpaceExplorerView.vue'
 import { FakeSpaceApi, makeCatalog } from '../../views/spaceExplorerHarness'
@@ -17,6 +18,7 @@ afterEach(() => {
   for (const wrapper of mounted.splice(0)) wrapper.unmount()
   resetOverlayState()
   resetWorkspaceState()
+  resetSessionState()
   document.body.innerHTML = ''
   vi.restoreAllMocks()
 })
@@ -92,7 +94,7 @@ describe('SpaceOverlaysPane', () => {
     expect(wrapper.props()).toMatchObject({ spacePath: '/markets/us-sec', defaultEntityId: 'company:acme' })
   })
 
-  it.skip('space_overlays_pane_renders_counts_filters_card_contract_and_routes', async () => {
+  it('space_overlays_pane_renders_counts_filters_card_contract_and_routes', async () => {
     const rows = [
       overlay({
         overlay_id: 'ov-draft', title: 'SEC 草稿', status: 'DRAFT', current_rev: 1,
@@ -109,7 +111,6 @@ describe('SpaceOverlaysPane', () => {
     const { wrapper } = mountPane(rows, undefined, router)
     await flushPromises()
 
-    // PENDING_IMPL: pane content owns these five counts; the parent tab is asserted by a separate explorer integration test.
     expect(wrapper.get('[data-testid="overlay-filter-all"]').text()).toContain('全部 (4)')
     expect(wrapper.get('[data-testid="overlay-filter-draft"]').text()).toContain('草稿 (1)')
     expect(wrapper.get('[data-testid="overlay-filter-pending"]').text()).toContain('待审批 (1)')
@@ -151,18 +152,21 @@ describe('SpaceOverlaysPane', () => {
     expect(wrapper.get('[data-testid="overlay-card-ov-discarded"]').classes()).toContain('overlay-card--discarded-inset')
 
     await wrapper.get('[data-testid="overlay-enter-graph-ov-draft"]').trigger('click')
+    await flushPromises()
     expect(router.currentRoute.value.fullPath).toBe('/graph?space=%2Fmarkets%2Fus-sec&overlay=ov-draft')
     await router.push('/space?overlay=ov-draft')
     await wrapper.get('[data-testid="overlay-edit-wiki-ov-draft"]').trigger('click')
+    await flushPromises()
     expect(router.currentRoute.value.fullPath).toBe('/wiki/company%3Aacme?overlay=ov-draft')
     for (const id of ['ov-applied', 'ov-discarded']) {
       await wrapper.get(`[data-testid="overlay-archive-${id}"]`).trigger('click')
+      await flushPromises()
       expect(router.currentRoute.value.fullPath).toBe(`/graph?space=%2Fmarkets%2Fus-sec&overlay=${id}`)
       await router.push('/space?overlay=ov-draft')
     }
   })
 
-  it.skip('routes wiki edit to the deterministic fallback and selects the directory', async () => {
+  it('routes wiki edit to the deterministic fallback and selects the directory', async () => {
     const router = await createRouterFixture()
     const listOverlays = vi.fn().mockResolvedValue([
       overlay({ overlay_id: 'ov-empty', title: '无实体描图纸', space_path: '/markets/empty', default_entity_id: '' }),
@@ -173,18 +177,17 @@ describe('SpaceOverlaysPane', () => {
     }))
     await flushPromises()
 
-    // PENDING_IMPL: the real row/action is present before asserting the no-entity fallback.
     await wrapper.get('[data-testid="overlay-edit-wiki-ov-empty"]').trigger('click')
+    await flushPromises()
     expect(router.currentRoute.value.fullPath).toBe('/wiki?overlay=ov-empty')
     expect(workspaceState.selectedSpacePath).toBe('/markets/empty')
   })
 
-  it.skip('shows the successful empty-directory state and delegates its create action', async () => {
+  it('shows the successful empty-directory state and delegates its create action', async () => {
     const spy = vi.spyOn(overlayStore, 'openCreateOverlayModal')
     const { wrapper } = mountPane([])
     await flushPromises()
 
-    // PENDING_IMPL: a resolved empty list is distinct from filtered-empty and 503 states.
     expect(wrapper.text()).toContain('本目录尚无描图纸')
     expect(wrapper.find('[data-testid="empty-create-overlay"]').exists()).toBe(true)
     await wrapper.get('[data-testid="empty-create-overlay"]').trigger('click')
@@ -193,11 +196,10 @@ describe('SpaceOverlaysPane', () => {
     expect(wrapper.text()).not.toContain('描图纸服务暂不可用')
   })
 
-  it.skip('shows filtered-empty with reset and keeps 503 degradation separate', async () => {
+  it('shows filtered-empty with reset and keeps 503 degradation separate', async () => {
     const rows = [overlay({ overlay_id: 'ov-draft', status: 'DRAFT' })]
     const filtered = mountPane(rows)
     await flushPromises()
-    // PENDING_IMPL: zero-count status interaction reaches the filtered-empty recovery control.
     await filtered.wrapper.get('[data-testid="overlay-filter-applied"]').trigger('click')
     expect(filtered.wrapper.text()).toContain('当前状态筛选下无匹配项')
     expect(filtered.wrapper.find('[data-testid="overlay-reset-filter"]').exists()).toBe(true)
@@ -210,17 +212,15 @@ describe('SpaceOverlaysPane', () => {
     }))
     const degraded = mountPane(unavailable)
     await flushPromises()
-    // PENDING_IMPL: only the rejected-store degradation copy is shown for a 503 response.
     expect(degraded.wrapper.text()).toContain('描图纸服务暂不可用')
     expect(degraded.wrapper.text()).not.toContain('本目录尚无描图纸')
     expect(degraded.wrapper.find('[data-testid="empty-create-overlay"]').exists()).toBe(false)
   })
 
-  it.skip('delegates toolbar create exactly once without mounting a duplicate modal', async () => {
+  it('delegates toolbar create exactly once without mounting a duplicate modal', async () => {
     const spy = vi.spyOn(overlayStore, 'openCreateOverlayModal')
     const { wrapper } = mountPane([overlay()])
     await flushPromises()
-    // PENDING_IMPL: toolbar action is the pane entrypoint and the modal remains App-owned.
     await wrapper.get('[data-testid="create-overlay-button"]').trigger('click')
     expect(spy).toHaveBeenCalledTimes(1)
     expect(spy).toHaveBeenCalledWith('/markets/us-sec')
@@ -233,7 +233,7 @@ describe('SpaceOverlaysPane', () => {
     // Probe 3: rendered cards, filter IDs, routes, and independent API call arguments are the oracles.
     // Probe 4: a late /a completion and 503 failure cannot replace the newer /b projection.
     // Probe 5: the typed listOverlays seam and real Vue Router navigation are used together.
-    it.skip('ignores a late /a response after switching to /b, including colliding IDs', async () => {
+    it('ignores a late /a response after switching to /b, including colliding IDs', async () => {
       let resolveA!: (value: OverlayMeta[]) => void
       const listOverlays = vi.fn(({ space_path }: { space_path?: string }) => {
         if (space_path === '/a') return new Promise<OverlayMeta[]>((resolve) => { resolveA = resolve })
@@ -248,7 +248,6 @@ describe('SpaceOverlaysPane', () => {
 
       resolveA([overlay({ overlay_id: 'same-id', title: 'stale A row', space_path: '/a' })])
       await flushPromises()
-      // PENDING_IMPL: the newer directory remains visible after the old request completes.
       expect(listOverlays).toHaveBeenCalledWith({ space_path: '/a' })
       expect(listOverlays).toHaveBeenCalledWith({ space_path: '/b' })
       expect(wrapper.text()).toContain('B result')
@@ -256,8 +255,11 @@ describe('SpaceOverlaysPane', () => {
     })
   })
 
-  it.skip('keeps the complete ordered explorer tab contract and preserves overlay on openEntityWiki', async () => {
+  it('keeps the complete ordered explorer tab contract and preserves overlay on openEntityWiki', async () => {
     const api = new FakeSpaceApi(makeCatalog())
+    sessionState.authenticated = true
+    sessionState.identityId = 'user:alice'
+    sessionState.principalKind = 'HUMAN'
     const router = await createRouterFixture('/space?overlay=ov-route')
     const wrapper = track(mount(SpaceExplorerView, {
       props: { api, initialSpacePath: '/org/research' },
@@ -271,7 +273,6 @@ describe('SpaceOverlaysPane', () => {
     }))
     await flushPromises()
 
-    // PENDING_IMPL: parent owns the active count and exact tab order; the catalog row is a real person:e1 fixture.
     const tabLabels = wrapper.findAll('[data-testid^="tab-"]').map((tab) => [tab.attributes('data-testid'), tab.text().trim()])
     expect(tabLabels).toEqual([
       ['tab-entities', '⬡ 实体列表'],
@@ -289,7 +290,7 @@ describe('SpaceOverlaysPane', () => {
     await flushPromises()
     await routed.get('[data-testid="entity-row-person:e1"]').trigger('dblclick')
     await nextTick()
-    // PENDING_IMPL: openEntityWiki carries the existing overlay query through entity navigation.
+    await flushPromises()
     expect(router.currentRoute.value.query.overlay).toBe('ov-route')
   })
 
