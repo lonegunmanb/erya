@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -94,8 +97,6 @@ func TestURLGuard_AllowsPublicURLs(t *testing.T) {
 			t.Parallel()
 			parsed, gotIPs, err := ingest.ValidateExternalURL(t.Context(), tc.raw, tc.resolver)
 			t.Logf("validator returned URL %v, addresses %v, error %v", parsed, gotIPs, err)
-			// PENDING_IMPL: valid URLs retain their authority and return every normalized public IP.
-			t.Skip("pending implementation in next worker")
 			if err != nil || parsed == nil || parsed.String() != tc.raw {
 				t.Fatalf("ValidateExternalURL(%q) = %v, %v; want the original URL", tc.raw, parsed, err)
 			}
@@ -158,20 +159,286 @@ func TestURLGuard_BlocksNonPublicAddresses(t *testing.T) {
 			t.Run("literal", func(t *testing.T) {
 				_, _, err := ingest.ValidateExternalURL(t.Context(), "http://"+literalHost+"/", fixtureResolver(nil))
 				t.Logf("literal validation returned %v", err)
-				// PENDING_IMPL: a forbidden literal returns the contract sentinel.
-				t.Skip("pending implementation in next worker")
 				assertForbiddenURL(t, err)
 			})
 			t.Run("dns_answer", func(t *testing.T) {
 				resolver := fixtureResolver(map[string][]netip.Addr{"address.example.test": ips(tc.addr)})
 				_, _, err := ingest.ValidateExternalURL(t.Context(), "https://address.example.test/", resolver)
 				t.Logf("DNS answer validation returned %v", err)
-				// PENDING_IMPL: DNS answers are subject to the same address rules as literals.
-				t.Skip("pending implementation in next worker")
 				assertForbiddenURL(t, err)
 			})
 		})
 	}
+}
+
+func TestURLGuard_BlocksNonGlobalIPv6Ranges(t *testing.T) {
+	t.Parallel()
+	for _, addr := range []string{
+		"100:0:0:1::1",
+		"3fff::1",
+		"5f00::1",
+		"4000::1",
+		"2001:100::1",
+	} {
+		t.Run(addr, func(t *testing.T) {
+			t.Parallel()
+			t.Run("literal", func(t *testing.T) {
+				_, _, err := ingest.ValidateExternalURL(t.Context(), "http://["+addr+"]/", fixtureResolver(nil))
+				t.Logf("literal %s validation returned %v", addr, err)
+				assertForbiddenURL(t, err)
+			})
+			t.Run("hostname_public_a_plus_aaaa", func(t *testing.T) {
+				const host = "ipv6-range.example.test"
+				resolver := fixtureResolver(map[string][]netip.Addr{
+					host: ips(publicIPv4, addr),
+				})
+				_, _, err := ingest.ValidateExternalURL(t.Context(), "https://"+host+"/", resolver)
+				t.Logf("hostname with A %s and AAAA %s validation returned %v", publicIPv4, addr, err)
+				assertForbiddenURL(t, err)
+
+				_, transport := newURLGuardTestClient(t, resolver)
+				attempt, dialErr := observeGuardDial(t.Context(), transport.DialContext, "tcp", host+":443")
+				t.Logf("dial for hostname with AAAA %s attempted %q and returned %v", addr, attempt, dialErr)
+				assertForbiddenURL(t, dialErr)
+				if attempt != "" {
+					t.Errorf("dial attempted %q for forbidden AAAA %s; want no connection attempt", attempt, addr)
+				}
+			})
+		})
+	}
+}
+
+func TestURLGuard_AllowsGloballyReachableIPv6Exceptions(t *testing.T) {
+	t.Parallel()
+	for _, addr := range []string{
+		publicIPv6,
+		"2001:1::1",
+		"2001:1::2",
+		"2001:1::3",
+		"2001:3::1",
+		"2001:4:112::1",
+		"2001:30::1",
+	} {
+		t.Run(addr, func(t *testing.T) {
+			t.Parallel()
+			resolver := fixtureResolver(map[string][]netip.Addr{"allowed.example.test": ips(addr)})
+			_, got, err := ingest.ValidateExternalURL(t.Context(), "https://allowed.example.test/", resolver)
+			t.Logf("allowed IPv6 %s validation returned %v, %v", addr, got, err)
+			if err != nil {
+				t.Fatalf("ValidateExternalURL(%s) returned %v; want the address allowed", addr, err)
+			}
+			if !slices.Equal(got, ips(addr)) {
+				t.Errorf("approved addresses = %v; want %v", got, ips(addr))
+			}
+		})
+	}
+}
+
+func TestURLGuard_RejectsPartialResolverResults(t *testing.T) {
+	t.Parallel()
+	const host = "partial.example.test"
+	resolver := resolverFunc(func(context.Context, string, string) ([]netip.Addr, error) {
+		return ips(publicIPv4), errors.New("AAAA lookup SERVFAIL")
+	})
+	_, _, err := ingest.ValidateExternalURL(t.Context(), "https://"+host+"/", resolver)
+	t.Logf("partial resolver validation returned %v", err)
+	assertForbiddenURL(t, err)
+
+	_, transport := newURLGuardTestClient(t, resolver)
+	attempt, dialErr := observeGuardDial(t.Context(), transport.DialContext, "tcp", host+":443")
+	t.Logf("partial resolver dial attempted %q and returned %v", attempt, dialErr)
+	assertForbiddenURL(t, dialErr)
+	if attempt != "" {
+		t.Errorf("dial attempted %q after partial resolver error; want no connection attempt", attempt)
+	}
+}
+
+func TestURLGuard_StrictResolverDNSPolicy(t *testing.T) {
+	t.Parallel()
+	const host = "dual.example.test"
+
+	t.Run("servfail_aaaa_rejected_without_dial", func(t *testing.T) {
+		t.Parallel()
+		fixture := startURLGuardDNSFixture(t, true)
+		resolver := ingest.NewStrictHostResolver(fixture.dial)
+		_, _, err := ingest.ValidateExternalURL(t.Context(), "https://"+host+"/", resolver)
+		t.Logf("public A plus AAAA SERVFAIL validation returned %v after %d DNS queries", err, fixture.queries.Load())
+		assertForbiddenURL(t, err)
+
+		_, transport := newURLGuardTestClient(t, resolver)
+		attempt, dialErr := observeGuardConnect(t.Context(), transport.DialContext, "tcp", host+":443")
+		t.Logf("public A plus AAAA SERVFAIL dial attempted %q and returned %v", attempt, dialErr)
+		assertForbiddenURL(t, dialErr)
+		if attempt != "" {
+			t.Errorf("dial attempted %q after partial DNS failure; want no connection attempt", attempt)
+		}
+	})
+
+	t.Run("authoritative_aaaa_nodata_returns_public_a", func(t *testing.T) {
+		t.Parallel()
+		fixture := startURLGuardDNSFixture(t, false)
+		resolver := ingest.NewStrictHostResolver(fixture.dial)
+		_, got, err := ingest.ValidateExternalURL(t.Context(), "https://"+host+"/", resolver)
+		t.Logf("public A plus AAAA NODATA returned %v, %v after %d DNS queries", got, err, fixture.queries.Load())
+		if err != nil {
+			t.Fatalf("ValidateExternalURL returned %v; want the public A accepted", err)
+		}
+		if !slices.Equal(got, ips(publicIPv4)) {
+			t.Errorf("approved addresses = %v; want exactly %v", got, ips(publicIPv4))
+		}
+	})
+}
+
+const (
+	urlGuardDNSA    = 1
+	urlGuardDNSAAAA = 28
+	urlGuardDNSTTL  = 60
+)
+
+type urlGuardDNSFixture struct {
+	udpAddr      string
+	tcpAddr      string
+	servfailAAAA bool
+	queries      atomic.Int32
+}
+
+func startURLGuardDNSFixture(t *testing.T, servfailAAAA bool) *urlGuardDNSFixture {
+	t.Helper()
+	udpConn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("start local UDP DNS fixture: %v", err)
+	}
+	tcpListener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		_ = udpConn.Close()
+		t.Fatalf("start local TCP DNS fixture: %v", err)
+	}
+	fixture := &urlGuardDNSFixture{
+		udpAddr:      udpConn.LocalAddr().String(),
+		tcpAddr:      tcpListener.Addr().String(),
+		servfailAAAA: servfailAAAA,
+	}
+	var loops, workers sync.WaitGroup
+	loops.Add(2)
+	go func() {
+		defer loops.Done()
+		buf := make([]byte, 4096)
+		for {
+			n, peer, readErr := udpConn.ReadFrom(buf)
+			if readErr != nil {
+				return
+			}
+			fixture.queries.Add(1)
+			response, ok := buildURLGuardDNSResponse(buf[:n], fixture.servfailAAAA)
+			if ok {
+				_, _ = udpConn.WriteTo(response, peer)
+			}
+		}
+	}()
+	go func() {
+		defer loops.Done()
+		for {
+			conn, acceptErr := tcpListener.Accept()
+			if acceptErr != nil {
+				return
+			}
+			workers.Add(1)
+			go func(conn net.Conn) {
+				defer workers.Done()
+				defer func() { _ = conn.Close() }()
+				var length [2]byte
+				if _, readErr := io.ReadFull(conn, length[:]); readErr != nil {
+					return
+				}
+				query := make([]byte, binary.BigEndian.Uint16(length[:]))
+				if _, readErr := io.ReadFull(conn, query); readErr != nil {
+					return
+				}
+				fixture.queries.Add(1)
+				response, ok := buildURLGuardDNSResponse(query, fixture.servfailAAAA)
+				if !ok {
+					return
+				}
+				binary.BigEndian.PutUint16(length[:], uint16(len(response)))
+				frame := append(length[:], response...)
+				if _, writeErr := conn.Write(frame); writeErr != nil {
+					return
+				}
+			}(conn)
+		}
+	}()
+	t.Cleanup(func() {
+		_ = udpConn.Close()
+		_ = tcpListener.Close()
+		loops.Wait()
+		workers.Wait()
+	})
+	return fixture
+}
+
+func (f *urlGuardDNSFixture) dial(ctx context.Context, network, _ string) (net.Conn, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if network == "tcp" {
+		return net.Dial("tcp", f.tcpAddr)
+	}
+	addr, err := net.ResolveUDPAddr("udp", f.udpAddr)
+	if err != nil {
+		return nil, err
+	}
+	return net.DialUDP("udp", nil, addr)
+}
+
+func buildURLGuardDNSResponse(query []byte, servfailAAAA bool) ([]byte, bool) {
+	if len(query) < 12 || binary.BigEndian.Uint16(query[4:6]) != 1 {
+		return nil, false
+	}
+	questionEnd := 12
+	for questionEnd < len(query) {
+		labelLen := int(query[questionEnd])
+		questionEnd++
+		if labelLen == 0 {
+			break
+		}
+		if labelLen > 63 || questionEnd+labelLen > len(query) {
+			return nil, false
+		}
+		questionEnd += labelLen
+	}
+	if questionEnd+4 > len(query) {
+		return nil, false
+	}
+	question := query[12 : questionEnd+4]
+	qtype := binary.BigEndian.Uint16(query[questionEnd : questionEnd+2])
+	flags := uint16(0x8480) | (binary.BigEndian.Uint16(query[2:4]) & 0x0100)
+	var answers uint16
+	var answer []byte
+	switch qtype {
+	case urlGuardDNSA:
+		answers = 1
+		addr4 := netip.MustParseAddr(publicIPv4).As4()
+		answer = []byte{
+			0xc0, 0x0c,
+			0x00, urlGuardDNSA,
+			0x00, 0x01,
+			0x00, 0x00, 0x00, urlGuardDNSTTL,
+			0x00, 0x04,
+		}
+		answer = append(answer, addr4[:]...)
+	case urlGuardDNSAAAA:
+		if servfailAAAA {
+			flags |= 0x0002
+		}
+	}
+	response := make([]byte, 12, 12+len(question)+len(answer))
+	binary.BigEndian.PutUint16(response[0:2], binary.BigEndian.Uint16(query[0:2]))
+	binary.BigEndian.PutUint16(response[2:4], flags)
+	binary.BigEndian.PutUint16(response[4:6], 1)
+	binary.BigEndian.PutUint16(response[6:8], answers)
+	response = append(response, question...)
+	response = append(response, answer...)
+	return response, true
 }
 
 func TestURLGuard_BlocksMalformedURLs(t *testing.T) {
@@ -213,8 +480,6 @@ func assertURLGuardSyntaxRejection(t *testing.T, raw string) {
 	})
 	_, _, err := ingest.ValidateExternalURL(t.Context(), raw, resolver)
 	t.Logf("invalid URL validation returned %v; DNS lookups = %d", err, calls.Load())
-	// PENDING_IMPL: malformed or unsupported URLs are rejected before DNS.
-	t.Skip("pending implementation in next worker")
 	assertForbiddenURL(t, err)
 	if got := calls.Load(); got != 0 {
 		t.Errorf("DNS lookups for %q = %d; want none", raw, got)
@@ -246,8 +511,6 @@ func TestURLGuard_RejectsUnsafeDNSResults(t *testing.T) {
 			resolver := fixtureResolver(map[string][]netip.Addr{"mixed.example.test": tc.ips})
 			_, _, err := ingest.ValidateExternalURL(t.Context(), "https://mixed.example.test/", resolver)
 			t.Logf("DNS answer validation returned %v", err)
-			// PENDING_IMPL: missing or individually forbidden answers invalidate the whole URL.
-			t.Skip("pending implementation in next worker")
 			assertForbiddenURL(t, err)
 		})
 	}
@@ -287,8 +550,6 @@ func TestURLGuard_RedirectTargets(t *testing.T) {
 			if hits.Load() < 1 {
 				t.Fatalf("fixture origin was not reached: %v", err)
 			}
-			// PENDING_IMPL: follow the public hop and reject the unsafe hop before sending it.
-			t.Skip("pending implementation in next worker")
 			assertForbiddenURL(t, err)
 			if got := hits.Load(); got != 2 {
 				t.Errorf("requests seen by fixture = %d; want only the origin and the public hop", got)
@@ -323,8 +584,6 @@ func TestURLGuard_RedirectHopLimit(t *testing.T) {
 				t.Fatalf("fixture origin was not reached: %v", err)
 			}
 			t.Logf("client returned status %d, error %v, after %d fixture requests", status, err, hits.Load())
-			// PENDING_IMPL: permit five redirects and reject the sixth before sending it.
-			t.Skip("pending implementation in next worker")
 			if redirects == 5 && (status != http.StatusNoContent || err != nil) {
 				t.Errorf("five redirects: status = %d, error = %v; want a successful final response", status, err)
 			}
@@ -359,6 +618,9 @@ func newURLGuardTestClient(t *testing.T, resolver ingest.HostResolver) (*http.Cl
 	transport, ok := client.Transport.(*http.Transport)
 	if !ok || transport == nil || transport.DialContext == nil {
 		t.Fatalf("client transport = %T; want an HTTP transport with DialContext", client.Transport)
+	}
+	if transport.MaxIdleConns <= 0 || transport.IdleConnTimeout <= 0 {
+		t.Errorf("client transport idle pool is unbounded: MaxIdleConns=%d IdleConnTimeout=%s", transport.MaxIdleConns, transport.IdleConnTimeout)
 	}
 	t.Cleanup(client.CloseIdleConnections)
 	return client, transport
@@ -421,8 +683,6 @@ func testURLGuardProxyImmunity(t *testing.T) {
 	_, httpErr := getURLGuardStatus(t, client, metadataURL)
 	_, httpsErr := getURLGuardStatus(t, client, "https://169.254.169.254/")
 	t.Logf("HTTP returned %v; HTTPS returned %v", httpErr, httpsErr)
-	// PENDING_IMPL: both schemes reject metadata without choosing an environment proxy.
-	t.Skip("pending implementation in next worker")
 	assertForbiddenURL(t, httpErr)
 	assertForbiddenURL(t, httpsErr)
 	if transport.Proxy != nil || wrongDestination.Load() {
@@ -449,8 +709,6 @@ func testURLGuardRebinding(t *testing.T) {
 	rebinding.Store(true)
 	attempt, err := observeGuardDial(t.Context(), transport.DialContext, "tcp", host+":80")
 	t.Logf("preflight returned %v, %v after %d lookups; dial attempted %q, returned %v", firstIPs, firstErr, preflightLookups, attempt, err)
-	// PENDING_IMPL: the first lookup approves a public IP; the dial re-resolves and refuses to connect.
-	t.Skip("pending implementation in next worker")
 	if firstErr != nil || !slices.Equal(firstIPs, ips(publicIPv4)) || preflightLookups < 1 {
 		t.Errorf("preflight = %v, %v, %d lookups; want the public answer from DNS", firstIPs, firstErr, preflightLookups)
 	}
@@ -465,16 +723,27 @@ var errObservedDial = errors.New("fixture stopped real network dial")
 type guardDialFunc func(context.Context, string, string) (net.Conn, error)
 
 func observeGuardDial(ctx context.Context, dial guardDialFunc, network, address string) (target string, err error) {
+	return observeGuardDialTrace(ctx, dial, network, address, true)
+}
+
+func observeGuardConnect(ctx context.Context, dial guardDialFunc, network, address string) (target string, err error) {
+	return observeGuardDialTrace(ctx, dial, network, address, false)
+}
+
+func observeGuardDialTrace(ctx context.Context, dial guardDialFunc, network, address string, stopOnDNS bool) (target string, err error) {
 	// The standard dialer calls these hooks before lookup/connection I/O.
 	// Unwind the single dial here so even a regression cannot send packets.
 	stop := func(value string) {
 		target = value
 		panic(errObservedDial)
 	}
-	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
-		DNSStart:     func(info httptrace.DNSStartInfo) { stop("DNS:" + info.Host) },
+	trace := &httptrace.ClientTrace{
 		ConnectStart: func(_, addr string) { stop(addr) },
-	})
+	}
+	if stopOnDNS {
+		trace.DNSStart = func(info httptrace.DNSStartInfo) { stop("DNS:" + info.Host) }
+	}
+	ctx = httptrace.WithClientTrace(ctx, trace)
 	defer func() {
 		if caught := recover(); caught != nil {
 			if caughtErr, ok := caught.(error); !ok || !errors.Is(caughtErr, errObservedDial) {
@@ -509,8 +778,6 @@ func testURLGuardPinnedDial(t *testing.T) {
 			_, transport := newURLGuardTestClient(t, resolver)
 			got, err := observeGuardDial(t.Context(), transport.DialContext, "tcp", host+":8443")
 			t.Logf("dial attempted %q and returned %v", got, err)
-			// PENDING_IMPL: the socket dial uses the approved IP and preserves the requested port.
-			t.Skip("pending implementation in next worker")
 			want := net.JoinHostPort(ip, "8443")
 			if !errors.Is(err, errObservedDial) || got != want {
 				t.Errorf("socket destination = %q, error = %v; want %q without system DNS", got, err, want)
@@ -554,8 +821,6 @@ func testURLGuardTLSAuthority(t *testing.T) {
 	validStatus, validErr := getURLGuardStatus(t, client, "https://example.com/article")
 	_, wrongErr := getURLGuardStatus(t, client, "https://wrong.test/article")
 	t.Logf("verified request returned status %d, error %v; wrong-name request returned %v", validStatus, validErr, wrongErr)
-	// PENDING_IMPL: the pinned connection keeps the URL authority as Host and SNI and verifies it.
-	t.Skip("pending implementation in next worker")
 	if validErr != nil || validStatus != http.StatusNoContent {
 		t.Errorf("correct name: status = %d, error = %v; want a verified HTTPS response", validStatus, validErr)
 	}
