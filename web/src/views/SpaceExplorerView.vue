@@ -8,8 +8,12 @@ import {
   setSelectedSpacePath,
   workspaceState,
 } from '../stores/workspace'
+import type { OverlayApi } from '../api/overlay'
+import { HttpOverlayApi } from '../api/overlay'
+import { loadSpaceOverlays, overlayState, routeOverlayId } from '../stores/overlay'
 import SpaceSettingsPanel from '../components/space/SpaceSettingsPanel.vue'
 import SpaceRulesPane from '../components/space/SpaceRulesPane.vue'
+import SpaceOverlaysPane from '../components/space/SpaceOverlaysPane.vue'
 import EntityExplorerTable from '../components/space/EntityExplorerTable.vue'
 import SpaceObjectKindFilter, {
   type ObjectKindFilterValue,
@@ -44,7 +48,7 @@ import type {
 } from '../api/wiki'
 import { sessionState } from '../api/session'
 
-type CenterTab = 'entities' | 'claims' | 'rules' | 'humans' | 'agents' | 'settings'
+type CenterTab = 'entities' | 'claims' | 'rules' | 'overlays' | 'humans' | 'agents' | 'settings'
 type InspectorNotice = string
 
 const props = withDefaults(
@@ -91,13 +95,26 @@ function applyRouteFocusQuery(): void {
 function openEntityWiki(entityId: string): void {
   if (!entityId) return
   if (injectedRouter) {
-    void injectedRouter.push({ name: 'wiki', params: { entityId } })
+    const overlayId = injectedRoute ? routeOverlayId(injectedRoute.query) : null
+    void injectedRouter.push({
+      name: 'wiki',
+      params: { entityId },
+      query: overlayId ? { overlay: overlayId } : {},
+    })
   }
 }
 const activeSpacePath = ref(
   hasShellSidebar ? workspaceState.selectedSpacePath : props.initialSpacePath || '/',
 )
 const activeTab = ref<CenterTab>('entities')
+const activeOverlayCount = computed(() => {
+  let count = 0
+  for (const item of overlayState.spaceOverlays) {
+    const status = typeof item.status === 'string' ? item.status.toUpperCase() : ''
+    if (status === 'DRAFT' || status === 'PENDING_REVIEW') count += 1
+  }
+  return count
+})
 const selectedObjectKind = ref<ObjectKindFilterValue>('all')
 const notice = ref<InspectorNotice>('')
 
@@ -181,6 +198,21 @@ function api(): SpaceExplorerApi {
   return fallbackApi
 }
 
+const injectedOverlayApi = inject<OverlayApi | null>('overlayApi', null)
+let fallbackOverlayApi: OverlayApi | null = null
+function overlayApi(): OverlayApi {
+  if (injectedOverlayApi) return injectedOverlayApi
+  if (!fallbackOverlayApi) fallbackOverlayApi = new HttpOverlayApi()
+  return fallbackOverlayApi
+}
+
+function refreshOverlayStore(): void {
+  if (!injectedOverlayApi) return
+  const spacePath = activeSpacePath.value.trim()
+  if (!spacePath) return
+  void loadSpaceOverlays(spacePath, overlayApi())
+}
+
 let viewEpoch = 0
 let catalogSeq = 0
 let catalogAbort: AbortController | null = null
@@ -257,6 +289,12 @@ const entities = computed<ExplorerEntity[]>(() => {
     .filter((entity) => !entity.entity_id?.startsWith('__') && !(registry[entity.entity_id]?.archived === true))
     .filter((entity) => entity.owner_space_path === activeSpacePath.value)
     .sort((a, b) => a.entity_id.localeCompare(b.entity_id))
+})
+
+const defaultOverlayEntityId = computed(() => {
+  const directoryIds = new Set(entities.value.map((entity) => entity.entity_id))
+  const selected = selectedIds.value.find((id) => directoryIds.has(id))
+  return selected ?? entities.value[0]?.entity_id ?? ''
 })
 
 const entityKindCounts = computed<Partial<Record<ObjectKindFilterValue, number>>>(() => {
@@ -2019,6 +2057,7 @@ function resetViewForSession(): void {
   claimOffset.value = 0
   claimNextOffset.value = null
   claimHasMore.value = false
+  refreshOverlayStore()
 }
 
 async function bootstrapSession(): Promise<void> {
@@ -2073,6 +2112,7 @@ watch(activeSpacePath, (path) => {
   if (!archiveView.value && activeTab.value === 'claims') {
     void loadClaims(0)
   }
+  refreshOverlayStore()
 })
 
 watch(
@@ -2348,6 +2388,17 @@ onBeforeUnmount(() => {
             type="button"
             role="tab"
             class="explorer__tab"
+            :class="{ 'explorer__tab--active': activeTab === 'overlays' }"
+            data-testid="tab-overlays"
+            :aria-selected="activeTab === 'overlays'"
+            @click="activeTab = 'overlays'"
+          >
+            ◫ 描图纸 ({{ activeOverlayCount }})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="explorer__tab"
             :class="{ 'explorer__tab--active': activeTab === 'humans' }"
             data-testid="tab-humans"
             :aria-selected="activeTab === 'humans'"
@@ -2574,6 +2625,12 @@ onBeforeUnmount(() => {
               :space-path="activeSpacePath"
               :api="api()"
               :can-govern="canGovernSpace(activeSpacePath)"
+            />
+
+            <SpaceOverlaysPane
+              v-else-if="activeTab === 'overlays'"
+              :space-path="activeSpacePath"
+              :default-entity-id="defaultOverlayEntityId"
             />
 
             <MemberPermissionsPane

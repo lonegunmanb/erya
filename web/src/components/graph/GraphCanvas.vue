@@ -28,6 +28,27 @@ export interface GraphNodeStage7Meta {
   pendingAction?: 'create' | 'archive'
 }
 
+export type OverlayDiffState = 'BASE_UNCHANGED' | 'ADDED' | 'MODIFIED' | 'REMOVED'
+
+export interface OverlayNodeDiffMeta {
+  state: OverlayDiffState
+  commentCount?: number
+  ownerSpacePath?: string
+  label?: string
+}
+
+export interface OverlayEdgeDiffMeta {
+  state: OverlayDiffState
+  commentCount?: number
+}
+
+export interface OverlayDiffSummary {
+  addedEntities: number
+  addedClaims: number
+  addedRelations: number
+  removedRelations: number
+}
+
 const props = withDefaults(
   defineProps<{
     layout: LayoutState
@@ -35,6 +56,16 @@ const props = withDefaults(
     statusFilter?: GraphStatusFilter
     hiddenKinds?: ReadonlyArray<GraphGlyphKind>
     nodeMetaById?: Record<string, GraphNodeStage7Meta>
+    overlayMode?: boolean
+    overlayId?: string
+    overlayVersion?: number
+    overlayDiffOnly?: boolean
+    overlayNodeDiff?: Record<string, OverlayNodeDiffMeta>
+    overlayEdgeDiff?: Record<string, OverlayEdgeDiffMeta>
+    overlaySummary?: OverlayDiffSummary
+    overlayTruncated?: boolean
+    overlayTotalChangedEntities?: number
+    overlayFoldedSuperNode?: boolean
     width?: number
     height?: number
   }>(),
@@ -43,6 +74,21 @@ const props = withDefaults(
     statusFilter: 'all',
     hiddenKinds: () => [],
     nodeMetaById: () => ({}),
+    overlayMode: false,
+    overlayId: '',
+    overlayVersion: 0,
+    overlayDiffOnly: true,
+    overlayNodeDiff: () => ({}),
+    overlayEdgeDiff: () => ({}),
+    overlaySummary: () => ({
+      addedEntities: 0,
+      addedClaims: 0,
+      addedRelations: 0,
+      removedRelations: 0,
+    }),
+    overlayTruncated: false,
+    overlayTotalChangedEntities: 0,
+    overlayFoldedSuperNode: false,
     width: 1000,
     height: 700,
   },
@@ -54,6 +100,7 @@ const emit = defineEmits<{
   collapse: [nodeId: string]
   'drag-node': [payload: { nodeId: string; x: number; y: number }]
   'drag-end': [payload: { nodeId: string; x: number; y: number; moved: boolean }]
+  'toggle-diff-only': [value: boolean]
 }>()
 
 const svgEl = ref<SVGSVGElement | null>(null)
@@ -184,6 +231,7 @@ function pendingActionOf(node: LayoutNode): 'create' | 'archive' | null {
 
 function canExpandNode(node: LayoutNode): boolean {
   if (node.kind !== 'entity' || node.opaque) return false
+  if (props.overlayMode) return false
   // Type nodes obey two-stage fanout isolation and never expose reverse-instance expansion.
   if (resolveObjectKind(node) === 'type') return false
   return true
@@ -415,6 +463,169 @@ function nodeSubLabel(node: LayoutNode): string {
   if (!primary || primary === id) return ''
   if (id.length <= 22) return id
   return `${id.slice(0, 21)}…`
+}
+
+const overlaySearch = ref('')
+
+function overlayMetaOfNode(node: LayoutNode): OverlayNodeDiffMeta | undefined {
+  if (!props.overlayMode) return undefined
+  const direct = props.overlayNodeDiff[node.id]
+  if (direct) return direct
+  const entityKey = node.entityId ?? ''
+  return entityKey ? props.overlayNodeDiff[entityKey] : undefined
+}
+
+function overlayStateOfNode(node: LayoutNode): OverlayDiffState | undefined {
+  return overlayMetaOfNode(node)?.state
+}
+
+function overlayEdgeMeta(edge: LayoutEdge): OverlayEdgeDiffMeta | undefined {
+  if (!props.overlayMode) return undefined
+  const direct = props.overlayEdgeDiff[edge.id]
+  if (direct) return direct
+  const fromNode = props.layout.nodes[edge.from]
+  const toNode = props.layout.nodes[edge.to]
+  for (const node of [fromNode, toNode]) {
+    if (!node || node.kind !== 'claim' || !node.predicate) continue
+    const from = node.fromEntity ?? ''
+    const to = node.toEntity ?? ''
+    const candidates = [
+      `${from}|${node.predicate}|${to}`,
+      `${from}->${to}:${node.predicate}`,
+      `${from}->${to}`,
+    ]
+    for (const key of candidates) {
+      const hit = props.overlayEdgeDiff[key]
+      if (hit) return hit
+    }
+  }
+  return undefined
+}
+
+function overlayStateOfEdge(edge: LayoutEdge): OverlayDiffState | undefined {
+  return overlayEdgeMeta(edge)?.state
+}
+
+function overlayCommentCount(node: LayoutNode): number {
+  return overlayMetaOfNode(node)?.commentCount ?? 0
+}
+
+function overlayStroke(state?: OverlayDiffState): string | undefined {
+  switch (state) {
+    case 'ADDED':
+      return 'var(--erya-sig-sage-hi, #7ec4a7)'
+    case 'MODIFIED':
+      return 'var(--erya-sig-amber-hi, #dfb564)'
+    case 'REMOVED':
+      return 'var(--erya-sig-crimson-hi, #df7b7e)'
+    case 'BASE_UNCHANGED':
+      return 'var(--erya-reticle, #5a6f8c)'
+    default:
+      return undefined
+  }
+}
+
+function overlayFill(state?: OverlayDiffState): string | undefined {
+  switch (state) {
+    case 'ADDED':
+      return 'rgba(66, 117, 98, 0.22)'
+    case 'MODIFIED':
+      return 'rgba(154, 120, 56, 0.2)'
+    case 'REMOVED':
+      return 'rgba(158, 62, 66, 0.16)'
+    case 'BASE_UNCHANGED':
+      return 'rgba(131, 148, 169, 0.08)'
+    default:
+      return undefined
+  }
+}
+
+function overlayDash(state?: OverlayDiffState): string | undefined {
+  if (state === 'ADDED') return '6 4'
+  if (state === 'REMOVED') return '5 4'
+  return undefined
+}
+
+function overlayStateLabel(state: OverlayDiffState): string {
+  switch (state) {
+    case 'ADDED':
+      return 'ADDED · +新建'
+    case 'MODIFIED':
+      return 'MODIFIED · ~已修改'
+    case 'REMOVED':
+      return 'REMOVED · ✕撤回'
+    default:
+      return 'BASE_UNCHANGED'
+  }
+}
+
+function overlayStateColor(state: OverlayDiffState): string {
+  return overlayStroke(state) ?? 'var(--erya-text-muted, #8394a9)'
+}
+
+function overlayNodeBadgeLabel(node: LayoutNode): string {
+  const state = overlayStateOfNode(node)
+  return state ? overlayStateLabel(state) : ''
+}
+
+function overlayNodeBadgeColor(node: LayoutNode): string {
+  const state = overlayStateOfNode(node)
+  return state ? overlayStateColor(state) : 'var(--erya-text-muted, #8394a9)'
+}
+
+function nodeShapeStroke(node: LayoutNode, fallback: string): string {
+  return overlayStroke(overlayStateOfNode(node)) ?? fallback
+}
+
+function nodeShapeFill(node: LayoutNode, fallback: string): string {
+  return overlayFill(overlayStateOfNode(node)) ?? fallback
+}
+
+function nodeShapeDash(node: LayoutNode, fallback?: string): string | undefined {
+  const state = overlayStateOfNode(node)
+  if (state) return overlayDash(state)
+  return fallback
+}
+
+function edgeStrokeFor(edge: LayoutEdge): string {
+  const state = overlayStateOfEdge(edge)
+  if (state) return overlayStroke(state) ?? edgeColor(edge)
+  if (isEdgeHighlighted(edge) && (edge.statusBucket ?? 'active') === 'active') {
+    return 'var(--erya-sig-ice-hi, #8db4d6)'
+  }
+  return edgeColor(edge)
+}
+
+function edgeDashFor(edge: LayoutEdge): string | undefined {
+  const state = overlayStateOfEdge(edge)
+  if (state) return overlayDash(state)
+  return edgeDash(edge)
+}
+
+function edgeOverlayClass(edge: LayoutEdge): Record<string, boolean> {
+  const state = overlayStateOfEdge(edge)
+  return {
+    'graph-edge--overlay-base': state === 'BASE_UNCHANGED',
+    'graph-edge--overlay-added': state === 'ADDED',
+    'graph-edge--overlay-modified': state === 'MODIFIED',
+    'graph-edge--overlay-removed': state === 'REMOVED',
+  }
+}
+
+function handleOverlaySearch(): void {
+  const query = overlaySearch.value.trim().toLowerCase()
+  if (!query) return
+  const match = visibleNodes.value.find((node) => {
+    const label = nodeLabel(node).toLowerCase()
+    const id = (node.entityId ?? node.id).toLowerCase()
+    return label.includes(query) || id.includes(query)
+  })
+  if (match) emit('select', match.id)
+}
+
+function handleDiffOnlyChange(event: Event): void {
+  const target = event.target as HTMLInputElement | null
+  emit('toggle-diff-only', target?.checked ?? !props.overlayDiffOnly)
 }
 
 function isExpanded(node: LayoutNode): boolean {
@@ -702,7 +913,66 @@ defineExpose({
 </script>
 
 <template>
-  <div class="graph-canvas-wrap" data-testid="graph-canvas-wrap">
+  <div
+    class="graph-canvas-wrap"
+    :class="{ 'is-overlay-tracing': overlayMode }"
+    data-testid="graph-canvas-wrap"
+  >
+    <template v-if="overlayMode">
+      <div class="tracing-frame" data-testid="tracing-frame" style="bottom: 46px">
+        <span class="tracing-corner tc-tl"></span>
+        <span class="tracing-corner tc-tr"></span>
+        <span class="tracing-corner tc-bl"></span>
+        <span class="tracing-corner tc-br"></span>
+        <div class="tracing-watermark" data-testid="tracing-watermark">
+          TRACING OVERLAY · {{ overlayId }} · v{{ overlayVersion }} · 不影响底图
+        </div>
+      </div>
+
+      <div class="canvas-hud-top" data-testid="overlay-canvas-hud">
+        <div class="filter-row">
+          <div class="filter-bar">
+            <label class="overlay-diff-only-toggle">
+              <input
+                type="checkbox"
+                data-testid="overlay-diff-only"
+                :checked="overlayDiffOnly"
+                @change="handleDiffOnlyChange"
+              />
+              <span>仅看改动子图</span>
+            </label>
+            <span class="overlay-stat overlay-stat--sage tabular">+{{ overlaySummary.addedEntities }} 实体</span>
+            <span class="overlay-stat overlay-stat--sage tabular">+{{ overlaySummary.addedClaims }} 声明</span>
+            <span class="overlay-stat overlay-stat--ice tabular">+{{ overlaySummary.addedRelations }} 关系</span>
+            <span class="overlay-stat overlay-stat--crimson tabular">-{{ overlaySummary.removedRelations }} 撤回</span>
+            <span v-if="overlayTruncated" class="overlay-truncated" data-testid="overlay-truncated">
+              已截断 · 共 {{ overlayTotalChangedEntities }} 个变更实体
+            </span>
+            <span v-if="overlayFoldedSuperNode" class="overlay-supernode-badge" data-testid="overlay-folded-super-node">
+              超节点已折叠 (folded_super_node)
+            </span>
+          </div>
+          <div class="filter-bar filter-bar--search">
+            <input
+              v-model="overlaySearch"
+              class="overlay-node-search"
+              data-testid="overlay-node-search"
+              type="text"
+              placeholder="定位节点（如 NMTC / BURU / BlackRock）..."
+              aria-label="定位节点"
+              @input="handleOverlaySearch"
+            />
+          </div>
+        </div>
+        <div class="legend-strip" data-testid="overlay-legend-strip">
+          <span data-legend-state="base"><span class="lg-dot lg-dot--base"></span>底图弱化</span>
+          <span data-legend-state="added"><span class="lg-dot lg-dot--added"></span>+ 新增（青绿虚线）</span>
+          <span data-legend-state="modified"><span class="lg-dot lg-dot--modified"></span>~ 修改（琥珀框）</span>
+          <span data-legend-state="removed"><span class="lg-dot lg-dot--removed"></span>- 撤回（红虚删除线）</span>
+          <span data-legend-state="external"><span class="lg-dot lg-dot--external"></span>外部目录只读参照</span>
+        </div>
+      </div>
+    </template>
     <svg
       ref="svgEl"
       class="graph-canvas"
@@ -767,23 +1037,23 @@ defineExpose({
           <template v-for="item in renderEdges" :key="item.edge.id">
             <line
               class="graph-edge"
-              :class="{
-                'graph-edge--highlighted': isEdgeHighlighted(item.edge),
-                'graph-edge--dimmed': isEdgeDimmed(item.edge),
-              }"
+              :class="[
+                {
+                  'graph-edge--highlighted': isEdgeHighlighted(item.edge),
+                  'graph-edge--dimmed': isEdgeDimmed(item.edge),
+                },
+                edgeOverlayClass(item.edge),
+              ]"
               data-testid="graph-edge"
               :data-edge-id="item.edge.id"
               :data-edge-kind="item.edge.kind"
               :data-status-bucket="item.edge.statusBucket ?? 'active'"
+              :data-overlay-state="overlayStateOfEdge(item.edge)"
               :x1="item.line.x1.toFixed(2)"
               :y1="item.line.y1.toFixed(2)"
               :x2="item.line.x2.toFixed(2)"
               :y2="item.line.y2.toFixed(2)"
-              :stroke="
-                isEdgeHighlighted(item.edge) && (item.edge.statusBucket ?? 'active') === 'active'
-                  ? 'var(--erya-sig-ice-hi, #8db4d6)'
-                  : edgeColor(item.edge)
-              "
+              :stroke="edgeStrokeFor(item.edge)"
               :stroke-width="
                 isEdgeHighlighted(item.edge)
                   ? item.edge.kind === 'observation'
@@ -793,9 +1063,21 @@ defineExpose({
                     ? 1.2
                     : 1.5
               "
-              :stroke-dasharray="edgeDash(item.edge)"
+              :stroke-dasharray="edgeDashFor(item.edge)"
               :marker-end="markerFor(item.edge)"
             />
+            <text
+              v-if="overlayStateOfEdge(item.edge) === 'REMOVED'"
+              class="graph-edge__overlay-x"
+              :x="((item.line.x1 + item.line.x2) / 2).toFixed(2)"
+              :y="((item.line.y1 + item.line.y2) / 2 + 4).toFixed(2)"
+              text-anchor="middle"
+              font-size="11"
+              font-weight="700"
+              fill="var(--erya-sig-crimson-hi, #df7b7e)"
+            >
+              ✕
+            </text>
           </template>
         </g>
 
@@ -810,6 +1092,11 @@ defineExpose({
                 'graph-node--root': node.id === layout.rootId,
                 'graph-node--opaque': node.kind === 'opaque',
                 'graph-node--super': node.foldedSuperNode === true,
+                'graph-node--overlay': overlayMode,
+                'graph-node--overlay-base': overlayStateOfNode(node) === 'BASE_UNCHANGED',
+                'graph-node--overlay-added': overlayStateOfNode(node) === 'ADDED',
+                'graph-node--overlay-modified': overlayStateOfNode(node) === 'MODIFIED',
+                'graph-node--overlay-removed': overlayStateOfNode(node) === 'REMOVED',
               }"
               :data-testid="`graph-node-${node.id}`"
               :data-node-id="node.id"
@@ -818,6 +1105,7 @@ defineExpose({
               :data-opaque="node.opaque ? 'true' : undefined"
               :data-pending-action="pendingActionOf(node) ?? undefined"
               :data-status-bucket="node.statusBucket"
+              :data-overlay-state="overlayStateOfNode(node)"
               :transform="nodeTransform(node)"
               role="button"
               :tabindex="0"
@@ -1087,16 +1375,21 @@ defineExpose({
                   class="graph-node__shape"
                   data-testid="graph-shape-hexagon"
                   :points="polygonPointsAttr(node.kind, node.radius)"
-                  :fill="entityFill(node)"
+                  :fill="nodeShapeFill(node, entityFill(node))"
                   :stroke="
-                    pendingActionOf(node) === 'create'
-                      ? 'var(--erya-signal-amber, #d6a84b)'
-                      : pendingActionOf(node) === 'archive'
-                        ? 'var(--erya-signal-crimson, #d05a5a)'
-                        : entityStroke(node)
+                    nodeShapeStroke(
+                      node,
+                      pendingActionOf(node) === 'create'
+                        ? 'var(--erya-signal-amber, #d6a84b)'
+                        : pendingActionOf(node) === 'archive'
+                          ? 'var(--erya-signal-crimson, #d05a5a)'
+                          : entityStroke(node),
+                    )
                   "
                   :stroke-width="node.kind === 'opaque' ? 1.4 : 2"
-                  :stroke-dasharray="node.kind === 'opaque' || pendingActionOf(node) ? '5 4' : undefined"
+                  :stroke-dasharray="
+                    nodeShapeDash(node, node.kind === 'opaque' || pendingActionOf(node) ? '5 4' : undefined)
+                  "
                 />
                 <polygon
                   v-if="node.foldedSuperNode && node.kind === 'entity'"
@@ -1146,7 +1439,11 @@ defineExpose({
                   :y="node.radius + 17"
                   text-anchor="middle"
                   font-size="11"
-                  :text-decoration="pendingActionOf(node) === 'archive' ? 'line-through' : undefined"
+                  :text-decoration="
+                    pendingActionOf(node) === 'archive' || overlayStateOfNode(node) === 'REMOVED'
+                      ? 'line-through'
+                      : undefined
+                  "
                   :fill="
                     node.kind === 'opaque'
                       ? 'var(--erya-neutral-ash, #7d858f)'
@@ -1172,10 +1469,10 @@ defineExpose({
                   class="graph-node__shape"
                   data-testid="graph-shape-diamond"
                   :points="polygonPointsAttr(node.kind, node.radius)"
-                  :fill="claimFill(node)"
-                  :stroke="claimStroke(node)"
+                  :fill="nodeShapeFill(node, claimFill(node))"
+                  :stroke="nodeShapeStroke(node, claimStroke(node))"
                   stroke-width="1.8"
-                  :stroke-dasharray="claimDash(node)"
+                  :stroke-dasharray="nodeShapeDash(node, claimDash(node))"
                 />
                 <text
                   class="graph-node__label"
@@ -1255,6 +1552,31 @@ defineExpose({
               >
                 ⊘ 待归档
               </text>
+
+              <template v-if="overlayMode && overlayStateOfNode(node)">
+                <text
+                  class="graph-node__overlay-state"
+                  :data-testid="`overlay-state-${node.id}`"
+                  :y="-(node.radius + 10)"
+                  text-anchor="middle"
+                  font-size="8.5"
+                  font-weight="700"
+                  :fill="overlayNodeBadgeColor(node)"
+                >
+                  {{ overlayNodeBadgeLabel(node) }}
+                </text>
+                <text
+                  v-if="overlayCommentCount(node) > 0"
+                  class="graph-node__overlay-comments"
+                  :data-testid="`overlay-comments-${node.id}`"
+                  :y="-(node.radius + 21)"
+                  text-anchor="middle"
+                  font-size="8.5"
+                  fill="var(--erya-sig-amber-hi, #dfb564)"
+                >
+                  💬 {{ overlayCommentCount(node) }} 条未解决留言
+                </text>
+              </template>
 
               <g
                 v-if="canExpandNode(node)"
@@ -1386,5 +1708,239 @@ defineExpose({
 
 .graph-edge {
   pointer-events: none;
+}
+
+/* ==================== Overlay Blueprint Tracing Canvas (Slice 097) ==================== */
+.graph-canvas-wrap.is-overlay-tracing {
+  background-color: #1b3348;
+  background-image:
+    radial-gradient(circle at 50% 42%, rgba(34, 64, 90, 0.92) 0%, rgba(27, 51, 72, 0.85) 68%, #182d40 100%),
+    linear-gradient(to right, rgba(130, 180, 220, 0.28) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(130, 180, 220, 0.28) 1px, transparent 1px),
+    linear-gradient(to right, rgba(130, 180, 220, 0.14) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(130, 180, 220, 0.14) 1px, transparent 1px);
+  background-size: 100% 100%, 96px 96px, 96px 96px, 24px 24px, 24px 24px;
+}
+
+.tracing-frame {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  right: 8px;
+  bottom: 46px;
+  border: 1.5px dashed rgba(141, 180, 214, 0.65);
+  pointer-events: none;
+  z-index: 12;
+}
+
+.tracing-corner {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  border-color: rgba(165, 206, 240, 0.88);
+  border-style: solid;
+  border-width: 0;
+}
+
+.tc-tl {
+  top: -1px;
+  left: -1px;
+  border-top-width: 2px;
+  border-left-width: 2px;
+}
+
+.tc-tr {
+  top: -1px;
+  right: -1px;
+  border-top-width: 2px;
+  border-right-width: 2px;
+}
+
+.tc-bl {
+  bottom: -1px;
+  left: -1px;
+  border-bottom-width: 2px;
+  border-left-width: 2px;
+}
+
+.tc-br {
+  bottom: -1px;
+  right: -1px;
+  border-bottom-width: 2px;
+  border-right-width: 2px;
+}
+
+.tracing-watermark {
+  position: absolute;
+  right: 12px;
+  bottom: 10px;
+  font-family: var(--erya-font-mono, monospace);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: rgba(185, 216, 242, 0.78);
+  background: rgba(18, 34, 48, 0.82);
+  padding: 2px 6px;
+  border: 1px solid rgba(130, 180, 220, 0.42);
+  user-select: none;
+}
+
+.canvas-hud-top {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  right: 12px;
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.filter-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  pointer-events: auto;
+}
+
+.filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  background: rgba(21, 30, 44, 0.94);
+  border: 1px solid var(--erya-border-strong, #2f3f57);
+  flex-wrap: wrap;
+}
+
+.overlay-diff-only-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  font-weight: 700;
+  color: #dce5f0;
+  font-size: 12px;
+}
+
+.overlay-stat {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border: 1px solid transparent;
+  font-family: var(--erya-font-mono, monospace);
+  font-size: 10.5px;
+}
+
+.overlay-stat--sage {
+  color: #7ec4a7;
+  background: rgba(66, 117, 98, 0.15);
+  border-color: #427562;
+}
+
+.overlay-stat--ice {
+  color: #8db4d6;
+  background: rgba(77, 115, 150, 0.15);
+  border-color: #4d7396;
+}
+
+.overlay-stat--crimson {
+  color: #df7b7e;
+  background: rgba(158, 62, 66, 0.14);
+  border-color: #9e3e42;
+}
+
+.overlay-truncated {
+  padding: 1px 6px;
+  color: #dfb564;
+  background: rgba(154, 120, 56, 0.14);
+  border: 1px solid #9a7838;
+  font-size: 10.5px;
+}
+
+.overlay-supernode-badge {
+  padding: 1px 6px;
+  color: #8db4d6;
+  background: rgba(77, 115, 150, 0.15);
+  border: 1px solid #4d7396;
+  font-size: 10.5px;
+}
+
+.overlay-node-search {
+  width: 236px;
+  height: 24px;
+  padding: 0 8px;
+  background: #121a26;
+  border: 1px solid #2f3f57;
+  color: #dce5f0;
+  font-size: 11.5px;
+}
+
+.legend-strip {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 5px 10px;
+  background: rgba(18, 26, 38, 0.92);
+  border: 1px solid #222f42;
+  font-size: 11px;
+  color: #8c9bae;
+  pointer-events: auto;
+  align-self: flex-start;
+  flex-wrap: wrap;
+}
+
+.lg-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 4px;
+  vertical-align: middle;
+}
+
+.lg-dot--base {
+  background: rgba(131, 148, 169, 0.28);
+  border: 1px solid #5a6f8c;
+}
+
+.lg-dot--added {
+  background: rgba(66, 117, 98, 0.15);
+  border: 1.5px dashed #7ec4a7;
+}
+
+.lg-dot--modified {
+  background: rgba(154, 120, 56, 0.14);
+  border: 1.5px solid #dfb564;
+}
+
+.lg-dot--removed {
+  background: rgba(158, 62, 66, 0.14);
+  border: 1.5px dashed #df7b7e;
+}
+
+.lg-dot--external {
+  background: #1b2638;
+  border: 1px dashed #8db4d6;
+}
+
+.graph-node--overlay-base {
+  opacity: 0.55;
+}
+
+.graph-node--overlay-removed .graph-node__label {
+  text-decoration: line-through;
+}
+
+.graph-edge--overlay-base {
+  opacity: 0.3;
+}
+
+.graph-node__overlay-state,
+.graph-node__overlay-comments,
+.graph-edge__overlay-x {
+  pointer-events: none;
+  font-family: var(--erya-font-mono, monospace);
 }
 </style>

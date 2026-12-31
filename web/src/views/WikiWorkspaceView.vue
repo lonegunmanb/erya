@@ -30,6 +30,7 @@ import {
   setSelectedSpacePath,
 } from '../stores/workspace'
 import DirectoryNavSidebar from '../components/common/DirectoryNavSidebar.vue'
+import OverlayWikiWorkspace from '../components/overlay/OverlayWikiWorkspace.vue'
 import WikiTocSidebar from '../components/wiki/WikiTocSidebar.vue'
 import WikiReadPane from '../components/wiki/WikiReadPane.vue'
 import WikiInspectorPane from '../components/wiki/WikiInspectorPane.vue'
@@ -39,6 +40,7 @@ import ProcessInstanceReplayBar from '../components/wiki/ProcessInstanceReplayBa
 import ApprovalQueuePane from '../components/review/ApprovalQueuePane.vue'
 import { resolveVerifiedTocHeadings, type WikiSelection } from '../components/wiki/markdown'
 import { formatDisplayURI } from '../utils/eryaUri'
+import { overlayState, routeOverlayId } from '../stores/overlay'
 
 const props = withDefaults(
   defineProps<{
@@ -92,6 +94,9 @@ const entityId = computed(() => {
   }
   return typeof raw === 'string' ? raw : ''
 })
+
+const overlayId = computed(() => routeOverlayId(route.query) ?? '')
+const overlayActive = computed(() => overlayId.value !== '')
 
 const wiki = ref<WikiReadResp | null>(null)
 const loading = ref(false)
@@ -2171,7 +2176,13 @@ onUnmounted(() => {
 })
 </script>
 <template>
-  <main class="wiki-workspace" data-testid="wiki-workspace">
+  <OverlayWikiWorkspace
+    v-if="overlayActive"
+    :overlay="overlayState.activeOverlay"
+    :overlay-id="overlayId"
+    :entity-id="entityId"
+  />
+  <main v-else class="wiki-workspace" data-testid="wiki-workspace">
     <DirectoryNavSidebar
       v-if="!hasShellSidebar"
       mode="wiki"

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { ApiError } from '../api/client'
 import {
@@ -8,9 +8,26 @@ import {
   sessionErrorMessage,
   sessionState,
 } from '../api/session'
+import type { OverlayMeta } from '../api/overlay'
 import type { PrincipalKind } from '../api/types'
 import type { TelemetryStatus } from '../api/ws'
-import { canGoBack, canGoForward, navigateBack, navigateForward } from '../stores/workspace'
+import {
+  clearActiveOverlay,
+  isActiveOverlayStatus,
+  openCreateOverlayModal,
+  overlayState,
+  overlayStatusBadgeClass,
+  overlayStatusLabel,
+  resolveOverlaySpacePath,
+  routeOverlayId,
+  setActiveOverlay,
+} from '../stores/overlay'
+import {
+  canGoBack,
+  canGoForward,
+  navigateBack,
+  navigateForward,
+} from '../stores/workspace'
 import ShapeIcon from './ShapeIcon.vue'
 
 const props = withDefaults(
@@ -26,6 +43,7 @@ const emit = defineEmits<{
   (e: 'toggle-telemetry'): void
   (e: 'open-create'): void
   (e: 'toggle-delegation'): void
+  (e: 'open-overlay-dropdown'): void
 }>()
 
 const route = useRoute()
@@ -33,6 +51,130 @@ const router = useRouter()
 const isKnowledgeBaseActive = computed(() => {
   const name = String(route.name ?? '')
   return name === 'wiki' || name === 'object' || name === 'wiki-pending' || name === 'spaces'
+})
+
+const overlayDropdownOpen = ref(false)
+const overlayDropdownRef = ref<HTMLElement | null>(null)
+
+const activeOverlays = computed(() =>
+  overlayState.spaceOverlays.filter((item) => isActiveOverlayStatus(item.status)),
+)
+
+const currentSpacePath = computed(() => {
+  const querySpace = typeof route.query.space === 'string' ? route.query.space.trim() : ''
+  return resolveOverlaySpacePath(querySpace)
+})
+
+const currentRev = computed(() => overlayState.activeOverlay?.current_rev ?? 1)
+
+const overlaySwitcherLabel = computed(() => {
+  if (overlayState.activeOverlay) {
+    return `◫ 描图纸: ${overlayState.activeOverlay.title} ▾`
+  }
+  return `◫ 主底图 (${activeOverlays.value.length}) ▾`
+})
+
+const overlaySwitcherStyle = computed(() => ({
+  maxWidth: '196px',
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+  ...(overlayState.activeOverlay
+    ? {
+        borderColor: '#4D7396',
+        background: 'rgba(77, 115, 150, 0.15)',
+        color: '#8DB4D6',
+        fontWeight: '700',
+      }
+    : {}),
+}))
+
+const overlayLinkId = computed(() => overlayState.activeOverlayId ?? routeOverlayId(route.query))
+
+const knowledgeBaseTarget = computed(() => ({
+  path: '/spaces',
+  query: overlayLinkId.value ? { overlay: overlayLinkId.value } : {},
+}))
+
+const graphTarget = computed(() => ({
+  path: '/graph',
+  query: overlayLinkId.value ? { overlay: overlayLinkId.value } : {},
+}))
+
+function closeOverlayDropdown(): void {
+  overlayDropdownOpen.value = false
+}
+
+function toggleOverlayDropdown(): void {
+  const next = !overlayDropdownOpen.value
+  if (next) {
+    sessionPanelOpen.value = false
+    emit('open-overlay-dropdown')
+  }
+  overlayDropdownOpen.value = next
+}
+
+function selectProductionView(): void {
+  overlayDropdownOpen.value = false
+  clearActiveOverlay()
+  const nextQuery: Record<string, string> = {}
+  for (const [key, value] of Object.entries(route.query)) {
+    if (key === 'overlay') continue
+    if (typeof value === 'string') {
+      nextQuery[key] = value
+    }
+  }
+  if (!nextQuery.space && currentSpacePath.value && currentSpacePath.value !== '/') {
+    nextQuery.space = currentSpacePath.value
+  }
+  void router.replace({ path: route.path, query: nextQuery })
+}
+
+function selectOverlay(overlay: OverlayMeta): void {
+  overlayDropdownOpen.value = false
+  setActiveOverlay(overlay)
+  void router.push({
+    path: '/graph',
+    query: { space: overlay.space_path, overlay: overlay.overlay_id },
+  })
+}
+
+function handleCreateOverlay(): void {
+  overlayDropdownOpen.value = false
+  openCreateOverlayModal(currentSpacePath.value)
+}
+
+function handleDocumentPointer(event: Event): void {
+  if (!overlayDropdownOpen.value) return
+  const target = event.target as Node | null
+  if (target && overlayDropdownRef.value?.contains(target)) return
+  overlayDropdownOpen.value = false
+}
+
+function handleOverlayEscape(event: KeyboardEvent): void {
+  if (event.key === 'Escape' && overlayDropdownOpen.value) {
+    overlayDropdownOpen.value = false
+  }
+}
+
+watch(() => props.delegationOpen, (open) => {
+  if (open) overlayDropdownOpen.value = false
+})
+
+watch(() => route.fullPath, () => {
+  overlayDropdownOpen.value = false
+})
+
+onMounted(() => {
+  document.addEventListener('mousedown', handleDocumentPointer)
+  document.addEventListener('click', handleDocumentPointer)
+  window.addEventListener('keydown', handleOverlayEscape)
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('mousedown', handleDocumentPointer)
+  document.removeEventListener('click', handleDocumentPointer)
+  window.removeEventListener('keydown', handleOverlayEscape)
 })
 
 function handleGoBack(): void {
@@ -92,6 +234,9 @@ const identityLabel = computed(() => {
 
 function toggleSessionPanel(): void {
   sessionPanelOpen.value = !sessionPanelOpen.value
+  if (sessionPanelOpen.value) {
+    overlayDropdownOpen.value = false
+  }
   loginError.value = ''
   if (!sessionPanelOpen.value) {
     token.value = ''
@@ -131,7 +276,7 @@ async function submitLogout(): Promise<void> {
 </script>
 
 <template>
-  <header class="hud-shell">
+  <header class="hud-shell" @keydown.esc="closeOverlayDropdown">
     <RouterLink to="/wiki" class="hud-brand" aria-label="ERYA 尔雅首页">
       <span class="hud-brand__mark" aria-hidden="true">▲</span>
       <span class="hud-brand__text">ERYA // 尔雅</span>
@@ -175,17 +320,86 @@ async function submitLogout(): Promise<void> {
 
     <nav class="hud-nav" aria-label="工作区导航">
       <RouterLink
-        to="/spaces"
+        :to="knowledgeBaseTarget"
         class="hud-nav__tab"
         :class="{ 'router-link-active': isKnowledgeBaseActive }"
       >
         知识库
       </RouterLink>
-      <RouterLink to="/graph" class="hud-nav__tab">关联图谱</RouterLink>
+      <RouterLink :to="graphTarget" class="hud-nav__tab">关联图谱</RouterLink>
       <RouterLink to="/inbox" class="hud-nav__tab">审查与待办</RouterLink>
     </nav>
 
     <div class="hud-right">
+      <div ref="overlayDropdownRef" class="ov-dropdown-wrap">
+        <button
+          type="button"
+          class="hud-action hud-overlay-switcher"
+          :class="{ 'is-overlay-active': Boolean(overlayState.activeOverlay) }"
+          data-testid="overlay-switcher"
+          :aria-expanded="overlayDropdownOpen"
+          aria-haspopup="menu"
+          :style="overlaySwitcherStyle"
+          @click="toggleOverlayDropdown"
+        >
+          {{ overlaySwitcherLabel }}
+        </button>
+
+        <div
+          v-if="overlayDropdownOpen"
+          class="ov-dropdown"
+          data-testid="overlay-dropdown"
+          role="menu"
+          aria-label="描图纸视图层切换"
+        >
+          <div class="ov-dd-head">
+            <span>视图层切换 · {{ currentSpacePath }}</span>
+            <span class="badge b-ice tabular">rev {{ currentRev }}</span>
+          </div>
+          <button
+            type="button"
+            class="ov-dd-item"
+            :class="{ active: !overlayState.activeOverlay }"
+            data-testid="overlay-production-row"
+            role="menuitem"
+            @click="selectProductionView"
+          >
+            <span class="ov-dd-item__row">
+              <strong class="ov-dd-item__title">✓ 主底图 (Production)</strong>
+              <span v-if="!overlayState.activeOverlay" class="badge b-sage">当前视图</span>
+            </span>
+            <span class="ov-dd-item__meta">rev {{ currentRev }} · 底图视图</span>
+          </button>
+          <button
+            v-for="item in activeOverlays"
+            :key="item.overlay_id"
+            type="button"
+            class="ov-dd-item"
+            :class="{ active: overlayState.activeOverlayId === item.overlay_id }"
+            :data-testid="`overlay-row-${item.overlay_id}`"
+            role="menuitem"
+            @click="selectOverlay(item)"
+          >
+            <span class="ov-dd-item__row">
+              <strong class="ov-dd-item__title">◫ {{ item.title }}</strong>
+              <span class="badge" :class="overlayStatusBadgeClass(item.status)">
+                {{ overlayStatusLabel(item.status) }} v{{ item.current_rev ?? 1 }}
+              </span>
+            </span>
+            <span class="ov-dd-item__meta">目录 {{ item.space_path }} · rev {{ item.current_rev ?? 1 }}</span>
+          </button>
+          <div v-if="activeOverlays.length === 0" class="ov-dd-empty">当前目录暂无进行中的描图纸</div>
+          <div class="ov-dd-foot">
+            <button type="button" class="btn-sm btn-sage-solid" data-testid="overlay-new" @click="handleCreateOverlay">
+              + 新建描图纸...
+            </button>
+            <button type="button" class="btn-sm" data-testid="overlay-close" @click="closeOverlayDropdown">
+              关闭
+            </button>
+          </div>
+        </div>
+      </div>
+
       <button
         type="button"
         class="hud-action hud-action--create"
@@ -486,6 +700,178 @@ async function submitLogout(): Promise<void> {
 .hud-action--create:hover {
   border-color: var(--erya-sig-ice-hi);
   background: rgba(77, 115, 150, 0.2);
+}
+
+.ov-dropdown-wrap {
+  position: relative;
+  min-width: 0;
+}
+
+.hud-overlay-switcher {
+  max-width: 196px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hud-overlay-switcher.is-overlay-active {
+  border-color: #4D7396;
+  background: rgba(77, 115, 150, 0.15);
+  color: #8DB4D6;
+  font-weight: 700;
+}
+
+.ov-dropdown {
+  position: absolute;
+  top: 34px;
+  right: 0;
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  width: 320px;
+  border-radius: 0;
+  background: #1B2638;
+  border: 1px solid #8DB4D6;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+}
+
+.ov-dd-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 11px;
+  background: #151E2C;
+  border-bottom: 1px solid #2F3F57;
+  font-family: var(--erya-font-mono);
+  font-size: 10.5px;
+  color: var(--erya-text-secondary);
+}
+
+.ov-dd-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  padding: 9px 11px;
+  text-align: left;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid #222F42;
+  border-left: 3px solid transparent;
+  border-radius: 0;
+  color: var(--erya-text-primary);
+  cursor: pointer;
+}
+
+.ov-dd-item:hover {
+  background: rgba(77, 115, 150, 0.14);
+}
+
+.ov-dd-item.active {
+  border-left-color: #8DB4D6;
+  background: rgba(77, 115, 150, 0.10);
+}
+
+.ov-dd-item__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ov-dd-item__title {
+  font-size: 12px;
+  color: #DCE5F0;
+}
+
+.ov-dd-item__meta {
+  font-size: 11px;
+  color: var(--erya-text-secondary);
+}
+
+.ov-dd-empty {
+  padding: 12px 11px;
+  font-size: 11.5px;
+  color: var(--erya-text-muted);
+}
+
+.ov-dd-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 11px;
+  background: #121A26;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border: 1px solid transparent;
+  border-radius: 0;
+  font-family: var(--erya-font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.b-ice {
+  color: #8DB4D6;
+  background: rgba(77, 115, 150, 0.16);
+  border-color: #4D7396;
+}
+
+.b-sage {
+  color: #7EC4A7;
+  background: rgba(66, 117, 98, 0.18);
+  border-color: #427562;
+}
+
+.b-amber {
+  color: #DFB564;
+  background: rgba(154, 120, 56, 0.16);
+  border-color: #9A7838;
+}
+
+.b-slate {
+  color: var(--erya-text-secondary);
+  background: rgba(100, 116, 139, 0.16);
+  border-color: #64748B;
+}
+
+.btn-sm {
+  height: 24px;
+  padding: 0 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: var(--erya-bg-elevated);
+  border: 1px solid var(--erya-border-strong);
+  border-radius: 0;
+  color: var(--erya-text-primary);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.btn-sm:hover {
+  border-color: #8DB4D6;
+}
+
+.btn-sage-solid {
+  background: #366453;
+  border-color: #7EC4A7;
+  color: #ECF6F2;
+  font-weight: 700;
+}
+
+.btn-sage-solid:hover {
+  background: #427562;
 }
 
 .hud-status,

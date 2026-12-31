@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { ApiError } from '../../api/client'
+import { HttpOverlayApi, type OverlayItemOp, type OverlayMeta } from '../../api/overlay'
 import {
   buildInitialObjectMarkdown,
   generateCanonicalObjectId,
@@ -12,12 +14,20 @@ import {
   type ObjectVisibilityChoice,
   type ProcessInstanceRoleSlot,
 } from '../../api/stage7'
-import { HttpWikiApi, type CatalogResp, type CatalogSpaceNode } from '../../api/wiki'
+import {
+  HttpWikiApi,
+  type CatalogEntityMeta,
+  type CatalogResp,
+  type CatalogSpaceNode,
+  type WikiReadResp,
+} from '../../api/wiki'
+import { overlayState, setOverlayWorking } from '../../stores/overlay'
 import { validateWorkspaceId } from '../../utils/eryaUri'
 
 export interface SpaceChoice {
   path: string
   defaultVisibility?: string
+  defaultVisibilityRaw?: string
   policyLabel?: string
 }
 
@@ -34,13 +44,17 @@ export interface ProcessDefChoice {
 
 export interface CatalogProvider {
   getCatalog(options?: { signal?: AbortSignal }): Promise<CatalogResp>
+  getWiki?(
+    entityId: string,
+    options?: { version?: number; signal?: AbortSignal },
+  ): Promise<WikiReadResp>
 }
 
 const DEFAULT_SPACES: SpaceChoice[] = [
-  { path: '/china/shanghai/sales', defaultVisibility: '向下内部', policyLabel: '需人工审阅' },
-  { path: '/china/shanghai/corp', defaultVisibility: '公开', policyLabel: 'Owner 直发' },
-  { path: '/finance/pe-funds', defaultVisibility: '公开', policyLabel: '需人工审阅' },
-  { path: '/legal/contracts', defaultVisibility: '封闭私有', policyLabel: '私有隔离' },
+  { path: '/china/shanghai/sales', defaultVisibility: '向下内部', defaultVisibilityRaw: 'INTERNAL', policyLabel: '需人工审阅' },
+  { path: '/china/shanghai/corp', defaultVisibility: '公开', defaultVisibilityRaw: 'PUBLIC', policyLabel: 'Owner 直发' },
+  { path: '/finance/pe-funds', defaultVisibility: '公开', defaultVisibilityRaw: 'PUBLIC', policyLabel: '需人工审阅' },
+  { path: '/legal/contracts', defaultVisibility: '封闭私有', defaultVisibilityRaw: 'PRIVATE', policyLabel: '私有隔离' },
 ]
 
 const DEFAULT_TYPES: TypeChoice[] = [
@@ -66,6 +80,10 @@ const props = withDefaults(
     api?: CreateObjectApi
     catalogApi?: CatalogProvider
     previewEntityId?: string
+    activeOverlay?: OverlayMeta | null
+    overlayRouteId?: string | null
+    overlayResolving?: boolean
+    overlayLoadError?: string
   }>(),
   {
     workspaceId: '',
@@ -75,6 +93,10 @@ const props = withDefaults(
     availableProcessDefs: undefined,
     catalogApi: undefined,
     previewEntityId: '',
+    activeOverlay: null,
+    overlayRouteId: '',
+    overlayResolving: false,
+    overlayLoadError: '',
   },
 )
 
@@ -82,7 +104,75 @@ const emit = defineEmits<{
   (e: 'close'): void
   (e: 'created', result: CreatedObjectResult): void
   (e: 'open-cross-space-link'): void
+  (e: 'retry-overlay'): void
+  (
+    e: 'created-in-overlay',
+    payload: {
+      overlay_id: string
+      entity_id: string
+      name: string
+      object_kind: ObjectKind
+      space_path: string
+    },
+  ): void
 }>()
+
+interface OverlayDiffNode {
+  entity_id?: string
+  status?: string
+  name?: string
+  object_kind?: string
+  [key: string]: unknown
+}
+
+interface OverlayGraphDiffResp {
+  nodes?: OverlayDiffNode[]
+}
+
+interface OverlayEntityDetailResp {
+  object_kind?: string
+  entity_kind?: string
+  owner_space_path?: string
+  visibility?: string
+  content_markdown?: string
+  base_markdown?: string
+  name?: string
+  [key: string]: unknown
+}
+
+interface FormSubmissionSnapshot {
+  openLifetime: number
+  overlayId: string
+  overlaySpacePath: string
+  overlayTitle: string
+  overlayStatus: string
+  overlayRevision: number
+  entityId: string
+  name: string
+  objectKind: ObjectKind
+  spacePath: string
+  visibility: ObjectVisibilityChoice
+  workspaceId: string
+  canonicalUri: string
+  displayUri: string
+  typeIds: string[]
+  autoAcceptLinks: boolean
+  eventTypeId: string
+  eventTimeMode: 'exact' | 'range'
+  eventEffectiveAt: string
+  eventEffectiveFrom: string
+  eventEffectiveTo: string
+  evidenceSource: 'self_report' | 'attachment'
+  evidenceAttachment: string
+  strictNoAutoSpawn: boolean
+  parentTypeId: string
+  typeProps: string[]
+  generateSkeleton: boolean
+  processDefId: string
+  processDefVersion: number
+  roleBindings: ProcessInstanceRoleSlot[]
+  kindTitle: string
+}
 
 const fallbackApi = new HttpStage7Api()
 const apiClient = computed<CreateObjectApi>(() => props.api ?? fallbackApi)
@@ -145,16 +235,27 @@ const catalogSpaces = ref<SpaceChoice[]>([])
 const catalogTypes = ref<TypeChoice[]>([])
 const catalogProcessDefs = ref<ProcessDefChoice[]>([])
 const catalogWorkspaceId = ref('')
+const catalogEntityRegistry = ref<Record<string, CatalogEntityMeta>>({})
 const authorityInput = ref(props.workspaceId || 'ws_01')
+const catalogLoaded = ref(false)
+const catalogError = ref('')
+const catalogLoading = ref(false)
 
 const effectiveSpaces = computed<SpaceChoice[]>(() => {
+  let base: SpaceChoice[]
   if (props.spaces && props.spaces.length > 0) {
-    return props.spaces
+    base = props.spaces
+  } else if (catalogSpaces.value.length > 0) {
+    base = catalogSpaces.value
+  } else {
+    base = DEFAULT_SPACES
   }
-  if (catalogSpaces.value.length > 0) {
-    return catalogSpaces.value
+  const overlaySpace = props.activeOverlay?.space_path?.trim()
+  if (overlaySpace && !base.some((space) => space.path === overlaySpace)) {
+    const catalogMeta = catalogSpaces.value.find((space) => space.path === overlaySpace)
+    return [catalogMeta ? { ...catalogMeta } : { path: overlaySpace }, ...base]
   }
-  return DEFAULT_SPACES
+  return base
 })
 
 const effectiveTypes = computed<TypeChoice[]>(() => {
@@ -232,9 +333,95 @@ const submitting = ref(false)
 const errorMessage = ref('')
 const copiedUri = ref(false)
 const createdResult = ref<CreatedObjectResult | null>(null)
+const overlayDiffNodes = ref<OverlayDiffNode[]>([])
+const overlayDiffLoaded = ref(false)
+const overlayDiffError = ref('')
+const overlayDiffOverlayId = ref<string | null>(null)
+const overlayDiffSnapshotKey = ref('')
+const resolvedOverlayTitles = ref<Record<string, string>>({})
+const resolvedBaseTitles = ref<Record<string, string>>({})
+const overlayApi = new HttpOverlayApi()
 let submitController: AbortController | null = null
 let catalogController: AbortController | null = null
 let catalogLoadSeq = 0
+let overlayDiffController: AbortController | null = null
+let overlayDiffSeq = 0
+let formLifetime = 0
+let workingOpsOverlayId: string | null = null
+
+function normalizeVisibilityValue(raw?: string): ObjectVisibilityChoice | '' {
+  switch ((raw ?? '').trim().toUpperCase()) {
+    case 'PUBLIC':
+      return 'PUBLIC'
+    case 'INTERNAL':
+      return 'INTERNAL'
+    case 'PRIVATE':
+      return 'PRIVATE'
+    default:
+      return ''
+  }
+}
+
+function visibilityChoiceFromLabel(label?: string): ObjectVisibilityChoice | '' {
+  const normalized = normalizeVisibilityValue(label)
+  if (normalized) return normalized
+  switch ((label ?? '').trim()) {
+    case '公开':
+      return 'PUBLIC'
+    case '向下内部':
+      return 'INTERNAL'
+    case '封闭私有':
+      return 'PRIVATE'
+    default:
+      return ''
+  }
+}
+
+function resolveSpaceDefaultVisibility(space?: SpaceChoice | null): ObjectVisibilityChoice {
+  if (!space) return 'INTERNAL'
+  return (
+    normalizeVisibilityValue(space.defaultVisibilityRaw) ||
+    visibilityChoiceFromLabel(space.defaultVisibility) ||
+    'INTERNAL'
+  )
+}
+
+function errorText(error: unknown, fallback: string): string {
+  return error instanceof Error && error.message ? error.message : fallback
+}
+
+function isIgnorableReadError(error: unknown): boolean {
+  const status = error instanceof ApiError
+    ? error.status
+    : (error as { status?: number } | null)?.status
+  return status === 403 || status === 404
+}
+
+function extractMarkdownTitle(markdown?: string): string {
+  if (typeof markdown !== 'string' || markdown.trim() === '') return ''
+  for (const line of markdown.split(/\r?\n/)) {
+    const match = line.match(/^[ \t]*#{1,6}[ \t]+(.*)$/)
+    if (!match) continue
+    const raw = (match[1] ?? '').replace(/[ \t]+$/, '')
+    const title = (/^#+$/.test(raw) ? '' : raw.replace(/[ \t]+#+$/, '')).trim()
+    if (title) return title
+  }
+  return ''
+}
+
+function extractWikiTitle(wiki: WikiReadResp | null | undefined, entityId: string): string {
+  if (!wiki) return ''
+  return (
+    extractMarkdownTitle(wiki.content_markdown) ||
+    (typeof wiki.headings?.[0]?.text === 'string' ? wiki.headings[0].text.trim() : '') ||
+    (typeof wiki.entities?.[entityId]?.name === 'string' ? wiki.entities[entityId].name.trim() : '')
+  )
+}
+
+function overlaySnapshotKeyFor(overlayId: string, revision: number): string {
+  const working = overlayState.activeOverlayId === overlayId ? overlayState.workingCount : 0
+  return `${overlayId}|${revision}|${working}`
+}
 
 function mapVisibilityLabel(raw?: string): string {
   switch ((raw ?? '').toUpperCase()) {
@@ -287,21 +474,37 @@ function extractCatalogChoices(resp: CatalogResp | null | undefined): void {
   if (cat?.spaces && typeof cat.spaces === 'object') {
     const spaces: SpaceChoice[] = Object.entries(cat.spaces)
       .filter(([, node]) => node && !node.archived)
-      .map(([key, node]) => ({
-        path: node.path || key,
-        defaultVisibility: mapVisibilityLabel(node.default_object_visibility ?? node.package_visibility),
-        policyLabel: mapPolicyLabel(node),
-      }))
+      .map(([key, node]) => {
+        const rawVisibility = (node.default_object_visibility ?? node.package_visibility ?? '')
+          .toString()
+          .trim()
+          .toUpperCase()
+        return {
+          path: node.path || key,
+          defaultVisibility: mapVisibilityLabel(rawVisibility),
+          defaultVisibilityRaw: normalizeVisibilityValue(rawVisibility) || undefined,
+          policyLabel: mapPolicyLabel(node),
+        }
+      })
       .sort((a, b) => a.path.localeCompare(b.path))
     if (spaces.length > 0) {
       catalogSpaces.value = spaces
-      if (!spaces.some((s) => s.path === spacePath.value)) {
+      const lockedOverlaySpace = props.activeOverlay?.space_path?.trim()
+      if (lockedOverlaySpace) {
+        spacePath.value = lockedOverlaySpace
+      } else if (!spaces.some((s) => s.path === spacePath.value)) {
         spacePath.value = props.defaultSpacePath && spaces.some((s) => s.path === props.defaultSpacePath)
           ? props.defaultSpacePath
           : spaces[0].path
       }
     }
   }
+
+  catalogEntityRegistry.value =
+    cat?.entity_registry && typeof cat.entity_registry === 'object'
+      ? (cat.entity_registry as Record<string, CatalogEntityMeta>)
+      : {}
+  resolvedBaseTitles.value = {}
 
   if (cat?.entity_registry && typeof cat.entity_registry === 'object') {
     const types: TypeChoice[] = []
@@ -357,40 +560,218 @@ function extractCatalogChoices(resp: CatalogResp | null | undefined): void {
 }
 
 async function loadWorkspaceCatalog(): Promise<void> {
-  if (props.spaces && props.availableProcessDefs && props.workspaceId) {
+  if (!props.activeOverlay && props.spaces && props.availableProcessDefs && props.workspaceId) {
+    catalogLoaded.value = true
+    catalogError.value = ''
     return
   }
   catalogController?.abort()
   const controller = new AbortController()
   catalogController = controller
   const seq = ++catalogLoadSeq
+  catalogLoading.value = true
+  catalogError.value = ''
   try {
     const resp = await catalogClient.value.getCatalog({ signal: controller.signal })
     if (seq !== catalogLoadSeq || controller.signal.aborted || !props.open) {
       return
     }
     extractCatalogChoices(resp)
-  } catch {
-    // Catalog listing may be unavailable in isolated mounts; validated explicit inputs remain usable.
+    catalogLoaded.value = true
+    catalogError.value = ''
+  } catch (error) {
+    if (seq !== catalogLoadSeq || controller.signal.aborted) {
+      return
+    }
+    catalogLoaded.value = false
+    catalogError.value = errorText(error, '加载目录注册表失败')
   } finally {
     if (catalogController === controller) {
       catalogController = null
+      catalogLoading.value = false
     }
   }
+}
+
+async function loadOverlayDiffForValidation(
+  overlay: Pick<OverlayMeta, 'overlay_id' | 'current_rev' | 'working_item_count'> | null = props.activeOverlay,
+): Promise<void> {
+  if (!overlay?.overlay_id) {
+    overlayDiffController?.abort()
+    overlayDiffController = null
+    overlayDiffSeq += 1
+    overlayDiffNodes.value = []
+    overlayDiffLoaded.value = true
+    overlayDiffError.value = ''
+    overlayDiffOverlayId.value = null
+    overlayDiffSnapshotKey.value = ''
+    resolvedOverlayTitles.value = {}
+    return
+  }
+  const overlayId = overlay.overlay_id
+  const snapshotKey = overlaySnapshotKeyFor(overlayId, overlay.current_rev ?? 0)
+  if (overlayDiffOverlayId.value !== overlayId) {
+    overlayDiffNodes.value = []
+    resolvedOverlayTitles.value = {}
+  }
+  const seq = ++overlayDiffSeq
+  overlayDiffController?.abort()
+  const controller = new AbortController()
+  overlayDiffController = controller
+  overlayDiffLoaded.value = false
+  overlayDiffError.value = ''
+  try {
+    const resp = (await overlayApi.getOverlayGraphDiff(
+      overlayId,
+      { diff_only: true, include_working: true, max_nodes: 500 },
+      { signal: controller.signal },
+    )) as OverlayGraphDiffResp | null
+    if (
+      seq !== overlayDiffSeq ||
+      controller.signal.aborted ||
+      !props.open ||
+      props.activeOverlay?.overlay_id !== overlayId ||
+      overlaySnapshotKeyFor(overlayId, overlay.current_rev ?? 0) !== snapshotKey
+    ) {
+      return
+    }
+    overlayDiffNodes.value = Array.isArray(resp?.nodes) ? resp!.nodes : []
+    overlayDiffOverlayId.value = overlayId
+    overlayDiffSnapshotKey.value = snapshotKey
+    overlayDiffLoaded.value = true
+    overlayDiffError.value = ''
+    resolvedOverlayTitles.value = {}
+  } catch (error) {
+    if (
+      seq !== overlayDiffSeq ||
+      controller.signal.aborted ||
+      props.activeOverlay?.overlay_id !== overlayId
+    ) {
+      return
+    }
+    overlayDiffNodes.value = []
+    overlayDiffLoaded.value = false
+    overlayDiffError.value = errorText(error, '加载描图变更集失败')
+  } finally {
+    if (overlayDiffController === controller) {
+      overlayDiffController = null
+    }
+  }
+}
+
+async function resolveCollisionTitles(
+  snapshot: FormSubmissionSnapshot,
+  signal: AbortSignal,
+): Promise<{ overlayTitles: Map<string, string>; baseTitles: Map<string, string> }> {
+  const overlayTitles = new Map<string, string>()
+  const baseTitles = new Map<string, string>()
+  type TitleTask = { kind: 'overlay' | 'base'; id: string }
+  const tasks: TitleTask[] = []
+
+  for (const node of overlayDiffNodes.value) {
+    const id = node?.entity_id
+    if (!id) continue
+    const wireName = typeof node.name === 'string' ? node.name.trim() : ''
+    if (wireName) {
+      overlayTitles.set(id, wireName)
+      continue
+    }
+    const cached = resolvedOverlayTitles.value[id]
+    if (cached) {
+      overlayTitles.set(id, cached)
+      continue
+    }
+    tasks.push({ kind: 'overlay', id })
+  }
+
+  for (const [id, meta] of Object.entries(catalogEntityRegistry.value ?? {})) {
+    const rawName = (meta as Record<string, unknown> | undefined)?.name
+    const wireName = typeof rawName === 'string' ? rawName.trim() : ''
+    if (wireName) {
+      baseTitles.set(id, wireName)
+      continue
+    }
+    const cached = resolvedBaseTitles.value[id]
+    if (cached) {
+      baseTitles.set(id, cached)
+      continue
+    }
+    tasks.push({ kind: 'base', id })
+  }
+
+  const wikiReader = props.catalogApi?.getWiki
+    ? props.catalogApi.getWiki.bind(props.catalogApi)
+    : fallbackCatalogApi.getWiki.bind(fallbackCatalogApi)
+  let cursor = 0
+  let firstError: unknown = null
+  const worker = async (): Promise<void> => {
+    while (cursor < tasks.length && !firstError && !signal.aborted) {
+      const task = tasks[cursor++]
+      if (!task) continue
+      try {
+        if (task.kind === 'overlay') {
+          const detail = (await overlayApi.getOverlayEntity(
+            snapshot.overlayId,
+            task.id,
+            { include_working: true },
+            { signal },
+          )) as OverlayEntityDetailResp | null
+          if (signal.aborted) return
+          const title =
+            (typeof detail?.name === 'string' ? detail.name.trim() : '') ||
+            extractMarkdownTitle(detail?.content_markdown) ||
+            extractMarkdownTitle(detail?.base_markdown)
+          if (title) {
+            overlayTitles.set(task.id, title)
+            resolvedOverlayTitles.value = { ...resolvedOverlayTitles.value, [task.id]: title }
+          }
+        } else {
+          const wiki = await wikiReader(task.id, { signal })
+          if (signal.aborted) return
+          const title = extractWikiTitle(wiki, task.id)
+          if (title) {
+            baseTitles.set(task.id, title)
+            resolvedBaseTitles.value = { ...resolvedBaseTitles.value, [task.id]: title }
+          }
+        }
+      } catch (error) {
+        if (signal.aborted) return
+        if (!isIgnorableReadError(error)) {
+          firstError = error
+        }
+      }
+    }
+  }
+
+  const workerCount = Math.min(6, tasks.length)
+  await Promise.all(Array.from({ length: workerCount }, () => worker()))
+  if (signal.aborted) return { overlayTitles, baseTitles }
+  if (firstError) throw firstError
+  return { overlayTitles, baseTitles }
 }
 
 const currentKindMeta = computed(
   () => KIND_CARDS.find((c) => c.kind === selectedKind.value) ?? KIND_CARDS[1],
 )
 
-const selectedSpaceMeta = computed(
-  () =>
-    effectiveSpaces.value.find((s) => s.path === spacePath.value) ?? {
-      path: spacePath.value,
+const selectedSpaceMeta = computed(() => {
+  const targetPath = props.activeOverlay?.space_path || spacePath.value
+  return (
+    effectiveSpaces.value.find((s) => s.path === targetPath) ?? {
+      path: targetPath,
       defaultVisibility: '向下内部',
+      defaultVisibilityRaw: 'INTERNAL',
       policyLabel: '需人工审阅',
-    },
-)
+    }
+  )
+})
+
+const normalizedOverlayRouteId = computed(() => (props.overlayRouteId ?? '').trim())
+
+const overlayGateActive = computed(() => {
+  const routeId = normalizedOverlayRouteId.value
+  return Boolean(routeId) && (!props.activeOverlay || props.activeOverlay.overlay_id !== routeId)
+})
 
 const liveUris = computed(() => {
   try {
@@ -412,15 +793,39 @@ const showStrictFooterPill = computed(
 )
 
 function resetForOpen(): void {
+  formLifetime += 1
+  submitController?.abort()
+  submitController = null
+  submitting.value = false
   errorMessage.value = ''
   createdResult.value = null
   copiedUri.value = false
   if (props.workspaceId.trim()) {
     authorityInput.value = props.workspaceId.trim()
   }
-  spacePath.value = props.defaultSpacePath || effectiveSpaces.value[0]?.path || '/'
+  if (props.activeOverlay?.space_path) {
+    spacePath.value = props.activeOverlay.space_path
+  } else {
+    spacePath.value = props.defaultSpacePath || effectiveSpaces.value[0]?.path || '/'
+  }
   generatedEntityId.value = props.previewEntityId || generateCanonicalObjectId()
-  void loadWorkspaceCatalog()
+  catalogLoaded.value = false
+  catalogError.value = ''
+  resolvedBaseTitles.value = {}
+  overlayDiffLoaded.value = false
+  overlayDiffError.value = ''
+  overlayDiffNodes.value = []
+  overlayDiffOverlayId.value = null
+  overlayDiffSnapshotKey.value = ''
+  resolvedOverlayTitles.value = {}
+  workingOpsOverlayId = null
+  if (props.activeOverlay) {
+    void loadOverlayDiffForValidation(props.activeOverlay)
+    void loadWorkspaceCatalog()
+  } else if (!normalizedOverlayRouteId.value) {
+    overlayDiffLoaded.value = true
+    void loadWorkspaceCatalog()
+  }
 }
 
 watch(
@@ -429,10 +834,16 @@ watch(
     if (isOpen) {
       resetForOpen()
     } else {
+      formLifetime += 1
       submitController?.abort()
       submitController = null
+      submitting.value = false
       catalogController?.abort()
       catalogController = null
+      catalogLoading.value = false
+      overlayDiffController?.abort()
+      overlayDiffController = null
+      overlayDiffSeq += 1
     }
   },
   { immediate: true },
@@ -441,9 +852,86 @@ watch(
 watch(
   () => props.previewEntityId,
   (nextId) => {
-    if (nextId) {
+    if (nextId && nextId !== generatedEntityId.value) {
       generatedEntityId.value = nextId
+      formLifetime += 1
     }
+  },
+)
+
+watch(
+  () => props.activeOverlay?.overlay_id,
+  (overlayId, previousId) => {
+    if (!props.open || overlayId === previousId) {
+      return
+    }
+    formLifetime += 1
+    submitController?.abort()
+    submitController = null
+    submitting.value = false
+    workingOpsOverlayId = null
+    if (overlayState.workingOps.length > 0) {
+      setOverlayWorking([], overlayState.workingCount)
+    }
+    errorMessage.value = ''
+    overlayDiffLoaded.value = false
+    overlayDiffError.value = ''
+    overlayDiffNodes.value = []
+    overlayDiffOverlayId.value = null
+    overlayDiffSnapshotKey.value = ''
+    resolvedOverlayTitles.value = {}
+    if (overlayId && props.activeOverlay?.space_path) {
+      spacePath.value = props.activeOverlay.space_path
+      void loadOverlayDiffForValidation(props.activeOverlay)
+      if (!catalogLoaded.value || catalogError.value) {
+        void loadWorkspaceCatalog()
+      }
+    } else if (!normalizedOverlayRouteId.value && !overlayId) {
+      spacePath.value = props.defaultSpacePath || effectiveSpaces.value[0]?.path || '/'
+      overlayDiffLoaded.value = true
+    }
+  },
+)
+
+watch(
+  normalizedOverlayRouteId,
+  (nextId, previousId) => {
+    if (!props.open || nextId === previousId) {
+      return
+    }
+    if (!nextId && !props.activeOverlay) {
+      overlayDiffLoaded.value = true
+      overlayDiffError.value = ''
+      overlayDiffNodes.value = []
+      overlayDiffOverlayId.value = null
+      overlayDiffSnapshotKey.value = ''
+      resolvedOverlayTitles.value = {}
+      workingOpsOverlayId = null
+      spacePath.value = props.defaultSpacePath || effectiveSpaces.value[0]?.path || '/'
+      void loadWorkspaceCatalog()
+    }
+  },
+)
+
+watch(
+  () => [
+    props.activeOverlay?.overlay_id,
+    props.activeOverlay?.current_rev ?? 0,
+    overlayState.workingCount,
+  ] as const,
+  ([overlayId, revision, working], previous) => {
+    if (!props.open || !overlayId || !previous) {
+      return
+    }
+    if (overlayId !== previous[0]) {
+      return
+    }
+    if (revision === previous[1] && working === previous[2]) {
+      return
+    }
+    overlayDiffLoaded.value = false
+    overlayDiffError.value = ''
+    void loadOverlayDiffForValidation(props.activeOverlay)
   },
 )
 
@@ -512,63 +1000,236 @@ function resolvedProcessDefBinding(): { id: string; version: number } {
   }
 }
 
-function buildPayload(): CreateObjectPayload {
-  const name = objectName.value.trim()
+function captureFormSnapshot(): FormSubmissionSnapshot {
+  const overlay = props.activeOverlay
   const procDef = resolvedProcessDefBinding()
-  const payload: CreateObjectPayload = {
-    object_kind: selectedKind.value,
-    name,
-    space_path: spacePath.value,
+  const kindMeta = KIND_CARDS.find((card) => card.kind === selectedKind.value) ?? KIND_CARDS[1]
+  return {
+    openLifetime: formLifetime,
+    overlayId: overlay?.overlay_id ?? '',
+    overlaySpacePath: overlay?.space_path?.trim() ?? '',
+    overlayTitle: overlay?.title ?? '',
+    overlayStatus: overlay?.status ?? '',
+    overlayRevision: overlay?.current_rev ?? 0,
+    entityId: generatedEntityId.value,
+    name: objectName.value.trim(),
+    objectKind: selectedKind.value,
+    spacePath: spacePath.value.trim(),
     visibility: visibility.value,
-    workspace_id: effectiveWorkspaceId.value,
-    entity_id: generatedEntityId.value,
-    canonical_uri: liveUris.value.canonicalUri,
-    display_uri: liveUris.value.displayUri,
+    workspaceId: effectiveWorkspaceId.value,
+    canonicalUri: liveUris.value.canonicalUri,
+    displayUri: liveUris.value.displayUri,
+    typeIds: [...selectedTypeIds.value],
+    autoAcceptLinks: autoAcceptLinks.value,
+    eventTypeId: eventTypeId.value,
+    eventTimeMode: eventTimeMode.value,
+    eventEffectiveAt: eventEffectiveAt.value,
+    eventEffectiveFrom: eventEffectiveFrom.value,
+    eventEffectiveTo: eventEffectiveTo.value,
+    evidenceSource: eventEvidenceSource.value,
+    evidenceAttachment: eventEvidenceAttachment.value.trim(),
+    strictNoAutoSpawn: strictNoAutoSpawn.value,
+    parentTypeId: parentTypeId.value,
+    typeProps: [...typeProps.value],
+    generateSkeleton: generateSkeleton.value,
+    processDefId: procDef.id,
+    processDefVersion: procDef.version,
+    roleBindings: roleBindings.value.map((slot) => ({
+      role: slot.role.trim(),
+      target: slot.target.trim(),
+    })),
+    kindTitle: kindMeta.title,
+  }
+}
+
+function isSubmissionCurrent(snapshot: FormSubmissionSnapshot): boolean {
+  if (!props.open || snapshot.openLifetime !== formLifetime) {
+    return false
+  }
+  if (snapshot.overlayId) {
+    return (
+      props.activeOverlay?.overlay_id === snapshot.overlayId &&
+      overlayState.activeOverlayId === snapshot.overlayId
+    )
+  }
+  return !props.activeOverlay && !overlayState.activeOverlayId && !normalizedOverlayRouteId.value
+}
+
+function buildInitialMarkdownFromSnapshot(snapshot: FormSubmissionSnapshot): string {
+  return buildInitialObjectMarkdown({
+    object_kind: snapshot.objectKind,
+    name: snapshot.name,
+    entity_id: snapshot.entityId,
+    strict_no_auto_spawn: snapshot.strictNoAutoSpawn,
+    type_ids: snapshot.typeIds,
+    event_type_id: snapshot.eventTypeId,
+    effective_at: snapshot.eventTimeMode === 'exact' ? snapshot.eventEffectiveAt : undefined,
+    effective_from: snapshot.eventTimeMode === 'range' ? snapshot.eventEffectiveFrom : undefined,
+    effective_to: snapshot.eventTimeMode === 'range' ? snapshot.eventEffectiveTo : undefined,
+    parent_type_id: snapshot.parentTypeId,
+    initial_props: snapshot.typeProps,
+    generate_skeleton: snapshot.generateSkeleton,
+    process_def_id: snapshot.processDefId,
+    process_def_version: snapshot.processDefVersion,
+    role_bindings: snapshot.roleBindings,
+  })
+}
+
+function buildPayloadFromSnapshot(snapshot: FormSubmissionSnapshot): CreateObjectPayload {
+  const payload: CreateObjectPayload = {
+    object_kind: snapshot.objectKind,
+    name: snapshot.name,
+    space_path: snapshot.spacePath,
+    visibility: snapshot.visibility,
+    workspace_id: snapshot.workspaceId,
+    entity_id: snapshot.entityId,
+    canonical_uri: snapshot.canonicalUri,
+    display_uri: snapshot.displayUri,
     content_markdown: '',
-    summary: `创建${currentKindMeta.value.title}：${name}`,
+    summary: `创建${snapshot.kindTitle}：${snapshot.name}`,
   }
 
-  switch (selectedKind.value) {
+  switch (snapshot.objectKind) {
     case 'entity':
-      payload.type_ids = [...selectedTypeIds.value]
-      payload.auto_accept_links = autoAcceptLinks.value
+      payload.type_ids = snapshot.typeIds
+      payload.auto_accept_links = snapshot.autoAcceptLinks
       break
     case 'event':
-      payload.event_type_id = eventTypeId.value
-      if (eventTimeMode.value === 'exact') {
-        payload.effective_at = eventEffectiveAt.value
+      payload.event_type_id = snapshot.eventTypeId
+      if (snapshot.eventTimeMode === 'exact') {
+        payload.effective_at = snapshot.eventEffectiveAt
       } else {
-        payload.effective_from = eventEffectiveFrom.value
-        payload.effective_to = eventEffectiveTo.value
+        payload.effective_from = snapshot.eventEffectiveFrom
+        payload.effective_to = snapshot.eventEffectiveTo
       }
-      payload.evidence_source = eventEvidenceSource.value
-      if (eventEvidenceSource.value === 'attachment' && eventEvidenceAttachment.value.trim()) {
-        payload.evidence_attachment = eventEvidenceAttachment.value.trim()
+      payload.evidence_source = snapshot.evidenceSource
+      if (snapshot.evidenceSource === 'attachment' && snapshot.evidenceAttachment) {
+        payload.evidence_attachment = snapshot.evidenceAttachment
       }
-      payload.strict_no_auto_spawn = strictNoAutoSpawn.value
+      payload.strict_no_auto_spawn = snapshot.strictNoAutoSpawn
       break
     case 'type':
-      payload.parent_type_id = parentTypeId.value
-      payload.initial_props = [...typeProps.value]
+      payload.parent_type_id = snapshot.parentTypeId
+      payload.initial_props = snapshot.typeProps
       break
     case 'process_definition':
       break
     case 'process_instance':
-      payload.process_def_id = procDef.id
-      payload.process_def_version = procDef.version
-      payload.role_bindings = roleBindings.value.map((slot) => ({
-        role: slot.role.trim(),
-        target: slot.target.trim(),
-      }))
+      payload.process_def_id = snapshot.processDefId
+      payload.process_def_version = snapshot.processDefVersion
+      payload.role_bindings = snapshot.roleBindings
       break
   }
 
-  payload.content_markdown = buildInitialObjectMarkdown({
-    ...payload,
-    entity_id: generatedEntityId.value,
-    generate_skeleton: generateSkeleton.value,
-  })
+  payload.content_markdown = buildInitialMarkdownFromSnapshot(snapshot)
   return payload
+}
+
+function buildOverlayContentMarkdown(snapshot: FormSubmissionSnapshot): string {
+  const base = buildInitialMarkdownFromSnapshot(snapshot)
+  if (
+    snapshot.objectKind === 'event' &&
+    snapshot.evidenceSource === 'attachment' &&
+    snapshot.evidenceAttachment
+  ) {
+    return `${base.trimEnd()}\n\n## 原始依据\n${snapshot.evidenceAttachment}\n`
+  }
+  return base
+}
+
+const TERMINAL_OVERLAY_STATUSES = new Set(['APPLIED', 'DISCARDED', 'MERGED'])
+
+function isTerminalOverlayStatus(status: string | null | undefined): boolean {
+  return TERMINAL_OVERLAY_STATUSES.has((status ?? '').trim().toUpperCase())
+}
+
+function resolveOverlayVisibility(snapshot: FormSubmissionSnapshot): string {
+  if (snapshot.visibility !== 'INHERIT') {
+    return snapshot.visibility
+  }
+  const targetPath = snapshot.overlaySpacePath || snapshot.spacePath
+  const space = effectiveSpaces.value.find((item) => item.path === targetPath)
+  return resolveSpaceDefaultVisibility(space ?? selectedSpaceMeta.value)
+}
+
+function findOverlayCollision(
+  snapshot: FormSubmissionSnapshot,
+  overlayTitles: Map<string, string>,
+  baseTitles: Map<string, string>,
+): string | null {
+  const registry = catalogEntityRegistry.value ?? {}
+  if (snapshot.entityId && registry[snapshot.entityId]) {
+    return `词条 ID「${snapshot.entityId}」已存在，存在重名或 ID 冲突，请更换标识后再创建`
+  }
+  if (snapshot.entityId && overlayDiffNodes.value.some((node) => node?.entity_id === snapshot.entityId)) {
+    return `词条 ID「${snapshot.entityId}」已在当前描图中存在（重名或 ID 冲突），请更换标识后再创建`
+  }
+  const targetName = snapshot.name.trim()
+  if (targetName) {
+    for (const [id, meta] of Object.entries(registry)) {
+      const rawName = (meta as Record<string, unknown> | undefined)?.name
+      const label = (
+        baseTitles.get(id) || (typeof rawName === 'string' ? rawName.trim() : '')
+      ).trim()
+      if (label && label === targetName) {
+        return `词条名称「${targetName}」已存在（重名冲突），请更换名称后再创建`
+      }
+    }
+    for (const node of overlayDiffNodes.value) {
+      const id = node?.entity_id
+      if (!id) continue
+      const rawName = node?.name
+      const label = (
+        overlayTitles.get(id) || (typeof rawName === 'string' ? rawName.trim() : '')
+      ).trim()
+      if (label && label === targetName) {
+        return `词条名称「${targetName}」已在当前描图中存在（重名冲突），请更换名称后再创建`
+      }
+    }
+  }
+  return null
+}
+
+function buildOverlayOpsFromSnapshot(
+  snapshot: FormSubmissionSnapshot,
+  resolvedVisibility: string,
+): OverlayItemOp[] {
+  const contentMarkdown = buildOverlayContentMarkdown(snapshot)
+  const summary = `创建${snapshot.kindTitle}：${snapshot.name}`
+  const entityReg: Record<string, unknown> = {
+    entity_id: snapshot.entityId,
+    owner_space_path: snapshot.overlaySpacePath,
+    object_kind: snapshot.objectKind,
+    visibility: resolvedVisibility,
+    name: snapshot.name,
+  }
+  if (snapshot.objectKind === 'entity') {
+    entityReg.auto_accept_links = snapshot.autoAcceptLinks
+  }
+  return [
+    {
+      op: 'UPSERT',
+      item_key: `ENTITY_REG:${snapshot.entityId}`,
+      item: {
+        kind: 'ENTITY_REG',
+        entity_reg: entityReg,
+      },
+    },
+    {
+      op: 'UPSERT',
+      item_key: `WIKI_DOC:${snapshot.entityId}`,
+      item: {
+        kind: 'WIKI_DOC',
+        wiki_doc: {
+          entity_id: snapshot.entityId,
+          base_version: 0,
+          content_markdown: contentMarkdown,
+          summary,
+          deleted: false,
+        },
+      },
+    },
+  ]
 }
 
 async function submitCreate(): Promise<void> {
@@ -576,34 +1237,46 @@ async function submitCreate(): Promise<void> {
     return
   }
   errorMessage.value = ''
-  const name = objectName.value.trim()
-  if (!name) {
+  if (overlayGateActive.value) {
+    errorMessage.value = '描图纸元数据尚未加载完成，暂不能创建词条，请等待加载完成或重试'
+    return
+  }
+  const snapshot = captureFormSnapshot()
+  if (snapshot.overlayId && isTerminalOverlayStatus(snapshot.overlayStatus)) {
+    errorMessage.value = '此描图纸已终结，处于只读归档状态，请先退出只读归档或新建描图'
+    return
+  }
+  if (!snapshot.name) {
     errorMessage.value = '请输入词条名称'
     return
   }
-  if (!spacePath.value.trim()) {
+  const targetSpace = snapshot.overlayId ? snapshot.overlaySpacePath : snapshot.spacePath
+  if (!targetSpace) {
     errorMessage.value = '请选择归属目录包'
     return
   }
   try {
-    validateWorkspaceId(effectiveWorkspaceId.value)
+    validateWorkspaceId(snapshot.workspaceId)
   } catch {
     errorMessage.value = '工作区标识格式无效（仅支持小写字母、数字、下划线或连字符）'
     return
   }
-  if (selectedKind.value === 'event' && eventTimeMode.value === 'range') {
-    if (eventEffectiveFrom.value && eventEffectiveTo.value && eventEffectiveFrom.value > eventEffectiveTo.value) {
+  if (snapshot.objectKind === 'event' && snapshot.eventTimeMode === 'range') {
+    if (
+      snapshot.eventEffectiveFrom &&
+      snapshot.eventEffectiveTo &&
+      snapshot.eventEffectiveFrom > snapshot.eventEffectiveTo
+    ) {
       errorMessage.value = '最早可能时刻不能晚于最晚可能时刻'
       return
     }
   }
-  if (selectedKind.value === 'process_instance') {
-    const procDef = resolvedProcessDefBinding()
-    if (!procDef.id) {
+  if (snapshot.objectKind === 'process_instance') {
+    if (!snapshot.processDefId) {
       errorMessage.value = '请选择或输入要绑定的过程定义标识'
       return
     }
-    if (!Number.isInteger(procDef.version) || procDef.version <= 0) {
+    if (!Number.isInteger(snapshot.processDefVersion) || snapshot.processDefVersion <= 0) {
       errorMessage.value = '过程定义版本号必须为正整数'
       return
     }
@@ -614,9 +1287,97 @@ async function submitCreate(): Promise<void> {
   submitController = controller
   submitting.value = true
   try {
-    const payload = buildPayload()
+    if (snapshot.overlayId) {
+      if (!catalogLoaded.value || catalogError.value) {
+        await loadWorkspaceCatalog()
+      }
+      if (controller.signal.aborted || !isSubmissionCurrent(snapshot)) {
+        return
+      }
+      if (!catalogLoaded.value || catalogError.value) {
+        errorMessage.value = `重名预检失败：无法读取目录注册表（${catalogError.value || '服务不可用'}），请重试`
+        return
+      }
+
+      const snapshotKey = overlaySnapshotKeyFor(snapshot.overlayId, snapshot.overlayRevision)
+      if (
+        !overlayDiffLoaded.value ||
+        overlayDiffError.value ||
+        overlayDiffOverlayId.value !== snapshot.overlayId ||
+        overlayDiffSnapshotKey.value !== snapshotKey
+      ) {
+        await loadOverlayDiffForValidation({
+          overlay_id: snapshot.overlayId,
+          current_rev: snapshot.overlayRevision,
+          working_item_count: overlayState.workingCount,
+        })
+      }
+      if (controller.signal.aborted || !isSubmissionCurrent(snapshot)) {
+        return
+      }
+      if (
+        !overlayDiffLoaded.value ||
+        overlayDiffError.value ||
+        overlayDiffOverlayId.value !== snapshot.overlayId ||
+        overlayDiffSnapshotKey.value !== snapshotKey
+      ) {
+        errorMessage.value = `冲突预检失败：无法读取描图变更集（${overlayDiffError.value || '服务不可用'}），请重试`
+        return
+      }
+
+      let overlayTitles: Map<string, string>
+      let baseTitles: Map<string, string>
+      try {
+        ({ overlayTitles, baseTitles } = await resolveCollisionTitles(snapshot, controller.signal))
+      } catch (error) {
+        if (controller.signal.aborted || !isSubmissionCurrent(snapshot)) {
+          return
+        }
+        errorMessage.value = `重名预检失败：无法读取词条标题（${errorText(error, '服务不可用')}），请重试`
+        return
+      }
+      if (controller.signal.aborted || !isSubmissionCurrent(snapshot)) {
+        return
+      }
+      const collision = findOverlayCollision(snapshot, overlayTitles, baseTitles)
+      if (collision) {
+        errorMessage.value = collision
+        return
+      }
+
+      const resolvedVisibility = resolveOverlayVisibility(snapshot)
+      const ops = buildOverlayOpsFromSnapshot(snapshot, resolvedVisibility)
+      const response = await overlayApi.putOverlayWorking(snapshot.overlayId, ops, {
+        signal: controller.signal,
+      })
+      if (controller.signal.aborted || !isSubmissionCurrent(snapshot)) {
+        return
+      }
+      const rawStaged = (response as { staged?: unknown } | null)?.staged
+      const stagedCount =
+        typeof rawStaged === 'number' && Number.isFinite(rawStaged) && rawStaged >= 0
+          ? Math.trunc(rawStaged)
+          : ops.length
+      const nextCount = overlayState.workingCount + stagedCount
+      const nextOps =
+        workingOpsOverlayId === snapshot.overlayId
+          ? [...overlayState.workingOps, ...ops]
+          : [...ops]
+      workingOpsOverlayId = snapshot.overlayId
+      setOverlayWorking(nextOps, nextCount)
+      emit('created-in-overlay', {
+        overlay_id: snapshot.overlayId,
+        entity_id: snapshot.entityId,
+        name: snapshot.name,
+        object_kind: snapshot.objectKind,
+        space_path: snapshot.overlaySpacePath,
+      })
+      return
+    }
+
+    const payload = buildPayloadFromSnapshot(snapshot)
     const result = await apiClient.value.createObject(payload, { signal: controller.signal })
-    if (controller.signal.aborted) {
+    if (controller.signal.aborted || !isSubmissionCurrent(snapshot)) {
       return
     }
     createdResult.value = result
@@ -625,12 +1386,15 @@ async function submitCreate(): Promise<void> {
     if ((error as { name?: string } | null)?.name === 'AbortError') {
       return
     }
-    errorMessage.value = error instanceof Error && error.message ? error.message : '创建词条失败，请稍后重试'
+    if (snapshot.overlayId && !isSubmissionCurrent(snapshot)) {
+      return
+    }
+    errorMessage.value = errorText(error, '创建词条失败，请稍后重试')
   } finally {
     if (submitController === controller) {
       submitController = null
+      submitting.value = false
     }
-    submitting.value = false
   }
 }
 
@@ -651,6 +1415,8 @@ onBeforeUnmount(() => {
   submitController = null
   catalogController?.abort()
   catalogController = null
+  overlayDiffController?.abort()
+  overlayDiffController = null
 })
 </script>
 
@@ -663,6 +1429,7 @@ onBeforeUnmount(() => {
   >
     <div
       class="create-modal erya-reticle"
+      :class="{ 'is-overlay': Boolean(activeOverlay) || overlayGateActive }"
       role="dialog"
       aria-modal="true"
       aria-labelledby="create-object-title"
@@ -670,7 +1437,7 @@ onBeforeUnmount(() => {
     >
       <header class="create-modal__hd">
         <div id="create-object-title" class="create-modal__title">
-          <span>+ 新建词条</span>
+          <span>{{ activeOverlay || overlayGateActive ? '+ 在描图中新建词条' : '+ 新建词条' }}</span>
           <span class="create-modal__kicker">OBJECT_KIND_DISPATCH</span>
         </div>
         <button
@@ -683,7 +1450,36 @@ onBeforeUnmount(() => {
         </button>
       </header>
 
-      <form class="create-modal__body" @submit.prevent="submitCreate">
+      <div
+        v-if="overlayGateActive"
+        class="overlay-gate"
+        data-testid="create-object-overlay-gate"
+      >
+        <div v-if="!overlayLoadError" class="overlay-gate__loading" role="status">
+          正在加载描图纸元数据…
+        </div>
+        <div v-else class="overlay-gate__error" role="alert">
+          <p>描图纸加载失败：{{ overlayLoadError }}</p>
+          <button
+            type="button"
+            class="btn-sm"
+            data-testid="create-object-overlay-retry"
+            @click="emit('retry-overlay')"
+          >
+            重试加载
+          </button>
+        </div>
+      </div>
+
+      <form v-else class="create-modal__body" @submit.prevent="submitCreate">
+        <div
+          v-if="activeOverlay"
+          class="overlay-lock-bar"
+          data-testid="create-object-overlay-lock"
+        >
+          🔒 写入目标：描图纸 [{{ activeOverlay.title }}] · 目录已锁定 {{ activeOverlay.space_path }}（不修改底图）
+        </div>
+
         <!-- Section 1: 5-Way Immutable ObjectKind -->
         <section>
           <div class="sec-hd">
@@ -750,6 +1546,7 @@ onBeforeUnmount(() => {
                   v-model="spacePath"
                   class="t-select"
                   data-testid="create-object-space"
+                  :disabled="Boolean(activeOverlay)"
                 >
                   <option v-for="sp in effectiveSpaces" :key="sp.path" :value="sp.path">
                     {{ sp.path }}
@@ -1139,7 +1936,8 @@ onBeforeUnmount(() => {
 
         <footer class="create-modal__ft">
           <div class="create-modal__ft-note">
-            <span>创建后将立即分配私有草稿并进入编辑态。</span>
+            <span v-if="activeOverlay">将暂存至当前描图纸 Working Buffer，审批 Apply 前不修改底图</span>
+            <span v-else>创建后将立即分配私有草稿并进入编辑态。</span>
             <span
               v-if="showStrictFooterPill"
               class="strict-pill"
@@ -1156,7 +1954,7 @@ onBeforeUnmount(() => {
               :disabled="submitting"
               data-testid="create-object-submit"
             >
-              {{ submitting ? '创建中…' : '创建并进入编辑 →' }}
+              {{ submitting ? '创建中…' : activeOverlay ? '✓ 创建并加入描图纸' : '创建并进入编辑 →' }}
             </button>
           </div>
         </footer>
@@ -1229,6 +2027,63 @@ onBeforeUnmount(() => {
   gap: 14px;
   padding: 14px 16px;
   overflow-y: auto;
+}
+
+.overlay-lock-bar {
+  padding: 8px 10px;
+  border: 1px solid #4d7396;
+  border-left: 3px solid #8db4d6;
+  background: rgba(77, 115, 150, 0.15);
+  color: #dce5f0;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.create-modal.is-overlay {
+  width: min(620px, 100%);
+  background: var(--erya-bg-elevated);
+}
+
+.create-modal.is-overlay .create-modal__hd {
+  padding: 10px 14px;
+  background: var(--erya-bg-surface);
+}
+
+.create-modal.is-overlay .kind-card {
+  align-items: center;
+  padding: 8px 6px;
+  text-align: center;
+}
+
+.create-modal.is-overlay .kind-card__desc {
+  text-align: center;
+}
+
+.overlay-gate {
+  padding: 18px 16px;
+  color: var(--erya-text-secondary);
+  font-size: 12.5px;
+}
+
+.overlay-gate__loading {
+  padding: 12px;
+  border: 1px solid var(--erya-border-strong);
+  background: var(--erya-bg-inset);
+  color: var(--erya-text-secondary);
+}
+
+.overlay-gate__error {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid #9e3e42;
+  background: var(--erya-signal-crimson-tint);
+  color: #fadcdf;
+}
+
+.overlay-gate__error p {
+  margin: 0;
 }
 
 .sec-hd {
@@ -1360,6 +2215,11 @@ onBeforeUnmount(() => {
   background: var(--erya-bg-surface);
   color: var(--erya-text-primary);
   font-size: 12.5px;
+}
+
+.t-select:disabled {
+  opacity: 0.85;
+  cursor: not-allowed;
 }
 
 .mono {

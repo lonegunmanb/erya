@@ -60,6 +60,10 @@ export function buildAuthHeaders(credentials?: AuthCredentials): Record<string, 
   if (batchId) {
     headers['X-Erya-Batch-ID'] = batchId
   }
+  const delegationToken = credentials.delegationToken?.trim()
+  if (delegationToken) {
+    headers['X-Erya-Delegation-Token'] = delegationToken
+  }
   return headers
 }
 
@@ -138,6 +142,8 @@ export class EryaApiClient {
       params?: URLSearchParams
       credentials?: AuthCredentials
       signal?: AbortSignal
+      headers?: Record<string, string>
+      delegationToken?: string
     } = {},
   ): Promise<T> {
     const url = buildRestUrl(path, this.baseUrl, options.params)
@@ -145,6 +151,10 @@ export class EryaApiClient {
     const headers: Record<string, string> = {
       Accept: 'application/json',
       ...buildAuthHeaders(credentials),
+      ...(options.headers ?? {}),
+    }
+    if (options.delegationToken?.trim()) {
+      headers['X-Erya-Delegation-Token'] = options.delegationToken.trim()
     }
     let body: string | undefined
     if (options.body !== undefined) {
