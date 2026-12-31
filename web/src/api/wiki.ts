@@ -379,7 +379,13 @@ export interface InboxItem {
   link_id?: string
   pending_id?: string
   proposal_id?: string
+  overlay_id?: string
+  title?: string
+  current_rev?: number
+  description_excerpt?: string
+  change_summary?: string
   unresolved_comment_count?: number
+  updated_at?: string
   pending_ledger_adds?: PendingLedgerAddSpec[]
   retract_links?: RetractLinkSpec[]
   version?: number

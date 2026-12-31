@@ -1,7 +1,17 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
-import type { CatalogResp, InboxItem, RollbackBotResult, WikiApi, WikiReviewReq } from '../api/wiki'
+import { computed, inject, onMounted, ref, watch } from 'vue'
+import { routerKey } from 'vue-router'
+import type {
+  CatalogResp,
+  CatalogSpaceNode,
+  InboxItem,
+  RollbackBotResult,
+  WikiApi,
+  WikiReviewReq,
+} from '../api/wiki'
 import { HttpWikiApi, isApiError } from '../api/wiki'
+import { HttpOverlayApi, type OverlayApi } from '../api/overlay'
+import { maskHasGovern } from '../api/spaceApi'
 import {
   parseSpawnDriftDetails,
   type SemanticManifestSummary,
@@ -16,6 +26,7 @@ import RevokedLinksPane from '../components/review/RevokedLinksPane.vue'
 import BotRollbackPane from '../components/review/BotRollbackPane.vue'
 import SpaceSettingsPanel from '../components/space/SpaceSettingsPanel.vue'
 import SpawnDriftReviewCard from '../components/inbox/SpawnDriftReviewCard.vue'
+import OverlayReviewDetailPane from '../components/inbox/OverlayReviewDetailPane.vue'
 
 type InboxTab = 'pending' | 'drafts' | 'revoked' | 'rollback' | 'settings'
 
@@ -27,10 +38,23 @@ const props = defineProps<{
   spawnProposalId?: string
   spawnPreview?: SpawnProposalPreviewResp | null
   manifestSummary?: SemanticManifestSummary | null
+  overlayApi?: OverlayApi
+  initialKind?: string
 }>()
 
 const fallbackApi = new HttpWikiApi()
 const apiClient = computed<WikiApi>(() => props.api ?? fallbackApi)
+const router = inject(routerKey, null)
+const fallbackOverlayApi = new HttpOverlayApi()
+const overlayApiClient = computed<OverlayApi>(() => props.overlayApi ?? fallbackOverlayApi)
+const overlayDiscardFocusToken = ref(0)
+function routeKindSnapshot(): string {
+  const raw = router?.currentRoute.value.query.kind
+  if (Array.isArray(raw)) return (raw[0] ?? '').trim()
+  return typeof raw === 'string' ? raw.trim() : ''
+}
+const initialRouteKind = routeKindSnapshot()
+const initialOverlayKind = computed(() => (props.initialKind ?? initialRouteKind).trim())
 
 const scopeSpace = ref((props.spacePath ?? '').trim())
 const scopeEntity = ref((props.entityId ?? '').trim())
@@ -245,6 +269,47 @@ const sessionKey = computed(() =>
 
 const hasScope = computed(() => scopeSpace.value !== '' || scopeEntity.value !== '')
 
+function ancestorPaths(path: string): string[] {
+  if (!path || path === '/') return ['/']
+  const parts = path.split('/').filter(Boolean)
+  const result = ['/']
+  let current = ''
+  for (const part of parts) {
+    current += `/${part}`
+    result.push(current)
+  }
+  return result
+}
+
+function resolveGrantAlongTree(
+  subject: string,
+  basePath: string,
+  spaces: Record<string, CatalogSpaceNode>,
+): number {
+  if (!subject || !basePath) return 0
+  let mask = 0
+  for (const path of ancestorPaths(basePath)) {
+    const node = spaces[path]
+    if (!node) continue
+    if (path !== '/' && node.vault_fence === true) mask = 0
+    mask |= Number(node.user_grants?.[subject] ?? 0)
+  }
+  return mask
+}
+
+function canGovernOverlaySpace(spacePath: string): boolean {
+  const kind = (sessionState.principalKind ?? '').trim().toUpperCase()
+  const identity = (sessionState.identityId ?? '').trim()
+  if ((kind !== 'USER' && kind !== 'HUMAN') || identity === '') return false
+  const spaces = catalog.value?.catalog?.spaces ?? {}
+  return maskHasGovern(resolveGrantAlongTree(identity, spacePath.trim(), spaces))
+}
+
+function canApproveOverlayItem(item: InboxItem | null | undefined): boolean {
+  if (!item || item.kind !== 'OVERLAY') return false
+  return canGovernOverlaySpace(item.space_path ?? '')
+}
+
 const tabs = computed(() => [
   { key: 'pending' as InboxTab, label: '⏳ 待我审批', badge: pendingCount.value, badgeKind: 'amber' },
   { key: 'drafts' as InboxTab, label: '✎ 我的草稿', badge: draftsCount.value, badgeKind: 'ice' },
@@ -311,7 +376,33 @@ function handleDecided(item: InboxItem): void {
       ? '已处理词条修改建议。'
       : item.kind === 'PEER_LINK_SOURCE' || item.kind === 'PEER_LINK_TARGET'
         ? '已处理外部关联申请。'
-        : '已处理目录待审项。'
+        : item.kind === 'OVERLAY'
+          ? '已处理描图纸待审项。'
+          : '已处理目录待审项。'
+}
+
+function handleOverlayOpenGraph(spacePath: string, overlayId: string, drawerTab?: string): void {
+  const targetOverlay = (overlayId ?? '').trim()
+  if (targetOverlay === '') return
+  const targetSpace = (spacePath || scopeSpace.value || '').trim()
+  const query: Record<string, string> = { overlay: targetOverlay }
+  if (targetSpace !== '') query.space = targetSpace
+  if (drawerTab) query.drawer = drawerTab
+  if (router) void router.push({ path: '/graph', query })
+}
+
+function handleOverlayDecided(status: 'APPLIED' | 'DISCARDED', item: InboxItem | null): void {
+  const label = (item?.title || item?.overlay_id || '').trim()
+  lastDecision.value =
+    status === 'APPLIED'
+      ? `已批准并 Apply 合入描图纸${label ? `「${label}」` : ''}。`
+      : `已撤销描图纸${label ? `「${label}」` : ''}。`
+  selectedInboxItem.value = null
+  void approvalQueueRef.value?.reload()
+}
+
+function handleOverlayRequestDiscard(): void {
+  overlayDiscardFocusToken.value += 1
 }
 
 function handleRollbackCommitted(result: RollbackBotResult): void {
@@ -645,11 +736,30 @@ onMounted(() => void loadCatalog())
         :space-path="scopeSpace"
         :entity-id="scopeEntity"
         :drift-locked-proposal-ids="driftedProposalIds"
+        :initial-kind="initialOverlayKind"
+        :overlay-api="overlayApiClient"
+        :can-approve-overlay="canApproveOverlayItem(selectedInboxItem)"
         @count="pendingCount = $event"
         @select="handleSelectedInboxItem"
         @decided="handleDecided"
+        @open-graph="handleOverlayOpenGraph"
+        @overlay-decided="handleOverlayDecided"
+        @request-discard="handleOverlayRequestDiscard"
         @clear-scope="clearAllScope"
-      />
+      >
+        <template #overlay-inspector="slotProps">
+          <OverlayReviewDetailPane
+            :overlay-id="String(slotProps.item?.overlay_id ?? '')"
+            :space-path="String(slotProps.item?.space_path ?? scopeSpace)"
+            :api="overlayApiClient"
+            :can-approve="canApproveOverlayItem(slotProps.item)"
+            :item="slotProps.item"
+            :focus-discard-token="overlayDiscardFocusToken"
+            @open-graph="handleOverlayOpenGraph"
+            @decided="(status) => handleOverlayDecided(status, slotProps.item)"
+          />
+        </template>
+      </ApprovalQueuePane>
       <DraftsPane
         v-else-if="activeTab === 'drafts'"
         :key="`drafts-${sessionKey}`"
