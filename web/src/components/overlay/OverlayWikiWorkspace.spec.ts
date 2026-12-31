@@ -217,3 +217,7 @@ describe('OverlayWikiWorkspace', () => {
     expect(wrapper.findAll('.left-tree')).toHaveLength(0)
   })
 })
+
+it.skip('pixel_exact_stitch_snapshot_pending', () => {
+  // PENDING_IMPL: compare computed layout tokens against the browser-rendered S8-02 snapshot.
+})

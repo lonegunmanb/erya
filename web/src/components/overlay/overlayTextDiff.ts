@@ -122,3 +122,7 @@ export function restoreDeletedParagraph(paragraphs: readonly string[], index: nu
 }
 
 export const restoreDeletedBlock = restoreDeletedParagraph
+
+export const tokenizeMarkdown = tokenizeEryaText
+export const diffParagraph = diffInlineTokens
+export const restoreDeletedSection = restoreDeletedParagraph
