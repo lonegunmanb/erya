@@ -62,6 +62,7 @@ func (h *overlayHandlers) requireOverlayStore(next http.Handler) http.Handler {
 }
 
 type overlayCreateReq struct {
+	IdempotencyKey      string `json:"idempotency_key"`
 	SpacePath           string `json:"space_path"`
 	Title               string `json:"title"`
 	DescriptionMarkdown string `json:"description_markdown"`
@@ -186,7 +187,7 @@ func (h *overlayHandlers) handleCreateOverlay(w http.ResponseWriter, r *http.Req
 	if !unmarshalOverlayBody(w, body, &req) {
 		return
 	}
-	detail, oerr := h.service.CreateOverlay(r.Context(), authCtx, principal, overlayCreateRequest(req))
+	detail, _, oerr := h.service.CreateOverlay(r.Context(), authCtx, principal, overlayCreateRequest(req))
 	if oerr != nil {
 		writeOverlayFailure(w, oerr)
 		return

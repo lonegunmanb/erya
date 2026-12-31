@@ -27,6 +27,7 @@ var (
 )
 
 type OverlayMeta struct {
+	IdempotencyKey      string                   `json:"idempotency_key,omitempty"`
 	OverlayID           string                   `json:"overlay_id"`
 	SpacePath           string                   `json:"space_path"`
 	Title               string                   `json:"title"`
@@ -40,6 +41,12 @@ type OverlayMeta struct {
 	CreatedAt           string                   `json:"created_at"`
 	UpdatedAt           string                   `json:"updated_at"`
 	UpdatedBy           string                   `json:"updated_by"`
+}
+
+// ValidateOverlayIdempotencyKey checks the optional overlay creation key.
+func ValidateOverlayIdempotencyKey(key string) error {
+	// TODO(106): enforce the key format.
+	return nil
 }
 
 type OverlayRetractLink struct {

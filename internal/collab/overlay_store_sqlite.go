@@ -80,16 +80,16 @@ func disambiguateOverlayCAS(ctx context.Context, q sqlQueryer, overlayID string,
 	return fmt.Errorf("%w: expected rev %d, current rev %d", domain.ErrStaleOverlayRevision, expectedRev, meta.CurrentRev)
 }
 
-func (s *sqliteStore) CreateOverlay(ctx context.Context, meta domain.OverlayMeta) (domain.OverlayMeta, error) {
+func (s *sqliteStore) CreateOverlay(ctx context.Context, meta domain.OverlayMeta) (domain.OverlayMeta, bool, error) {
 	if err := domain.ValidateOverlayID(meta.OverlayID); err != nil {
-		return domain.OverlayMeta{}, err
+		return domain.OverlayMeta{}, false, err
 	}
 	if strings.TrimSpace(meta.SpacePath) == "" {
-		return domain.OverlayMeta{}, fmt.Errorf("%w: overlay space path must not be empty", domain.ErrInvalidInput)
+		return domain.OverlayMeta{}, false, fmt.Errorf("%w: overlay space path must not be empty", domain.ErrInvalidInput)
 	}
 	authorRaw, err := marshalPrincipal(meta.AuthorPrincipal)
 	if err != nil {
-		return domain.OverlayMeta{}, err
+		return domain.OverlayMeta{}, false, err
 	}
 	now := formatTime(time.Now())
 	updatedBy := nonEmptyOr(meta.UpdatedBy, meta.AuthorPrincipal.IdentityID)
@@ -100,9 +100,10 @@ func (s *sqliteStore) CreateOverlay(ctx context.Context, meta domain.OverlayMeta
 		meta.OverlayID, meta.SpacePath, meta.Title, meta.DescriptionMarkdown, authorRaw,
 		meta.BaseRevID, string(domain.OverlayDraft), now, now, updatedBy)
 	if err != nil {
-		return domain.OverlayMeta{}, fmt.Errorf("collab: create overlay: %w", err)
+		return domain.OverlayMeta{}, false, fmt.Errorf("collab: create overlay: %w", err)
 	}
-	return s.GetOverlay(ctx, meta.OverlayID)
+	stored, err := s.GetOverlay(ctx, meta.OverlayID)
+	return stored, err == nil, err
 }
 
 func (s *sqliteStore) GetOverlay(ctx context.Context, overlayID string) (domain.OverlayMeta, error) {
