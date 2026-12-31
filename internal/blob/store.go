@@ -323,7 +323,7 @@ func (s *store) sniffTemp(tmpName string, written int64) (string, string, error)
 	if err != nil {
 		return "", "", fmt.Errorf("blob: open temp file for sniffing: %w", err)
 	}
-	contentType, category, sniffErr := sniffContent(probe, written)
+	contentType, category, sniffErr := sniffContent(probe, written, "")
 	closeErr := probe.Close()
 	if sniffErr != nil {
 		if errors.Is(sniffErr, ErrUnsupportedMediaType) {

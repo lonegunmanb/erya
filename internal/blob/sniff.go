@@ -45,7 +45,7 @@ var (
 
 // sniffContent determines MIME type and media category strictly from bytes.
 // Filenames and client-supplied Content-Type are never trusted.
-func sniffContent(r io.ReaderAt, size int64) (string, string, error) {
+func sniffContent(r io.ReaderAt, size int64, _ string) (string, string, error) {
 	if r == nil || size <= 0 {
 		return "", "", ErrUnsupportedMediaType
 	}
