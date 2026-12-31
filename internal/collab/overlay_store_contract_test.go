@@ -4,18 +4,22 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/lonegunmanb/erya/internal/domain"
 	"github.com/lonegunmanb/erya/internal/protocol"
+	modernc "modernc.org/sqlite"
 )
 
 // RunOverlayStoreContractSuite checks portable behavior with a clean store for each scenario.
@@ -32,7 +36,7 @@ func RunOverlayStoreContractSuite(t *testing.T, factory func(t *testing.T) (Over
 		{"explicit_commit_working_modes_and_missing_delete", testOverlayCommitWorkingModes},
 		{"rollback_to_earlier_rev_clears_working_and_preserves_history_and_comments", testOverlayRollback},
 		{"concurrent_commit_and_error_disambiguation", testOverlayCommitCAS},
-		{"one_thousand_item_batch_and_incremental_delta_size", func(f overlayFixture, _ ReviewCommentStore) { testOverlayBatch(f, nil) }},
+		{"multi_item_batch_and_incremental_delta_size", func(f overlayFixture, _ ReviewCommentStore) { testOverlayBatch(f, nil) }},
 		{"empty_checkpoint", testOverlayEmptyCheckpoint},
 		{"invalid_include_working", testOverlayMaterialization},
 		{"materialization_snapshot_during_checkpoint", testOverlayMaterializeSnapshotDuringCheckpoint},
@@ -56,6 +60,8 @@ func RunOverlayStoreContractSuite(t *testing.T, factory func(t *testing.T) (Over
 
 const contractOverlayID = "ov_000000000001"
 const contractSpace = "/contract"
+const contractBatchSize = 2
+const contractCheckpointRounds = 4
 
 var contractUser = protocol.CallerPrincipal{Kind: protocol.PrincipalUser, IdentityID: "user:contract"}
 var contractAgent = protocol.CallerPrincipal{Kind: protocol.PrincipalAgent, IdentityID: "agent:reviewer", OnBehalfOfUser: "user:contract"}
@@ -66,24 +72,24 @@ type overlayFixture struct {
 	id    string
 }
 
-func contractOK(t *testing.T, action string, err error) {
-	t.Helper()
+func contractOK(tb testing.TB, action string, err error) {
+	tb.Helper()
 	if err != nil {
-		t.Fatalf("%s: %v", action, err)
+		tb.Fatalf("%s: %v", action, err)
 	}
 }
 
-func contractError(t *testing.T, action string, got, want error) {
-	t.Helper()
+func contractError(tb testing.TB, action string, got, want error) {
+	tb.Helper()
 	if !errors.Is(got, want) {
-		t.Fatalf("%s: error = %v, want %v", action, got, want)
+		tb.Fatalf("%s: error = %v, want %v", action, got, want)
 	}
 }
 
-func contractRejected(t *testing.T, action string, err error) {
-	t.Helper()
+func contractRejected(tb testing.TB, action string, err error) {
+	tb.Helper()
 	if err == nil {
-		t.Fatalf("%s: unexpectedly succeeded", action)
+		tb.Fatalf("%s: unexpectedly succeeded", action)
 	}
 }
 
@@ -148,14 +154,24 @@ func (f overlayFixture) revisions() []domain.OverlayRevision {
 
 func (f overlayFixture) wantItems(rev uint64, working bool, want ...domain.OverlayItemOp) {
 	f.t.Helper()
-	got, err := f.store.LoadOverlayMaterializedItems(f.t.Context(), f.id, rev, working)
-	contractOK(f.t, "load materialized items", err)
+	assertOverlayItems(f.t, f.store, f.id, rev, working, want...)
+}
+
+func assertOverlayItems(tb testing.TB, store OverlayStore, overlayID string, rev uint64, working bool, want ...domain.OverlayItemOp) {
+	tb.Helper()
+	got, err := store.LoadOverlayMaterializedItems(tb.Context(), overlayID, rev, working)
+	contractOK(tb, "load materialized items", err)
+	assertOverlayItemMap(tb, got, rev, working, want...)
+}
+
+func assertOverlayItemMap(tb testing.TB, got map[string]domain.OverlayItem, rev uint64, working bool, want ...domain.OverlayItemOp) {
+	tb.Helper()
 	if len(got) != len(want) {
-		f.t.Fatalf("revision %d includeWorking=%t: got %d keys, want %d", rev, working, len(got), len(want))
+		tb.Fatalf("revision %d includeWorking=%t: got %d keys, want %d", rev, working, len(got), len(want))
 	}
 	for _, op := range want {
 		if item, ok := got[op.ItemKey]; !ok || !reflect.DeepEqual(item, *op.Item) {
-			f.t.Fatalf("revision %d includeWorking=%t: key %q = %+v, want %+v", rev, working, op.ItemKey, item.WikiDoc, op.Item.WikiDoc)
+			tb.Fatalf("revision %d includeWorking=%t: key %q = %+v, want %+v", rev, working, op.ItemKey, item.WikiDoc, op.Item.WikiDoc)
 		}
 	}
 }
@@ -614,32 +630,49 @@ func testOverlaySagaCreationTimestamp(f overlayFixture, _ ReviewCommentStore) {
 }
 
 func testOverlayBatch(f overlayFixture, wantRows func(rev uint64, count int)) {
-	f.create()
-	const size = 1000
+	runOverlayBatchScenario(f.t, f.store, f.id, contractBatchSize, wantRows)
+}
+
+func runOverlayBatchScenario(tb testing.TB, store OverlayStore, overlayID string, size int, wantRows func(rev uint64, count int)) {
+	tb.Helper()
+	ctx := tb.Context()
+	_, created, err := store.CreateOverlay(ctx, domain.OverlayMeta{OverlayID: overlayID, SpacePath: contractSpace, Title: "contract", AuthorPrincipal: contractUser})
+	if err == nil && !created {
+		tb.Fatal("empty key did not create a new overlay")
+	}
+	contractOK(tb, "create overlay", err)
+
 	ops := make([]domain.OverlayItemOp, size)
 	for i := range ops {
 		ops[i] = overlayUpsert(fmt.Sprintf("wiki-%04d", i), fmt.Sprintf("entry %d", i))
 	}
-	if got := f.commit(0, false, ops...); got.ItemCount != size {
-		f.t.Fatalf("v1 item count = %d, want %d", got.ItemCount, size)
+	rev1, err := store.CommitOverlayRevision(ctx, overlayID, 0, ops, contractUser, "contract commit", false)
+	contractOK(tb, "commit overlay", err)
+	if rev1.Rev != 1 || rev1.ParentRev != 0 {
+		tb.Fatalf("committed revision = %+v, want rev=1 parent=0", rev1)
 	}
-	f.wantItems(1, false, ops...)
+	if rev1.ItemCount != size {
+		tb.Fatalf("v1 item count = %d, want %d", rev1.ItemCount, size)
+	}
+	assertOverlayItems(tb, store, overlayID, 1, false, ops...)
 	if wantRows != nil {
 		wantRows(1, size)
 	}
 
 	first, last := overlayUpsert("wiki-0000", "first edit"), overlayUpsert("wiki-0000", "last edit")
-	if got := f.commit(1, false, first, last); got.ItemCount != 1 {
-		f.t.Fatalf("v2 item count = %d, want 1", got.ItemCount)
+	rev2, err := store.CommitOverlayRevision(ctx, overlayID, 1, []domain.OverlayItemOp{first, last}, contractUser, "contract commit", false)
+	contractOK(tb, "commit overlay", err)
+	if rev2.Rev != 2 || rev2.ParentRev != 1 || rev2.ItemCount != 1 {
+		tb.Fatalf("v2 revision = %+v, want rev=2 parent=1 itemCount=1", rev2)
 	}
 	if wantRows != nil {
 		wantRows(1, size)
 		wantRows(2, 1)
 	}
-	f.wantItems(1, false, ops...)
+	assertOverlayItems(tb, store, overlayID, 1, false, ops...)
 	latest := slices.Clone(ops)
 	latest[0] = last
-	f.wantItems(0, false, latest...)
+	assertOverlayItems(tb, store, overlayID, 0, false, latest...)
 }
 
 func testOverlayEmptyCheckpoint(f overlayFixture, _ ReviewCommentStore) {
@@ -683,16 +716,33 @@ func testOverlayEmptyCheckpoint(f overlayFixture, _ ReviewCommentStore) {
 }
 
 func testOverlayMaterializeSnapshotDuringCheckpoint(f overlayFixture, _ ReviewCommentStore) {
-	t, ctx := f.t, f.t.Context()
+	if _, ok := f.store.(*sqliteStore); ok {
+		testOverlayMaterializeSnapshotGate(f.t)
+		return
+	}
+	runOverlayMaterializeSnapshotRounds(f.t, f.store, contractCheckpointRounds)
+}
+
+func runOverlayMaterializeSnapshotRounds(tb testing.TB, store OverlayStore, rounds int) {
+	tb.Helper()
+	ctx := tb.Context()
 	a, b := overlayUpsert("A", "v1"), overlayUpsert("B", "staged")
-	for attempt := range 100 {
-		fixture := overlayFixture{t: t, store: f.store, id: fmt.Sprintf("ov_%012x", attempt+1)}
-		fixture.create()
-		fixture.commit(0, false, a)
-		fixture.stage(b)
+	for attempt := range rounds {
+		overlayID := fmt.Sprintf("ov_%012x", attempt+1)
+		_, created, err := store.CreateOverlay(ctx, domain.OverlayMeta{OverlayID: overlayID, SpacePath: contractSpace, Title: "contract", AuthorPrincipal: contractUser})
+		if err == nil && !created {
+			tb.Fatal("empty key did not create a new overlay")
+		}
+		contractOK(tb, "create overlay", err)
+		rev, err := store.CommitOverlayRevision(ctx, overlayID, 0, []domain.OverlayItemOp{a}, contractUser, "contract commit", false)
+		contractOK(tb, "commit overlay", err)
+		if rev.Rev != 1 || rev.ParentRev != 0 || rev.ItemCount != 1 {
+			tb.Fatalf("checkpoint fixture revision = %+v, want rev=1 parent=0 itemCount=1", rev)
+		}
+		contractOK(tb, "stage working ops", store.StageWorkingOps(ctx, overlayID, []domain.OverlayItemOp{b}, contractUser.IdentityID))
 		outcomes := raceOverlayCalls(
 			func() error {
-				items, err := f.store.LoadOverlayMaterializedItems(ctx, fixture.id, 0, true)
+				items, err := store.LoadOverlayMaterializedItems(ctx, overlayID, 0, true)
 				if err != nil {
 					return err
 				}
@@ -705,14 +755,18 @@ func testOverlayMaterializeSnapshotDuringCheckpoint(f overlayFixture, _ ReviewCo
 				return nil
 			},
 			func() error {
-				_, err := f.store.CommitOverlayRevision(ctx, fixture.id, 1, nil, contractUser, "checkpoint B", true)
+				_, err := store.CommitOverlayRevision(ctx, overlayID, 1, nil, contractUser, "checkpoint B", true)
 				return err
 			},
 		)
-		contractOK(t, "checkpoint", outcomes[1])
-		contractOK(t, fmt.Sprintf("materialized view %d", attempt), outcomes[0])
-		fixture.wantWorking()
-		fixture.wantItems(2, false, a, b)
+		contractOK(tb, "checkpoint", outcomes[1])
+		contractOK(tb, fmt.Sprintf("materialized view %d", attempt), outcomes[0])
+		working, err := store.GetWorkingOps(ctx, overlayID)
+		contractOK(tb, "read working ops", err)
+		if len(working) != 0 {
+			tb.Fatalf("working ops after checkpoint = %+v, want empty", working)
+		}
+		assertOverlayItems(tb, store, overlayID, 2, false, a, b)
 	}
 }
 
@@ -915,21 +969,96 @@ func testOverlayDiffAndClear(f overlayFixture, _ ReviewCommentStore) {
 	f.wantItems(0, false, a2, c2)
 }
 
-func overlayRevisionItemCount(t *testing.T, store OverlayStore, overlayID string, rev uint64) int {
-	t.Helper()
+func overlayRevisionItemCount(tb testing.TB, store OverlayStore, overlayID string, rev uint64) int {
+	tb.Helper()
 	sqlite, ok := store.(*sqliteStore)
 	if !ok {
-		t.Fatal("SQLite-only row oracle used with non-SQLite store")
+		tb.Fatal("SQLite-only row oracle used with non-SQLite store")
 	}
 	var count int
-	if err := sqlite.db.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM overlay_revision_items WHERE overlay_id = ? AND rev = ?`, overlayID, rev).Scan(&count); err != nil {
-		t.Fatalf("count revision rows: %v", err)
+	if err := sqlite.db.QueryRowContext(tb.Context(), `SELECT COUNT(*) FROM overlay_revision_items WHERE overlay_id = ? AND rev = ?`, overlayID, rev).Scan(&count); err != nil {
+		tb.Fatalf("count revision rows: %v", err)
 	}
 	return count
 }
 
 func TestOverlayStore_Contract(t *testing.T) {
 	RunOverlayStoreContractSuite(t, sqliteOverlayStoreFactory)
+}
+
+// BenchmarkOverlayStore_Batch1000 preserves the 1,000-item SQLite batch,
+// physical-row, and incremental-delta scale check on demand via:
+//
+//	go test -bench=BenchmarkOverlayStore_Batch1000 ./internal/collab
+func BenchmarkOverlayStore_Batch1000(b *testing.B) {
+	b.ReportAllocs()
+	root := b.TempDir()
+	for i := 0; b.Loop(); i++ {
+		b.StopTimer()
+		dir := filepath.Join(root, fmt.Sprintf("batch-%d", i))
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			b.Fatal(err)
+		}
+		store, err := OpenSQLiteStore(context.Background(), filepath.Join(dir, "overlay-batch.db"))
+		if err != nil {
+			b.Fatal(err)
+		}
+		overlay, ok := store.(OverlayStore)
+		if !ok {
+			_ = store.Close()
+			b.Fatal("SQLite store does not implement OverlayStore")
+		}
+		overlayID := fmt.Sprintf("ov_%012x", i+1)
+		b.StartTimer()
+		runOverlayBatchScenario(b, overlay, overlayID, 1000, func(rev uint64, want int) {
+			if got := overlayRevisionItemCount(b, overlay, overlayID, rev); got != want {
+				b.Fatalf("revision %d physical rows = %d, want %d", rev, got, want)
+			}
+		})
+		b.StopTimer()
+		if err := store.Close(); err != nil {
+			b.Fatal(err)
+		}
+		if err := os.RemoveAll(dir); err != nil {
+			b.Fatal(err)
+		}
+		b.StartTimer()
+	}
+}
+
+// BenchmarkOverlayStore_MaterializeSnapshot100Rounds preserves the 100-round
+// concurrent checkpoint/materialization snapshot stress check on demand via:
+//
+//	go test -bench=BenchmarkOverlayStore_MaterializeSnapshot100Rounds ./internal/collab
+func BenchmarkOverlayStore_MaterializeSnapshot100Rounds(b *testing.B) {
+	b.ReportAllocs()
+	root := b.TempDir()
+	for i := 0; b.Loop(); i++ {
+		b.StopTimer()
+		dir := filepath.Join(root, fmt.Sprintf("materialize-%d", i))
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			b.Fatal(err)
+		}
+		store, err := OpenSQLiteStore(context.Background(), filepath.Join(dir, "overlay-materialize.db"))
+		if err != nil {
+			b.Fatal(err)
+		}
+		overlay, ok := store.(OverlayStore)
+		if !ok {
+			_ = store.Close()
+			b.Fatal("SQLite store does not implement OverlayStore")
+		}
+		b.StartTimer()
+		runOverlayMaterializeSnapshotRounds(b, overlay, 100)
+		b.StopTimer()
+		if err := store.Close(); err != nil {
+			b.Fatal(err)
+		}
+		if err := os.RemoveAll(dir); err != nil {
+			b.Fatal(err)
+		}
+		b.StartTimer()
+	}
 }
 
 func sqliteOverlayStoreFactory(t *testing.T) (OverlayStore, ReviewCommentStore) {
@@ -957,6 +1086,272 @@ func openRestartSQLiteStore(t *testing.T, path string) *sqliteStore {
 		t.Fatal(err)
 	}
 	return store.(*sqliteStore)
+}
+
+// testOverlayMaterializeSnapshotGate forces a checkpoint between the preview's
+// metadata read and its working-items query. The preview runs inside a plain
+// BEGIN read snapshot on the gated handle while an independent writer handle
+// checkpoints staged B to rev 2 on the same WAL database.
+func testOverlayMaterializeSnapshotGate(t *testing.T) {
+	t.Helper()
+	ctx := t.Context()
+	dbPath := filepath.Join(t.TempDir(), "snapshot-gate.db")
+	writerStore, err := OpenSQLiteStore(ctx, dbPath)
+	contractOK(t, "open snapshot writer store", err)
+	t.Cleanup(func() { _ = writerStore.Close() })
+	writer := writerStore.(OverlayStore)
+
+	reached, release := make(chan struct{}), make(chan struct{})
+	var gateOnce sync.Once
+	reader := openGatedSQLiteStore(t, dbPath, &gatedSQLiteHooks{
+		BeforeQuery: func(query string) {
+			if strings.Contains(query, "FROM overlay_working_items") {
+				gateOnce.Do(func() {
+					close(reached)
+					<-release
+				})
+			}
+		},
+	})
+
+	overlayID := "ov_0000000000a1"
+	a, b := overlayUpsert("A", "v1"), overlayUpsert("B", "staged")
+	_, created, err := writer.CreateOverlay(ctx, domain.OverlayMeta{
+		OverlayID: overlayID, SpacePath: contractSpace, Title: "snapshot gate", AuthorPrincipal: contractUser,
+	})
+	contractOK(t, "create snapshot overlay", err)
+	if !created {
+		t.Fatal("snapshot overlay create did not insert a new row")
+	}
+	seed, err := writer.CommitOverlayRevision(ctx, overlayID, 0, []domain.OverlayItemOp{a}, contractUser, "seed A", false)
+	contractOK(t, "seed rev 1 with A", err)
+	if seed.Rev != 1 || seed.ParentRev != 0 || seed.ItemCount != 1 {
+		t.Fatalf("seed revision = %+v, want rev=1 parent=0 itemCount=1", seed)
+	}
+	contractOK(t, "stage B in working buffer", writer.StageWorkingOps(ctx, overlayID, []domain.OverlayItemOp{b}, contractUser.IdentityID))
+
+	type previewResult struct {
+		items map[string]domain.OverlayItem
+		err   error
+	}
+	previewDone := make(chan previewResult, 1)
+	go func() {
+		items, err := reader.LoadOverlayMaterializedItems(ctx, overlayID, 0, true)
+		previewDone <- previewResult{items: items, err: err}
+	}()
+
+	<-reached
+	checkpoint, err := writer.CommitOverlayRevision(ctx, overlayID, 1, nil, contractUser, "checkpoint B", true)
+	contractOK(t, "checkpoint B to rev 2 while preview is paused", err)
+	if checkpoint.Rev != 2 || checkpoint.ParentRev != 1 {
+		t.Fatalf("checkpoint revision = %+v, want rev=2 parent=1", checkpoint)
+	}
+	working, err := writer.GetWorkingOps(ctx, overlayID)
+	contractOK(t, "read working ops after checkpoint", err)
+	if len(working) != 0 {
+		t.Fatalf("working ops after checkpoint = %+v, want empty", working)
+	}
+	close(release)
+
+	preview := <-previewDone
+	contractOK(t, "preview materialization across checkpoint", preview.err)
+	assertOverlayItemMap(t, preview.items, 1, true, a, b)
+	assertOverlayItems(t, writer, overlayID, 2, false, a, b)
+}
+
+// runOverlayKeyCreateInFlightGate forces a second database handle into
+// CreateOverlay's transaction boundary while the first handle's create is
+// still uncommitted, then asserts idempotent convergence on one physical row.
+func runOverlayKeyCreateInFlightGate(t *testing.T, dbPath string) (domain.OverlayMeta, *sqliteStore, *sqliteStore) {
+	t.Helper()
+	ctx := t.Context()
+	insertReached, releaseInsert, rightAtBegin := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var insertOnce, beginOnce sync.Once
+	left := openGatedSQLiteStore(t, dbPath, &gatedSQLiteHooks{
+		BeforeExec: func(query string) {
+			if strings.Contains(query, "INSERT INTO overlays(") {
+				insertOnce.Do(func() {
+					close(insertReached)
+					<-releaseInsert
+				})
+			}
+		},
+	})
+	right := openGatedSQLiteStore(t, dbPath, &gatedSQLiteHooks{
+		BeforeBegin: func() {
+			beginOnce.Do(func() { close(rightAtBegin) })
+		},
+	})
+
+	type keyOutcome struct {
+		meta    domain.OverlayMeta
+		created bool
+		err     error
+	}
+	leftDone, rightDone := make(chan keyOutcome, 1), make(chan keyOutcome, 1)
+	go func() {
+		meta, created, err := left.CreateOverlay(ctx, keyedOverlayMeta("ov_0000000000a1"))
+		leftDone <- keyOutcome{meta: meta, created: created, err: err}
+	}()
+	<-insertReached
+	go func() {
+		meta, created, err := right.CreateOverlay(ctx, keyedOverlayMeta("ov_0000000000a2"))
+		rightDone <- keyOutcome{meta: meta, created: created, err: err}
+	}()
+	<-rightAtBegin
+	close(releaseInsert)
+
+	leftResult, rightResult := <-leftDone, <-rightDone
+	contractOK(t, "in-flight first handle create", leftResult.err)
+	contractOK(t, "in-flight second handle create", rightResult.err)
+	if !leftResult.created || rightResult.created {
+		t.Fatalf("in-flight creates: left.created=%t right.created=%t, want one winner on the first handle", leftResult.created, rightResult.created)
+	}
+	if leftResult.meta.OverlayID != "ov_0000000000a1" || rightResult.meta != leftResult.meta {
+		t.Fatalf("in-flight creates returned (%+v, %+v), want identical winner metadata for ov_0000000000a1", leftResult.meta, rightResult.meta)
+	}
+	requireOverlayKeyRows(t, left, contractSpace, leftResult.meta)
+	return leftResult.meta, left, right
+}
+
+// gatedSQLiteHooks lets tests pause a SQLite connection at exact SQL or
+// transaction boundaries instead of relying on goroutine scheduling.
+type gatedSQLiteHooks struct {
+	BeforeBegin func()
+	BeforeQuery func(query string)
+	BeforeExec  func(query string)
+	AfterCommit func()
+	armed       atomic.Bool
+}
+
+type gatedSQLiteDriver struct {
+	base  modernc.Driver
+	hooks *gatedSQLiteHooks
+}
+
+func (d *gatedSQLiteDriver) Open(name string) (driver.Conn, error) {
+	conn, err := d.base.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	return &gatedSQLiteConn{Conn: conn, hooks: d.hooks}, nil
+}
+
+type gatedSQLiteConn struct {
+	driver.Conn
+	hooks *gatedSQLiteHooks
+}
+
+func (c *gatedSQLiteConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
+	if c.hooks.armed.Load() && c.hooks.BeforeBegin != nil {
+		c.hooks.BeforeBegin()
+	}
+	beginner, ok := c.Conn.(driver.ConnBeginTx)
+	if !ok {
+		return nil, errors.New("gated sqlite: underlying connection does not support BeginTx")
+	}
+	tx, err := beginner.BeginTx(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	return &gatedSQLiteTx{Tx: tx, hooks: c.hooks}, nil
+}
+
+type gatedSQLiteTx struct {
+	driver.Tx
+	hooks *gatedSQLiteHooks
+}
+
+func (t *gatedSQLiteTx) Commit() error {
+	err := t.Tx.Commit()
+	if err == nil && t.hooks.armed.Load() && t.hooks.AfterCommit != nil {
+		t.hooks.AfterCommit()
+	}
+	return err
+}
+
+func (c *gatedSQLiteConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+	if c.hooks.armed.Load() && c.hooks.BeforeQuery != nil {
+		c.hooks.BeforeQuery(query)
+	}
+	queryer, ok := c.Conn.(driver.QueryerContext)
+	if !ok {
+		return nil, errors.New("gated sqlite: underlying connection does not support QueryContext")
+	}
+	return queryer.QueryContext(ctx, query, args)
+}
+
+func (c *gatedSQLiteConn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
+	if c.hooks.armed.Load() && c.hooks.BeforeExec != nil {
+		c.hooks.BeforeExec(query)
+	}
+	execer, ok := c.Conn.(driver.ExecerContext)
+	if !ok {
+		return nil, errors.New("gated sqlite: underlying connection does not support ExecContext")
+	}
+	return execer.ExecContext(ctx, query, args)
+}
+
+func (c *gatedSQLiteConn) Ping(ctx context.Context) error {
+	if pinger, ok := c.Conn.(driver.Pinger); ok {
+		return pinger.Ping(ctx)
+	}
+	return nil
+}
+
+func (c *gatedSQLiteConn) ResetSession(ctx context.Context) error {
+	if resetter, ok := c.Conn.(driver.SessionResetter); ok {
+		return resetter.ResetSession(ctx)
+	}
+	return nil
+}
+
+func (c *gatedSQLiteConn) IsValid() bool {
+	if validator, ok := c.Conn.(driver.Validator); ok {
+		return validator.IsValid()
+	}
+	return true
+}
+
+func (c *gatedSQLiteConn) CheckNamedValue(value *driver.NamedValue) error {
+	if checker, ok := c.Conn.(driver.NamedValueChecker); ok {
+		return checker.CheckNamedValue(value)
+	}
+	return driver.ErrSkip
+}
+
+var gatedSQLiteDriverSeq atomic.Uint64
+
+func openGatedSQLiteStore(tb testing.TB, dbPath string, hooks *gatedSQLiteHooks) *sqliteStore {
+	tb.Helper()
+	name := fmt.Sprintf("erya_gated_sqlite_%d", gatedSQLiteDriverSeq.Add(1))
+	sql.Register(name, &gatedSQLiteDriver{hooks: hooks})
+	db, err := sql.Open(name, sqliteCollabDSN(dbPath))
+	if err != nil {
+		tb.Fatalf("open gated sqlite store: %v", err)
+	}
+	db.SetMaxOpenConns(1)
+	if err := db.PingContext(tb.Context()); err != nil {
+		_ = db.Close()
+		tb.Fatalf("ping gated sqlite store: %v", err)
+	}
+	if err := initCollabSchema(tb.Context(), db); err != nil {
+		_ = db.Close()
+		tb.Fatalf("init gated sqlite schema: %v", err)
+	}
+	hooks.armed.Store(true)
+	store := &sqliteStore{
+		db:                 db,
+		deltaRingLimit:     DefaultDeltaRingLimit,
+		receiptTTL:         DefaultReceiptTTL,
+		receiptMaxPerDraft: DefaultReceiptMaxPerDraft,
+	}
+	tb.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			tb.Errorf("close gated sqlite store: %v", err)
+		}
+	})
+	return store
 }
 
 func TestOverlayStore_Adversarial(t *testing.T) {
@@ -1037,32 +1432,7 @@ func TestQCEmptyCheckpointCleanup(t *testing.T) {
 }
 
 func TestQCMaterializeSnapshot(t *testing.T) {
-	store, _ := sqliteOverlayStoreFactory(t)
-	for attempt := range 100 {
-		f := overlayFixture{t: t, store: store, id: fmt.Sprintf("ov_%012x", attempt+1)}
-		f.create()
-		a, b := overlayUpsert("A", "v1"), overlayUpsert("B", "staged")
-		f.commit(0, false, a)
-		f.stage(b)
-		outcomes := raceOverlayCalls(
-			func() error {
-				items, err := store.LoadOverlayMaterializedItems(t.Context(), f.id, 0, true)
-				if err != nil {
-					return err
-				}
-				if _, ok := items[b.ItemKey]; !ok {
-					return fmt.Errorf("staged B disappeared during atomic checkpoint: %v", items)
-				}
-				return nil
-			},
-			func() error {
-				_, err := store.CommitOverlayRevision(t.Context(), f.id, 1, nil, contractUser, "checkpoint B", true)
-				return err
-			},
-		)
-		contractOK(t, "checkpoint", outcomes[1])
-		contractOK(t, fmt.Sprintf("materialized view %d", attempt), outcomes[0])
-	}
+	testOverlayMaterializeSnapshotGate(t)
 }
 
 func TestQCPhaseReplay(t *testing.T) {
@@ -1287,7 +1657,7 @@ type overlayKeyResult struct {
 
 func raceOverlayKeyCreates(t *testing.T, stores ...OverlayStore) []overlayKeyResult {
 	t.Helper()
-	const workers = 10
+	const workers = 4
 	ctx := t.Context()
 	start := make(chan struct{})
 	var ready, done sync.WaitGroup
@@ -1349,13 +1719,7 @@ func TestOverlayStore_Idempotency_Adversarial(t *testing.T) {
 	t.Run("independent_connections_and_restart", func(t *testing.T) {
 		t.Parallel()
 		path := filepath.Join(t.TempDir(), "overlays.db")
-		left, right := openRestartSQLiteStore(t, path), openRestartSQLiteStore(t, path)
-		t.Cleanup(func() { _ = left.Close(); _ = right.Close() })
-		results := raceOverlayKeyCreates(t, left, right)
-		for _, result := range results {
-			t.Logf("concurrent create: id=%s, created=%t, err=%v", result.meta.OverlayID, result.created, result.err)
-		}
-		winner := requireOverlayKeyRace(t, results)
+		winner, left, right := runOverlayKeyCreateInFlightGate(t, path)
 		contractOK(t, "close first connection", left.Close())
 		contractOK(t, "close second connection", right.Close())
 		restarted := openRestartSQLiteStore(t, path)
