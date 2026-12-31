@@ -57,12 +57,14 @@ func cloneLedgerStringSlice(in []string) []string {
 func evObservationPayloadEqual(a, b Observation) bool {
 	return a.ID == b.ID && a.SpacePath == b.SpacePath && a.SourceID == b.SourceID &&
 		a.SourceKind == b.SourceKind && slices.Equal(a.CitesObsIDs, b.CitesObsIDs) &&
-		a.Excerpt == b.Excerpt && a.Author == b.Author
+		a.Excerpt == b.Excerpt && a.Author == b.Author && a.Title == b.Title &&
+		a.BlobID == b.BlobID && a.ExternalURL == b.ExternalURL &&
+		a.MediaCategory == b.MediaCategory && slices.Equal(a.Timestamps, b.Timestamps)
 }
 
 func evMentionPayloadEqual(a, b ScopedMention) bool {
 	return a.ID == b.ID && a.ObsID == b.ObsID && a.EntityKind == b.EntityKind &&
-		a.SurfaceText == b.SurfaceText
+		a.SurfaceText == b.SurfaceText && a.SurfaceOnly == b.SurfaceOnly
 }
 
 func evClaimPayloadEqual(a, b Claim) bool {
@@ -93,6 +95,7 @@ func AppendObservation(l SpaceLedger, obs Observation) (SpaceLedger, error) {
 	}
 	next := l.Clone()
 	obs.CitesObsIDs = cloneLedgerStringSlice(obs.CitesObsIDs)
+	obs.Timestamps = slices.Clone(obs.Timestamps)
 	next.Observations[obs.ID] = obs
 	return next, nil
 }
@@ -111,6 +114,7 @@ func appendObservationInPlace(l *SpaceLedger, obs Observation) error {
 		l.Observations = make(map[string]Observation)
 	}
 	obs.CitesObsIDs = cloneLedgerStringSlice(obs.CitesObsIDs)
+	obs.Timestamps = slices.Clone(obs.Timestamps)
 	l.Observations[obs.ID] = obs
 	return nil
 }

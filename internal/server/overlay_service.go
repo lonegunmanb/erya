@@ -79,6 +79,7 @@ type overlayAccess struct {
 }
 
 type overlayCreateRequest struct {
+	IdempotencyKey      string
 	SpacePath           string
 	Title               string
 	DescriptionMarkdown string
@@ -223,13 +224,28 @@ func (s *OverlayService) loadOverlayForDescription(
 	if aerr := rejectReadOnlyAgent(cat, principal, meta.SpacePath); aerr != nil {
 		return overlayAccess{}, aerr
 	}
-	if !overlayIsCreator(principal, meta) && !perm.Has(domain.PermGovern) {
+	allowed := false
+	if authCtx.Delegation != nil && principal.Kind == protocol.PrincipalAgent {
+		allowed = perm.Has(domain.PermWrite) && overlayDelegatedDescriptionOwnerAllowed(cat, authCtx.Delegation.OwnerUserID, meta)
+	} else {
+		allowed = overlayIsCreator(principal, meta) || perm.Has(domain.PermGovern)
+	}
+	if !allowed {
 		return overlayAccess{}, overlayErr(http.StatusForbidden, ErrCodeForbidden, "only overlay author or space governor may edit description")
 	}
 	if meta.Status == domain.OverlayApplied || meta.Status == domain.OverlayDiscarded {
 		return overlayAccess{}, overlayErr(http.StatusConflict, ErrCodeOverlayTerminal, "overlay is in a terminal state")
 	}
 	return overlayAccess{meta: meta, catalog: cat, perm: perm}, nil
+}
+
+func overlayDelegatedDescriptionOwnerAllowed(cat domain.CatalogState, ownerUserID string, meta domain.OverlayMeta) bool {
+	owner := protocol.CallerPrincipal{Kind: protocol.PrincipalUser, IdentityID: ownerUserID}
+	if overlayIsCreator(owner, meta) || meta.AuthorPrincipal.OnBehalfOfUser == owner.IdentityID {
+		return true
+	}
+	perm, err := domain.EffectivePermissions(cat, owner, meta.SpacePath)
+	return err == nil && perm.Has(domain.PermGovern)
 }
 
 func (s *OverlayService) detailFor(ctx context.Context, meta domain.OverlayMeta) (OverlayDetail, *overlayError) {
@@ -267,44 +283,47 @@ func (s *OverlayService) CreateOverlay(
 	authCtx AuthContext,
 	principal protocol.CallerPrincipal,
 	req overlayCreateRequest,
-) (OverlayDetail, *overlayError) {
+) (OverlayDetail, bool, *overlayError) {
 	if err := s.requireStore(); err != nil {
-		return OverlayDetail{}, err
+		return OverlayDetail{}, false, err
 	}
 	norm, err := domain.NormalizeSpacePath(req.SpacePath)
 	if err != nil {
-		return OverlayDetail{}, overlayErr(http.StatusBadRequest, "INVALID_INPUT", "invalid space path")
+		return OverlayDetail{}, false, overlayErr(http.StatusBadRequest, "INVALID_INPUT", "invalid space path")
+	}
+	if err := domain.ValidateOverlayIdempotencyKey(req.IdempotencyKey); err != nil {
+		return OverlayDetail{}, false, overlayErr(http.StatusBadRequest, "INVALID_INPUT", "invalid idempotency key")
 	}
 	title := strings.TrimSpace(req.Title)
 	if title == "" {
-		return OverlayDetail{}, overlayErr(http.StatusBadRequest, "INVALID_INPUT", "title is required")
+		return OverlayDetail{}, false, overlayErr(http.StatusBadRequest, "INVALID_INPUT", "title is required")
 	}
 	cat, cerr := s.catalogFor(ctx, principal)
 	if cerr != nil {
-		return OverlayDetail{}, cerr
+		return OverlayDetail{}, false, cerr
 	}
 	node, exists := cat.Spaces[norm]
 	if !exists {
-		return OverlayDetail{}, overlayErr(http.StatusNotFound, ErrCodeSpaceNotFound, "space not found")
+		return OverlayDetail{}, false, overlayErr(http.StatusNotFound, ErrCodeSpaceNotFound, "space not found")
 	}
 	if node.Archived {
-		return OverlayDetail{}, overlayErr(http.StatusConflict, ErrCodeSpaceArchived, "space is archived")
+		return OverlayDetail{}, false, overlayErr(http.StatusConflict, ErrCodeSpaceArchived, "space is archived")
 	}
 	if derr := authorizeOverlayDelegation(authCtx, norm, collab.DelegationScopeDraftWrite); derr != nil {
-		return OverlayDetail{}, derr
+		return OverlayDetail{}, false, derr
 	}
 	if aerr := rejectReadOnlyAgent(cat, principal, norm); aerr != nil {
-		return OverlayDetail{}, aerr
+		return OverlayDetail{}, false, aerr
 	}
 	decision, err := domain.EvaluateV2WriteGate(cat, principal, norm)
 	if err != nil {
-		return OverlayDetail{}, overlayStoreFailure(err)
+		return OverlayDetail{}, false, overlayStoreFailure(err)
 	}
 	if decision.Outcome == domain.WriteGateReject {
 		if decision.AgentMode == domain.AgentModeReadOnly {
-			return OverlayDetail{}, overlayErr(http.StatusForbidden, ErrCodeAgentModeReadOnly, "agent mode is READ_ONLY")
+			return OverlayDetail{}, false, overlayErr(http.StatusForbidden, ErrCodeAgentModeReadOnly, "agent mode is READ_ONLY")
 		}
-		return OverlayDetail{}, overlayErr(http.StatusForbidden, ErrCodeForbidden, "write permission required")
+		return OverlayDetail{}, false, overlayErr(http.StatusForbidden, ErrCodeForbidden, "write permission required")
 	}
 	baseRevID := uint64(0)
 	if state, stateErr := s.client.rawState(ctx, norm); stateErr == nil && state != nil && state.NextRevID > 0 {
@@ -312,10 +331,11 @@ func (s *OverlayService) CreateOverlay(
 	}
 	overlayID, err := newOverlayID()
 	if err != nil {
-		return OverlayDetail{}, overlayErr(http.StatusInternalServerError, "INTERNAL_ERROR", "internal server error")
+		return OverlayDetail{}, false, overlayErr(http.StatusInternalServerError, "INTERNAL_ERROR", "internal server error")
 	}
-	created, err := s.store.CreateOverlay(ctx, domain.OverlayMeta{
+	meta, created, err := s.store.CreateOverlay(ctx, domain.OverlayMeta{
 		OverlayID:           overlayID,
+		IdempotencyKey:      req.IdempotencyKey,
 		SpacePath:           norm,
 		Title:               title,
 		DescriptionMarkdown: req.DescriptionMarkdown,
@@ -324,9 +344,16 @@ func (s *OverlayService) CreateOverlay(
 		UpdatedBy:           principal.IdentityID,
 	})
 	if err != nil {
-		return OverlayDetail{}, overlayStoreFailure(err)
+		return OverlayDetail{}, false, overlayStoreFailure(err)
 	}
-	return OverlayDetail{OverlayMeta: created}, nil
+	if !created {
+		detail, derr := s.detailFor(ctx, meta)
+		if derr != nil {
+			return OverlayDetail{}, false, derr
+		}
+		return detail, false, nil
+	}
+	return OverlayDetail{OverlayMeta: meta}, created, nil
 }
 
 func (s *OverlayService) ListOverlays(
@@ -618,6 +645,8 @@ func overlayStoreFailure(err error) *overlayError {
 		return overlayErr(http.StatusConflict, ErrCodeOverlayTerminal, "overlay is in a terminal state")
 	case errors.Is(err, domain.ErrStaleOverlayRevision):
 		return overlayErr(http.StatusConflict, ErrCodeStaleOverlayRevision, "stale overlay revision")
+	case errors.Is(err, collab.ErrIdempotencyConflict):
+		return overlayErr(http.StatusConflict, ErrCodeIdempotencyConflict, "idempotency key reused with different payload")
 	case errors.Is(err, domain.ErrOverlayReviewRequired):
 		return overlayErr(http.StatusForbidden, ErrCodeOverlayReviewRequired, "overlay requires review")
 	case errors.Is(err, domain.ErrSpaceArchived):

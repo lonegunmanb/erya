@@ -18,7 +18,7 @@ type ReviewCommentStore interface {
 // OverlayStore persists overlay metadata, working edits, immutable revisions,
 // and the Apply saga without exposing database-specific details.
 type OverlayStore interface {
-	CreateOverlay(ctx context.Context, meta domain.OverlayMeta) (domain.OverlayMeta, error)
+	CreateOverlay(ctx context.Context, meta domain.OverlayMeta) (domain.OverlayMeta, bool, error)
 	GetOverlay(ctx context.Context, overlayID string) (domain.OverlayMeta, error)
 	ListOverlays(ctx context.Context, spacePath string, statusFilter []domain.OverlayStatus) ([]domain.OverlayMeta, error)
 	UpdateOverlayDescription(ctx context.Context, overlayID string, expectedDescVer uint64, markdown, editor string) (domain.OverlayMeta, error)

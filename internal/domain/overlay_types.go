@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -15,6 +16,8 @@ const (
 	OverlayPendingReview OverlayStatus = "PENDING_REVIEW"
 	OverlayApplied       OverlayStatus = "APPLIED"
 	OverlayDiscarded     OverlayStatus = "DISCARDED"
+
+	overlayIdempotencyKeyMax = 128
 )
 
 var (
@@ -27,6 +30,7 @@ var (
 )
 
 type OverlayMeta struct {
+	IdempotencyKey      string                   `json:"idempotency_key,omitempty"`
 	OverlayID           string                   `json:"overlay_id"`
 	SpacePath           string                   `json:"space_path"`
 	Title               string                   `json:"title"`
@@ -40,6 +44,25 @@ type OverlayMeta struct {
 	CreatedAt           string                   `json:"created_at"`
 	UpdatedAt           string                   `json:"updated_at"`
 	UpdatedBy           string                   `json:"updated_by"`
+}
+
+// ValidateOverlayIdempotencyKey checks the optional overlay creation key.
+func ValidateOverlayIdempotencyKey(key string) error {
+	if key == "" {
+		return nil
+	}
+	if len(key) > overlayIdempotencyKeyMax {
+		return fmt.Errorf("%w: overlay idempotency key exceeds %d characters", ErrInvalidInput, overlayIdempotencyKeyMax)
+	}
+	for i := 0; i < len(key); i++ {
+		c := key[i]
+		if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+			c == ':' || c == '_' || c == '-' {
+			continue
+		}
+		return fmt.Errorf("%w: overlay idempotency key contains invalid character at byte %d", ErrInvalidInput, i)
+	}
+	return nil
 }
 
 type OverlayRetractLink struct {

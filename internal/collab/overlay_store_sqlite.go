@@ -15,7 +15,7 @@ import (
 var _ OverlayStore = (*sqliteStore)(nil)
 var _ ReviewCommentStore = (*sqliteStore)(nil)
 
-const overlayMetaSelectColumns = `SELECT overlay_id, space_path, title, description_markdown, description_version,
+const overlayMetaSelectColumns = `SELECT overlay_id, space_path, idempotency_key, title, description_markdown, description_version,
 	author_principal, base_rev_id, status, current_rev, applied_revision_id, created_at, updated_at, updated_by
 	FROM overlays`
 
@@ -32,7 +32,7 @@ func scanOverlayMeta(row rowScanner) (domain.OverlayMeta, error) {
 	var meta domain.OverlayMeta
 	var authorRaw, statusRaw string
 	var descVer, baseRev, currentRev, appliedRev int64
-	if err := row.Scan(&meta.OverlayID, &meta.SpacePath, &meta.Title, &meta.DescriptionMarkdown, &descVer,
+	if err := row.Scan(&meta.OverlayID, &meta.SpacePath, &meta.IdempotencyKey, &meta.Title, &meta.DescriptionMarkdown, &descVer,
 		&authorRaw, &baseRev, &statusRaw, &currentRev, &appliedRev, &meta.CreatedAt, &meta.UpdatedAt, &meta.UpdatedBy); err != nil {
 		return domain.OverlayMeta{}, err
 	}
@@ -80,29 +80,87 @@ func disambiguateOverlayCAS(ctx context.Context, q sqlQueryer, overlayID string,
 	return fmt.Errorf("%w: expected rev %d, current rev %d", domain.ErrStaleOverlayRevision, expectedRev, meta.CurrentRev)
 }
 
-func (s *sqliteStore) CreateOverlay(ctx context.Context, meta domain.OverlayMeta) (domain.OverlayMeta, error) {
+func (s *sqliteStore) CreateOverlay(ctx context.Context, meta domain.OverlayMeta) (domain.OverlayMeta, bool, error) {
 	if err := domain.ValidateOverlayID(meta.OverlayID); err != nil {
-		return domain.OverlayMeta{}, err
+		return domain.OverlayMeta{}, false, err
 	}
 	if strings.TrimSpace(meta.SpacePath) == "" {
-		return domain.OverlayMeta{}, fmt.Errorf("%w: overlay space path must not be empty", domain.ErrInvalidInput)
+		return domain.OverlayMeta{}, false, fmt.Errorf("%w: overlay space path must not be empty", domain.ErrInvalidInput)
+	}
+	if err := domain.ValidateOverlayIdempotencyKey(meta.IdempotencyKey); err != nil {
+		return domain.OverlayMeta{}, false, err
 	}
 	authorRaw, err := marshalPrincipal(meta.AuthorPrincipal)
 	if err != nil {
-		return domain.OverlayMeta{}, err
+		return domain.OverlayMeta{}, false, err
 	}
 	now := formatTime(time.Now())
 	updatedBy := nonEmptyOr(meta.UpdatedBy, meta.AuthorPrincipal.IdentityID)
-	_, err = s.db.ExecContext(ctx, `INSERT INTO overlays(
-			overlay_id, space_path, title, description_markdown, description_version, author_principal,
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.OverlayMeta{}, false, fmt.Errorf("collab: begin create overlay: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if meta.IdempotencyKey != "" {
+		existing, found, lookupErr := loadOverlayMetaByIdempotencyKey(ctx, tx, meta.SpacePath, meta.IdempotencyKey)
+		if lookupErr != nil {
+			return domain.OverlayMeta{}, false, lookupErr
+		}
+		if found {
+			return resolveOverlayIdempotencyReplay(existing, meta)
+		}
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO overlays(
+			overlay_id, space_path, idempotency_key, title, description_markdown, description_version, author_principal,
 			base_rev_id, status, current_rev, applied_revision_id, created_at, updated_at, updated_by
-		) VALUES (?, ?, ?, ?, 1, ?, ?, ?, 0, 0, ?, ?, ?)`,
-		meta.OverlayID, meta.SpacePath, meta.Title, meta.DescriptionMarkdown, authorRaw,
+		) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, 0, 0, ?, ?, ?)`,
+		meta.OverlayID, meta.SpacePath, meta.IdempotencyKey, meta.Title, meta.DescriptionMarkdown, authorRaw,
 		meta.BaseRevID, string(domain.OverlayDraft), now, now, updatedBy)
 	if err != nil {
-		return domain.OverlayMeta{}, fmt.Errorf("collab: create overlay: %w", err)
+		_ = tx.Rollback()
+		if meta.IdempotencyKey != "" {
+			existing, found, lookupErr := loadOverlayMetaByIdempotencyKey(ctx, s.db, meta.SpacePath, meta.IdempotencyKey)
+			if lookupErr == nil && found {
+				return resolveOverlayIdempotencyReplay(existing, meta)
+			}
+		}
+		return domain.OverlayMeta{}, false, fmt.Errorf("collab: create overlay: %w", err)
 	}
-	return s.GetOverlay(ctx, meta.OverlayID)
+	stored, err := loadOverlayMeta(ctx, tx, meta.OverlayID)
+	if err != nil {
+		return domain.OverlayMeta{}, false, err
+	}
+	if err := tx.Commit(); err != nil {
+		if meta.IdempotencyKey != "" {
+			existing, found, lookupErr := loadOverlayMetaByIdempotencyKey(ctx, s.db, meta.SpacePath, meta.IdempotencyKey)
+			if lookupErr == nil && found {
+				return resolveOverlayIdempotencyReplay(existing, meta)
+			}
+		}
+		return domain.OverlayMeta{}, false, fmt.Errorf("collab: commit create overlay: %w", err)
+	}
+	return stored, true, nil
+}
+
+func loadOverlayMetaByIdempotencyKey(ctx context.Context, q sqlQueryer, spacePath, key string) (domain.OverlayMeta, bool, error) {
+	row := q.QueryRowContext(ctx, overlayMetaSelectColumns+` WHERE space_path = ? AND idempotency_key = ?`, spacePath, key)
+	meta, err := scanOverlayMeta(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.OverlayMeta{}, false, nil
+	}
+	if err != nil {
+		return domain.OverlayMeta{}, false, fmt.Errorf("collab: read overlay by idempotency key: %w", err)
+	}
+	return meta, true, nil
+}
+
+func resolveOverlayIdempotencyReplay(existing, requested domain.OverlayMeta) (domain.OverlayMeta, bool, error) {
+	if existing.AuthorPrincipal != requested.AuthorPrincipal ||
+		existing.Title != requested.Title ||
+		existing.DescriptionMarkdown != requested.DescriptionMarkdown {
+		return domain.OverlayMeta{}, false, ErrIdempotencyConflict
+	}
+	return existing, false, nil
 }
 
 func (s *sqliteStore) GetOverlay(ctx context.Context, overlayID string) (domain.OverlayMeta, error) {

@@ -44,7 +44,13 @@ func ResolveCanonicalMentions(l SpaceLedger, asOfSeq uint64) MentionResolution {
 	pairs = mentionSortedUniquePairs(pairs)
 	components := mentionGroupComponents(parent)
 	cannotLinks := mentionCollectCannotLinks(l, linkIDs)
-	return mentionBuildResolution(components, cannotLinks, pairs)
+	surfaceOnly := make(map[string]bool)
+	for id, mention := range l.Mentions {
+		if evidenceWithinSeq(mention.Seq, asOfSeq) && mention.SurfaceOnly {
+			surfaceOnly[id] = true
+		}
+	}
+	return mentionBuildResolution(components, cannotLinks, pairs, surfaceOnly)
 }
 
 func collectMentionUniverse(l SpaceLedger, asOfSeq uint64) map[string]bool {
@@ -249,15 +255,26 @@ func mentionApplyForcedConflict(
 func mentionBuildGroups(
 	components [][]string,
 	forced map[string]bool,
+	surfaceOnly map[string]bool,
 ) map[string][]string {
 	groups := make(map[string][]string, len(components))
 	for _, members := range components {
-		if forced[members[0]] {
+		canonical := mentionCanonicalMember(members, surfaceOnly)
+		if forced[canonical] {
 			continue
 		}
-		groups[members[0]] = append(groups[members[0]], members...)
+		groups[canonical] = append(groups[canonical], members...)
 	}
 	return groups
+}
+
+func mentionCanonicalMember(members []string, surfaceOnly map[string]bool) string {
+	for _, member := range members {
+		if !surfaceOnly[member] {
+			return member
+		}
+	}
+	return members[0]
 }
 
 func mentionSortedGroupKeys(groups map[string][]string) []string {
@@ -288,6 +305,7 @@ func mentionBuildResolution(
 	components map[string][]string,
 	cannotLinks []mentionCannotLink,
 	pairs [][2]string,
+	surfaceOnly map[string]bool,
 ) MentionResolution {
 	res := MentionResolution{
 		CanonicalByMention: make(map[string]string),
@@ -298,7 +316,7 @@ func mentionBuildResolution(
 	remaining := mentionSortedComponents(components)
 	forced := make(map[string]bool)
 	for {
-		groups := mentionBuildGroups(remaining, forced)
+		groups := mentionBuildGroups(remaining, forced, surfaceOnly)
 		canonicals := mentionSortedGroupKeys(groups)
 		_, members, violated, found := mentionFindViolatingGroup(groups, canonicals, cannotLinks)
 		if found {

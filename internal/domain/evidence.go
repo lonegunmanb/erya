@@ -39,6 +39,7 @@ type ScopedMention struct {
 	EntityKind  string `json:"entity_kind"`
 	SurfaceText string `json:"surface_text"`
 	Seq         uint64 `json:"seq"`
+	SurfaceOnly bool   `json:"surface_only,omitempty"`
 }
 
 type Polarity string

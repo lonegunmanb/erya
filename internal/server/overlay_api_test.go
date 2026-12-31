@@ -888,3 +888,315 @@ func assertOverlayError(t *testing.T, status int, raw []byte, wantStatus int, wa
 		t.Fatalf("error code=%q body=%s want %q", envelope.Code, raw, wantCode)
 	}
 }
+
+const overlayKeyTestSpace = "/markets/us-sec"
+
+func keyedOverlayBody(space, key string) map[string]any {
+	return map[string]any{"space_path": space, "title": "Imported source", "description_markdown": "Original **source**", "idempotency_key": key}
+}
+
+func requireKeyedOverlayCreate(t *testing.T, status int, raw []byte, wantStatus int) server.OverlayDetail {
+	t.Helper()
+	if status != wantStatus {
+		t.Fatalf("create overlay: %d %s, want %d", status, raw, wantStatus)
+	}
+	detail := stage6Decode[server.OverlayDetail](t, raw)
+	if err := domain.ValidateOverlayID(detail.OverlayID); err != nil {
+		t.Fatalf("invalid response overlay_id: %q (%v)", detail.OverlayID, err)
+	}
+	return detail
+}
+
+func requireOverlayKeyCount(t *testing.T, store collab.Store, space string, want int) {
+	t.Helper()
+	rows, err := overlayStoreFrom(store).ListOverlays(t.Context(), space, nil)
+	if err != nil || len(rows) != want {
+		t.Fatalf("persisted overlays in %s = %+v, err=%v; want %d rows", space, rows, err, want)
+	}
+}
+
+func TestOverlayAPI_Idempotency_Adversarial(t *testing.T) {
+	// Probe 1: revision/working edits and Apply/Discard before replay.
+	// Probe 2: same key in sibling spaces, plus explicit empty and omitted keys in one space.
+	// Probe 3: GET and store listing independently verify live detail and absence of orphan overlays.
+	// Probe 4: authorized alternate principal and payload conflicts leave the original row unchanged.
+	// Probe 5: real router accepts the exact key boundary and rejects hostile JSON string inputs.
+	t.Run("create_overlay_idempotency_reuses_same_id_and_returns_accurate_detail", testOverlayAPIKeyedDetail)
+	t.Run("space_scope_and_empty_keys", testOverlayAPIKeyScope)
+	t.Run("cross_principal_or_mismatched_payload_returns_409_idempotency_conflict", testOverlayAPIKeyConflicts)
+	t.Run("invalid_idempotency_key_returns_400", testOverlayAPIInvalidKeys)
+	t.Run("maximum_length_key", testOverlayAPIKeyLimit)
+	t.Run("terminal_replay", testOverlayAPIKeyTerminal)
+	t.Run("concurrent_create", testOverlayAPIKeyConcurrency)
+}
+
+func testOverlayAPIKeyedDetail(t *testing.T) {
+	t.Parallel()
+	store := newOverlayStore(t)
+	api, _ := newOverlayRecorderAPI(t, store)
+	createTestSpaces(t, api, adminHeaders(), "/markets", overlayKeyTestSpace)
+	const key = "ingest:task-001"
+	body := keyedOverlayBody(overlayKeyTestSpace, key)
+	status, raw := overlayRequest(t, api, http.MethodPost, overlayAPIPath, body)
+	first := requireKeyedOverlayCreate(t, status, raw, http.StatusCreated)
+	if first.Status != domain.OverlayDraft || first.RevisionCount != 0 || first.ItemCount != 0 || first.HasWorkingChanges {
+		t.Fatalf("unexpected initial detail: %+v", first)
+	}
+	path := overlayAPIPath + "/" + first.OverlayID
+	for i, stageOnly := range []bool{false, true} {
+		item := overlayEntity(fmt.Sprintf("entity:keyed:%d", i))
+		item.EntityReg.OwnerSpacePath = overlayKeyTestSpace
+		status, raw = overlayRequest(t, api, http.MethodPost, path+"/items:batch", overlayItemBatch([]domain.OverlayItem{item}, stageOnly, uint64(i)))
+		if status != http.StatusCreated && status != http.StatusOK {
+			t.Fatalf("write overlay (stage_only=%t): %d %s", stageOnly, status, raw)
+		}
+	}
+	status, raw = overlayRequest(t, api, http.MethodGet, path, nil)
+	want := requireKeyedOverlayCreate(t, status, raw, http.StatusOK)
+	if want.CurrentRev != 1 || want.RevisionCount != 1 || want.ItemCount != 2 || !want.HasWorkingChanges || want.WorkingItemCount != 1 {
+		t.Fatalf("GET did not see one revision plus one staged item: %+v", want)
+	}
+	status, raw = overlayRequest(t, api, http.MethodPost, overlayAPIPath, body)
+	t.Logf("replay: %d %s", status, raw)
+	replay := requireKeyedOverlayCreate(t, status, raw, http.StatusOK)
+	if replay != want || replay.IdempotencyKey != key || first.IdempotencyKey != key {
+		t.Fatalf("first/replay = %+v / %+v, want replay matching GET %+v and key %q in both", first, replay, want, key)
+	}
+	requireOverlayKeyCount(t, store, overlayKeyTestSpace, 1)
+}
+
+func testOverlayAPIKeyScope(t *testing.T) {
+	t.Parallel()
+	store := newOverlayStore(t)
+	api, _ := newOverlayRecorderAPI(t, store)
+	createTestSpaces(t, api, adminHeaders(), "/source-a", "/source-b")
+	const key = "ingest:shared"
+	ids := map[string]bool{}
+	for _, space := range []string{"/source-a", "/source-b"} {
+		status, raw := overlayRequest(t, api, http.MethodPost, overlayAPIPath, keyedOverlayBody(space, key))
+		first := requireKeyedOverlayCreate(t, status, raw, http.StatusCreated)
+		if ids[first.OverlayID] || first.SpacePath != space {
+			t.Fatalf("key crossed space boundary: %+v", first)
+		}
+		ids[first.OverlayID] = true
+	}
+	for _, omit := range []bool{false, true} {
+		body := keyedOverlayBody("/source-a", "")
+		if omit {
+			delete(body, "idempotency_key")
+		}
+		status, raw := overlayRequest(t, api, http.MethodPost, overlayAPIPath, body)
+		got := requireKeyedOverlayCreate(t, status, raw, http.StatusCreated)
+		if ids[got.OverlayID] || got.IdempotencyKey != "" {
+			t.Fatalf("empty key reused another overlay: %+v", got)
+		}
+		if fields := stage6Decode[map[string]json.RawMessage](t, raw); fields["idempotency_key"] != nil {
+			t.Fatalf("empty key not omitted from response: %s", raw)
+		}
+		ids[got.OverlayID] = true
+	}
+	requireOverlayKeyCount(t, store, "/source-a", 3)
+	requireOverlayKeyCount(t, store, "/source-b", 1)
+}
+
+func testOverlayAPIKeyConflicts(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, field, replacement string }{
+		{name: "different_principal"},
+		{name: "different_title", field: "title", replacement: "Other title"},
+		{name: "different_description", field: "description_markdown", replacement: "Other description"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			store := newOverlayStore(t)
+			api, _ := newOverlayRecorderAPI(t, store)
+			const space, key = "/conflicts", "ingest:owned"
+			createTestSpaces(t, api, adminHeaders(), space)
+			const ownerID, otherID = "user:alice", "user:bob"
+			for _, user := range []string{ownerID, otherID} {
+				grantTestPermission(t, api, adminHeaders(), space, user, int(domain.PermRead|domain.PermWrite))
+			}
+			owner, other := userHeaders(ownerID), userHeaders(otherID)
+			if tc.field == "" {
+				status, raw := stage6Record(t, api.handler, http.MethodPost, overlayAPIPath, other, keyedOverlayBody(space, ""))
+				ownOverlay := requireKeyedOverlayCreate(t, status, raw, http.StatusCreated)
+				if ownOverlay.AuthorPrincipal.IdentityID != otherID {
+					t.Fatalf("second writer baseline author = %+v", ownOverlay.AuthorPrincipal)
+				}
+			}
+			body := keyedOverlayBody(space, key)
+			status, raw := stage6Record(t, api.handler, http.MethodPost, overlayAPIPath, owner, body)
+			first := requireKeyedOverlayCreate(t, status, raw, http.StatusCreated)
+			if first.AuthorPrincipal.IdentityID != ownerID {
+				t.Fatalf("original author = %+v", first.AuthorPrincipal)
+			}
+			conflictHeaders, conflictBody := owner, keyedOverlayBody(space, key)
+			wantRows := 1
+			if tc.field == "" {
+				conflictHeaders, wantRows = other, 2
+			} else {
+				conflictBody[tc.field] = tc.replacement
+			}
+			status, raw = stage6Record(t, api.handler, http.MethodPost, overlayAPIPath, conflictHeaders, conflictBody)
+			t.Logf("conflicting retry: %d %s", status, raw)
+			assertOverlayError(t, status, raw, http.StatusConflict, "IDEMPOTENCY_CONFLICT")
+			if bytes.Contains(raw, []byte(first.OverlayID)) || bytes.Contains(raw, []byte(first.DescriptionMarkdown)) {
+				t.Fatalf("conflict leaked original overlay details: %s", raw)
+			}
+			status, raw = stage6Record(t, api.handler, http.MethodPost, overlayAPIPath, owner, body)
+			got := requireKeyedOverlayCreate(t, status, raw, http.StatusOK)
+			if got != first {
+				t.Fatalf("valid retry after conflict = %+v, want %+v", got, first)
+			}
+			requireOverlayKeyCount(t, store, space, wantRows)
+		})
+	}
+}
+
+func testOverlayAPIInvalidKeys(t *testing.T) {
+	t.Parallel()
+	const space = "/validation"
+	store := newOverlayStore(t)
+	api, _ := newOverlayRecorderAPI(t, store)
+	createTestSpaces(t, api, adminHeaders(), space)
+	for _, tc := range []struct{ name, key string }{
+		{"embedded_space", "ingest:task 1"}, {"leading_space", " ingest:task"}, {"trailing_tab", "ingest:task\t"},
+		{"slash", "ingest/task"}, {"dot", "ingest.task"}, {"plus", "ingest+task"}, {"non_ascii", "ingest:任务"},
+		{"nul", "ingest:task\x00"}, {"129_chars", strings.Repeat("x", 129)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			status, raw := overlayRequest(t, api, http.MethodPost, overlayAPIPath, keyedOverlayBody(space, tc.key))
+			t.Logf("invalid key response: %d %s", status, raw)
+			assertOverlayError(t, status, raw, http.StatusBadRequest, "INVALID_INPUT")
+			if err := domain.ValidateOverlayIdempotencyKey(tc.key); err == nil {
+				t.Fatalf("domain validator accepted %q", tc.key)
+			}
+			requireOverlayKeyCount(t, store, space, 0)
+		})
+	}
+}
+
+func testOverlayAPIKeyLimit(t *testing.T) {
+	t.Parallel()
+	store := newOverlayStore(t)
+	api, _ := newOverlayRecorderAPI(t, store)
+	const space = "/key-limit"
+	createTestSpaces(t, api, adminHeaders(), space)
+	key := "Aa0:_-" + strings.Repeat("z", 122)
+	body := keyedOverlayBody(space, key)
+	status, raw := overlayRequest(t, api, http.MethodPost, overlayAPIPath, body)
+	first := requireKeyedOverlayCreate(t, status, raw, http.StatusCreated)
+	status, raw = overlayRequest(t, api, http.MethodPost, overlayAPIPath, body)
+	t.Logf("first ID: %s; replay: %d %s", first.OverlayID, status, raw)
+	replay := requireKeyedOverlayCreate(t, status, raw, http.StatusOK)
+	for _, valid := range []string{"", key} {
+		if err := domain.ValidateOverlayIdempotencyKey(valid); err != nil {
+			t.Fatalf("domain validator rejected %q: %v", valid, err)
+		}
+	}
+	if first.IdempotencyKey != key || replay != first {
+		t.Fatalf("128-character key: first=%+v replay=%+v", first, replay)
+	}
+	requireOverlayKeyCount(t, store, space, 1)
+}
+
+func testOverlayAPIKeyTerminal(t *testing.T) {
+	t.Parallel()
+	for _, terminal := range []domain.OverlayStatus{domain.OverlayApplied, domain.OverlayDiscarded} {
+		t.Run(string(terminal), func(t *testing.T) {
+			t.Parallel()
+			store := newOverlayStore(t)
+			api, _ := newOverlayRecorderAPI(t, store)
+			stage6Setup(t, api, "/overlay-test")
+			body := keyedOverlayBody("/overlay-test", "ingest:terminal")
+			status, raw := overlayRequest(t, api, http.MethodPost, overlayAPIPath, body)
+			first := requireKeyedOverlayCreate(t, status, raw, http.StatusCreated)
+			path := overlayAPIPath + "/" + first.OverlayID
+			if terminal == domain.OverlayApplied {
+				status, raw = overlayRequest(t, api, http.MethodPost, path+"/items:batch", overlayItemBatch([]domain.OverlayItem{overlayEntity("entity:keyed-terminal")}, false, 0))
+				if status != http.StatusCreated && status != http.StatusOK {
+					t.Fatalf("commit before apply: %d %s", status, raw)
+				}
+				status, raw = triggerOverlayApply(t, api, first.OverlayID, 1)
+			} else {
+				status, raw = overlayRequest(t, api, http.MethodPost, path+"/discard", map[string]any{})
+			}
+			if status != http.StatusOK {
+				t.Fatalf("transition to %s: %d %s", terminal, status, raw)
+			}
+			status, raw = overlayRequest(t, api, http.MethodGet, path, nil)
+			want := requireKeyedOverlayCreate(t, status, raw, http.StatusOK)
+			if want.Status != terminal {
+				t.Fatalf("GET status %s, want %s", want.Status, terminal)
+			}
+			status, raw = overlayRequest(t, api, http.MethodPost, overlayAPIPath, body)
+			t.Logf("terminal retry: %d %s", status, raw)
+			replay := requireKeyedOverlayCreate(t, status, raw, http.StatusOK)
+			if replay != want || replay.IdempotencyKey != "ingest:terminal" {
+				t.Fatalf("terminal replay = %+v, want %+v", replay, want)
+			}
+			requireOverlayKeyCount(t, store, "/overlay-test", 1)
+		})
+	}
+}
+
+func testOverlayAPIKeyConcurrency(t *testing.T) {
+	t.Parallel()
+	store := newOverlayStore(t)
+	api, _ := newOverlayRecorderAPI(t, store)
+	const space, key = "/concurrent", "ingest:parallel"
+	createTestSpaces(t, api, adminHeaders(), space)
+	payload, err := json.Marshal(keyedOverlayBody(space, key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const workers = 10
+	start := make(chan struct{})
+	var ready, done sync.WaitGroup
+	ready.Add(workers)
+	done.Add(workers)
+	results := make([]*httptest.ResponseRecorder, workers)
+	for i := range results {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, overlayAPIPath, bytes.NewReader(payload))
+		req.Header.Set("Content-Type", "application/json")
+		for k, v := range adminHeaders() {
+			req.Header.Set(k, v)
+		}
+		go func() {
+			defer done.Done()
+			rec := httptest.NewRecorder()
+			ready.Done()
+			<-start
+			api.handler.ServeHTTP(rec, req)
+			results[i] = rec
+		}()
+	}
+	ready.Wait()
+	close(start)
+	done.Wait()
+	for _, rec := range results {
+		t.Logf("concurrent POST: %d %s", rec.Code, rec.Body.Bytes())
+	}
+	var totalCreated int
+	var firstID string
+	for _, rec := range results {
+		switch rec.Code {
+		case http.StatusCreated:
+			totalCreated++
+		case http.StatusOK:
+		default:
+			t.Fatalf("concurrent POST: %d %s, want 201 or 200", rec.Code, rec.Body.Bytes())
+		}
+		detail := requireKeyedOverlayCreate(t, rec.Code, rec.Body.Bytes(), rec.Code)
+		if firstID == "" {
+			firstID = detail.OverlayID
+		}
+		if detail.OverlayID != firstID || detail.IdempotencyKey != key {
+			t.Fatalf("concurrent POST = %+v, want id=%q key=%q", detail, firstID, key)
+		}
+	}
+	if totalCreated != 1 {
+		t.Fatalf("got %d created responses, want 1", totalCreated)
+	}
+	requireOverlayKeyCount(t, store, space, 1)
+}

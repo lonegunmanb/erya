@@ -35,6 +35,7 @@ func registerOverlayRoutes(r chi.Router, h *overlayHandlers) {
 		r.Delete("/overlays/{overlayID}/working", h.handleDeleteWorking)
 		r.Post("/overlays/{overlayID}/checkpoint", h.handleCheckpoint)
 		r.Post("/overlays/{overlayID}/items:batch", h.handleBatchImport)
+		r.Get("/overlays/{overlayID}/items", h.handleListOverlayItems)
 		r.Get("/overlays/{overlayID}/revisions", h.handleListRevisions)
 		r.Get("/overlays/{overlayID}/diff", h.handleDiffRevisions)
 		r.Post("/overlays/{overlayID}/rollback", h.handleRollback)
@@ -61,6 +62,7 @@ func (h *overlayHandlers) requireOverlayStore(next http.Handler) http.Handler {
 }
 
 type overlayCreateReq struct {
+	IdempotencyKey      string `json:"idempotency_key"`
 	SpacePath           string `json:"space_path"`
 	Title               string `json:"title"`
 	DescriptionMarkdown string `json:"description_markdown"`
@@ -185,12 +187,16 @@ func (h *overlayHandlers) handleCreateOverlay(w http.ResponseWriter, r *http.Req
 	if !unmarshalOverlayBody(w, body, &req) {
 		return
 	}
-	detail, oerr := h.service.CreateOverlay(r.Context(), authCtx, principal, overlayCreateRequest(req))
+	detail, created, oerr := h.service.CreateOverlay(r.Context(), authCtx, principal, overlayCreateRequest(req))
 	if oerr != nil {
 		writeOverlayFailure(w, oerr)
 		return
 	}
-	WriteJSON(w, http.StatusCreated, detail)
+	status := http.StatusOK
+	if created {
+		status = http.StatusCreated
+	}
+	WriteJSON(w, status, detail)
 }
 
 func parseOverlayStatusFilter(raw []string) ([]domain.OverlayStatus, bool) {

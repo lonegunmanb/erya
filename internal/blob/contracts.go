@@ -31,8 +31,9 @@ type BlobMeta struct {
 }
 
 // UploadOptions carries server-authorized space, visibility, and a positive
-// byte limit. Filename is display metadata. The store determines the media type
-// from the bytes.
+// byte limit. Filename is display metadata; a trimmed .txt/.md/.markdown
+// extension gates bounded UTF-8 text sniffing once no binary magic matches.
+// The store otherwise determines the media type strictly from the bytes.
 type UploadOptions struct {
 	SpacePath  string
 	Visibility domain.Visibility

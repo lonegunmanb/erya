@@ -3,11 +3,14 @@ package collab
 import (
 	"cmp"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -37,6 +40,10 @@ func RunOverlayStoreContractSuite(t *testing.T, factory func(t *testing.T) (Over
 		{"saga_creation_timestamp_normalization", testOverlaySagaCreationTimestamp},
 		{"multiple_authors_overlay_comment_thread", testOverlayCommentThread},
 		{"metadata_and_transition_cas", testOverlayMetadata},
+		{"idempotency_scope_and_replay", testOverlayKeyScope},
+		{"idempotency_conflicts", testOverlayKeyConflicts},
+		{"idempotency_terminal_replay", testOverlayKeyTerminal},
+		{"idempotency_concurrent_create", testOverlayKeyConcurrency},
 		{"diff_and_explicit_buffer_clear", func(f overlayFixture, _ ReviewCommentStore) { testOverlayDiffAndClear(f, nil) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -81,7 +88,11 @@ func contractRejected(t *testing.T, action string, err error) {
 }
 
 func (f overlayFixture) createIn(space string) (domain.OverlayMeta, error) {
-	return f.store.CreateOverlay(f.t.Context(), domain.OverlayMeta{OverlayID: f.id, SpacePath: space, Title: "contract", AuthorPrincipal: contractUser})
+	meta, created, err := f.store.CreateOverlay(f.t.Context(), domain.OverlayMeta{OverlayID: f.id, SpacePath: space, Title: "contract", AuthorPrincipal: contractUser})
+	if err == nil && !created {
+		f.t.Fatal("empty key did not create a new overlay")
+	}
+	return meta, err
 }
 
 func (f overlayFixture) create() {
@@ -1148,5 +1159,291 @@ func TestOverlayStore_SagaTimestampPersistenceRegression(t *testing.T) {
 	contractOK(t, "update saga with caller-supplied creation timestamp", store.UpsertOverlayApplySaga(t.Context(), updated))
 	if got := readRawCreatedAt(); got != canonical {
 		t.Fatalf("persisted CreatedAt after update=%q, want preserved %q", got, canonical)
+	}
+}
+
+func keyedOverlayMeta(id string) domain.OverlayMeta {
+	return domain.OverlayMeta{OverlayID: id, SpacePath: contractSpace, Title: "source",
+		DescriptionMarkdown: "original **description**", AuthorPrincipal: contractUser, IdempotencyKey: "ingest:task-001"}
+}
+
+func createOverlayKeyFixture(t *testing.T, store OverlayStore, req domain.OverlayMeta) domain.OverlayMeta {
+	t.Helper()
+	meta, created, err := store.CreateOverlay(t.Context(), req)
+	contractOK(t, "create key fixture", err)
+	if !created || meta.OverlayID != req.OverlayID || meta.AuthorPrincipal != req.AuthorPrincipal || meta.Status != domain.OverlayDraft {
+		t.Fatalf("initial overlay = %+v, created=%t, request=%+v", meta, created, req)
+	}
+	return meta
+}
+
+func requireOverlayKeyRows(t *testing.T, store OverlayStore, space string, want ...domain.OverlayMeta) {
+	t.Helper()
+	got, err := store.ListOverlays(t.Context(), space, nil)
+	contractOK(t, "list overlay rows", err)
+	if len(got) != len(want) {
+		t.Fatalf("overlay rows in %q = %+v, want %+v", space, got, want)
+	}
+	for _, row := range want {
+		if !slices.Contains(got, row) {
+			t.Fatalf("overlay rows in %q = %+v, missing %+v", space, got, row)
+		}
+	}
+}
+
+func testOverlayKeyScope(f overlayFixture, _ ReviewCommentStore) {
+	t := f.t
+	req := keyedOverlayMeta(f.id)
+	first := createOverlayKeyFixture(t, f.store, req)
+	other := req
+	other.OverlayID, other.SpacePath = "ov_000000000002", "/sibling"
+	sibling := createOverlayKeyFixture(t, f.store, other)
+	empty := req
+	empty.IdempotencyKey, empty.OverlayID = "", "ov_000000000003"
+	blank1 := createOverlayKeyFixture(t, f.store, empty)
+	empty.OverlayID = "ov_000000000004"
+	blank2 := createOverlayKeyFixture(t, f.store, empty)
+	req.OverlayID = "ov_000000000005"
+	replay, created, err := f.store.CreateOverlay(t.Context(), req)
+	t.Logf("initial IDs: %s %s %s %s; replay: %s, created=%t, err=%v", first.OverlayID, sibling.OverlayID, blank1.OverlayID, blank2.OverlayID, replay.OverlayID, created, err)
+	if err != nil || created || first.IdempotencyKey != req.IdempotencyKey || sibling.IdempotencyKey != req.IdempotencyKey || replay != first {
+		t.Fatalf("replay = %+v, created=%t, err=%v; initial=%+v sibling=%+v", replay, created, err, first, sibling)
+	}
+	requireOverlayKeyRows(t, f.store, contractSpace, first, blank1, blank2)
+	requireOverlayKeyRows(t, f.store, other.SpacePath, sibling)
+}
+
+func testOverlayKeyConflicts(f overlayFixture, _ ReviewCommentStore) {
+	req := keyedOverlayMeta(f.id)
+	req.AuthorPrincipal = contractAgent
+	first := createOverlayKeyFixture(f.t, f.store, req)
+	for i, tc := range []struct {
+		name   string
+		change func(*domain.OverlayMeta)
+	}{
+		{"agent_identity", func(m *domain.OverlayMeta) { m.AuthorPrincipal.IdentityID = "agent:other" }},
+		{"on_behalf_of_user", func(m *domain.OverlayMeta) { m.AuthorPrincipal.OnBehalfOfUser = "user:other" }},
+		{"title", func(m *domain.OverlayMeta) { m.Title += " changed" }},
+		{"description", func(m *domain.OverlayMeta) { m.DescriptionMarkdown += " changed" }},
+	} {
+		f.t.Run(tc.name, func(t *testing.T) {
+			mismatch := req
+			mismatch.OverlayID = fmt.Sprintf("ov_%012x", i+2)
+			tc.change(&mismatch)
+			_, created, err := f.store.CreateOverlay(t.Context(), mismatch)
+			t.Logf("conflicting retry: created=%t, err=%v", created, err)
+			contractError(t, "conflicting retry", err, ErrIdempotencyConflict)
+			if created {
+				t.Fatal("conflict reported a new overlay")
+			}
+			requireOverlayKeyRows(t, f.store, contractSpace, first)
+			matching := req
+			matching.OverlayID = "ov_000000000006"
+			got, created, err := f.store.CreateOverlay(t.Context(), matching)
+			if err != nil || created || got != first {
+				t.Fatalf("valid retry after conflict = %+v, %t, %v; want original", got, created, err)
+			}
+			requireOverlayKeyRows(t, f.store, contractSpace, first)
+		})
+	}
+}
+
+func testOverlayKeyTerminal(f overlayFixture, _ ReviewCommentStore) {
+	for i, terminal := range []domain.OverlayStatus{domain.OverlayApplied, domain.OverlayDiscarded} {
+		f.t.Run(string(terminal), func(t *testing.T) {
+			terminalFixture := overlayFixture{t: t, store: f.store, id: fmt.Sprintf("ov_%012x", 2*i+1)}
+			req := keyedOverlayMeta(terminalFixture.id)
+			req.SpacePath += "/" + strings.ToLower(string(terminal))
+			createOverlayKeyFixture(t, f.store, req)
+			item := overlayUpsert("entity:terminal", "committed")
+			terminalFixture.commit(0, true, item)
+			terminalFixture.transition(1, domain.OverlayDraft, domain.OverlayPendingReview)
+			var appliedID uint64
+			if terminal == domain.OverlayApplied {
+				appliedID = 42
+			}
+			want, err := f.store.TransitionOverlayStatus(t.Context(), req.OverlayID, 1, []domain.OverlayStatus{domain.OverlayPendingReview}, terminal, appliedID)
+			contractOK(t, "make overlay terminal", err)
+			if want.Status != terminal || want.CurrentRev != 1 || want.AppliedRevisionID != appliedID {
+				t.Fatalf("terminal fixture = %+v", want)
+			}
+			req.OverlayID = fmt.Sprintf("ov_%012x", 2*i+2)
+			replay, created, err := f.store.CreateOverlay(t.Context(), req)
+			t.Logf("terminal retry: id=%s, status=%s, created=%t, err=%v", replay.OverlayID, replay.Status, created, err)
+			if err != nil || created || replay != want || replay.IdempotencyKey != req.IdempotencyKey {
+				t.Fatalf("terminal replay = %+v, created=%t, err=%v; want %+v", replay, created, err, want)
+			}
+			requireOverlayKeyRows(t, f.store, req.SpacePath, want)
+			terminalFixture.wantItems(1, false, item)
+		})
+	}
+}
+
+type overlayKeyResult struct {
+	meta    domain.OverlayMeta
+	created bool
+	err     error
+}
+
+func raceOverlayKeyCreates(t *testing.T, stores ...OverlayStore) []overlayKeyResult {
+	t.Helper()
+	const workers = 10
+	ctx := t.Context()
+	start := make(chan struct{})
+	var ready, done sync.WaitGroup
+	ready.Add(workers)
+	done.Add(workers)
+	results := make([]overlayKeyResult, workers)
+	for i := range results {
+		go func() {
+			defer done.Done()
+			req := keyedOverlayMeta(fmt.Sprintf("ov_%012x", i+1))
+			ready.Done()
+			<-start
+			results[i].meta, results[i].created, results[i].err = stores[i%len(stores)].CreateOverlay(ctx, req)
+		}()
+	}
+	ready.Wait()
+	close(start)
+	done.Wait()
+	return results
+}
+
+func requireOverlayKeyRace(t *testing.T, results []overlayKeyResult) domain.OverlayMeta {
+	t.Helper()
+	want := results[0].meta
+	n := 0
+	for i, result := range results {
+		contractOK(t, fmt.Sprintf("concurrent create %d", i), result.err)
+		if result.created {
+			n++
+			if want.OverlayID != fmt.Sprintf("ov_%012x", i+1) {
+				t.Fatalf("winner %d returned another request's ID: %q", i, want.OverlayID)
+			}
+		}
+		if result.meta != want {
+			t.Fatalf("concurrent create %d returned %+v, want %+v", i, result.meta, want)
+		}
+	}
+	if n != 1 || want.IdempotencyKey != keyedOverlayMeta("").IdempotencyKey {
+		t.Fatalf("concurrent creates: created=%d meta=%+v", n, want)
+	}
+	return want
+}
+
+func testOverlayKeyConcurrency(f overlayFixture, _ ReviewCommentStore) {
+	results := raceOverlayKeyCreates(f.t, f.store)
+	for _, result := range results {
+		f.t.Logf("concurrent create: id=%s, created=%t, err=%v", result.meta.OverlayID, result.created, result.err)
+	}
+	winner := requireOverlayKeyRace(f.t, results)
+	requireOverlayKeyRows(f.t, f.store, contractSpace, winner)
+}
+
+func TestOverlayStore_Idempotency_Adversarial(t *testing.T) {
+	// Probe 1: the portable terminal replay cases interleave commits and state transitions with retries.
+	// Probe 2: the portable scope case collides the same key across spaces and repeats the empty key.
+	// Probe 3: independent SQLite handles plus restart replay after a sibling revision commit.
+	// Probe 4: the portable conflicts case checks full principal/payload isolation and a subsequent valid retry.
+	// Probe 5: the legacy migration case crosses the on-disk schema seam with a pre-Slice 106 database.
+	t.Run("independent_connections_and_restart", func(t *testing.T) {
+		t.Parallel()
+		path := filepath.Join(t.TempDir(), "overlays.db")
+		left, right := openRestartSQLiteStore(t, path), openRestartSQLiteStore(t, path)
+		t.Cleanup(func() { _ = left.Close(); _ = right.Close() })
+		results := raceOverlayKeyCreates(t, left, right)
+		for _, result := range results {
+			t.Logf("concurrent create: id=%s, created=%t, err=%v", result.meta.OverlayID, result.created, result.err)
+		}
+		winner := requireOverlayKeyRace(t, results)
+		contractOK(t, "close first connection", left.Close())
+		contractOK(t, "close second connection", right.Close())
+		restarted := openRestartSQLiteStore(t, path)
+		t.Cleanup(func() { _ = restarted.Close() })
+		f := overlayFixture{t: t, store: restarted, id: winner.OverlayID}
+		item := overlayUpsert("entity:after-restart", "committed")
+		f.commit(0, true, item)
+		want := f.meta()
+		req := keyedOverlayMeta("ov_00000000000b")
+		got, created, err := restarted.CreateOverlay(t.Context(), req)
+		if err != nil || created || got != want || got.CurrentRev != 1 || got.IdempotencyKey != req.IdempotencyKey {
+			t.Fatalf("retry after restart and commit = %+v, created=%t, err=%v; want %+v", got, created, err, want)
+		}
+		requireOverlayKeyRows(t, restarted, contractSpace, want)
+		f.wantItems(1, false, item)
+	})
+	t.Run("legacy_sqlite_db_without_idempotency_column_upgrades_cleanly", testOverlayLegacyKeyMigration)
+}
+
+// Keep this DDL frozen; copying collabSchema at runtime could hide migration ordering bugs.
+const legacyOverlayDDL = `CREATE TABLE overlays (
+ overlay_id TEXT PRIMARY KEY,
+ space_path TEXT NOT NULL,
+ title TEXT NOT NULL,
+ description_markdown TEXT NOT NULL DEFAULT '',
+ description_version INTEGER NOT NULL DEFAULT 1,
+ author_principal TEXT NOT NULL,
+ base_rev_id INTEGER NOT NULL DEFAULT 0,
+ status TEXT NOT NULL,
+ current_rev INTEGER NOT NULL DEFAULT 0,
+ applied_revision_id INTEGER NOT NULL DEFAULT 0,
+ created_at TEXT NOT NULL,
+ updated_at TEXT NOT NULL,
+ updated_by TEXT NOT NULL DEFAULT ''
+)`
+
+func testOverlayLegacyKeyMigration(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "old-overlays.db")
+	raw, err := sql.Open("sqlite", path)
+	contractOK(t, "open unmigrated file", err)
+	t.Cleanup(func() { _ = raw.Close() })
+	_, err = raw.ExecContext(ctx, legacyOverlayDDL)
+	contractOK(t, "create frozen legacy overlays table", err)
+	author, err := marshalPrincipal(contractUser)
+	contractOK(t, "serialize legacy author", err)
+	const timestamp = "2026-01-01T00:00:00Z"
+	_, err = raw.ExecContext(ctx, `INSERT INTO overlays(overlay_id, space_path, title, description_markdown,
+  description_version, author_principal, base_rev_id, status, created_at, updated_at, updated_by)
+  VALUES (?, ?, 'legacy title', 'legacy body', 3, ?, 7, 'DRAFT', ?, ?, ?)`,
+		contractOverlayID, contractSpace, author, timestamp, timestamp, contractUser.IdentityID)
+	contractOK(t, "write legacy row", err)
+	contractOK(t, "close unmigrated file", raw.Close())
+	store := openRestartSQLiteStore(t, path)
+	t.Cleanup(func() { _ = store.Close() })
+	want := domain.OverlayMeta{OverlayID: contractOverlayID, SpacePath: contractSpace, Title: "legacy title",
+		DescriptionMarkdown: "legacy body", DescriptionVersion: 3, AuthorPrincipal: contractUser, BaseRevID: 7,
+		Status: domain.OverlayDraft, CreatedAt: timestamp, UpdatedAt: timestamp, UpdatedBy: contractUser.IdentityID}
+	requireOverlayKeyRows(t, store, contractSpace, want)
+	var ddl string
+	err = store.db.QueryRowContext(ctx, `SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_overlays_space_idempotency'`).Scan(&ddl)
+	t.Logf("index lookup: ddl=%q, err=%v", ddl, err)
+	contractOK(t, "read migrated index", err)
+	normalizedDDL := strings.ToUpper(strings.Join(strings.Fields(ddl), " "))
+	if !strings.HasPrefix(normalizedDDL, "CREATE UNIQUE INDEX ") || !strings.Contains(normalizedDDL, " WHERE ") {
+		t.Fatalf("migrated index is not partial and unique: %s", ddl)
+	}
+	insert := func(id, space, key string) error {
+		_, err := store.db.ExecContext(ctx, `INSERT INTO overlays(overlay_id, space_path, idempotency_key, title,
+   author_principal, status, created_at, updated_at) VALUES (?, ?, ?, 'probe', ?, 'DRAFT', ?, ?)`,
+			id, space, key, author, timestamp, timestamp)
+		return err
+	}
+	contractOK(t, "migrated table permits another empty key", insert("ov_000000000002", contractSpace, ""))
+	contractOK(t, "migrated table accepts first key", insert("ov_000000000003", contractSpace, "ingest:migration"))
+	contractOK(t, "migrated table scopes key by space", insert("ov_000000000004", "/sibling", "ingest:migration"))
+	contractRejected(t, "migrated table rejects duplicate key in same space", insert("ov_000000000005", contractSpace, "ingest:migration"))
+	contractOK(t, "close first migrated handle", store.Close())
+	reopened := openRestartSQLiteStore(t, path)
+	t.Cleanup(func() { _ = reopened.Close() })
+	if got := (overlayFixture{t: t, store: reopened, id: contractOverlayID}).meta(); got != want {
+		t.Fatalf("legacy row after reopen = %+v, want %+v", got, want)
+	}
+	replay := keyedOverlayMeta("ov_000000000006")
+	replay.IdempotencyKey, replay.Title, replay.DescriptionMarkdown = "ingest:migration", "probe", ""
+	got, created, err := reopened.CreateOverlay(ctx, replay)
+	if err != nil || created || got.OverlayID != "ov_000000000003" || got.IdempotencyKey != replay.IdempotencyKey {
+		t.Fatalf("replay migrated key = %+v, created=%t, err=%v", got, created, err)
 	}
 }

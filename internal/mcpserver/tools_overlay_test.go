@@ -670,6 +670,7 @@ func overlayDelegationCalls(path, id, entityID, commentID string, descriptionVer
 		"overlay_eval":               {"rev": 2},
 		"overlay_graph_diff":         {"rev": 2},
 		"overlay_entity_get":         {"entity_id": entityID, "rev": 2},
+		"overlay_items_list":         {},
 		"overlay_comment_list":       {},
 		"overlay_comment_add":        {"body": "Must not be persisted"},
 		"overlay_comment_resolve":    {"comment_id": commentID, "resolved": true},
@@ -774,7 +775,7 @@ func newOverlayMCPSpy(t *testing.T) (http.Handler, *apiSpy, http.Header) {
 	}
 }
 
-func TestMCPOverlayTools_RegistersExactlyTwentyTools(t *testing.T) {
+func TestMCPOverlayTools_RegistersOverlayToolSet(t *testing.T) {
 	t.Parallel()
 	h, spy, hdr := newOverlayMCPSpy(t)
 	tools := overlayMCPTools(t, h, hdr)
@@ -782,8 +783,8 @@ func TestMCPOverlayTools_RegistersExactlyTwentyTools(t *testing.T) {
 		t.Fatalf("tools/list dispatched %d REST calls", n)
 	}
 	want := overlayDelegationCalls(overlayMCPSpace, "ov_0123456789ab", "entity:one", "comment-1", 1)
-	if len(tools) != 20 {
-		t.Errorf("registered %d overlay tools, want exactly 20", len(tools))
+	if len(tools) != 21 {
+		t.Errorf("registered %d overlay tools, want exactly 21", len(tools))
 	}
 	for _, tool := range tools {
 		if _, ok := want[tool.Name]; !ok {

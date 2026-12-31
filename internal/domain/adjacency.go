@@ -357,7 +357,7 @@ func compareAdjacencyEdge(a, b AdjacencyEdge) int {
 // SyncCatalogFootprint refreshes the catalog entity footprints for one space.
 func SyncCatalogFootprint(cat CatalogState, state SpaceState) CatalogState {
 	next := cat.Clone()
-	counts := collectSpaceFootprintCounts(state)
+	counts := collectSpaceFootprintCounts(cat, state)
 	removeSpaceFootprintEntries(next.EntityFootprints, state.SpacePath)
 	addSpaceFootprintEntries(next.EntityFootprints, state.SpacePath, counts)
 	for entityID, entries := range next.EntityFootprints {
@@ -528,12 +528,12 @@ func appendEntityFactLocator(
 	next.EntityFactIndex[entityID] = append(existing, copied)
 }
 
-func collectSpaceFootprintCounts(state SpaceState) map[string]map[FootprintLinkKind]int {
+func collectSpaceFootprintCounts(cat CatalogState, state SpaceState) map[string]map[FootprintLinkKind]int {
 	counts := make(map[string]map[FootprintLinkKind]int)
 	onto := footprintOntology(state)
 	adj := ensureSpaceAdjacency(onto, state)
 	canon := ResolveCanonicalMentions(state.Ledger, 0)
-	collectNativeFootprint(counts, onto, state, adj, canon)
+	collectNativeFootprint(counts, onto, state, adj, canon, cat)
 	return counts
 }
 
@@ -582,10 +582,11 @@ func collectNativeFootprint(
 	state SpaceState,
 	adj AdjacencyIndex,
 	canon MentionResolution,
+	cat CatalogState,
 ) {
 	native := make(map[string]bool)
 	collectNativeClaimEndpoints(native, onto, state, canon)
-	collectNativeMentionFootprints(native, state, canon)
+	collectNativeMentionFootprints(native, state, canon, cat)
 	for entityID := range native {
 		addFootprintCount(counts, entityID, FootprintNative, footprintDegree(adj, entityID))
 	}
@@ -620,25 +621,55 @@ func claimRoleIndexes(claim Claim, onto EffectiveOntology) []int {
 	return claimEntityRolesFallback(claim)
 }
 
-func collectNativeMentionFootprints(native map[string]bool, state SpaceState, canon MentionResolution) {
+func collectNativeMentionFootprints(
+	native map[string]bool,
+	state SpaceState,
+	canon MentionResolution,
+	cat CatalogState,
+) {
 	for _, linkID := range slices.Sorted(maps.Keys(state.Ledger.MentionLinks)) {
 		link := state.Ledger.MentionLinks[linkID]
 		if link.Kind != MentionPossiblySame || !IsMentionLinkActive(state.Ledger, linkID, 0) {
 			continue
 		}
-		if isValidScopedMentionID(link.LeftMentionID) {
-			native[canonicalID(canon, link.LeftMentionID)] = true
-		}
-		if isValidScopedMentionID(link.RightMentionID) {
-			native[canonicalID(canon, link.RightMentionID)] = true
+		for _, endpoint := range []string{link.LeftMentionID, link.RightMentionID} {
+			if !isValidScopedMentionID(endpoint) {
+				continue
+			}
+			if surfaceOnlyMentionUnregistered(state, cat, canon, endpoint) {
+				continue
+			}
+			native[canonicalID(canon, endpoint)] = true
 		}
 	}
 	for _, mentionID := range slices.Sorted(maps.Keys(state.Ledger.Mentions)) {
 		mention := state.Ledger.Mentions[mentionID]
-		if isValidScopedMentionID(mentionID) && IsObservationActive(state.Ledger, mention.ObsID, 0) {
-			native[canonicalID(canon, mentionID)] = true
+		if !isValidScopedMentionID(mentionID) || !IsObservationActive(state.Ledger, mention.ObsID, 0) {
+			continue
 		}
+		if mention.SurfaceOnly && !canonicalMentionExplicitlyRegistered(cat, canon, mentionID) {
+			continue
+		}
+		native[canonicalID(canon, mentionID)] = true
 	}
+}
+
+func surfaceOnlyMentionUnregistered(
+	state SpaceState,
+	cat CatalogState,
+	canon MentionResolution,
+	mentionID string,
+) bool {
+	mention, ok := state.Ledger.Mentions[mentionID]
+	if !ok || !mention.SurfaceOnly {
+		return false
+	}
+	return !canonicalMentionExplicitlyRegistered(cat, canon, mentionID)
+}
+
+func canonicalMentionExplicitlyRegistered(cat CatalogState, canon MentionResolution, mentionID string) bool {
+	meta, ok := cat.EntityRegistry[canonicalID(canon, mentionID)]
+	return ok && meta.ObjectKind != ""
 }
 
 func footprintDegree(adj AdjacencyIndex, entityID string) int {
