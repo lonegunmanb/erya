@@ -35,6 +35,7 @@ func registerOverlayRoutes(r chi.Router, h *overlayHandlers) {
 		r.Delete("/overlays/{overlayID}/working", h.handleDeleteWorking)
 		r.Post("/overlays/{overlayID}/checkpoint", h.handleCheckpoint)
 		r.Post("/overlays/{overlayID}/items:batch", h.handleBatchImport)
+		r.Get("/overlays/{overlayID}/items", h.handleListOverlayItems)
 		r.Get("/overlays/{overlayID}/revisions", h.handleListRevisions)
 		r.Get("/overlays/{overlayID}/diff", h.handleDiffRevisions)
 		r.Post("/overlays/{overlayID}/rollback", h.handleRollback)
