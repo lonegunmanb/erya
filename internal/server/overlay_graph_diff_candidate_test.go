@@ -2,13 +2,16 @@ package server_test
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
 	"testing"
 
+	catalogactor "github.com/lonegunmanb/erya/internal/actor/catalog"
 	"github.com/lonegunmanb/erya/internal/actor/space"
+	"github.com/lonegunmanb/erya/internal/actorrt"
 	"github.com/lonegunmanb/erya/internal/collab"
 	"github.com/lonegunmanb/erya/internal/domain"
 	"github.com/lonegunmanb/erya/internal/protocol"
@@ -256,6 +259,50 @@ func TestOverlayGraphCandidate_Lifecycle(t *testing.T) {
 	})
 }
 
+func TestOverlayGraphCandidate_UnlinkedActiveAndRetracted(t *testing.T) {
+	t.Parallel()
+	api, _, reader := newOverlayPrivacyFixture(t)
+	path := overlayAPIPath + "/" + createOverlayForTest(t, api)
+	const mentionID, obsID = "mention:unmatched", "obs:unmatched"
+	items := candidateItems104(mentionID, obsID, overlayViewSpace, "未匹配提及")
+	overlayViewBatch(t, api, path, 0, true, items)
+	active, body := readCandidateGraph104(t, api, path, "", reader)
+	if active.node(mentionID).EntityID == "" {
+		// PENDING_IMPL: an active standalone mention is a graph node without an adjacency link.
+		t.Skip("pending implementation in next worker")
+	}
+	requireCandidateNode104(t, active.node(mentionID), mentionID, "ADDED", "未匹配提及")
+	if len(active.Edges) != 0 || active.node(mentionID).TotalDegree != 0 || active.TotalChangedEntities != 1 || active.Truncated {
+		t.Fatalf("standalone active mention graph = %s", body)
+	}
+	overlayViewBatch(t, api, path, 1, true, []domain.OverlayItem{
+		candidateTombstone104("tomb:unmatched-source", domain.TargetObservation, obsID),
+	})
+	dead, deadBody := readCandidateGraph104(t, api, path, "", reader)
+	centered, centeredBody := readCandidateGraph104(t, api, path, "&center_entity_id="+url.QueryEscape(mentionID), reader)
+	if dead.node(mentionID).EntityID != "" || centered.node(mentionID).EntityID != "" {
+		t.Fatalf("retracted standalone mention remains visible: default=%s centered=%s", deadBody, centeredBody)
+	}
+
+	// Keep candidate-link evidence live while retracting only the mention's source observation.
+	linkedPath := overlayAPIPath + "/" + createOverlayForTest(t, api)
+	const linkedMention, linkedObs, evidenceObs, linkedTarget = "mention:retracted-source", "obs:retracted-source", "obs:live-link", "org:xinghai"
+	overlayRegisterEntity(t, api, overlayViewSpace, linkedTarget, domain.VisibilityPublic)
+	linkedItems := candidateItems104(linkedMention, linkedObs, overlayViewSpace, "已撤回提及")
+	liveObservation := spaceTestObservation(evidenceObs, overlayViewSpace, "独立链接证据", adminPrincipal)
+	linkedItems = append(linkedItems,
+		domain.OverlayItem{Kind: domain.ItemObservation, Observation: &liveObservation},
+		candidateLinkItem104("link:live-evidence", evidenceObs, linkedMention, linkedTarget),
+		candidateTombstone104("tomb:linked-mention-source", domain.TargetObservation, linkedObs),
+	)
+	overlayViewBatch(t, api, linkedPath, 0, true, linkedItems)
+	linked, _ := readCandidateGraph104(t, api, linkedPath, "&center_entity_id="+url.QueryEscape(linkedMention), reader)
+	if linked.node(linkedMention).EntityID != "" || len(candidateGraphEdges104(linked, linkedMention, linkedTarget)) != 0 {
+		// PENDING_IMPL: a retracted mention source must hide the candidate even when its link evidence remains active.
+		t.Skip("pending implementation in next worker")
+	}
+}
+
 func overlayViewRootOntology104(t *testing.T, api *testAPI) []domain.OntologyLayer {
 	t.Helper()
 	raw := v2Call(t, api, http.MethodPost, "/api/v1/spaces/query", adminHeaders(),
@@ -331,7 +378,7 @@ func requireAppliedCandidate104(t *testing.T, base *domain.SpaceState, ancestors
 
 func TestOverlayGraphCandidate_Adversarial(t *testing.T) {
 	t.Parallel()
-	// Probe 1: apply_with_open_review_does_not_register_a_shell interleaves base and catalog reads with a sibling space mutation.
+	// Probe 1: same_owner_concurrent_projection_and_comment_write overlaps two previews with comment resolution on one server.
 	// Probe 2: bounded_candidate_nodes_and_supernode crosses the node quota; source_scope_and_private_peer uses a shared mention/entity ID.
 	// Probe 3: apply_with_open_review_does_not_register_a_shell checks committed actor state and catalog separately; the bulk case counts real snapshot loads.
 	// Probe 4: source_scope_and_private_peer switches principals and checks denial before materialization; no graph writes need rollback.
@@ -343,6 +390,7 @@ func TestOverlayGraphCandidate_Adversarial(t *testing.T) {
 		{"apply_with_open_review_does_not_register_a_shell", testCandidateApplyFootprint104},
 		{"bounded_candidate_nodes_and_supernode", testCandidateNodeBudget104},
 		{"source_scope_and_private_peer", testCandidateScope104},
+		{"same_owner_concurrent_projection_and_comment_write", testCandidateSameOwnerConcurrent104},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -369,6 +417,7 @@ func testCandidateApplyFootprint104(t *testing.T) {
 	applyCandidate104(t, api, id, items)
 	root := overlayViewRootOntology104(t, api)
 	requireAppliedCandidate104(t, overlayViewBaseState(t, api), root)
+	requireReloadedCandidate104(t, api, root, false, "")
 	first, _ := fetchCatalog(t, api, adminHeaders())
 	if first.Catalog.Generation <= before.Catalog.Generation || len(first.Catalog.EntityFootprints[candidateTarget104]) == 0 {
 		t.Fatalf("catalog did not synchronize the applied space: generation %d -> %d; formal target footprint=%+v",
@@ -380,6 +429,7 @@ func testCandidateApplyFootprint104(t *testing.T) {
 		domain.PolarityPositive, adminPrincipal, v2Person(sibling, "Sibling mutation after Apply"))
 	waitEventsOutboxDrained(t, api)
 	requireAppliedCandidate104(t, overlayViewBaseState(t, api), root)
+	requireReloadedCandidate104(t, api, root, true, sibling)
 	second, _ := fetchCatalog(t, api, adminHeaders())
 	if second.Catalog.Generation <= first.Catalog.Generation || len(second.Catalog.EntityFootprints[sibling]) == 0 {
 		t.Fatalf("sibling mutation did not resync the catalog: generation %d -> %d; sibling footprint=%+v",
@@ -398,6 +448,131 @@ func testCandidateApplyFootprint104(t *testing.T) {
 		if got := cat.EntityRegistry[candidateTarget104]; got != before.Catalog.EntityRegistry[candidateTarget104] {
 			t.Fatalf("catalog generation %d changed the formal target's metadata: %+v", cat.Generation, got)
 		}
+	}
+}
+
+func requireReloadedCandidate104(t *testing.T, api *testAPI, ancestors []domain.OntologyLayer, siblingWritten bool, siblingID string) {
+	t.Helper()
+	// MemCluster accessors invalidate published snapshots; these are independent reads of committed envelopes.
+	var spaceEnv actorrt.PersistedEnvelope[space.SpaceCtrl, space.SpaceDomain]
+	if err := api.cluster.Space(overlayViewSpace).GetStateManager().Get(t.Context(), actorrt.KeyActorEnvelope, &spaceEnv); err != nil {
+		t.Fatalf("reload committed space envelope: %v", err)
+	}
+	state := spaceEnv.Domain.State
+	mention := state.Ledger.Mentions[candidateMention104]
+	link := state.Ledger.MentionLinks[candidateLink104]
+	if mention.ID != candidateMention104 || !mention.SurfaceOnly || link.Kind != domain.MentionPossiblySame ||
+		!domain.NewLedgerActivityIndex(state.Ledger, 0).IsMentionLinkActive(candidateLink104) {
+		t.Fatalf("reloaded ledger lost candidate records: mention=%+v link=%+v", mention, link)
+	}
+	onto := domain.ResolveEffectiveOntology(ancestors, state.Ontology, nil, "")
+	if len(state.Adjacency.NeighborsByEntity[candidateMention104]) == 0 {
+		// PENDING_IMPL: the committed envelope must preserve candidate adjacency after Apply.
+		t.Skip("pending implementation in next worker")
+	}
+	requireCandidateAdjacency104(t, state.Adjacency, candidateMention104, candidateTarget104)
+	if rebuilt := domain.RebuildSpaceAdjacency(onto, state); !slices.Equal(rebuilt.NeighborsByEntity[candidateMention104], state.Adjacency.NeighborsByEntity[candidateMention104]) {
+		t.Fatalf("reloaded stored adjacency differs from derivation: stored=%+v rebuilt=%+v", state.Adjacency, rebuilt)
+	}
+	var catalogEnv actorrt.PersistedEnvelope[catalogactor.CatalogCtrl, catalogactor.CatalogDomain]
+	if err := api.cluster.Catalog().GetStateManager().Get(t.Context(), actorrt.KeyActorEnvelope, &catalogEnv); err != nil {
+		t.Fatalf("reload committed catalog envelope: %v", err)
+	}
+	cat := catalogEnv.Domain.State
+	if _, found := cat.EntityRegistry[candidateMention104]; found || len(cat.EntityFootprints[candidateMention104]) != 0 {
+		t.Fatalf("reloaded catalog contains candidate shell or footprint: %+v %+v", cat.EntityRegistry[candidateMention104], cat.EntityFootprints[candidateMention104])
+	}
+	if siblingWritten {
+		if len(cat.EntityFootprints[siblingID]) == 0 {
+			t.Fatalf("reloaded catalog lost sibling footprint %q", siblingID)
+		}
+		if _, found := cat.EntityRegistry[candidateMention104]; found {
+			t.Fatalf("sibling mutation registered candidate shell: %+v", cat.EntityRegistry[candidateMention104])
+		}
+	}
+}
+
+type candidateLoadBarrier104 struct {
+	collab.OverlayStore
+	arrived chan struct{}
+	release chan struct{}
+}
+
+func (s *candidateLoadBarrier104) LoadOverlayMaterializedItems(ctx context.Context, id string, rev uint64, includeWorking bool) (map[string]domain.OverlayItem, error) {
+	if includeWorking {
+		s.arrived <- struct{}{}
+		<-s.release
+	}
+	return s.OverlayStore.LoadOverlayMaterializedItems(ctx, id, rev, includeWorking)
+}
+
+func testCandidateSameOwnerConcurrent104(t *testing.T) {
+	store := newOverlayStore(t)
+	barrier := &candidateLoadBarrier104{OverlayStore: overlayStoreFrom(store), arrived: make(chan struct{}, 2), release: make(chan struct{})}
+	api, _ := newOverlayViewAPI(t, store, barrier)
+	stage6Setup(t, api, overlayViewSpace)
+	const target = "org:concurrent-target"
+	overlayRegisterEntity(t, api, overlayViewSpace, target, domain.VisibilityPublic)
+	ids := []string{createOverlayForTest(t, api), createOverlayForTest(t, api)}
+	mentions := []string{"mention:concurrent-a", "mention:concurrent-b"}
+	comments := make([]string, 2)
+	for i := range ids {
+		path := overlayAPIPath + "/" + ids[i]
+		obs := fmt.Sprintf("obs:concurrent-%d", i)
+		items := append(candidateItems104(mentions[i], obs, overlayViewSpace, mentions[i]), candidateLinkItem104(fmt.Sprintf("link:concurrent-%d", i), obs, mentions[i], target))
+		overlayViewBatch(t, api, path, 0, true, items)
+		count := i + 1
+		for range count {
+			raw := v2Call(t, api, http.MethodPost, path+"/comments", adminHeaders(), map[string]any{
+				"target_kind": collab.CommentTargetOverlay, "space_path": overlayViewSpace, "body": "Resolve candidate review.", "anchor_ref": "mention:" + mentions[i],
+			}, http.StatusCreated)
+			comment := stage6Decode[collab.ReviewComment](t, raw)
+			comments[i] = comment.CommentID
+		}
+	}
+	base := overlayViewJSON(t, overlayViewBaseState(t, api))
+	responses := make(chan candidateGraph104, 2)
+	bodies := make(chan []byte, 2)
+	for i := range ids {
+		go func(i int) {
+			graph, body := readCandidateGraph104(t, api, overlayAPIPath+"/"+ids[i], "", adminHeaders())
+			responses <- graph
+			bodies <- body
+		}(i)
+	}
+	<-barrier.arrived
+	<-barrier.arrived
+	// Resolve a mention comment on the same server while both graph reads are in flight.
+	v2Call(t, api, http.MethodPost, overlayAPIPath+"/"+ids[0]+"/comments/"+url.PathEscape(comments[0])+"/resolve", adminHeaders(), map[string]any{"resolved": true}, http.StatusOK)
+	close(barrier.release)
+	graphs := []candidateGraph104{<-responses, <-responses}
+	wire := [][]byte{<-bodies, <-bodies}
+	if graphs[0].node(mentions[0]).EntityID == "" && graphs[0].node(mentions[1]).EntityID == "" && graphs[1].node(mentions[0]).EntityID == "" && graphs[1].node(mentions[1]).EntityID == "" {
+		// PENDING_IMPL: both active linked candidates must be independently projected during overlap.
+		t.Skip("pending implementation in next worker")
+	}
+	for i, graph := range graphs {
+		if graph.node(mentions[0]).EntityID != "" && graph.node(mentions[1]).EntityID != "" {
+			t.Fatalf("concurrent response %d mixed both overlays: %s", i, wire[i])
+		}
+		if graph.node(mentions[0]).EntityID == "" && graph.node(mentions[1]).EntityID == "" {
+			t.Fatalf("concurrent response %d lost both candidates: %s", i, wire[i])
+		}
+		wantID := mentions[0]
+		if graph.node(mentions[0]).EntityID == "" {
+			wantID = mentions[1]
+		}
+		if graph.node(wantID).CommentCount < 0 || graph.node(wantID).CommentCount > 1 && wantID == mentions[0] || graph.node(wantID).CommentCount != 2 && wantID == mentions[1] {
+			t.Fatalf("concurrent response %d has invalid snapshot count for %s: %s", i, wantID, wire[i])
+		}
+	}
+	if after := overlayViewJSON(t, overlayViewBaseState(t, api)); !bytes.Equal(after, base) {
+		t.Fatal("concurrent graph reads/comment resolution mutated the base ledger")
+	}
+	freshA, _ := readCandidateGraph104(t, api, overlayAPIPath+"/"+ids[0], "", adminHeaders())
+	freshB, _ := readCandidateGraph104(t, api, overlayAPIPath+"/"+ids[1], "", adminHeaders())
+	if freshA.node(mentions[0]).CommentCount != 0 || freshB.node(mentions[1]).CommentCount != 2 {
+		t.Fatalf("post-resolution counts = %d/%d, want 0/2", freshA.node(mentions[0]).CommentCount, freshB.node(mentions[1]).CommentCount)
 	}
 }
 

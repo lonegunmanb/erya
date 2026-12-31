@@ -18,6 +18,7 @@ func TestAdjacencySurfaceOnly(t *testing.T) {
 		link          bool
 		claim         bool
 		retractClaim  bool
+		registered    string
 		wantNative    []string
 		wantUnindexed []string
 	}{
@@ -25,6 +26,8 @@ func TestAdjacencySurfaceOnly(t *testing.T) {
 		{name: "surface_endpoint_on_left", left: candidate, right: formal, link: true, wantNative: []string{formal}, wantUnindexed: []string{candidate}},
 		{name: "surface_endpoint_on_right", left: formal, right: candidate, link: true, wantNative: []string{formal}, wantUnindexed: []string{candidate}},
 		{name: "both_endpoints_surface_only", left: candidate, right: other, link: true, wantUnindexed: []string{candidate, other}},
+		{name: "registered_surface_endpoint_on_left", left: candidate, right: other, link: true, registered: candidate, wantNative: []string{candidate}, wantUnindexed: []string{other}},
+		{name: "registered_surface_endpoint_on_right", left: other, right: candidate, link: true, registered: candidate, wantNative: []string{candidate}, wantUnindexed: []string{other}},
 		{name: "active_claim_still_produces_native_footprint", left: candidate, right: formal, link: true, claim: true, wantNative: []string{candidate, formal}},
 		{name: "retracted_claim_does_not_justify_native_footprint", left: candidate, right: formal, link: true, claim: true, retractClaim: true, wantNative: []string{formal}, wantUnindexed: []string{candidate}},
 	} {
@@ -48,7 +51,15 @@ func TestAdjacencySurfaceOnly(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if tc.registered != "" {
+				// Formal registration is an independent reason to retain the native mention footprint.
+				cat.EntityRegistry[tc.registered] = EntityMeta{EntityID: tc.registered, OwnerSpacePath: state.SpacePath, Visibility: VisibilityPublic, ObjectKind: ObjectKindEntity}
+			}
+			registeredBefore := cat.EntityRegistry[tc.registered]
 			next := SyncCatalogFootprint(cat, state)
+			if tc.registered != "" && next.EntityRegistry[tc.registered] != registeredBefore {
+				t.Fatalf("registered metadata changed: got %+v, want %+v", next.EntityRegistry[tc.registered], registeredBefore)
+			}
 			for _, id := range tc.wantNative {
 				if got := next.EntityFootprints[id]; !slices.Contains(got, FootprintEntry{
 					SpacePath: state.SpacePath, LinkKind: FootprintNative,
