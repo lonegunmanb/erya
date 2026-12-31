@@ -32,6 +32,14 @@ import {
   workspaceState,
 } from './stores/workspace'
 
+interface OverlayCreatedInPayload {
+  overlay_id: string
+  entity_id: string
+  name: string
+  object_kind: string
+  space_path: string
+}
+
 provide(ERYA_SHELL_SIDEBAR_KEY, true)
 
 const route = useRoute()
@@ -40,9 +48,21 @@ const spaceApi = new HttpSpaceApi()
 const searchOpen = ref(false)
 const createModalOpen = ref(false)
 const delegationDrawerOpen = ref(false)
+const overlayToast = ref<{ entityId: string; overlayId: string; name: string } | null>(null)
 const drawerRef = ref<{ toggle: () => void } | null>(null)
 const shellCreatingSpace = ref(false)
 const shellCreateSpaceError = ref('')
+const overlayRouteError = ref('')
+let activatingOverlayId: string | null = null
+let overlayActivationSeq = 0
+
+const routeOverlayIdValue = computed(() => routeOverlayId(route.query))
+const activeOverlayMatchesRoute = computed(
+  () => !routeOverlayIdValue.value || overlayState.activeOverlay?.overlay_id === routeOverlayIdValue.value,
+)
+const overlayRouteResolving = computed(
+  () => Boolean(routeOverlayIdValue.value) && !activeOverlayMatchesRoute.value && !overlayRouteError.value,
+)
 
 const overlaySpaces = computed(() =>
   Object.keys(sharedCatalogState.catalog?.catalog?.spaces ?? {}),
@@ -100,17 +120,76 @@ watch(
 )
 
 function syncOverlayFromRoute(): void {
-  const overlayId = routeOverlayId(route.query)
+  const overlayId = routeOverlayIdValue.value
   if (overlayId) {
-    if (overlayState.activeOverlayId !== overlayId) {
-      void activateOverlay(overlayId)
+    if (overlayState.activeOverlayId === overlayId) {
+      overlayActivationSeq += 1
+      activatingOverlayId = null
+      overlayRouteError.value = ''
+      return
     }
+    if (activatingOverlayId === overlayId) {
+      return
+    }
+    activatingOverlayId = overlayId
+    const seq = ++overlayActivationSeq
+    overlayRouteError.value = ''
+    void activateOverlay(overlayId).then((overlay) => {
+      if (seq !== overlayActivationSeq) return
+      if (activatingOverlayId === overlayId) {
+        activatingOverlayId = null
+      }
+      if (overlay) {
+        if (routeOverlayIdValue.value === overlayId) {
+          overlayRouteError.value = ''
+        }
+        return
+      }
+      if (routeOverlayIdValue.value === overlayId) {
+        overlayRouteError.value = overlayState.error || '加载描图纸失败'
+      }
+    })
     return
   }
+  overlayActivationSeq += 1
+  activatingOverlayId = null
+  overlayRouteError.value = ''
   if (route.name !== 'inbox') {
     clearActiveOverlay()
   }
 }
+
+function handleRetryOverlay(): void {
+  overlayActivationSeq += 1
+  activatingOverlayId = null
+  overlayRouteError.value = ''
+  syncOverlayFromRoute()
+}
+
+watch(
+  overlaySessionKey,
+  (key, previous) => {
+    if (previous === undefined || previous === key) {
+      return
+    }
+    overlayActivationSeq += 1
+    activatingOverlayId = null
+    overlayRouteError.value = ''
+    createModalOpen.value = false
+    overlayToast.value = null
+    delegationDrawerOpen.value = false
+    clearActiveOverlay()
+    closeCreateOverlayModal()
+    syncOverlayFromRoute()
+  },
+  { immediate: true },
+)
+
+watch(routeOverlayIdValue, (overlayId) => {
+  if (overlayToast.value && overlayToast.value.overlayId !== overlayId) {
+    overlayToast.value = null
+  }
+})
 
 const activeRouteEntityId = computed(() => {
   const raw = route.params.entityId
@@ -195,6 +274,7 @@ function closeSearch(): void {
 }
 
 function openCreateModal(): void {
+  overlayToast.value = null
   createModalOpen.value = true
 }
 
@@ -221,10 +301,31 @@ function handleOverlayCreated(overlay: OverlayMeta): void {
 
 function handleObjectCreated(result: CreatedObjectResult): void {
   createModalOpen.value = false
+  overlayToast.value = null
   void router.push({
     name: 'wiki',
     params: { entityId: result.entity_id },
     query: { tab: 'edit', draft_id: result.draft_id },
+  })
+}
+
+function handleCreatedInOverlay(payload: OverlayCreatedInPayload): void {
+  createModalOpen.value = false
+  overlayToast.value = null
+  if (route.name === 'graph') {
+    const query = { ...route.query }
+    void router.replace({ name: 'graph', params: { entityId: payload.entity_id }, query })
+    overlayToast.value = {
+      entityId: payload.entity_id,
+      overlayId: payload.overlay_id,
+      name: payload.name,
+    }
+    return
+  }
+  void router.push({
+    name: 'wiki',
+    params: { entityId: payload.entity_id },
+    query: { overlay: payload.overlay_id },
   })
 }
 
@@ -302,6 +403,7 @@ onBeforeUnmount(() => {
         @select-entity="handleShellSelectEntity"
         @refresh-catalog="handleShellRefreshCatalog"
         @create-space="handleShellCreateSpace"
+        @open-create-object="openCreateModal"
       />
       <div class="erya-shell__main">
         <RouterView />
@@ -319,8 +421,14 @@ onBeforeUnmount(() => {
     />
     <CreateObjectModal
       :open="createModalOpen"
+      :active-overlay="overlayState.activeOverlay"
+      :overlay-route-id="routeOverlayIdValue"
+      :overlay-resolving="overlayRouteResolving"
+      :overlay-load-error="overlayRouteError"
       @close="closeCreateModal"
       @created="handleObjectCreated"
+      @created-in-overlay="handleCreatedInOverlay"
+      @retry-overlay="handleRetryOverlay"
     />
     <CreateOverlayModal
       :open="overlayState.createModalOpen"
@@ -334,6 +442,15 @@ onBeforeUnmount(() => {
       :owner-user-id="sessionState.identityId"
       @close="closeDelegationDrawer"
     />
+    <div
+      v-if="overlayToast"
+      class="erya-overlay-toast"
+      data-testid="overlay-create-toast"
+      role="status"
+    >
+      <span>✓ 已在描图纸新建词条：{{ overlayToast.name }}</span>
+      <a :href="`/wiki/${overlayToast.entityId}?overlay=${overlayToast.overlayId}`">打开词条编辑器</a>
+    </div>
   </div>
 </template>
 
@@ -353,5 +470,27 @@ onBeforeUnmount(() => {
   min-width: 0;
   min-height: 0;
   overflow: hidden;
+}
+
+.erya-overlay-toast {
+  position: fixed;
+  right: 16px;
+  bottom: 48px;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border: 1px solid #7ec4a7;
+  background: #151e2c;
+  color: #ecf6f2;
+  font-size: 12px;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55);
+}
+
+.erya-overlay-toast a {
+  color: #8db4d6;
+  font-weight: 700;
+  text-decoration: underline;
 }
 </style>
