@@ -11,8 +11,11 @@ import type {
   ScopeRequest,
   WikiApi,
 } from '../api/wiki'
+import type { OverlayApi, OverlayMeta } from '../api/overlay'
+import { HttpOverlayApi } from '../api/overlay'
 import { sessionState } from '../api/session'
 import { setSharedCatalog, sharedCatalogState } from '../stores/catalog'
+import { openCreateOverlayModal, overlayState, routeOverlayId } from '../stores/overlay'
 import { onEryaBroadcast, type EryaBroadcast } from '../stores/telemetry'
 import {
   ERYA_SHELL_SIDEBAR_KEY,
@@ -23,11 +26,17 @@ import DirectoryNavSidebar from '../components/common/DirectoryNavSidebar.vue'
 import GraphCanvas, {
   type GraphGlyphKind,
   type GraphNodeStage7Meta,
+  type OverlayDiffState,
+  type OverlayDiffSummary,
+  type OverlayEdgeDiffMeta,
+  type OverlayNodeDiffMeta,
 } from '../components/graph/GraphCanvas.vue'
 import GraphInspectorPane, {
   type GraphPendingOverlayInfo,
 } from '../components/graph/GraphInspectorPane.vue'
 import GraphLegendBar from '../components/graph/GraphLegendBar.vue'
+import OverlayControlDrawer from '../components/overlay/OverlayControlDrawer.vue'
+import OverlayGraphToolbar from '../components/overlay/OverlayGraphToolbar.vue'
 import type {
   GraphApi,
   GraphPreviewReq,
@@ -48,6 +57,8 @@ const props = withDefaults(
   defineProps<{
     api?: GraphApi
     mediaApi?: WikiApi
+    overlayApi?: OverlayApi
+    overlayId?: string
     entityId?: string
     canGovern?: boolean
     delegationCompletions?: DelegationCompletionSource
@@ -55,6 +66,8 @@ const props = withDefaults(
   {
     api: undefined,
     mediaApi: undefined,
+    overlayApi: undefined,
+    overlayId: '',
     entityId: '',
     canGovern: true,
     delegationCompletions: undefined,
@@ -106,6 +119,71 @@ const activeSpacePath = computed(() => {
   }
   return ''
 })
+
+const activeOverlayId = computed(() => {
+  const propId = (props.overlayId ?? '').trim()
+  if (propId !== '') return propId
+  return routeOverlayId(route.query ?? {}) ?? ''
+})
+
+const overlayMode = computed(() => activeOverlayId.value !== '')
+
+const overlayApiClient = computed<OverlayApi>(() => props.overlayApi ?? new HttpOverlayApi())
+
+interface OverlayGraphDiffNodeWire {
+  entity_id?: string
+  status?: string
+  state?: string
+  label?: string
+  owner_space_path?: string
+  owner?: string
+  comment_count?: number
+  added_claims?: number
+  retracted_claims?: number
+  wiki_changed?: boolean
+  total_degree?: number
+  folded_super_node?: boolean
+}
+
+interface OverlayGraphDiffEdgeWire {
+  from_entity?: string
+  to_entity?: string
+  predicate?: string
+  status?: string
+  state?: string
+  link_id?: string
+  space_path?: string
+  is_candidate?: boolean
+  comment_count?: number
+}
+
+interface OverlayGraphDiffWire {
+  nodes?: OverlayGraphDiffNodeWire[]
+  edges?: OverlayGraphDiffEdgeWire[]
+  truncated?: boolean
+  total_changed_entities?: number
+  folded_super_node?: boolean
+}
+
+function emptyOverlaySummary(): OverlayDiffSummary {
+  return { addedEntities: 0, addedClaims: 0, addedRelations: 0, removedRelations: 0 }
+}
+
+const overlayMeta = ref<OverlayMeta | null>(null)
+const overlayLayout = ref<LayoutState | null>(null)
+const overlayDiffOnly = ref(true)
+const overlayNodeDiff = ref<Record<string, OverlayNodeDiffMeta>>({})
+const overlayEdgeDiff = ref<Record<string, OverlayEdgeDiffMeta>>({})
+const overlaySummary = ref<OverlayDiffSummary>(emptyOverlaySummary())
+const overlayTruncated = ref(false)
+const overlayTotalChangedEntities = ref(0)
+const overlayFoldedSuperNode = ref(false)
+const overlayLoading = ref(false)
+const overlayError = ref('')
+const pendingGraphAction = ref<string | null>(null)
+const overlayOwnerLookupInFlight = ref<Record<string, number>>({})
+let overlayLoadToken = 0
+let overlayController: AbortController | null = null
 
 const navSpaces = computed<Record<string, CatalogSpaceNode> | null>(() => {
   if (sharedCatalogState.catalog?.catalog?.spaces) {
@@ -397,6 +475,87 @@ const selectedPendingOverlay = computed<GraphPendingOverlayInfo | null>(() => {
     null
   )
 })
+
+const canvasLayout = computed<LayoutState | null>(() =>
+  overlayMode.value ? overlayLayout.value : layout.value,
+)
+
+const bodyStyle = computed<Record<string, string>>(() => {
+  const columns = overlayMode.value
+    ? hasShellSidebar
+      ? '1fr 390px'
+      : 'auto 1fr 390px'
+    : hasShellSidebar
+      ? '1fr 356px'
+      : 'auto 1fr 356px'
+  return {
+    display: 'grid',
+    gridTemplateColumns: columns,
+    padding: overlayMode.value ? '0' : '10px 20px 16px',
+    gap: '0',
+  }
+})
+
+const selectedOverlayNode = computed<LayoutNode | null>(() => {
+  if (!overlayMode.value || !overlayLayout.value || !selectedId.value) return null
+  return overlayLayout.value.nodes[selectedId.value] ?? null
+})
+
+const selectedOverlayEntityId = computed(() => {
+  const node = selectedOverlayNode.value
+  if (!node) return ''
+  return (node.entityId ?? node.id ?? '').trim()
+})
+
+const selectedOverlayNodeDiff = computed<OverlayNodeDiffMeta | undefined>(() => {
+  const id = selectedOverlayEntityId.value
+  return id !== '' ? overlayNodeDiff.value[id] : undefined
+})
+
+const selectedOverlayState = computed<OverlayDiffState>(
+  () => selectedOverlayNodeDiff.value?.state ?? 'BASE_UNCHANGED',
+)
+
+const selectedOverlayStateLabel = computed(() => overlayStateDisplayLabel(selectedOverlayState.value))
+
+const selectedOverlayOwnerSpace = computed(
+  () => selectedOverlayNodeDiff.value?.ownerSpacePath ?? '',
+)
+
+const overlaySpacePath = computed(() => {
+  const metaSpace = (overlayMeta.value?.space_path ?? '').trim()
+  if (metaSpace !== '') return metaSpace
+  const querySpace = route.query?.space
+  return typeof querySpace === 'string' ? querySpace.trim() : ''
+})
+
+const selectedOverlayIsExternal = computed(() => {
+  const owner = selectedOverlayOwnerSpace.value
+  return owner !== '' && overlaySpacePath.value !== '' && owner !== overlaySpacePath.value
+})
+
+const selectedOverlayOwnerResolving = computed(
+  () => overlayOwnerLookupInFlight.value[selectedOverlayEntityId.value] !== undefined,
+)
+
+const overlayEditWikiHref = computed(() => {
+  const entityKey = selectedOverlayEntityId.value
+  const overlayKey = activeOverlayId.value
+  return `/wiki/${encodeURIComponent(entityKey)}?overlay=${encodeURIComponent(overlayKey)}`
+})
+
+function overlayStateDisplayLabel(state: OverlayDiffState): string {
+  switch (state) {
+    case 'ADDED':
+      return 'ADDED · +新建'
+    case 'MODIFIED':
+      return 'MODIFIED · ~已修改'
+    case 'REMOVED':
+      return 'REMOVED · ✕撤回'
+    default:
+      return 'BASE_UNCHANGED'
+  }
+}
 const evalStatus = computed(() => (evalResult.value?.status ?? '').toUpperCase())
 const isBudgetExceeded = computed(() => evalStatus.value === 'INCOMPLETE_BUDGET_EXCEEDED')
 const isDelegated = computed(() => evalStatus.value === 'DELEGATED_TO_NIB')
@@ -768,7 +927,7 @@ function retryEval(): void {
 }
 
 async function handleExpand(nodeId: string): Promise<void> {
-  if (!layout.value || expandBusyId.value) return
+  if (overlayMode.value || !layout.value || expandBusyId.value) return
   const node = layout.value.nodes[nodeId]
   if (!node || node.kind !== 'entity' || node.opaque) return
   const targetId = node.entityId ?? node.id
@@ -812,7 +971,7 @@ async function handleExpand(nodeId: string): Promise<void> {
 }
 
 function handleCollapse(nodeId: string): void {
-  if (!layout.value) return
+  if (overlayMode.value || !layout.value) return
   const next = collapseNode(layout.value, nodeId)
   layout.value = next
   if (selectedId.value && !next.nodes[selectedId.value]) {
@@ -904,7 +1063,7 @@ function handleDragEnd(payload: { nodeId: string; x: number; y: number; moved: b
 }
 
 function handleSelect(nodeId: string): void {
-  if (!layout.value?.nodes[nodeId]) return
+  if (!canvasLayout.value?.nodes[nodeId]) return
   selectedId.value = nodeId
   reviewMessage.value = ''
   reviewError.value = ''
@@ -1423,6 +1582,303 @@ async function loadSpaceGraph(
   }
 }
 
+function normalizeOverlayDiffState(raw: unknown): OverlayDiffState {
+  const value = String(raw ?? '').toUpperCase()
+  if (value === 'ADDED' || value === 'MODIFIED' || value === 'REMOVED' || value === 'BASE_UNCHANGED') {
+    return value
+  }
+  return 'BASE_UNCHANGED'
+}
+
+function buildOverlayPreview(
+  rawNodes: OverlayGraphDiffNodeWire[],
+  rawEdges: OverlayGraphDiffEdgeWire[],
+): GraphPreviewResp {
+  const validNodes = rawNodes.filter(
+    (node) => typeof node.entity_id === 'string' && node.entity_id.trim() !== '',
+  )
+  const rootId =
+    entityId.value !== '' && validNodes.some((node) => node.entity_id === entityId.value)
+      ? entityId.value
+      : (validNodes[0]?.entity_id ?? '')
+  const fallbackSpace =
+    overlayMeta.value?.space_path ?? activeSpacePath.value ?? ''
+  return {
+    root_entity_id: rootId,
+    nodes: validNodes.map((node) => ({
+      entity_id: node.entity_id as string,
+      label: node.label || node.entity_id,
+      total_degree: node.total_degree,
+      folded_super_node: node.folded_super_node,
+      visible_spaces: node.owner_space_path ? [node.owner_space_path] : undefined,
+    })),
+    edges: rawEdges
+      .filter(
+        (edge) =>
+          typeof edge.from_entity === 'string' &&
+          edge.from_entity !== '' &&
+          typeof edge.to_entity === 'string' &&
+          edge.to_entity !== '',
+      )
+      .map((edge, index) => ({
+        space_path: edge.space_path || fallbackSpace,
+        from_entity: edge.from_entity as string,
+        to_entity: edge.to_entity as string,
+        predicate: edge.predicate || 'related',
+        link_id: edge.link_id || `overlay-edge-${index}`,
+        is_candidate: edge.is_candidate,
+        link_status: normalizeOverlayDiffState(edge.status ?? edge.state) === 'REMOVED'
+          ? 'REVOKED'
+          : 'ACTIVE',
+      })),
+  }
+}
+
+function emptyOverlayLayout(): LayoutState {
+  return {
+    nodes: {},
+    edges: [],
+    rootId: '',
+    layoutMode: 'network',
+    expanded: {},
+    childrenByParent: {},
+    branchAngles: {},
+  }
+}
+
+function resolveOverlayNodeOwner(
+  entityKey: string,
+  raw: OverlayGraphDiffNodeWire,
+): string {
+  const rawOwner = String(raw.owner_space_path ?? raw.owner ?? '').trim()
+  if (rawOwner !== '') return rawOwner
+  const registryOwner = String(catalogRegistry.value[entityKey]?.owner_space_path ?? '').trim()
+  if (registryOwner !== '') return registryOwner
+  const sharedRegistryOwner = String(
+    sharedCatalogState.catalog?.catalog?.entity_registry?.[entityKey]?.owner_space_path ?? '',
+  ).trim()
+  if (sharedRegistryOwner !== '') return sharedRegistryOwner
+  return String(entityMetaById.value[entityKey]?.ownerSpacePath ?? '').trim()
+}
+
+function applyOverlayGraphDiff(rawDiff: unknown): void {
+  const diff = (rawDiff ?? {}) as OverlayGraphDiffWire
+  const rawNodes = Array.isArray(diff.nodes) ? diff.nodes : []
+  const rawEdges = Array.isArray(diff.edges) ? diff.edges : []
+  const nodeDiff: Record<string, OverlayNodeDiffMeta> = {}
+  let addedEntities = 0
+  let addedClaims = 0
+  let foldedSuper = diff.folded_super_node === true
+  for (const raw of rawNodes) {
+    const entityKey = String(raw?.entity_id ?? '').trim()
+    if (entityKey === '') continue
+    const state = normalizeOverlayDiffState(raw.status ?? raw.state)
+    if (state === 'ADDED') addedEntities += 1
+    addedClaims += Number(raw.added_claims ?? 0) || 0
+    if (raw.folded_super_node === true) foldedSuper = true
+    const owner = resolveOverlayNodeOwner(entityKey, raw)
+    nodeDiff[entityKey] = {
+      state,
+      commentCount: Number(raw.comment_count ?? 0) || 0,
+      ownerSpacePath: owner || undefined,
+      label: typeof raw.label === 'string' ? raw.label : undefined,
+    }
+  }
+  const edgeDiff: Record<string, OverlayEdgeDiffMeta> = {}
+  let addedRelations = 0
+  let removedRelations = 0
+  for (const raw of rawEdges) {
+    const from = String(raw?.from_entity ?? '').trim()
+    const to = String(raw?.to_entity ?? '').trim()
+    const predicate = String(raw?.predicate ?? '').trim()
+    const state = normalizeOverlayDiffState(raw.status ?? raw.state)
+    if (state === 'ADDED') addedRelations += 1
+    if (state === 'REMOVED') removedRelations += 1
+    const meta: OverlayEdgeDiffMeta = {
+      state,
+      commentCount: Number(raw.comment_count ?? 0) || 0,
+    }
+    const keys = new Set<string>()
+    if (raw.link_id) {
+      keys.add(raw.link_id)
+      keys.add(`edge:${raw.link_id}`)
+    }
+    if (from !== '' && to !== '') {
+      const space = raw.space_path || overlayMeta.value?.space_path || ''
+      keys.add(`${from}->${to}`)
+      if (predicate !== '') {
+        keys.add(`${from}|${predicate}|${to}`)
+        keys.add(`${from}->${to}:${predicate}`)
+        keys.add(`edge:${space}|${from}|${predicate}|${to}`)
+      }
+    }
+    for (const key of keys) edgeDiff[key] = meta
+  }
+  overlayNodeDiff.value = nodeDiff
+  overlayEdgeDiff.value = edgeDiff
+  overlaySummary.value = { addedEntities, addedClaims, addedRelations, removedRelations }
+  overlayTruncated.value = diff.truncated === true
+  overlayTotalChangedEntities.value = Number(diff.total_changed_entities ?? 0) || 0
+  overlayFoldedSuperNode.value = foldedSuper
+
+  if (rawNodes.length === 0) {
+    overlayLayout.value = emptyOverlayLayout()
+    selectedId.value = null
+    return
+  }
+  const built = buildNetworkLayout(buildOverlayPreview(rawNodes, rawEdges))
+  overlayLayout.value = built
+  const centerId = entityId.value
+  let nextSelected = selectedId.value
+  if (centerId !== '' && built.nodes[centerId]) {
+    nextSelected = centerId
+  } else if (!nextSelected || !built.nodes[nextSelected]) {
+    nextSelected = built.rootId && built.nodes[built.rootId]
+      ? built.rootId
+      : (Object.keys(built.nodes)[0] ?? null)
+  }
+  selectedId.value = nextSelected
+}
+
+function resetOverlayGraphState(): void {
+  overlayLoadToken += 1
+  overlayController?.abort()
+  overlayController = null
+  overlayMeta.value = null
+  overlayLayout.value = null
+  overlayNodeDiff.value = {}
+  overlayEdgeDiff.value = {}
+  overlaySummary.value = emptyOverlaySummary()
+  overlayTruncated.value = false
+  overlayTotalChangedEntities.value = 0
+  overlayFoldedSuperNode.value = false
+  overlayLoading.value = false
+  overlayError.value = ''
+  pendingGraphAction.value = null
+  overlayOwnerLookupInFlight.value = {}
+}
+
+async function hydrateOverlayNodeOwner(entityKey: string): Promise<void> {
+  const key = entityKey.trim()
+  const existingDiff = overlayNodeDiff.value[key]
+  if (key === '' || !existingDiff || existingDiff.ownerSpacePath) return
+  if (overlayOwnerLookupInFlight.value[key] !== undefined) return
+  const client = overlayApiClient.value
+  if (typeof client.getOverlayEntity !== 'function') return
+  const token = overlayLoadToken
+  overlayOwnerLookupInFlight.value = { ...overlayOwnerLookupInFlight.value, [key]: token }
+  try {
+    const entity = await client.getOverlayEntity(
+      activeOverlayId.value,
+      key,
+      { include_working: true },
+    ) as Record<string, unknown> | null
+    if (token !== overlayLoadToken) return
+    const owner = String(entity?.owner_space_path ?? entity?.owner ?? '').trim()
+    if (owner === '') return
+    const existing = overlayNodeDiff.value[key]
+    if (existing) {
+      overlayNodeDiff.value = {
+        ...overlayNodeDiff.value,
+        [key]: { ...existing, ownerSpacePath: owner },
+      }
+    }
+  } catch {
+    // Owner resolution is best-effort; keep local-safe behavior on failure.
+  } finally {
+    if (overlayOwnerLookupInFlight.value[key] === token) {
+      const next = { ...overlayOwnerLookupInFlight.value }
+      delete next[key]
+      overlayOwnerLookupInFlight.value = next
+    }
+  }
+}
+
+async function loadOverlayGraph(): Promise<void> {
+  const overlayKey = activeOverlayId.value
+  if (overlayKey === '') return
+  const token = ++overlayLoadToken
+  overlayOwnerLookupInFlight.value = {}
+  overlayController?.abort()
+  overlayController = new AbortController()
+  const signal = overlayController.signal
+  overlayLoading.value = true
+  overlayError.value = ''
+  const client = overlayApiClient.value
+  try {
+    const metaRequest =
+      typeof client.getOverlay === 'function'
+        ? client.getOverlay(overlayKey, { signal }).catch(() => null)
+        : Promise.resolve(null)
+    const diffRequest = client.getOverlayGraphDiff(
+      overlayKey,
+      {
+        include_working: true,
+        diff_only: overlayDiffOnly.value,
+        ...(entityId.value !== '' ? { center_entity_id: entityId.value } : {}),
+      },
+      { signal },
+    )
+    const catalogRequest = loadCatalogRegistry(signal)
+    const [meta, diff, catalog] = await Promise.all([metaRequest, diffRequest, catalogRequest])
+    if (token !== overlayLoadToken) return
+    catalogRegistry.value = catalog.ok ? catalog.registry : {}
+    if (meta) {
+      overlayMeta.value = meta
+    } else if (overlayState.activeOverlay && overlayState.activeOverlay.overlay_id === overlayKey) {
+      overlayMeta.value = overlayState.activeOverlay
+    }
+    applyOverlayGraphDiff(diff)
+    const selectedKey = selectedOverlayEntityId.value
+    if (selectedKey !== '' && !overlayNodeDiff.value[selectedKey]?.ownerSpacePath) {
+      void hydrateOverlayNodeOwner(selectedKey)
+    }
+  } catch (caught) {
+    if (token !== overlayLoadToken || isAbortError(caught)) return
+    overlayError.value = '加载描图纸叠影失败，请稍后重试'
+  } finally {
+    if (token === overlayLoadToken) overlayLoading.value = false
+  }
+}
+
+function handleOverlayDiffOnlyToggle(value: boolean): void {
+  if (overlayDiffOnly.value === value) return
+  overlayDiffOnly.value = value
+  void loadOverlayGraph()
+}
+
+function handleOverlayFocusEntity(targetId: string): void {
+  const key = targetId.trim()
+  if (key === '' || !overlayLayout.value) return
+  if (overlayLayout.value.nodes[key]) {
+    selectedId.value = key
+    return
+  }
+  const found = Object.values(overlayLayout.value.nodes).find(
+    (node) => (node.entityId ?? node.id) === key,
+  )
+  if (found) selectedId.value = found.id
+}
+
+function handleCreateOverlayInOwnerSpace(): void {
+  const owner = selectedOverlayOwnerSpace.value
+  if (owner === '') return
+  openCreateOverlayModal(owner)
+}
+
+function emitOverlayGraphAction(action: string): void {
+  pendingGraphAction.value = action
+  const detail = {
+    overlayId: activeOverlayId.value,
+    action,
+    entityId: selectedOverlayEntityId.value,
+    ownerSpacePath: selectedOverlayOwnerSpace.value || undefined,
+  }
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(new CustomEvent('erya:overlay-graph-action', { detail }))
+  }
+}
+
 function scheduleSpaceLiveSync(spacePath: string): void {
   if (silentSyncInFlight) {
     silentSyncQueuedSpace = spacePath
@@ -1482,8 +1938,13 @@ function fitToGraph(): void {
 }
 
 watch(
-  [entityId, activeSpacePath],
-  ([id, spacePath]) => {
+  [entityId, activeSpacePath, activeOverlayId],
+  ([id, spacePath, overlayKey]) => {
+    if (overlayKey !== '') {
+      void loadOverlayGraph()
+      return
+    }
+    resetOverlayGraphState()
     if (id !== '') {
       void loadGraph(id)
       return
@@ -1503,7 +1964,9 @@ watch(currentSessionKey, (key) => {
   if (key === lastSessionKey) return
   lastSessionKey = key
   resetTransientState()
-  if (entityId.value !== '') {
+  if (activeOverlayId.value !== '') {
+    void loadOverlayGraph()
+  } else if (entityId.value !== '') {
     void loadGraph(entityId.value)
   } else if (activeSpacePath.value !== '') {
     void loadSpaceGraph(activeSpacePath.value)
@@ -1511,6 +1974,7 @@ watch(currentSessionKey, (key) => {
 })
 
 watch(selectedId, (id) => {
+  if (overlayMode.value) return
   if (!id || !layout.value) return
   const node = layout.value.nodes[id]
   if (!node || node.kind !== 'entity' || node.opaque) return
@@ -1535,6 +1999,13 @@ watch(selectedId, (id) => {
     if (!metadataPending.has(`${peer}|${loadToken}|${currentSessionKey.value}`)) {
       void enrichEntityMetadata(peer)
     }
+  }
+})
+
+watch(selectedOverlayEntityId, (entityKey) => {
+  if (!overlayMode.value || entityKey === '') return
+  if (!overlayNodeDiff.value[entityKey]?.ownerSpacePath) {
+    void hydrateOverlayNodeOwner(entityKey)
   }
 })
 
@@ -1583,6 +2054,7 @@ onBeforeUnmount(() => {
   evalRun += 1
   revalidateRun += 1
   loadController?.abort()
+  overlayController?.abort()
   evalController?.abort()
   revalidateController?.abort()
   metadataController?.abort()
@@ -1647,6 +2119,7 @@ onBeforeUnmount(() => {
 
         <div class="kg-view__tool-group">
           <button
+            v-if="!overlayMode"
             type="button"
             class="kg-view__tool-btn"
             :class="{ 'is-active': showPendingOverlay }"
@@ -1671,7 +2144,7 @@ onBeforeUnmount(() => {
       </div>
     </header>
 
-    <div v-if="!entityId && !activeSpacePath" class="kg-view__empty-layout">
+    <div v-if="!entityId && !activeSpacePath && !activeOverlayId" class="kg-view__empty-layout">
       <DirectoryNavSidebar
         v-if="!hasShellSidebar"
         mode="graph"
@@ -1878,7 +2351,7 @@ onBeforeUnmount(() => {
         <p v-else class="kg-view__eval-empty">尚未获得推演结果。</p>
       </section>
 
-      <div class="kg-view__body">
+      <div class="kg-view__body" :style="bodyStyle">
         <DirectoryNavSidebar
           v-if="!hasShellSidebar"
           mode="graph"
@@ -1893,43 +2366,156 @@ onBeforeUnmount(() => {
           @select-entity="handleSelectNavEntity"
           @refresh-catalog="refreshNavCatalog"
         />
-        <main class="kg-view__canvas">
-          <div v-if="activeSpacePath && !entityId" class="kg-view__preview-label" data-testid="space-graph-scope-label">
+        <main class="kg-view__canvas" :class="{ 'kg-view__canvas--overlay': overlayMode }">
+          <OverlayGraphToolbar
+            v-if="overlayMode"
+            :overlay="overlayMeta"
+            :selected-node-id="selectedId"
+            :pending-graph-action="pendingGraphAction"
+            @focus-entity="handleOverlayFocusEntity"
+            @reload-graph-diff="loadOverlayGraph"
+          />
+          <div
+            v-if="overlayMode && selectedOverlayNode"
+            class="kg-view__overlay-card"
+            data-testid="overlay-node-card"
+          >
+            <div class="kg-view__overlay-card-head">
+              <strong>{{ selectedOverlayNode.label || selectedOverlayEntityId }}</strong>
+              <span class="kg-view__overlay-state" :data-overlay-state="selectedOverlayState">
+                {{ selectedOverlayStateLabel }}
+              </span>
+            </div>
+            <p
+              v-if="(selectedOverlayNodeDiff?.commentCount ?? 0) > 0"
+              class="kg-view__overlay-comments"
+              data-testid="overlay-card-comments"
+            >
+              💬 {{ selectedOverlayNodeDiff?.commentCount }} 条未解决留言
+            </p>
+            <p
+              v-if="selectedOverlayIsExternal"
+              class="kg-view__overlay-owner"
+              data-testid="overlay-external-owner"
+            >
+              归属 {{ selectedOverlayOwnerSpace }}（只读参照）
+            </p>
+            <div
+              v-if="!selectedOverlayOwnerResolving"
+              class="kg-view__overlay-card-actions"
+            >
+              <template v-if="!selectedOverlayIsExternal">
+                <a
+                  class="kg-view__overlay-btn"
+                  data-testid="overlay-edit-wiki"
+                  :href="overlayEditWikiHref"
+                >
+                  在描图中编辑词条 →
+                </a>
+                <button
+                  type="button"
+                  class="kg-view__overlay-btn"
+                  data-testid="overlay-toggle-edge"
+                  @click="emitOverlayGraphAction('retract-edge')"
+                >
+                  撤回/恢复关联边
+                </button>
+              </template>
+              <template v-else>
+                <button
+                  type="button"
+                  class="kg-view__overlay-btn"
+                  data-testid="overlay-propose-peer-link"
+                  @click="emitOverlayGraphAction('ItemPeerLinkPropose')"
+                >
+                  拉跨目录关联边
+                </button>
+                <button
+                  type="button"
+                  class="kg-view__overlay-btn"
+                  data-testid="overlay-create-in-owner-space"
+                  @click="handleCreateOverlayInOwnerSpace"
+                >
+                  在目标目录新建关联描图纸
+                </button>
+              </template>
+            </div>
+          </div>
+          <div v-if="!overlayMode && activeSpacePath && !entityId" class="kg-view__preview-label" data-testid="space-graph-scope-label">
             目录全图：{{ activeSpacePath }}（{{ preview?.nodes.length ?? 0 }} 实体 · {{ preview?.edges.length ?? 0 }} 关系 · 实时同步）
           </div>
-          <div v-else-if="hasGraph" class="kg-view__preview-label" data-testid="preview-scope-label">
+          <div v-else-if="!overlayMode && hasGraph" class="kg-view__preview-label" data-testid="preview-scope-label">
             探索预览（独立于上方推演结果）
           </div>
-          <div v-if="loading && !layout" class="kg-view__state" data-testid="graph-loading">
+          <div
+            v-if="overlayMode && overlayLoading && !overlayLayout"
+            class="kg-view__state"
+            data-testid="overlay-graph-loading"
+          >
+            正在加载描图纸叠影…
+          </div>
+          <div
+            v-else-if="overlayMode && overlayError && !overlayLayout"
+            class="kg-view__state"
+            data-testid="overlay-graph-error"
+          >
+            {{ overlayError }}
+          </div>
+          <div v-else-if="!overlayMode && loading && !layout" class="kg-view__state" data-testid="graph-loading">
             正在加载图谱…
           </div>
-          <div v-else-if="!layout && error" class="kg-view__state">
+          <div v-else-if="!overlayMode && !layout && error" class="kg-view__state">
             图谱加载失败
           </div>
           <div
-            v-else-if="activeSpacePath && !entityId && !layout"
+            v-else-if="!overlayMode && activeSpacePath && !entityId && !layout"
             class="kg-view__state"
             data-testid="space-graph-empty"
           >
             目录 {{ activeSpacePath }} 暂无实体，新录入的实体与关系将自动实时显示
           </div>
           <GraphCanvas
-            v-else-if="layout"
+            v-else-if="canvasLayout"
             ref="canvasRef"
-            :layout="layout"
+            :layout="canvasLayout"
             :selected-id="selectedId"
             :status-filter="statusFilter"
             :hidden-kinds="hiddenKinds"
             :node-meta-by-id="nodeMetaById"
+            :overlay-mode="overlayMode"
+            :overlay-id="activeOverlayId"
+            :overlay-version="overlayMeta?.current_rev ?? 0"
+            :overlay-diff-only="overlayDiffOnly"
+            :overlay-node-diff="overlayNodeDiff"
+            :overlay-edge-diff="overlayEdgeDiff"
+            :overlay-summary="overlaySummary"
+            :overlay-truncated="overlayTruncated"
+            :overlay-total-changed-entities="overlayTotalChangedEntities"
+            :overlay-folded-super-node="overlayFoldedSuperNode"
             @select="handleSelect"
             @expand="handleExpand"
             @collapse="handleCollapse"
             @drag-node="handleDragNode"
             @drag-end="handleDragEnd"
+            @toggle-diff-only="handleOverlayDiffOnlyToggle"
           />
         </main>
 
-        <div class="kg-view__inspector">
+        <div
+          v-if="overlayMode"
+          class="kg-view__overlay-drawer"
+          data-testid="overlay-drawer-slot"
+          style="width: 390px"
+        >
+          <OverlayControlDrawer
+            :overlay="overlayMeta"
+            :selected-node-id="selectedId"
+            :pending-graph-action="pendingGraphAction"
+            @focus-entity="handleOverlayFocusEntity"
+            @reload-graph-diff="loadOverlayGraph"
+          />
+        </div>
+        <div v-else class="kg-view__inspector" data-testid="inspector-pane">
           <GraphInspectorPane
             :node="selectedNode"
             :related-nodes="relatedNodes"
@@ -2267,6 +2853,85 @@ onBeforeUnmount(() => {
   flex: none;
   min-height: 420px;
   max-height: 100%;
+}
+
+.kg-view__canvas--overlay {
+  min-height: 0;
+  border: none;
+  background: #1b3348;
+}
+
+.kg-view__overlay-drawer {
+  width: 390px;
+  min-width: 0;
+  min-height: 0;
+  max-height: 100%;
+  overflow: auto;
+}
+
+.kg-view__overlay-card {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  z-index: 20;
+  width: 292px;
+  padding: 10px 12px;
+  background: rgba(21, 30, 44, 0.96);
+  border: 1px solid var(--erya-border-strong, #2f3f57);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.kg-view__overlay-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.kg-view__overlay-state {
+  padding: 1px 6px;
+  border: 1px solid var(--erya-border-strong, #2f3f57);
+  font-family: var(--erya-font-mono, monospace);
+  font-size: 10px;
+  color: var(--erya-text-secondary, #aab2bc);
+}
+
+.kg-view__overlay-owner {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--erya-sig-ice-hi, #8db4d6);
+}
+
+.kg-view__overlay-comments {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--erya-sig-amber-hi, #dfb564);
+}
+
+.kg-view__overlay-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.kg-view__overlay-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 8px;
+  background: var(--erya-bg-elevated, #1b2638);
+  border: 1px solid var(--erya-border-strong, #2f3f57);
+  color: var(--erya-text-primary, #c2ccd9);
+  font-size: 11px;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.kg-view__overlay-btn:hover {
+  border-color: var(--erya-sig-ice-hi, #8db4d6);
+  color: #dce5f0;
 }
 
 @media (max-width: 980px) {
