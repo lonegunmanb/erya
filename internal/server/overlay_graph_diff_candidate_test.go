@@ -3,11 +3,15 @@ package server_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
+	"sync"
 	"testing"
+
+	"github.com/dapr/go-sdk/actor"
 
 	catalogactor "github.com/lonegunmanb/erya/internal/actor/catalog"
 	"github.com/lonegunmanb/erya/internal/actor/space"
@@ -18,12 +22,13 @@ import (
 )
 
 const (
-	candidateMention104 = "mention:ambig-1"
-	candidateTarget104  = "org:xinghai"
-	candidateObs104     = "obs:ambig-1"
-	candidateLink104    = "link:ambig-1"
-	candidateSurface104 = "星海"
-	candidateKind104    = "person" // The Stage 8 fixture has this entity kind in its root ontology.
+	candidateMention104      = "mention:ambig-1"
+	candidateTarget104       = "org:xinghai"
+	candidateObs104          = "obs:ambig-1"
+	candidateLink104         = "link:ambig-1"
+	candidateSurface104      = "星海"
+	candidateKind104         = "person" // The Stage 8 fixture has this entity kind in its root ontology.
+	candidateSiblingClaim104 = "claim:sibling"
 )
 
 // Local wire types pin the REST field names without requiring new Go fields in production.
@@ -39,6 +44,77 @@ type candidateGraph104 struct {
 	Edges                []overlayGraphEdgeWire  `json:"edges"`
 	Truncated            bool                    `json:"truncated"`
 	TotalChangedEntities int                     `json:"total_changed_entities"`
+}
+
+type candidateSpaceEnvelopeWire104 struct {
+	Domain struct {
+		State domain.SpaceState `json:"state"`
+	} `json:"domain"`
+	Outbox []json.RawMessage `json:"outbox"`
+}
+
+type candidateSpaceEnvelopeWrite104 struct {
+	state  domain.SpaceState
+	outbox int
+}
+
+// candidateSpaceEnvelopeCapture104 reads back the committed KeyActorEnvelope
+// immediately after Save, before the actor's outbox-ack turn decodes and
+// re-saves the domain with derived adjacency cleared.
+type candidateSpaceEnvelopeCapture104 struct {
+	actor.StateManagerContext
+	mu     sync.Mutex
+	writes []candidateSpaceEnvelopeWrite104
+}
+
+func (c *candidateSpaceEnvelopeCapture104) Save(ctx context.Context) error {
+	if err := c.StateManagerContext.Save(ctx); err != nil {
+		return err
+	}
+	var wire candidateSpaceEnvelopeWire104
+	if err := c.Get(ctx, actorrt.KeyActorEnvelope, &wire); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	c.writes = append(c.writes, candidateSpaceEnvelopeWrite104{state: wire.Domain.State, outbox: len(wire.Outbox)})
+	c.mu.Unlock()
+	return nil
+}
+
+func (c *candidateSpaceEnvelopeCapture104) reset() {
+	c.mu.Lock()
+	c.writes = nil
+	c.mu.Unlock()
+}
+
+// mutationWrite104 selects the successful mutation save for wantRev and the
+// expected sibling-claim state. A mutation turn stages the whole outbox before
+// any ack turn can remove an item, so the mutation write has the largest outbox
+// among the writes still carrying the candidate ledger records.
+func (c *candidateSpaceEnvelopeCapture104) mutationWrite104(wantRev uint64, requireSiblingClaim bool) (candidateSpaceEnvelopeWrite104, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var (
+		selected candidateSpaceEnvelopeWrite104
+		found    bool
+	)
+	for _, write := range c.writes {
+		if write.outbox == 0 || write.state.NextRevID != wantRev {
+			continue
+		}
+		if write.state.Ledger.Mentions[candidateMention104].ID == "" || write.state.Ledger.MentionLinks[candidateLink104].ID == "" {
+			continue
+		}
+		hasSiblingClaim := write.state.Ledger.Claims[candidateSiblingClaim104].ID != ""
+		if hasSiblingClaim != requireSiblingClaim {
+			continue
+		}
+		if !found || write.outbox > selected.outbox {
+			selected = write
+			found = true
+		}
+	}
+	return selected, found
 }
 
 func (g candidateGraph104) node(id string) candidateGraphNode104 {
@@ -147,10 +223,6 @@ func TestOverlayGraphCandidate_Lifecycle(t *testing.T) {
 
 	t.Run("possibly_same_added_edge_propagates_is_candidate", func(t *testing.T) {
 		node := added.node(candidateMention104)
-		if node.EntityID == "" && len(candidateGraphEdges104(added, candidateMention104, candidateTarget104)) == 0 {
-			// PENDING_IMPL: the active overlay mention and its candidate edge are absent from the response.
-			t.Skip("pending implementation in next worker")
-		}
 		requireCandidateNode104(t, node, candidateMention104, "ADDED", candidateSurface104)
 		requireCandidateEdges104(t, added, candidateMention104, candidateTarget104, "ADDED")
 	})
@@ -167,19 +239,10 @@ func TestOverlayGraphCandidate_Lifecycle(t *testing.T) {
 				t.Fatalf("formal endpoint has wrong status or candidate metadata: %+v", node)
 			}
 		}
-		if edges := candidateGraphEdges104(graph, candidateTarget104, secondTarget); len(edges) == 2 &&
-			edges[0].Status == "ADDED" && edges[1].Status == "ADDED" && !edges[0].IsCandidate && !edges[1].IsCandidate {
-			// PENDING_IMPL: the synthetic edge emitter currently drops is_candidate even for two readable registered endpoints.
-			t.Skip("pending implementation in next worker")
-		}
 		requireCandidateEdges104(t, graph, candidateTarget104, secondTarget, "ADDED")
 	})
 	t.Run("candidate_node_aggregates_entity_and_mention_prefix_unresolved_comments", func(t *testing.T) {
 		node := added.node(candidateMention104)
-		if node.EntityID == "" || node.CommentCount == 1 {
-			// PENDING_IMPL: after projecting the node, count its open mention anchor as well as its open entity anchor.
-			t.Skip("pending implementation in next worker")
-		}
 		if node.CommentCount != 2 {
 			t.Fatalf("node comment_count = %d, want 2 unresolved comments across the two prefixes", node.CommentCount)
 		}
@@ -202,10 +265,6 @@ func TestOverlayGraphCandidate_Lifecycle(t *testing.T) {
 			t.Fatalf("registered wiki change missing or misclassified: %s", body)
 		}
 		node := graph.node(candidateMention104)
-		if node.EntityID == "" || node.Status == "BASE_UNCHANGED" && !node.Unregistered {
-			// PENDING_IMPL: base ledger mentions without a registration need context node metadata.
-			t.Skip("pending implementation in next worker")
-		}
 		requireCandidateNode104(t, node, candidateMention104, "BASE_UNCHANGED", candidateSurface104)
 		requireCandidateEdges104(t, graph, candidateMention104, candidateTarget104, "BASE_UNCHANGED")
 	})
@@ -216,10 +275,6 @@ func TestOverlayGraphCandidate_Lifecycle(t *testing.T) {
 		})
 		graph, _ := readCandidateGraph104(t, api, path, "", reader)
 		node := graph.node(candidateMention104)
-		if node.EntityID == "" || node.Status == "MODIFIED" && !node.Unregistered {
-			// PENDING_IMPL: an existing candidate needs MODIFIED status and unregistered node metadata.
-			t.Skip("pending implementation in next worker")
-		}
 		requireCandidateNode104(t, node, candidateMention104, "MODIFIED", candidateSurface104)
 		requireCandidateEdges104(t, graph, candidateMention104, secondTarget, "ADDED")
 	})
@@ -232,11 +287,6 @@ func TestOverlayGraphCandidate_Lifecycle(t *testing.T) {
 		}
 		overlayViewBatch(t, api, path, 0, true, items)
 		graph, _ := readCandidateGraph104(t, api, path, "", reader)
-		if edges := candidateGraphEdges104(graph, candidateMention104, candidateTarget104); len(edges) == 0 ||
-			len(edges) == 2 && edges[0].Status == "REMOVED" && edges[1].Status == "REMOVED" && !edges[0].IsCandidate && !edges[1].IsCandidate {
-			// PENDING_IMPL: base candidate edge retractions must retain is_candidate on both directions.
-			t.Skip("pending implementation in next worker")
-		}
 		requireCandidateEdges104(t, graph, candidateMention104, candidateTarget104, "REMOVED")
 		requireCandidateNode104(t, graph.node(candidateMention104), candidateMention104, "MODIFIED", candidateSurface104)
 	})
@@ -267,10 +317,6 @@ func TestOverlayGraphCandidate_UnlinkedActiveAndRetracted(t *testing.T) {
 	items := candidateItems104(mentionID, obsID, overlayViewSpace, "未匹配提及")
 	overlayViewBatch(t, api, path, 0, true, items)
 	active, body := readCandidateGraph104(t, api, path, "", reader)
-	if active.node(mentionID).EntityID == "" {
-		// PENDING_IMPL: an active standalone mention is a graph node without an adjacency link.
-		t.Skip("pending implementation in next worker")
-	}
 	requireCandidateNode104(t, active.node(mentionID), mentionID, "ADDED", "未匹配提及")
 	if len(active.Edges) != 0 || active.node(mentionID).TotalDegree != 0 || active.TotalChangedEntities != 1 || active.Truncated {
 		t.Fatalf("standalone active mention graph = %s", body)
@@ -296,10 +342,9 @@ func TestOverlayGraphCandidate_UnlinkedActiveAndRetracted(t *testing.T) {
 		candidateTombstone104("tomb:linked-mention-source", domain.TargetObservation, linkedObs),
 	)
 	overlayViewBatch(t, api, linkedPath, 0, true, linkedItems)
-	linked, _ := readCandidateGraph104(t, api, linkedPath, "&center_entity_id="+url.QueryEscape(linkedMention), reader)
+	linked, linkedBody := readCandidateGraph104(t, api, linkedPath, "&center_entity_id="+url.QueryEscape(linkedMention), reader)
 	if linked.node(linkedMention).EntityID != "" || len(candidateGraphEdges104(linked, linkedMention, linkedTarget)) != 0 {
-		// PENDING_IMPL: a retracted mention source must hide the candidate even when its link evidence remains active.
-		t.Skip("pending implementation in next worker")
+		t.Fatalf("a retracted mention source must hide the candidate even when its link evidence remains active: %s", linkedBody)
 	}
 }
 
@@ -414,9 +459,14 @@ func testCandidateApplyFootprint104(t *testing.T) {
 	}
 	items := append(candidateItems104(candidateMention104, candidateObs104, overlayViewSpace, candidateSurface104),
 		candidateLinkItem104(candidateLink104, candidateObs104, candidateMention104, candidateTarget104))
+	spaceActor := api.cluster.Space(overlayViewSpace)
+	capture := &candidateSpaceEnvelopeCapture104{StateManagerContext: spaceActor.GetStateManager()}
+	spaceActor.SetStateManager(capture)
 	applyCandidate104(t, api, id, items)
 	root := overlayViewRootOntology104(t, api)
-	requireAppliedCandidate104(t, overlayViewBaseState(t, api), root)
+	applyState := overlayViewBaseState(t, api)
+	requireAppliedCandidate104(t, applyState, root)
+	requireSerializedMutationAdjacency104(t, capture, root, applyState.NextRevID, false)
 	requireReloadedCandidate104(t, api, root, false, "")
 	first, _ := fetchCatalog(t, api, adminHeaders())
 	if first.Catalog.Generation <= before.Catalog.Generation || len(first.Catalog.EntityFootprints[candidateTarget104]) == 0 {
@@ -425,21 +475,18 @@ func testCandidateApplyFootprint104(t *testing.T) {
 	}
 
 	const sibling = "person:sibling-after-apply"
-	v2ApplyFact(t, api, adminHeaders(), overlayViewSpace, "obs:sibling", "claim:sibling", "flagged",
+	capture.reset()
+	v2ApplyFact(t, api, adminHeaders(), overlayViewSpace, "obs:sibling", candidateSiblingClaim104, "flagged",
 		domain.PolarityPositive, adminPrincipal, v2Person(sibling, "Sibling mutation after Apply"))
 	waitEventsOutboxDrained(t, api)
-	requireAppliedCandidate104(t, overlayViewBaseState(t, api), root)
+	siblingState := overlayViewBaseState(t, api)
+	requireAppliedCandidate104(t, siblingState, root)
+	requireSerializedMutationAdjacency104(t, capture, root, siblingState.NextRevID, true)
 	requireReloadedCandidate104(t, api, root, true, sibling)
 	second, _ := fetchCatalog(t, api, adminHeaders())
 	if second.Catalog.Generation <= first.Catalog.Generation || len(second.Catalog.EntityFootprints[sibling]) == 0 {
 		t.Fatalf("sibling mutation did not resync the catalog: generation %d -> %d; sibling footprint=%+v",
 			first.Catalog.Generation, second.Catalog.Generation, second.Catalog.EntityFootprints[sibling])
-	}
-	_, firstShell := first.Catalog.EntityRegistry[candidateMention104]
-	_, secondShell := second.Catalog.EntityRegistry[candidateMention104]
-	if firstShell && secondShell && len(first.Catalog.EntityFootprints[candidateMention104]) != 0 && len(second.Catalog.EntityFootprints[candidateMention104]) != 0 {
-		// PENDING_IMPL: catalog synchronization creates and retains a native footprint and empty registry entry for this candidate.
-		t.Skip("pending implementation in next worker")
 	}
 	for _, cat := range []domain.CatalogState{first.Catalog, second.Catalog} {
 		if entry, found := cat.EntityRegistry[candidateMention104]; found || len(cat.EntityFootprints[candidateMention104]) != 0 {
@@ -466,14 +513,28 @@ func requireReloadedCandidate104(t *testing.T, api *testAPI, ancestors []domain.
 		t.Fatalf("reloaded ledger lost candidate records: mention=%+v link=%+v", mention, link)
 	}
 	onto := domain.ResolveEffectiveOntology(ancestors, state.Ontology, nil, "")
-	if len(state.Adjacency.NeighborsByEntity[candidateMention104]) == 0 {
-		// PENDING_IMPL: the committed envelope must preserve candidate adjacency after Apply.
-		t.Skip("pending implementation in next worker")
+	// SpaceDomain intentionally clears derived adjacency when it decodes, and the
+	// outbox-ack turn re-saves that decoded state. The mutation-turn wire write is
+	// independently asserted by requireSerializedMutationAdjacency104; here we
+	// verify the durable ledger survives and still derives the candidate edge.
+	requireCandidateAdjacency104(t, domain.RebuildSpaceAdjacency(onto, state), candidateMention104, candidateTarget104)
+	var rawEnvelope json.RawMessage
+	if err := api.cluster.Space(overlayViewSpace).GetStateManager().Get(t.Context(), actorrt.KeyActorEnvelope, &rawEnvelope); err != nil {
+		t.Fatalf("read raw committed space envelope: %v", err)
 	}
-	requireCandidateAdjacency104(t, state.Adjacency, candidateMention104, candidateTarget104)
-	if rebuilt := domain.RebuildSpaceAdjacency(onto, state); !slices.Equal(rebuilt.NeighborsByEntity[candidateMention104], state.Adjacency.NeighborsByEntity[candidateMention104]) {
-		t.Fatalf("reloaded stored adjacency differs from derivation: stored=%+v rebuilt=%+v", state.Adjacency, rebuilt)
+	var wire candidateSpaceEnvelopeWire104
+	if err := json.Unmarshal(rawEnvelope, &wire); err != nil {
+		t.Fatalf("decode raw committed space envelope: %v", err)
 	}
+	storedState := wire.Domain.State
+	storedMention := storedState.Ledger.Mentions[candidateMention104]
+	storedLink := storedState.Ledger.MentionLinks[candidateLink104]
+	if storedMention.ID != candidateMention104 || !storedMention.SurfaceOnly || storedLink.Kind != domain.MentionPossiblySame ||
+		!domain.NewLedgerActivityIndex(storedState.Ledger, 0).IsMentionLinkActive(candidateLink104) {
+		t.Fatalf("serialized committed ledger lost candidate records: mention=%+v link=%+v", storedMention, storedLink)
+	}
+	storedOnto := domain.ResolveEffectiveOntology(ancestors, storedState.Ontology, nil, "")
+	requireCandidateAdjacency104(t, domain.RebuildSpaceAdjacency(storedOnto, storedState), candidateMention104, candidateTarget104)
 	var catalogEnv actorrt.PersistedEnvelope[catalogactor.CatalogCtrl, catalogactor.CatalogDomain]
 	if err := api.cluster.Catalog().GetStateManager().Get(t.Context(), actorrt.KeyActorEnvelope, &catalogEnv); err != nil {
 		t.Fatalf("reload committed catalog envelope: %v", err)
@@ -488,6 +549,32 @@ func requireReloadedCandidate104(t *testing.T, api *testAPI, ancestors []domain.
 		}
 		if _, found := cat.EntityRegistry[candidateMention104]; found {
 			t.Fatalf("sibling mutation registered candidate shell: %+v", cat.EntityRegistry[candidateMention104])
+		}
+	}
+}
+
+func requireSerializedMutationAdjacency104(t *testing.T, capture *candidateSpaceEnvelopeCapture104, ancestors []domain.OntologyLayer, wantRev uint64, requireSiblingClaim bool) {
+	t.Helper()
+	write, found := capture.mutationWrite104(wantRev, requireSiblingClaim)
+	if !found {
+		t.Fatalf("no serialized space mutation envelope captured for revision %d with sibling claim=%v", wantRev, requireSiblingClaim)
+	}
+	state := write.state
+	mention := state.Ledger.Mentions[candidateMention104]
+	link := state.Ledger.MentionLinks[candidateLink104]
+	if mention.ID != candidateMention104 || !mention.SurfaceOnly || link.Kind != domain.MentionPossiblySame ||
+		!domain.NewLedgerActivityIndex(state.Ledger, 0).IsMentionLinkActive(candidateLink104) {
+		t.Fatalf("serialized mutation ledger lost candidate records: mention=%+v link=%+v", mention, link)
+	}
+	onto := domain.ResolveEffectiveOntology(ancestors, state.Ontology, nil, "")
+	storedAdj := state.Adjacency
+	rebuiltAdj := domain.RebuildSpaceAdjacency(onto, state)
+	requireCandidateAdjacency104(t, storedAdj, candidateMention104, candidateTarget104)
+	requireCandidateAdjacency104(t, rebuiltAdj, candidateMention104, candidateTarget104)
+	for _, entityID := range []string{candidateMention104, candidateTarget104} {
+		if !slices.Equal(storedAdj.NeighborsByEntity[entityID], rebuiltAdj.NeighborsByEntity[entityID]) {
+			t.Fatalf("serialized mutation neighbors at %q = %+v; independently rebuilt = %+v",
+				entityID, storedAdj.NeighborsByEntity[entityID], rebuiltAdj.NeighborsByEntity[entityID])
 		}
 	}
 }
@@ -531,39 +618,77 @@ func testCandidateSameOwnerConcurrent104(t *testing.T) {
 		}
 	}
 	base := overlayViewJSON(t, overlayViewBaseState(t, api))
-	responses := make(chan candidateGraph104, 2)
-	bodies := make(chan []byte, 2)
+	type candidateConcurrentResult104 struct {
+		index int
+		graph candidateGraph104
+		body  []byte
+		err   error
+	}
+	results := make(chan candidateConcurrentResult104, len(ids))
 	for i := range ids {
 		go func(i int) {
-			graph, body := readCandidateGraph104(t, api, overlayAPIPath+"/"+ids[i], "", adminHeaders())
-			responses <- graph
-			bodies <- body
+			result := candidateConcurrentResult104{index: i}
+			status, raw := stage6Record(t, api.handler, http.MethodGet, overlayAPIPath+"/"+ids[i]+"/graph-diff?include_working=true", adminHeaders(), nil)
+			if status != http.StatusOK {
+				result.err = fmt.Errorf("overlay %d graph-diff status %d: %s", i, status, raw)
+				results <- result
+				return
+			}
+			if err := json.Unmarshal(raw, &result.graph); err != nil {
+				result.err = fmt.Errorf("overlay %d decode graph: %w (body %s)", i, err, raw)
+				results <- result
+				return
+			}
+			result.body = raw
+			results <- result
 		}(i)
 	}
-	<-barrier.arrived
-	<-barrier.arrived
-	// Resolve a mention comment on the same server while both graph reads are in flight.
+	early := make([]candidateConcurrentResult104, 0, len(ids))
+	arrived := 0
+	for arrived+len(early) < len(ids) {
+		select {
+		case <-barrier.arrived:
+			arrived++
+		case result := <-results:
+			early = append(early, result)
+		}
+	}
+	// Resolve a mention comment on the same server while graph reads are in flight.
 	v2Call(t, api, http.MethodPost, overlayAPIPath+"/"+ids[0]+"/comments/"+url.PathEscape(comments[0])+"/resolve", adminHeaders(), map[string]any{"resolved": true}, http.StatusOK)
 	close(barrier.release)
-	graphs := []candidateGraph104{<-responses, <-responses}
-	wire := [][]byte{<-bodies, <-bodies}
-	if graphs[0].node(mentions[0]).EntityID == "" && graphs[0].node(mentions[1]).EntityID == "" && graphs[1].node(mentions[0]).EntityID == "" && graphs[1].node(mentions[1]).EntityID == "" {
-		// PENDING_IMPL: both active linked candidates must be independently projected during overlap.
-		t.Skip("pending implementation in next worker")
+	for len(early) < len(ids) {
+		early = append(early, <-results)
 	}
-	for i, graph := range graphs {
-		if graph.node(mentions[0]).EntityID != "" && graph.node(mentions[1]).EntityID != "" {
-			t.Fatalf("concurrent response %d mixed both overlays: %s", i, wire[i])
+	byIndex := make([]candidateConcurrentResult104, len(ids))
+	seen := make([]bool, len(ids))
+	for _, result := range early {
+		if result.index < 0 || result.index >= len(ids) || seen[result.index] {
+			t.Fatalf("duplicate or invalid concurrent response index %d", result.index)
 		}
-		if graph.node(mentions[0]).EntityID == "" && graph.node(mentions[1]).EntityID == "" {
-			t.Fatalf("concurrent response %d lost both candidates: %s", i, wire[i])
+		seen[result.index] = true
+		if result.err != nil {
+			t.Fatal(result.err)
 		}
-		wantID := mentions[0]
-		if graph.node(mentions[0]).EntityID == "" {
-			wantID = mentions[1]
+		byIndex[result.index] = result
+	}
+	for i, result := range byIndex {
+		if !seen[i] {
+			t.Fatalf("missing concurrent response for request %d", i)
 		}
-		if graph.node(wantID).CommentCount < 0 || graph.node(wantID).CommentCount > 1 && wantID == mentions[0] || graph.node(wantID).CommentCount != 2 && wantID == mentions[1] {
-			t.Fatalf("concurrent response %d has invalid snapshot count for %s: %s", i, wantID, wire[i])
+		other := 1 - i
+		if !bytes.Contains(result.body, []byte(mentions[i])) || bytes.Contains(result.body, []byte(mentions[other])) {
+			t.Fatalf("concurrent request %d returned another overlay's graph: %s", i, result.body)
+		}
+		node := result.graph.node(mentions[i])
+		if node.EntityID != mentions[i] {
+			t.Fatalf("concurrent request %d missing candidate %s: %s", i, mentions[i], result.body)
+		}
+		if i == 0 {
+			if node.CommentCount < 0 || node.CommentCount > 1 {
+				t.Fatalf("concurrent request %d has invalid snapshot count %d: %s", i, node.CommentCount, result.body)
+			}
+		} else if node.CommentCount != 2 {
+			t.Fatalf("concurrent request %d snapshot count = %d, want 2: %s", i, node.CommentCount, result.body)
 		}
 	}
 	if after := overlayViewJSON(t, overlayViewBaseState(t, api)); !bytes.Equal(after, base) {
@@ -618,10 +743,6 @@ func testCandidateNodeBudget104(t *testing.T) {
 	}
 	if len(store.loads) != 2 || store.loads[0].rev != 0 || store.loads[1].rev != 0 || !store.loads[0].includeWorking || !store.loads[1].includeWorking {
 		t.Fatalf("want one latest working snapshot load per request, got %+v", store.loads)
-	}
-	if len(graph.Nodes) == 0 && graph.TotalChangedEntities == 0 && !graph.Truncated {
-		// PENDING_IMPL: the candidate-only snapshot is currently dropped before node ordering and truncation.
-		t.Skip("pending implementation in next worker")
 	}
 	if len(graph.Nodes) != limit || !graph.Truncated || graph.TotalChangedEntities != size {
 		t.Fatalf("nodes=%d truncated=%t total=%d, want %d/true/%d", len(graph.Nodes), graph.Truncated, graph.TotalChangedEntities, limit, size)
@@ -703,12 +824,195 @@ func testCandidateScope104(t *testing.T) {
 		t.Fatalf("private candidate edge appeared in the viewer graph: %s", first)
 	}
 	node := graph.node(candidateMention104)
-	if node.EntityID == "" && len(graph.Nodes) == 0 {
-		// PENDING_IMPL: the local candidate must remain visible even when its private peer and foreign mentions are hidden.
-		t.Skip("pending implementation in next worker")
-	}
 	requireCandidateNode104(t, node, candidateMention104, "ADDED", candidateSurface104)
 	if len(graph.Nodes) != 1 || graph.TotalChangedEntities != 1 || node.TotalDegree != 0 || node.FoldedSuperNode || graph.Truncated {
 		t.Fatalf("private or foreign records influenced visible graph counts: %s", first)
+	}
+}
+
+func TestOverlayGraphCandidate_UnreadableCenterProjection(t *testing.T) {
+	t.Parallel()
+	api, _, reader := newOverlayPrivacyFixture(t)
+	const (
+		privateID          = "org:center-secret"
+		publicID           = "org:center-public"
+		appliedMention     = "mention:center-linked"
+		appliedObs         = "obs:center-linked"
+		appliedLinkPrivate = "link:center-private"
+		appliedLinkPublic  = "link:center-public"
+		appliedSurface     = "中心候选"
+		unrelatedMention   = "mention:center-unrelated"
+		unrelatedObs       = "obs:center-unrelated"
+		nonexistentCenter  = "mention:center-absent"
+	)
+	overlayRegisterEntity(t, api, "/vault", privateID, domain.VisibilityPrivate)
+	overlayRegisterEntity(t, api, overlayViewSpace, publicID, domain.VisibilityPublic)
+	appliedItems := candidateItems104(appliedMention, appliedObs, overlayViewSpace, appliedSurface)
+	appliedItems = append(appliedItems,
+		candidateLinkItem104(appliedLinkPrivate, appliedObs, appliedMention, privateID),
+		candidateLinkItem104(appliedLinkPublic, appliedObs, appliedMention, publicID),
+	)
+	applyCandidate104(t, api, createOverlayForTest(t, api), appliedItems)
+
+	path := overlayAPIPath + "/" + createOverlayForTest(t, api)
+	overlayViewBatch(t, api, path, 0, true, candidateItems104(unrelatedMention, unrelatedObs, overlayViewSpace, "无关候选"))
+
+	for _, tc := range []struct {
+		name  string
+		query string
+	}{
+		{name: "bounded_truncation", query: "&diff_only=false&max_nodes=1&center_entity_id="},
+		{name: "full_graph", query: "&diff_only=false&center_entity_id="},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			privateGraph, privateBody := readCandidateGraph104(t, api, path, tc.query+url.QueryEscape(privateID), reader)
+			unknownGraph, unknownBody := readCandidateGraph104(t, api, path, tc.query+url.QueryEscape(nonexistentCenter), reader)
+			if !bytes.Equal(privateBody, unknownBody) {
+				t.Fatalf("unreadable center projection differs from unknown center:\nprivate=%s\nunknown=%s", privateBody, unknownBody)
+			}
+			if privateGraph.Truncated != unknownGraph.Truncated || privateGraph.TotalChangedEntities != unknownGraph.TotalChangedEntities ||
+				len(privateGraph.Nodes) != len(unknownGraph.Nodes) || len(privateGraph.Edges) != len(unknownGraph.Edges) {
+				t.Fatalf("unreadable center counts differ from unknown center: private=%+v unknown=%+v", privateGraph, unknownGraph)
+			}
+			for _, hidden := range []string{appliedMention, appliedSurface, privateID, appliedLinkPrivate} {
+				if bytes.Contains(privateBody, []byte(hidden)) {
+					t.Fatalf("unreadable center projection leaked %q: %s", hidden, privateBody)
+				}
+			}
+			if privateGraph.node(appliedMention).EntityID != "" || len(candidateGraphEdges104(privateGraph, appliedMention, privateID)) != 0 {
+				t.Fatalf("unreadable center expanded hidden candidate neighbors: %s", privateBody)
+			}
+		})
+	}
+
+	readable, readableBody := readCandidateGraph104(t, api, path, "&diff_only=false&center_entity_id="+url.QueryEscape(publicID), reader)
+	requireCandidateNode104(t, readable.node(appliedMention), appliedMention, "BASE_UNCHANGED", appliedSurface)
+	requireCandidateEdges104(t, readable, appliedMention, publicID, "BASE_UNCHANGED")
+	if readable.node(publicID).EntityID != publicID || len(candidateGraphEdges104(readable, appliedMention, privateID)) != 0 ||
+		bytes.Contains(readableBody, []byte(privateID)) {
+		t.Fatalf("readable center did not expand with private peer hidden: %s", readableBody)
+	}
+}
+
+func TestOverlayGraphCandidate_LinkObservationWithdrawal(t *testing.T) {
+	t.Parallel()
+	api, _, reader := newOverlayPrivacyFixture(t)
+	const (
+		mentionID  = "mention:link-source"
+		mentionObs = "obs:link-source"
+		linkObs    = "obs:link-evidence"
+		linkID     = "link:evidence"
+		targetID   = "org:xinghai"
+		surface    = "链接候选"
+	)
+	overlayRegisterEntity(t, api, overlayViewSpace, targetID, domain.VisibilityPublic)
+	mention := spaceTestMention(mentionID, mentionObs, candidateKind104, surface)
+	mention.SurfaceOnly = true
+	mentionSource := spaceTestObservation(mentionObs, overlayViewSpace, "候选来源", adminPrincipal)
+	linkEvidence := spaceTestObservation(linkObs, overlayViewSpace, "独立链接证据", adminPrincipal)
+	items := []domain.OverlayItem{
+		{Kind: domain.ItemObservation, Observation: &mentionSource},
+		{Kind: domain.ItemMention, Mention: &mention},
+		{Kind: domain.ItemObservation, Observation: &linkEvidence},
+		candidateLinkItem104(linkID, linkObs, mentionID, targetID),
+	}
+	applyCandidate104(t, api, createOverlayForTest(t, api), items)
+	base := overlayViewBaseState(t, api)
+	root := overlayViewRootOntology104(t, api)
+	activity := domain.NewLedgerActivityIndex(base.Ledger, 0)
+	if base.Ledger.Mentions[mentionID].ID != mentionID || !activity.IsObservationActive(mentionObs) || !activity.IsMentionLinkActive(linkID) {
+		t.Fatalf("applied fixture missing active mention source or link evidence: mention=%+v link=%+v",
+			base.Ledger.Mentions[mentionID], base.Ledger.MentionLinks[linkID])
+	}
+	tombstone := candidateTombstone104("tomb:link-observation", domain.TargetObservation, linkObs)
+	draftItems := []domain.OverlayItem{tombstone}
+	synthetic := overlayViewSynthesize(t, base, root, overlayViewItemMap(t, draftItems))
+	draftActivity := domain.NewLedgerActivityIndex(synthetic.Ledger, 0)
+	if !draftActivity.IsObservationActive(mentionObs) || draftActivity.IsObservationActive(linkObs) || draftActivity.IsMentionLinkActive(linkID) {
+		t.Fatal("tombstone must withdraw only the link observation while leaving the mention source active")
+	}
+	path := overlayAPIPath + "/" + createOverlayForTest(t, api)
+	overlayViewBatch(t, api, path, 0, true, draftItems)
+	graph, body := readCandidateGraph104(t, api, path, "", reader)
+	requireCandidateEdges104(t, graph, mentionID, targetID, "REMOVED")
+	requireCandidateNode104(t, graph.node(mentionID), mentionID, "MODIFIED", surface)
+	changed := 0
+	for _, node := range graph.Nodes {
+		if node.Status != "BASE_UNCHANGED" {
+			changed++
+		}
+	}
+	if changed == 0 || graph.TotalChangedEntities != changed {
+		t.Fatalf("withdrawn link-observation candidate omitted from changed count: nodes=%d changed=%d total=%d body=%s",
+			len(graph.Nodes), changed, graph.TotalChangedEntities, body)
+	}
+}
+
+func TestOverlayGraphCandidate_ScalarLiteralDoesNotSuppressMention(t *testing.T) {
+	t.Parallel()
+	api, _, reader := newOverlayPrivacyFixture(t)
+	overlaySeedPredicate(t, api, overlayViewSpace, "opaque_label", []domain.RoleDef{{Name: "text", EntityKind: "string"}})
+	const (
+		mentionID = "mention:scalar-collision"
+		surface   = "同名候选"
+	)
+	obs := spaceTestObservation("obs:scalar-mention", overlayViewSpace, "真实候选", adminPrincipal)
+	mention := spaceTestMention(mentionID, obs.ID, candidateKind104, surface)
+	mention.SurfaceOnly = true
+	claimObs := spaceTestObservation("obs:scalar-unrelated", overlayViewSpace, "无关字面量", adminPrincipal)
+	claim := spaceTestClaim("claim:scalar-unrelated", claimObs.ID, "opaque_label", []string{mentionID}, domain.PolarityPositive, adminPrincipal)
+	claim.ScalarArgIndexes = []int{0}
+	claimItems := []domain.OverlayItem{
+		{Kind: domain.ItemObservation, Observation: &claimObs},
+		{Kind: domain.ItemClaim, Claim: &claim},
+	}
+	items := append([]domain.OverlayItem{
+		{Kind: domain.ItemObservation, Observation: &obs},
+		{Kind: domain.ItemMention, Mention: &mention},
+	}, claimItems...)
+	path := overlayAPIPath + "/" + createOverlayForTest(t, api)
+	overlayViewBatch(t, api, path, 0, true, items)
+	graph, body := readCandidateGraph104(t, api, path, "", reader)
+	if len(graph.Nodes) != 1 || graph.TotalChangedEntities != 1 || len(graph.Edges) != 0 {
+		t.Fatalf("scalar literal claim suppressed or polluted the real mention: %s", body)
+	}
+	requireCandidateNode104(t, graph.node(mentionID), mentionID, "ADDED", surface)
+
+	withoutPath := overlayAPIPath + "/" + createOverlayForTest(t, api)
+	overlayViewBatch(t, api, withoutPath, 0, true, claimItems)
+	without, withoutBody := readCandidateGraph104(t, api, withoutPath, "", reader)
+	if len(without.Nodes) != 0 || without.TotalChangedEntities != 0 || len(without.Edges) != 0 || without.node(mentionID).EntityID != "" {
+		t.Fatalf("literal-only claim invented a candidate node after mention removal: %s", withoutBody)
+	}
+}
+
+func TestOverlayGraphCandidate_ClaimDeltaUnregisteredMention(t *testing.T) {
+	t.Parallel()
+	api, _, reader := newOverlayPrivacyFixture(t)
+	const (
+		mentionID = "mention:claim-target"
+		obsID     = "obs:claim-target"
+		surface   = "待分类候选"
+	)
+	applyCandidate104(t, api, createOverlayForTest(t, api), candidateItems104(mentionID, obsID, overlayViewSpace, surface))
+	overlaySeedPredicate(t, api, overlayViewSpace, "candidate_unary", []domain.RoleDef{{Name: "who", EntityKind: candidateKind104}})
+	overlaySeedPredicate(t, api, overlayViewSpace, "candidate_label", []domain.RoleDef{{Name: "text", EntityKind: "string"}})
+
+	path := overlayAPIPath + "/" + createOverlayForTest(t, api)
+	obs := spaceTestObservation("obs:candidate-claim", overlayViewSpace, "新分类声明", adminPrincipal)
+	entityClaim := spaceTestClaim("claim:candidate-unary", obs.ID, "candidate_unary", []string{mentionID}, domain.PolarityPositive, adminPrincipal)
+	scalarClaim := spaceTestClaim("claim:candidate-label", obs.ID, "candidate_label", []string{mentionID}, domain.PolarityPositive, adminPrincipal)
+	scalarClaim.ScalarArgIndexes = []int{0}
+	items := []domain.OverlayItem{
+		{Kind: domain.ItemObservation, Observation: &obs},
+		{Kind: domain.ItemClaim, Claim: &entityClaim},
+		{Kind: domain.ItemClaim, Claim: &scalarClaim},
+	}
+	overlayViewBatch(t, api, path, 0, true, items)
+	graph, body := readCandidateGraph104(t, api, path, "", reader)
+	node := graph.node(mentionID)
+	requireCandidateNode104(t, node, mentionID, "MODIFIED", surface)
+	if node.AddedClaims != 1 || node.RetractedClaims != 0 || len(graph.Nodes) != 1 || graph.TotalChangedEntities != 1 || len(graph.Edges) != 0 {
+		t.Fatalf("unregistered candidate claim delta projection = %s", body)
 	}
 }

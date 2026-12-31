@@ -26,14 +26,17 @@ const (
 )
 
 type overlayGraphNode struct {
-	EntityID        string `json:"entity_id"`
-	Status          string `json:"status"`
-	WikiChanged     bool   `json:"wiki_changed"`
-	AddedClaims     int    `json:"added_claims"`
-	RetractedClaims int    `json:"retracted_claims"`
-	CommentCount    int    `json:"comment_count"`
-	TotalDegree     int    `json:"total_degree"`
-	FoldedSuperNode bool   `json:"folded_super_node"`
+	EntityID              string `json:"entity_id"`
+	Status                string `json:"status"`
+	WikiChanged           bool   `json:"wiki_changed"`
+	AddedClaims           int    `json:"added_claims"`
+	RetractedClaims       int    `json:"retracted_claims"`
+	CommentCount          int    `json:"comment_count"`
+	TotalDegree           int    `json:"total_degree"`
+	FoldedSuperNode       bool   `json:"folded_super_node"`
+	IsUnregisteredMention bool   `json:"is_unregistered_mention,omitempty"`
+	SurfaceText           string `json:"surface_text,omitempty"`
+	EntityKind            string `json:"entity_kind,omitempty"`
 }
 
 type overlayGraphEdge struct {
@@ -157,6 +160,7 @@ type overlayReadScope struct {
 	synthetic    *domain.SpaceState
 	baseState    *domain.SpaceState
 	baseView     *wikiReadView
+	activity     *domain.LedgerActivityIndex
 }
 
 func (s overlayReadScope) overlayRegReadable(reg domain.EntityMeta) bool {
@@ -185,7 +189,47 @@ func (s overlayReadScope) graphEntityReadable(entityID string) bool {
 	if reg, ok := s.index.entityRegs[entityID]; ok {
 		return s.overlayRegReadable(reg)
 	}
-	return false
+	_, ok := s.candidateMention(entityID)
+	return ok
+}
+
+func (s overlayReadScope) overlaySpaceReadable() bool {
+	perm, err := domain.EffectivePermissions(s.cat, s.principal, s.overlaySpace)
+	return err == nil && perm.Has(domain.PermRead)
+}
+
+func (s overlayReadScope) candidateMention(entityID string) (domain.ScopedMention, bool) {
+	if entityID == "" || s.synthetic == nil || !s.overlaySpaceReadable() {
+		return domain.ScopedMention{}, false
+	}
+	if _, exists := s.cat.EntityRegistry[entityID]; exists {
+		return domain.ScopedMention{}, false
+	}
+	if _, exists := s.index.entityRegs[entityID]; exists {
+		return domain.ScopedMention{}, false
+	}
+	mention, ok := s.synthetic.Ledger.Mentions[entityID]
+	if !ok || !mention.SurfaceOnly {
+		return domain.ScopedMention{}, false
+	}
+	obs, ok := s.synthetic.Ledger.Observations[mention.ObsID]
+	if !ok || obs.SpacePath != s.overlaySpace {
+		return domain.ScopedMention{}, false
+	}
+	if !s.observationActive(mention.ObsID) {
+		return domain.ScopedMention{}, false
+	}
+	return mention, true
+}
+
+func (s overlayReadScope) observationActive(observationID string) bool {
+	if s.activity != nil {
+		return s.activity.IsObservationActive(observationID)
+	}
+	if s.synthetic == nil {
+		return false
+	}
+	return domain.IsObservationActive(s.synthetic.Ledger, observationID, 0)
 }
 
 // directEntityReadable authorizes the single-entity route. Existing base
@@ -246,7 +290,7 @@ func (p overlayRedactionPolicy) CanReadEntity(entityID string) bool {
 func (p overlayRedactionPolicy) CanReadObservation(observationID string) bool {
 	if p.includeOverlay && p.scope.synthetic != nil {
 		if _, ok := p.scope.synthetic.Ledger.Observations[observationID]; ok {
-			return domain.IsObservationActive(p.scope.synthetic.Ledger, observationID, 0)
+			return p.scope.observationActive(observationID)
 		}
 	}
 	if p.baseView != nil {
@@ -308,11 +352,22 @@ func (h *overlayHandlers) overlayUnresolvedComments(
 		if comment.Resolved {
 			continue
 		}
-		if entityID, ok := overlayAnchorEntityID(comment.AnchorRef); ok {
+		if entityID, ok := overlayGraphCommentAnchorID(comment.AnchorRef); ok {
 			counts[entityID]++
 		}
 	}
 	return counts, nil
+}
+
+func overlayGraphCommentAnchorID(anchorRef string) (string, bool) {
+	if entityID, ok := overlayAnchorEntityID(anchorRef); ok {
+		return entityID, true
+	}
+	mentionID, ok := strings.CutPrefix(anchorRef, "mention:")
+	if !ok || mentionID == "" {
+		return "", false
+	}
+	return mentionID, true
 }
 
 func (h *overlayHandlers) handleOverlayGraphDiff(w http.ResponseWriter, r *http.Request) {
@@ -410,6 +465,7 @@ func buildOverlayGraphDiff(
 	maxNodes int,
 ) overlayGraphDiffResp {
 	index := indexOverlayItems(items)
+	activity := domain.NewLedgerActivityIndex(synthetic.Ledger, 0)
 	scope := overlayReadScope{
 		cat:          access.catalog,
 		principal:    principal,
@@ -417,6 +473,7 @@ func buildOverlayGraphDiff(
 		index:        index,
 		synthetic:    &synthetic,
 		baseState:    baseState,
+		activity:     &activity,
 	}
 	changes := collectOverlayChanges(access.catalog, baseState, ontos, synthetic, items, index.entityRegs)
 	edges := buildOverlayGraphEdges(scope, baseAdj, synthetic.Adjacency, index)
@@ -430,7 +487,7 @@ func buildOverlayGraphDiff(
 		ordered = ordered[:maxNodes]
 	}
 	degrees := overlayAuthorizedDegrees(scope, baseAdj, synthetic.Adjacency)
-	ordered, selected := annotateOverlayGraphNodes(ordered, degrees, commentCounts)
+	ordered, selected := annotateOverlayGraphNodes(scope, ordered, degrees, commentCounts)
 	return overlayGraphDiffResp{
 		Nodes:                ordered,
 		Edges:                filterOverlayGraphEdges(edges, selected),
@@ -449,9 +506,20 @@ func overlayPromoteLocalEdgeEndpoints(
 			continue
 		}
 		for _, entityID := range []string{edge.From, edge.To} {
-			meta, baseExists := scope.cat.EntityRegistry[entityID]
-			if !baseExists || meta.OwnerSpacePath != scope.overlaySpace {
+			if !scope.graphEntityReadable(entityID) {
 				continue
+			}
+			if meta, baseExists := scope.cat.EntityRegistry[entityID]; baseExists {
+				if meta.OwnerSpacePath != scope.overlaySpace {
+					continue
+				}
+			} else {
+				if _, baseMention := scope.baseState.Ledger.Mentions[entityID]; !baseMention {
+					continue
+				}
+				if _, candidate := scope.candidateMention(entityID); !candidate {
+					continue
+				}
 			}
 			change, ok := changes[entityID]
 			if !ok {
@@ -554,8 +622,8 @@ func overlayContextGraphNodes(
 			addNeighbors(entityID)
 		}
 	}
-	if centerEntityID != "" {
-		if _, changed := changedNodes[centerEntityID]; !changed && scope.graphEntityReadable(centerEntityID) {
+	if centerEntityID != "" && scope.graphEntityReadable(centerEntityID) {
+		if _, changed := changedNodes[centerEntityID]; !changed {
 			contextNodes[centerEntityID] = overlayGraphNode{EntityID: centerEntityID, Status: overlayStatusBaseUnchanged}
 		}
 		addNeighbors(centerEntityID)
@@ -589,6 +657,7 @@ func orderOverlayGraphNodes(
 }
 
 func annotateOverlayGraphNodes(
+	scope overlayReadScope,
 	ordered []overlayGraphNode,
 	degrees map[string]int,
 	commentCounts map[string]int,
@@ -599,6 +668,11 @@ func annotateOverlayGraphNodes(
 		node.TotalDegree = degrees[node.EntityID]
 		node.FoldedSuperNode = node.TotalDegree >= domain.DefaultSuperNodeDegreeThreshold
 		node.CommentCount = commentCounts[node.EntityID]
+		if mention, ok := scope.candidateMention(node.EntityID); ok {
+			node.IsUnregisteredMention = true
+			node.SurfaceText = mention.SurfaceText
+			node.EntityKind = mention.EntityKind
+		}
 		ordered[i] = node
 		selected[node.EntityID] = true
 	}
@@ -677,10 +751,11 @@ func appendSyntheticGraphEdges(
 				status = overlayStatusBaseUnchanged
 			}
 			out = append(out, overlayGraphEdge{
-				From:      edge.FromEntity,
-				To:        edge.ToEntity,
-				Predicate: edge.Predicate,
-				Status:    status,
+				From:        edge.FromEntity,
+				To:          edge.ToEntity,
+				Predicate:   edge.Predicate,
+				Status:      status,
+				IsCandidate: edge.IsCandidate,
 			})
 		}
 	}
@@ -699,10 +774,11 @@ func appendRemovedGraphEdges(
 				continue
 			}
 			out = append(out, overlayGraphEdge{
-				From:      edge.FromEntity,
-				To:        edge.ToEntity,
-				Predicate: edge.Predicate,
-				Status:    overlayStatusRemoved,
+				From:        edge.FromEntity,
+				To:          edge.ToEntity,
+				Predicate:   edge.Predicate,
+				Status:      overlayStatusRemoved,
+				IsCandidate: edge.IsCandidate,
 			})
 		}
 	}
@@ -889,7 +965,19 @@ func (c *overlayChangeCollector) markReferenced(entityID string) {
 	}
 	if _, baseExists := c.cat.EntityRegistry[entityID]; baseExists {
 		c.mark(entityID, overlayStatusModified)
-	} else if _, regExists := c.entityRegs[entityID]; regExists {
+		return
+	}
+	if _, regExists := c.entityRegs[entityID]; regExists {
+		c.mark(entityID, overlayStatusAdded)
+		return
+	}
+	if _, baseMention := c.baseState.Ledger.Mentions[entityID]; baseMention {
+		if _, stillPresent := c.synthetic.Ledger.Mentions[entityID]; stillPresent {
+			c.mark(entityID, overlayStatusModified)
+		}
+		return
+	}
+	if mention, ok := c.synthetic.Ledger.Mentions[entityID]; ok && mention.SurfaceOnly {
 		c.mark(entityID, overlayStatusAdded)
 	}
 }
@@ -905,10 +993,18 @@ func (c *overlayChangeCollector) markMentionReferenced(mentionID string) {
 	if mentionID == "" {
 		return
 	}
-	if c.scalarMentions[mentionID] && !c.entityMentions[mentionID] {
+	if c.scalarMentions[mentionID] && !c.entityMentions[mentionID] && !c.activeSurfaceMention(mentionID) {
 		return
 	}
 	c.markReferenced(c.canonical(mentionID))
+}
+
+func (c *overlayChangeCollector) activeSurfaceMention(mentionID string) bool {
+	mention, ok := c.synthetic.Ledger.Mentions[mentionID]
+	if !ok || !mention.SurfaceOnly {
+		return false
+	}
+	return c.synActivity.IsObservationActive(mention.ObsID)
 }
 
 func (c *overlayChangeCollector) apply(item domain.OverlayItem) {
@@ -1112,13 +1208,11 @@ func (c *overlayChangeCollector) collectClaimDeltas() {
 			continue
 		}
 		for _, entityID := range c.claimEntityIDs(claim, canon) {
-			if _, baseExists := c.cat.EntityRegistry[entityID]; !baseExists {
-				if _, regExists := c.entityRegs[entityID]; !regExists {
-					continue
-				}
-			}
 			c.markReferenced(entityID)
-			change := c.ensure(entityID)
+			change, ok := c.changes[entityID]
+			if !ok {
+				continue
+			}
 			if synActive && !baseActive {
 				change.addedClaims++
 			} else if baseActive && !synActive {
@@ -1235,6 +1329,8 @@ func (h *overlayHandlers) handleOverlayEntityRead(w http.ResponseWriter, r *http
 	}
 	scope.synthetic = &synthetic
 	scope.baseState = baseState
+	activity := domain.NewLedgerActivityIndex(synthetic.Ledger, 0)
+	scope.activity = &activity
 	baseView, err := h.loadOverlayWikiView(r.Context(), access, principal)
 	if err != nil {
 		writeInternalError(w)
