@@ -1113,14 +1113,14 @@ func applyMutationLedger(
 	onto := mutationEffectiveOntology(ancestors, *next, mut.CaseID)
 	var added mutationAdded
 	for _, obs := range mut.Observations {
+		if _, existed := next.Ledger.Observations[obs.ID]; existed {
+			continue
+		}
 		obs.Seq = seq
-		_, existed := next.Ledger.Observations[obs.ID]
 		if err := appendObservationInPlace(&next.Ledger, obs); err != nil {
 			return mutationAdded{}, err
 		}
-		if !existed {
-			added.obs = append(added.obs, obs.ID)
-		}
+		added.obs = append(added.obs, obs.ID)
 	}
 	for _, mention := range mut.Mentions {
 		mention.Seq = seq

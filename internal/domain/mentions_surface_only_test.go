@@ -59,11 +59,6 @@ func TestSurfaceOnlyCanonical(t *testing.T) {
 			}
 			slices.Sort(members)
 			got := ResolveCanonicalMentions(l, 0)
-			if tc.baseline != "" && got.CanonicalByMention[tc.first.ID] == tc.baseline {
-				assertSurfaceCluster103(t, got, tc.baseline, members)
-				// PENDING_IMPL: the smallest formal endpoint owns both canonical maps.
-				t.Skip("pending implementation in next worker")
-			}
 			assertSurfaceCluster103(t, got, tc.want, members)
 		})
 	}
@@ -97,12 +92,6 @@ func testSurfaceAsOf103(t *testing.T) {
 	assertSurfaceCluster103(t, ResolveCanonicalMentions(l, 9), futureID, members)
 	at := ResolveCanonicalMentions(l, 10)
 	latest := ResolveCanonicalMentions(l, 0)
-	if at.CanonicalByMention[futureID] == futureID && latest.CanonicalByMention[futureID] == futureID {
-		assertSurfaceCluster103(t, at, futureID, members)
-		assertSurfaceCluster103(t, latest, futureID, members)
-		// PENDING_IMPL: the flag changes selection at Seq 10 and for latest, with history intact.
-		t.Skip("pending implementation in next worker")
-	}
 	assertSurfaceCluster103(t, at, surfaceEntity103, members)
 	assertSurfaceCluster103(t, latest, surfaceEntity103, members)
 }
@@ -154,11 +143,6 @@ func testSurfaceConflict103(t *testing.T) {
 	if !slices.Equal(recovered.PossiblySamePairs, pairs) {
 		t.Fatalf("retraction disturbed the candidate pair: %+v", recovered)
 	}
-	if recovered.CanonicalByMention[surfaceAlias103] == surfaceAlias103 {
-		assertSurfaceCluster103(t, recovered, surfaceAlias103, members)
-		// PENDING_IMPL: retracting CANNOT_LINK restores the merged component under the formal ID.
-		t.Skip("pending implementation in next worker")
-	}
 	assertSurfaceCluster103(t, recovered, surfaceEntity103, members)
 }
 
@@ -191,10 +175,6 @@ func testSurfaceMentionConflict103(t *testing.T) {
 					ledger.Observations[observation.ID].Title != observation.Title {
 					t.Fatalf("mention replay changed an existing record: %+v", ledger)
 				}
-			}
-			if err == nil {
-				// PENDING_IMPL: flipping SurfaceOnly at the same mention ID is a conflicting payload.
-				t.Skip("pending implementation in next worker")
 			}
 			if !errors.Is(err, ErrConflictingID) {
 				t.Fatalf("RegisterMention with changed SurfaceOnly = %v, want ErrConflictingID", err)
@@ -238,10 +218,6 @@ func testSurfaceObservationConflicts103(t *testing.T) {
 					next, err := route.append(l, changed)
 					assertSurfaceObservation103(t, l, original)
 					assertSurfaceObservation103(t, next, original)
-					if err == nil {
-						// PENDING_IMPL: every provenance field participates in duplicate-ID equality.
-						t.Skip("pending implementation in next worker")
-					}
 					if !errors.Is(err, ErrConflictingID) {
 						t.Fatalf("replay with changed %s = %v, want ErrConflictingID", tc.name, err)
 					}
@@ -263,11 +239,6 @@ func testSurfaceTimestampOwnership103(t *testing.T) {
 			}
 			assertSurfaceObservation103(t, l, want)
 			input.Timestamps[0] = MediaTimestamp{Label: "changed outside ledger", OffsetSec: 90}
-			got := l.Observations[input.ID].Timestamps
-			if slices.Equal(got, input.Timestamps) {
-				// PENDING_IMPL: stored timestamps do not share caller-owned backing storage.
-				t.Skip("pending implementation in next worker")
-			}
 			assertSurfaceObservation103(t, l, want)
 		})
 	}

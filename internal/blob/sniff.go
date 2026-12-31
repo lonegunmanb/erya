@@ -7,35 +7,51 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/lonegunmanb/erya/internal/domain"
 )
 
 const (
-	mimePDF  = "application/pdf"
-	mimePNG  = "image/png"
-	mimeJPEG = "image/jpeg"
-	mimeWebP = "image/webp"
-	mimeWAV  = "audio/wav"
-	mimeOGG  = "audio/ogg"
-	mimeMP3  = "audio/mpeg"
-	mimeMP4  = "video/mp4"
-	mimeM4A  = "audio/mp4"
-	mimeWebM = "video/webm"
-	mimeDocx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-	mimeXlsx = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-	mimePptx = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+	mimePDF          = "application/pdf"
+	mimePNG          = "image/png"
+	mimeJPEG         = "image/jpeg"
+	mimeWebP         = "image/webp"
+	mimeWAV          = "audio/wav"
+	mimeOGG          = "audio/ogg"
+	mimeMP3          = "audio/mpeg"
+	mimeMP4          = "video/mp4"
+	mimeM4A          = "audio/mp4"
+	mimeWebM         = "video/webm"
+	mimeDocx         = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+	mimeXlsx         = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+	mimePptx         = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+	mimeTextPlain    = "text/plain; charset=utf-8"
+	mimeTextMarkdown = "text/markdown; charset=utf-8"
 
 	maxOOXMLZipEntries      = 4096
 	maxOOXMLCentralDirBytes = 2 << 20
 	zipTailReadLimit        = 66 * 1024
 	ebmlDocTypeElementID    = 0x4282
+
+	textSniffChunkSize = 32 << 10
+	maxMarkupPrefixLen = len("<!doctype html")
 )
 
 var (
 	pngMagic  = []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}
 	zipMagic  = []byte{'P', 'K', 0x03, 0x04}
 	webmMagic = []byte{0x1a, 0x45, 0xdf, 0xa3}
+	utf8BOM   = []byte{0xef, 0xbb, 0xbf}
+
+	activeMarkupMarkers = [][]byte{
+		[]byte("<!doctype html"),
+		[]byte("<html"),
+		[]byte("<svg"),
+		[]byte("<script"),
+		[]byte("<?xml"),
+	}
 
 	eocdSignature      = []byte{'P', 'K', 0x05, 0x06}
 	zip64LocatorSig    = []byte{'P', 'K', 0x06, 0x07}
@@ -44,8 +60,10 @@ var (
 )
 
 // sniffContent determines MIME type and media category strictly from bytes.
-// Filenames and client-supplied Content-Type are never trusted.
-func sniffContent(r io.ReaderAt, size int64, _ string) (string, string, error) {
+// Filenames and client-supplied Content-Type are never trusted; a gated
+// .txt/.md/.markdown extension only enables bounded UTF-8 text validation
+// after every binary magic check has run.
+func sniffContent(r io.ReaderAt, size int64, filename string) (string, string, error) {
 	if r == nil || size <= 0 {
 		return "", "", ErrUnsupportedMediaType
 	}
@@ -56,6 +74,10 @@ func sniffContent(r io.ReaderAt, size int64, _ string) (string, string, error) {
 	header := make([]byte, headerLen)
 	if _, err := r.ReadAt(header, 0); err != nil && !errors.Is(err, io.EOF) {
 		return "", "", fmt.Errorf("blob: read media header: %w", err)
+	}
+	textMIME, textGated := gatedTextMIME(filename)
+	if textGated && hasUTF16BOM(header) {
+		return "", "", ErrUnsupportedMediaType
 	}
 	if bytes.HasPrefix(header, zipMagic) {
 		return sniffOOXML(r, size)
@@ -86,7 +108,150 @@ func sniffContent(r io.ReaderAt, size int64, _ string) (string, string, error) {
 			return mimeWebM, domain.MediaVideo, nil
 		}
 	}
-	return "", "", ErrUnsupportedMediaType
+	if !textGated {
+		return "", "", ErrUnsupportedMediaType
+	}
+	if err := validateTextDocument(r, size, header); err != nil {
+		return "", "", err
+	}
+	return textMIME, domain.MediaDocument, nil
+}
+
+func gatedTextMIME(filename string) (string, bool) {
+	base := strings.TrimSpace(filename)
+	if idx := strings.LastIndexAny(base, `/\`); idx >= 0 {
+		base = base[idx+1:]
+	}
+	dot := strings.LastIndexByte(base, '.')
+	if dot < 0 {
+		return "", false
+	}
+	switch strings.ToLower(base[dot:]) {
+	case ".txt":
+		return mimeTextPlain, true
+	case ".md", ".markdown":
+		return mimeTextMarkdown, true
+	default:
+		return "", false
+	}
+}
+
+func hasUTF16BOM(header []byte) bool {
+	return len(header) >= 2 &&
+		((header[0] == 0xff && header[1] == 0xfe) || (header[0] == 0xfe && header[1] == 0xff))
+}
+
+type textDocumentValidator struct {
+	carry        []byte
+	started      bool
+	skipSpace    bool
+	prefixDone   bool
+	markupPrefix []byte
+}
+
+// validateTextDocument scans the complete file in bounded chunks, carrying an
+// incomplete UTF-8 rune across chunk boundaries while enforcing UTF-8 validity,
+// control-character bans, and the leading active-markup denylist.
+func validateTextDocument(r io.ReaderAt, size int64, header []byte) error {
+	validator := &textDocumentValidator{skipSpace: true}
+	start := 0
+	if bytes.HasPrefix(header, utf8BOM) {
+		start = len(utf8BOM)
+	}
+	if err := validator.write(header[start:]); err != nil {
+		return err
+	}
+	buf := make([]byte, textSniffChunkSize)
+	for offset := int64(len(header)); offset < size; {
+		chunkLen := int(min(int64(len(buf)), size-offset))
+		n, err := r.ReadAt(buf[:chunkLen], offset)
+		if n > 0 {
+			if writeErr := validator.write(buf[:n]); writeErr != nil {
+				return writeErr
+			}
+			offset += int64(n)
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			return fmt.Errorf("blob: read text content: %w", err)
+		}
+		if n == 0 {
+			break
+		}
+	}
+	return validator.finish()
+}
+
+func (v *textDocumentValidator) write(p []byte) error {
+	if len(v.carry) > 0 {
+		combined := make([]byte, 0, len(v.carry)+len(p))
+		combined = append(combined, v.carry...)
+		combined = append(combined, p...)
+		v.carry = v.carry[:0]
+		p = combined
+	}
+	for len(p) > 0 {
+		if !utf8.FullRune(p) {
+			v.carry = append(v.carry[:0], p...)
+			return nil
+		}
+		r, n := utf8.DecodeRune(p)
+		if r == utf8.RuneError && n == 1 {
+			return ErrUnsupportedMediaType
+		}
+		if err := v.acceptRune(r); err != nil {
+			return err
+		}
+		v.started = true
+		p = p[n:]
+	}
+	return nil
+}
+
+func (v *textDocumentValidator) finish() error {
+	if len(v.carry) > 0 || !v.started {
+		return ErrUnsupportedMediaType
+	}
+	return nil
+}
+
+func (v *textDocumentValidator) acceptRune(r rune) error {
+	if r == 0 || r == 0x7f || (r < 0x20 && r != '\t' && r != '\n' && r != '\r') {
+		return ErrUnsupportedMediaType
+	}
+	if v.prefixDone {
+		return nil
+	}
+	if v.skipSpace {
+		if unicode.IsSpace(r) {
+			return nil
+		}
+		v.skipSpace = false
+	}
+	if r >= utf8.RuneSelf {
+		v.prefixDone = true
+		return nil
+	}
+	b := byte(r) //nolint:gosec // r is an ASCII rune already bounded by utf8.RuneSelf
+	if b >= 'A' && b <= 'Z' {
+		b += 'a' - 'A'
+	}
+	v.markupPrefix = append(v.markupPrefix, b)
+	possible := false
+	for _, marker := range activeMarkupMarkers {
+		if bytes.HasPrefix(v.markupPrefix, marker) {
+			return ErrUnsupportedMediaType
+		}
+		if bytes.HasPrefix(marker, v.markupPrefix) {
+			possible = true
+		}
+	}
+	if !possible || len(v.markupPrefix) >= maxMarkupPrefixLen {
+		v.prefixDone = true
+	}
+	return nil
 }
 
 func sniffISOFTYPBrand(rawBrand []byte) (string, string, bool) {

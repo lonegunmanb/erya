@@ -191,7 +191,7 @@ func (s *store) Put(ctx context.Context, src io.Reader, opts UploadOptions) (Blo
 	if err != nil {
 		return BlobMeta{}, err
 	}
-	contentType, category, err := s.sniffTemp(tmpName, written)
+	contentType, category, err := s.sniffTemp(tmpName, written, opts.Filename)
 	if err != nil {
 		return BlobMeta{}, err
 	}
@@ -312,7 +312,7 @@ func writeUploadTemp(tmpFile *os.File, src io.Reader, maxBytes int64) (int64, st
 	return written, hex.EncodeToString(hasher.Sum(nil)), nil
 }
 
-func (s *store) sniffTemp(tmpName string, written int64) (string, string, error) {
+func (s *store) sniffTemp(tmpName string, written int64, filename string) (string, string, error) {
 	s.mu.RLock()
 	if s.closed || s.root == nil {
 		s.mu.RUnlock()
@@ -323,7 +323,7 @@ func (s *store) sniffTemp(tmpName string, written int64) (string, string, error)
 	if err != nil {
 		return "", "", fmt.Errorf("blob: open temp file for sniffing: %w", err)
 	}
-	contentType, category, sniffErr := sniffContent(probe, written, "")
+	contentType, category, sniffErr := sniffContent(probe, written, filename)
 	closeErr := probe.Close()
 	if sniffErr != nil {
 		if errors.Is(sniffErr, ErrUnsupportedMediaType) {

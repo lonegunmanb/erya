@@ -19,6 +19,8 @@ const (
 	textSniffMarkdown = "text/markdown; charset=utf-8"
 	textSniffBOM      = "\xef\xbb\xbf"
 	textSniffBlock    = 32 << 10
+	textSniffHeader   = 512
+	textSniffChunkEnd = textSniffHeader + textSniffBlock
 )
 
 func TestBlobTextSniff(t *testing.T) {
@@ -38,18 +40,15 @@ func TestBlobTextSniff(t *testing.T) {
 				{"md_bom", "notes.md", textSniffBOM + "# 依据\n\nSee `<script>` below.\n```html\n<script></script>\n```\n", textSniffMarkdown, domain.MediaDocument},
 				{"markdown_fenced", "notes.markdown", "```xml\n<?xml version=\"1.0\"?>\n<svg/>\n```\n", textSniffMarkdown, domain.MediaDocument},
 				{"windows_path_and_split_rune", ` C:\dir\Report.MD `, strings.Repeat("a", textSniffBlock-1) + "星海\n", textSniffMarkdown, domain.MediaDocument},
+				{"unicode_leading_space_markdown", "notes.md", "\u3000# 依据\n\nIn-body `<script>` and `<svg/>` examples.\n", textSniffMarkdown, domain.MediaDocument},
+				{"split_rune_at_header_boundary", "Report.MD", strings.Repeat("a", textSniffHeader-1) + "星\n", textSniffMarkdown, domain.MediaDocument},
+				{"split_rune_at_chunk_boundary", "Report.MD", strings.Repeat("a", textSniffChunkEnd-1) + "星\n", textSniffMarkdown, domain.MediaDocument},
 				{"pdf_magic_overrides_txt", "binary.txt", "%PDF-1.7\n%%EOF\n", "application/pdf", domain.MediaDocument},
 				{"png_magic_overrides_md", "binary.md", "\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR", "image/png", domain.MediaImage},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
-					before := textSniffDiskNames(t, state)
 					opts := textSniffOptions(tc.filename, tc.body)
 					meta, err := uploadForTextSniff(t, store, viaStage, opts, tc.body)
-					if errors.Is(err, ErrUnsupportedMediaType) && strings.HasPrefix(tc.mime, "text/") {
-						assertTextSniffRejected(t, state, before, meta, err, ErrUnsupportedMediaType)
-						// PENDING_IMPL: both upload paths publish allowed UTF-8 text with its extension-specific MIME.
-						t.Skip("pending implementation in next worker")
-					}
 					assertTextSniffStored(t, store, meta, err, opts, tc.body, tc.mime, tc.category)
 				})
 			}
@@ -76,7 +75,9 @@ func testTextSniffRejections(t *testing.T, state string, store BlobStore, viaSta
 		{"svg", "notes.markdown", " <SvG/>"},
 		{"script", "notes.md", textSniffBOM + "\t<ScRiPt></ScRiPt>"},
 		{"xml", "notes.txt", " \r\n<?XmL version=\"1.0\"?>"},
-		{"leading_markup_crosses_chunk", "notes.md", strings.Repeat(" ", textSniffBlock-2) + "<sCrIpT></sCrIpT>"},
+		{"unicode_whitespace_svg", "report.md", textSniffBOM + " \u3000<SvG/>"},
+		{"unicode_nbsp_xml", "report.txt", "\u00a0<?XmL version=\"1.0\"?>"},
+		{"leading_markup_crosses_chunk", "notes.md", strings.Repeat(" ", textSniffChunkEnd-2) + "<sCrIpT></sCrIpT>"},
 		{"late_nul", "notes.txt", late + "\x00rest"},
 		{"late_del", "notes.md", late + "\x7frest"},
 		{"late_control", "notes.txt", late + "\x1brest"},
@@ -90,12 +91,6 @@ func testTextSniffRejections(t *testing.T, state string, store BlobStore, viaSta
 		t.Run(tc.name, func(t *testing.T) {
 			before := textSniffDiskNames(t, state)
 			meta, err := uploadForTextSniff(t, store, viaStage, textSniffOptions(tc.filename, tc.body), tc.body)
-			if tc.name == "utf16_le" && err == nil && meta.ContentType == "audio/mpeg" {
-				// The current MPEG frame-sync test also matches FF FE, the UTF-16LE BOM.
-				assertTextSniffStored(t, store, meta, err, textSniffOptions(tc.filename, tc.body), tc.body, "audio/mpeg", domain.MediaAudio)
-				// PENDING_IMPL: the UTF-16LE BOM is rejected rather than treated as MPEG audio.
-				t.Skip("pending implementation in next worker")
-			}
 			assertTextSniffRejected(t, state, before, meta, err, ErrUnsupportedMediaType)
 		})
 	}
@@ -112,10 +107,6 @@ func TestBlobTextSniff_Adversarial(t *testing.T) {
 		const size = 1 << 20
 		probe := &textSniffReadProbe{size: size}
 		mime, category, err := sniffContent(probe, size, "stream.txt")
-		if errors.Is(err, ErrUnsupportedMediaType) && probe.furthest == 512 {
-			// PENDING_IMPL: allowed text is read through EOF using bounded read requests.
-			t.Skip("pending implementation in next worker")
-		}
 		if err != nil || mime != textSniffPlain || category != domain.MediaDocument {
 			t.Fatalf("sniffContent = (%q, %q, %v), want a plain document", mime, category, err)
 		}
@@ -138,11 +129,6 @@ func testTextSniffReopen(t *testing.T) {
 	if !t.Run("put_at_limit", func(t *testing.T) {
 		store := openTextSniffStore(t, state)
 		meta, err := uploadForTextSniff(t, store, false, txt, body)
-		if errors.Is(err, ErrUnsupportedMediaType) {
-			assertTextSniffRejected(t, state, nil, meta, err, ErrUnsupportedMediaType)
-			// PENDING_IMPL: an exact-quota text upload persists its scoped metadata.
-			t.Skip("pending implementation in next worker")
-		}
 		assertTextSniffStored(t, store, meta, err, txt, body, textSniffPlain, domain.MediaDocument)
 		first = meta
 	}) || first.BlobID == "" {
@@ -155,11 +141,6 @@ func testTextSniffReopen(t *testing.T) {
 		t.Fatalf("reopened backing files = %q, want %q", got, wantNames)
 	}
 	second, err := uploadForTextSniff(t, store, true, md, body)
-	if errors.Is(err, ErrUnsupportedMediaType) {
-		assertTextSniffRejected(t, state, wantNames, second, err, ErrUnsupportedMediaType)
-		// PENDING_IMPL: an exact-quota Markdown stage publishes with metadata separate from the existing TXT.
-		t.Skip("pending implementation in next worker")
-	}
 	assertTextSniffStored(t, store, second, err, md, body, textSniffMarkdown, domain.MediaDocument)
 	if first.BlobID == second.BlobID {
 		t.Fatalf("distinct scoped uploads reused attachment ID %q", first.BlobID)

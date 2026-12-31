@@ -83,7 +83,7 @@ func (s *store) CommitUploadStage(ctx context.Context, stage UploadStage, opts U
 		_ = u.Discard()
 		return BlobMeta{}, err
 	}
-	contentType, category, err := s.sniffTemp(u.name, u.size)
+	contentType, category, err := s.sniffTemp(u.name, u.size, opts.Filename)
 	if err != nil {
 		_ = u.Discard()
 		return BlobMeta{}, err
