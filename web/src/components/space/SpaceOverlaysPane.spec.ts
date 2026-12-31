@@ -93,7 +93,7 @@ describe('SpaceOverlaysPane', () => {
     await wrapper.get('[data-testid="overlay-edit-wiki-ov-draft"]').trigger('click')
     expect(router.currentRoute.value.fullPath).toBe('/wiki/company%3Aacme?overlay=ov-draft')
     expect(wrapper.get('[data-testid="overlay-archive-ov-applied"]').text()).toContain('查看归档快照')
-    expect(wrapper.get('[data-testid="overlay-archive-ov-discarded"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="overlay-archive-ov-discarded"]').exists()).toBe(true)
     await wrapper.get('[data-testid="create-overlay-button"]').trigger('click')
     expect(overlayState.createModalOpen).toBe(true)
     expect(overlayState.createSpacePath).toBe('/markets/us-sec')
