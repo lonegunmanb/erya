@@ -1,4 +1,4 @@
-import { EryaApiClient } from './client'
+import { ApiError, EryaApiClient } from './client'
 import { activeCredentials } from './session'
 
 export type OverlayStatus = 'DRAFT' | 'PENDING_REVIEW' | 'APPLIED' | 'DISCARDED' | string
@@ -12,6 +12,9 @@ export interface OverlayMeta {
   description_version?: number
   base_rev_id?: number
   has_working_changes?: boolean
+  working_item_count?: number
+  working_count?: number
+  soft_drift?: boolean
   [key: string]: unknown
 }
 export interface OverlayRevision { [key: string]: unknown }
@@ -22,12 +25,13 @@ export interface OverlayApiOptions { signal?: AbortSignal; delegationToken?: str
 export interface OverlayListQuery { space_path?: string; space?: string; status?: string }
 export interface CreateOverlayInput { space_path: string; title: string; description_markdown?: string }
 export interface UpdateOverlayDescriptionInput { expected_description_version: number; description_markdown: string }
-export interface BatchWriteOverlayItemsInput {
+export interface BatchWriteOverlayItemsBaseInput {
   items: OverlayItem[]
-  stage_only?: boolean
-  expected_overlay_rev?: number
   summary?: string
 }
+export type BatchWriteOverlayItemsInput =
+  | (BatchWriteOverlayItemsBaseInput & { stage_only: true; expected_overlay_rev?: number })
+  | (BatchWriteOverlayItemsBaseInput & { stage_only?: false; expected_overlay_rev: number })
 export interface CheckpointOverlayInput { expected_overlay_rev: number; summary?: string }
 export interface RollbackOverlayInput { expected_overlay_rev: number; target_rev: number; summary?: string }
 export interface EvalOverlayInput { rev?: number; include_working?: boolean; max_created_facts?: number }
@@ -117,7 +121,12 @@ export class HttpOverlayApi implements OverlayApi {
   updateOverlayDescription(id: string, input: UpdateOverlayDescriptionInput, options?: OverlayApiOptions) { return this.request<OverlayMeta>('PATCH', path(id, '/description'), options, input) }
   putOverlayWorking(id: string, ops: OverlayItemOp[], options?: OverlayApiOptions) { return this.request('PUT', path(id, '/working'), options, { ops }) }
   discardOverlayWorking(id: string, options?: OverlayApiOptions) { return this.request<void>('DELETE', path(id, '/working'), options) }
-  batchWriteOverlayItems(id: string, input: BatchWriteOverlayItemsInput, options?: OverlayApiOptions) { return this.request('POST', path(id, '/items:batch'), options, input) }
+  batchWriteOverlayItems(id: string, input: BatchWriteOverlayItemsInput, options?: OverlayApiOptions) {
+    if (input.stage_only !== true && input.expected_overlay_rev === undefined) {
+      return Promise.reject(new ApiError(400, 'INVALID_INPUT', 'stage_only=false 时必须提供 expected_overlay_rev'))
+    }
+    return this.request('POST', path(id, '/items:batch'), options, input)
+  }
   checkpointOverlay(id: string, input: CheckpointOverlayInput, options?: OverlayApiOptions) { return this.request<OverlayRevision>('POST', path(id, '/checkpoint'), options, input) }
   listOverlayRevisions(id: string, options?: OverlayApiOptions) { return this.request<OverlayRevision[]>('GET', path(id, '/revisions'), options) }
   diffOverlayRevisions(id: string, fromRev: number, toRev: number, options?: OverlayApiOptions) { return this.request('GET', path(id, '/diff'), options, undefined, query({ from_rev: fromRev, to_rev: toRev })) }

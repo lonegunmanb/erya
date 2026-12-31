@@ -1,13 +1,21 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import { defineComponent, h, ref } from 'vue'
+import { defineComponent, h, nextTick, ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import App from '../../App.vue'
 import { EryaApiClient } from '../../api/client'
 import {
   HttpOverlayApi,
   type OverlayApi,
   type OverlayMeta,
 } from '../../api/overlay'
+import {
+  clearBrowserSession,
+  establishBrowserSession,
+  resetSessionState,
+} from '../../api/session'
+import GlobalTopHud from '../GlobalTopHud.vue'
+import DirectoryNavSidebar from '../common/DirectoryNavSidebar.vue'
 import CreateOverlayModal from './CreateOverlayModal.vue'
 import OverlayContextBanner from './OverlayContextBanner.vue'
 import {
@@ -24,6 +32,7 @@ import {
   overlayQuery,
   routeOverlayId,
 } from '../../stores/overlay'
+import { resetWorkspaceState } from '../../stores/workspace'
 
 const overlay: OverlayMeta = {
   overlay_id: 'ov-8f2a1c',
@@ -64,7 +73,10 @@ const mounted: Array<{ unmount: () => void }> = []
 afterEach(() => {
   for (const wrapper of mounted.splice(0)) wrapper.unmount()
   resetOverlayState()
+  resetSessionState()
+  resetWorkspaceState()
   document.body.innerHTML = ''
+  vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
 
@@ -365,9 +377,582 @@ describe('Slice 096 overlay API and entry', () => {
     expect(routeOverlayId({ overlay: '' })).toBeNull()
   })
 
-  it.skip('PENDING_IMPL: top_hud_switcher_and_create_overlay_modal_navigates_to_graph_overlay', () => undefined)
-  it.skip('PENDING_IMPL: GlobalTopHud and App preserve overlay query for knowledge_base_graph_entity_and_same_space_navigation', () => undefined)
-  it.skip('PENDING_IMPL: overlay_dropdown_mutual_exclusion_escape_external_click_and_ellipsis', () => undefined)
+  it('top_hud_switcher_and_create_overlay_modal_navigates_to_graph_overlay', async () => {
+    const draft = { ...overlay, overlay_id: 'ov_draft', title: 'Draft v1', status: 'DRAFT', current_rev: 1 }
+    const review = { ...overlay, overlay_id: 'ov_review', title: 'Review v3', status: 'PENDING_REVIEW', current_rev: 3 }
+    const created = { ...overlay, overlay_id: 'ov-new-77', title: 'SEC 2025Q2', space_path: '/markets/us-sec' }
+    await loadSpaceOverlays('/markets/us-sec', {
+      listOverlays: vi.fn().mockResolvedValue([draft, review]),
+    } as unknown as OverlayApi)
+
+    const calls: Array<{ url: string; init?: RequestInit }> = []
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      calls.push({ url, init })
+      if (url.startsWith('/api/v1/overlays?')) return response([draft, review])
+      return response(created, 201)
+    }) as unknown as typeof fetch
+    vi.stubGlobal('fetch', fetchImpl)
+
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/spaces', name: 'spaces', component: { template: '<div />' } },
+        { path: '/graph/:entityId?', name: 'graph', component: { template: '<div />' } },
+        { path: '/wiki/:entityId?', name: 'wiki', component: { template: '<div />' } },
+        { path: '/inbox', name: 'inbox', component: { template: '<div />' } },
+      ],
+    })
+    await router.push('/spaces?space=/markets/us-sec')
+    await router.isReady()
+    const wrapper = mount(App, { global: { plugins: [router] }, attachTo: document.body })
+    mounted.push(wrapper)
+    await flushPromises()
+
+    const switcher = wrapper.find('[data-testid="overlay-switcher"]')
+    expect(switcher.text()).toBe('◫ 主底图 (2) ▾')
+    await switcher.trigger('click')
+    await nextTick()
+
+    const dropdown = wrapper.find('[data-testid="overlay-dropdown"]')
+    expect(dropdown.exists()).toBe(true)
+    expect(dropdown.find('[data-testid="overlay-production-row"]').text()).toContain('✓ 主底图 (Production)')
+    expect(dropdown.find('[data-testid="overlay-production-row"]').text()).toContain('当前视图')
+    expect(dropdown.find('[data-testid="overlay-row-ov_draft"]').text()).toContain('Draft v1')
+    expect(dropdown.find('[data-testid="overlay-row-ov_review"]').text()).toContain('Review v3')
+    expect(dropdown.find('[data-testid="overlay-new"]').text()).toContain('+ 新建描图纸...')
+    expect(dropdown.find('[data-testid="overlay-close"]').text()).toContain('关闭')
+
+    await dropdown.find('[data-testid="overlay-row-ov_review"]').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.fullPath).toBe('/graph?space=/markets/us-sec&overlay=ov_review')
+    expect(overlayState.activeOverlayId).toBe('ov_review')
+    expect(wrapper.find('[data-testid="overlay-switcher"]').text()).toBe('◫ 描图纸: Review v3 ▾')
+
+    await wrapper.find('[data-testid="overlay-switcher"]').trigger('click')
+    await nextTick()
+    await wrapper.find('[data-testid="overlay-new"]').trigger('click')
+    await nextTick()
+    const modal = wrapper.find('[data-testid="create-overlay-modal"]')
+    expect(modal.exists()).toBe(true)
+    expect((wrapper.find('[data-testid="overlay-space"]').element as HTMLSelectElement).value).toBe('/markets/us-sec')
+
+    await wrapper.find('[data-testid="overlay-title"]').setValue('SEC 2025Q2')
+    await wrapper.find('[data-testid="overlay-description"]').setValue('## scope')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+
+    const listCalls = calls.filter((call) => call.url.startsWith('/api/v1/overlays?'))
+    expect(listCalls).toHaveLength(1)
+    expect(listCalls[0].init?.method).toBe('GET')
+    const createCalls = calls.filter((call) => call.init?.method === 'POST')
+    expect(createCalls).toHaveLength(1)
+    expect(createCalls[0].url).toBe('/api/v1/overlays')
+    expect(bodyOf(createCalls[0])).toEqual({
+      space_path: '/markets/us-sec',
+      title: 'SEC 2025Q2',
+      description_markdown: '## scope',
+    })
+    expect(router.currentRoute.value.fullPath).toBe('/graph?space=/markets/us-sec&overlay=ov-new-77')
+    expect(overlayState.activeOverlayId).toBe('ov-new-77')
+    expect(overlayState.createModalOpen).toBe(false)
+    expect(wrapper.find('[data-testid="create-overlay-modal"]').exists()).toBe(false)
+  })
+
+  it('GlobalTopHud and App preserve overlay query for knowledge_base_graph_entity_and_same_space_navigation', async () => {
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/overlays/ov-8f2a1c')) return response(overlay)
+      if (url.startsWith('/api/v1/overlays?')) return response([overlay])
+      throw new Error(`unexpected fetch ${url}`)
+    }) as unknown as typeof fetch
+    vi.stubGlobal('fetch', fetchImpl)
+
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/spaces', name: 'spaces', component: { template: '<div />' } },
+        { path: '/graph/:entityId?', name: 'graph', component: { template: '<div />' } },
+        { path: '/wiki/:entityId?', name: 'wiki', component: { template: '<div />' } },
+        { path: '/inbox', name: 'inbox', component: { template: '<div />' } },
+      ],
+    })
+    await router.push('/graph?space=/markets/us-sec&overlay=ov-8f2a1c')
+    await router.isReady()
+    const wrapper = mount(App, { global: { plugins: [router] }, attachTo: document.body })
+    mounted.push(wrapper)
+    await flushPromises()
+
+    expect(overlayState.activeOverlayId).toBe('ov-8f2a1c')
+    const tabs = wrapper.findAll('.hud-nav__tab')
+    expect(tabs[0].attributes('href')).toBe('/spaces?overlay=ov-8f2a1c')
+    expect(tabs[1].attributes('href')).toBe('/graph?overlay=ov-8f2a1c')
+    expect(tabs[2].attributes('href')).toBe('/inbox')
+
+    const sidebar = wrapper.findComponent(DirectoryNavSidebar)
+    sidebar.vm.$emit('select-entity', 'entity:a')
+    await flushPromises()
+    expect(router.currentRoute.value.name).toBe('graph')
+    expect(router.currentRoute.value.params.entityId).toBe('entity:a')
+    expect(router.currentRoute.value.query.overlay).toBe('ov-8f2a1c')
+
+    sidebar.vm.$emit('select-space', '/markets/us-sec')
+    await flushPromises()
+    expect(router.currentRoute.value.name).toBe('graph')
+    expect(router.currentRoute.value.query.space).toBe('/markets/us-sec')
+    expect(router.currentRoute.value.query.overlay).toBe('ov-8f2a1c')
+    expect(overlayState.activeOverlayId).toBe('ov-8f2a1c')
+
+    sidebar.vm.$emit('select-space', '/markets/hkex')
+    await flushPromises()
+    expect(router.currentRoute.value.name).toBe('graph')
+    expect(router.currentRoute.value.query.space).toBe('/markets/hkex')
+    expect(router.currentRoute.value.query.overlay).toBeUndefined()
+    expect(overlayState.activeOverlayId).toBeNull()
+  })
+
+  it('overlay_dropdown_mutual_exclusion_escape_external_click_and_ellipsis', async () => {
+    const longTitle = 'SEC 2025Q1 批量导入与跨市场供应链核验超长描图纸标题'
+    setActiveOverlay({ ...overlay, title: longTitle })
+    overlayState.spaceOverlays = [
+      { ...overlay, overlay_id: 'ov_draft', title: 'Draft v1', status: 'DRAFT', current_rev: 1 },
+    ]
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/graph', name: 'graph', component: { template: '<div />' } },
+        { path: '/wiki', name: 'wiki', component: { template: '<div />' } },
+        { path: '/spaces', name: 'spaces', component: { template: '<div />' } },
+        { path: '/inbox', name: 'inbox', component: { template: '<div />' } },
+      ],
+    })
+    await router.push('/graph?space=/markets/us-sec&overlay=ov-8f2a1c')
+    await router.isReady()
+    const wrapper = mount(GlobalTopHud, {
+      props: { delegationOpen: false },
+      global: { plugins: [router] },
+      attachTo: document.body,
+    })
+    mounted.push(wrapper)
+
+    const switcher = wrapper.find('[data-testid="overlay-switcher"]')
+    expect(switcher.text()).toContain(longTitle)
+    expect(switcher.classes()).toContain('is-overlay-active')
+    const switcherStyle = switcher.attributes('style') ?? ''
+    expect(switcherStyle).toContain('max-width: 196px')
+    expect(switcherStyle).toContain('overflow: hidden')
+    expect(switcherStyle).toContain('text-overflow: ellipsis')
+    expect(switcherStyle).toContain('white-space: nowrap')
+
+    await wrapper.find('.hud-identity__trigger').trigger('click')
+    expect(wrapper.find('form[role="dialog"]').exists()).toBe(true)
+    await switcher.trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-testid="overlay-dropdown"]').exists()).toBe(true)
+    expect(wrapper.find('form[role="dialog"]').exists()).toBe(false)
+    expect(wrapper.emitted('open-overlay-dropdown')).toHaveLength(1)
+
+    await wrapper.setProps({ delegationOpen: true })
+    await nextTick()
+    expect(wrapper.find('[data-testid="overlay-dropdown"]').exists()).toBe(false)
+
+    await wrapper.setProps({ delegationOpen: false })
+    await nextTick()
+    await wrapper.find('[data-testid="overlay-switcher"]').trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-testid="overlay-dropdown"]').exists()).toBe(true)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await nextTick()
+    expect(wrapper.find('[data-testid="overlay-dropdown"]').exists()).toBe(false)
+
+    await wrapper.find('[data-testid="overlay-switcher"]').trigger('click')
+    await nextTick()
+    document.body.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await nextTick()
+    expect(wrapper.find('[data-testid="overlay-dropdown"]').exists()).toBe(false)
+
+    await wrapper.find('[data-testid="overlay-switcher"]').trigger('click')
+    await nextTick()
+    await wrapper.find('[data-testid="overlay-production-row"]').trigger('click')
+    await flushPromises()
+    expect(overlayState.activeOverlayId).toBeNull()
+    expect(router.currentRoute.value.query.overlay).toBeUndefined()
+
+    await wrapper.find('[data-testid="overlay-switcher"]').trigger('click')
+    await nextTick()
+    await router.push('/wiki')
+    await nextTick()
+    expect(wrapper.find('[data-testid="overlay-dropdown"]').exists()).toBe(false)
+  })
+})
+
+describe('Slice 096 QC regressions', () => {
+  function createOverlayTestRouter() {
+    return createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/spaces', name: 'spaces', component: { template: '<div />' } },
+        { path: '/graph/:entityId?', name: 'graph', component: { template: '<div />' } },
+        { path: '/wiki/:entityId?', name: 'wiki', component: { template: '<div />' } },
+        { path: '/inbox', name: 'inbox', component: { template: '<div />' } },
+      ],
+    })
+  }
+
+  it('App loads overlays for the route directory and refreshes when the directory changes', async () => {
+    const secDraft = { ...overlay, overlay_id: 'ov_draft_sec', title: 'SEC Draft', status: 'DRAFT', current_rev: 1 }
+    const hkexDraft = {
+      ...overlay,
+      overlay_id: 'ov_draft_hkex',
+      title: 'HKEX Draft',
+      status: 'PENDING_REVIEW',
+      space_path: '/markets/hkex',
+      current_rev: 2,
+    }
+    const listCalls: string[] = []
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/overlays?')) {
+        listCalls.push(url)
+        const params = new URL(url, 'http://localhost').searchParams
+        const space = params.get('space_path') ?? params.get('space') ?? ''
+        return response(space === '/markets/hkex' ? [hkexDraft] : [secDraft])
+      }
+      throw new Error(`unexpected fetch ${url}`)
+    }) as unknown as typeof fetch
+    vi.stubGlobal('fetch', fetchImpl)
+
+    const router = createOverlayTestRouter()
+    await router.push('/spaces?space=/markets/us-sec')
+    await router.isReady()
+    const wrapper = mount(App, { global: { plugins: [router] }, attachTo: document.body })
+    mounted.push(wrapper)
+    await flushPromises()
+
+    expect(listCalls).toHaveLength(1)
+    expect(listCalls[0]).toContain('space_path=%2Fmarkets%2Fus-sec')
+    await wrapper.find('[data-testid="overlay-switcher"]').trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-testid="overlay-row-ov_draft_sec"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="overlay-row-ov_draft_hkex"]').exists()).toBe(false)
+
+    await router.push('/spaces?space=/markets/hkex')
+    await flushPromises()
+    expect(listCalls).toHaveLength(2)
+    expect(listCalls[1]).toContain('space_path=%2Fmarkets%2Fhkex')
+    await wrapper.find('[data-testid="overlay-switcher"]').trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-testid="overlay-row-ov_draft_hkex"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="overlay-row-ov_draft_sec"]').exists()).toBe(false)
+  })
+
+  it('App ignores stale overlay list responses after a rapid directory change', async () => {
+    const secDraft = { ...overlay, overlay_id: 'ov_stale_sec', title: 'Stale SEC', status: 'DRAFT' }
+    const hkexDraft = {
+      ...overlay,
+      overlay_id: 'ov_fresh_hkex',
+      title: 'Fresh HKEX',
+      status: 'DRAFT',
+      space_path: '/markets/hkex',
+    }
+    let resolveSec!: (value: Response) => void
+    const secResponse = new Promise<Response>((resolve) => { resolveSec = resolve })
+    const listCalls: string[] = []
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/overlays?')) {
+        listCalls.push(url)
+        if (url.includes('us-sec')) return secResponse
+        return response([hkexDraft])
+      }
+      throw new Error(`unexpected fetch ${url}`)
+    }) as unknown as typeof fetch
+    vi.stubGlobal('fetch', fetchImpl)
+
+    const router = createOverlayTestRouter()
+    await router.push('/spaces?space=/markets/us-sec')
+    await router.isReady()
+    const wrapper = mount(App, { global: { plugins: [router] }, attachTo: document.body })
+    mounted.push(wrapper)
+    await flushPromises()
+    expect(listCalls).toHaveLength(1)
+
+    await router.push('/spaces?space=/markets/hkex')
+    await flushPromises()
+    expect(listCalls).toHaveLength(2)
+    expect(overlayState.spaceOverlays.map((item) => item.overlay_id)).toEqual(['ov_fresh_hkex'])
+
+    resolveSec(response([secDraft]))
+    await flushPromises()
+    expect(overlayState.spaceOverlays.map((item) => item.overlay_id)).toEqual(['ov_fresh_hkex'])
+    await wrapper.find('[data-testid="overlay-switcher"]').trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-testid="overlay-row-ov_fresh_hkex"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="overlay-row-ov_stale_sec"]').exists()).toBe(false)
+  })
+
+  it('overlay_store_prefers_working_item_count_from_rest_metadata', () => {
+    setActiveOverlay({ ...overlay, working_item_count: 7, has_working_changes: true })
+    expect(overlayState.workingCount).toBe(7)
+    setActiveOverlay({ ...overlay, working_item_count: 0, has_working_changes: false })
+    expect(overlayState.workingCount).toBe(0)
+  })
+
+  it('App clears the previous active overlay when route activation fails', async () => {
+    const overlayA = { ...overlay, overlay_id: 'ov-a', title: 'Overlay A', status: 'DRAFT' }
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/overlays?')) return response([overlayA])
+      if (url === '/api/v1/overlays/ov-a') return response(overlayA)
+      if (url === '/api/v1/overlays/ov-b') return errorResponse(404, 'NOT_FOUND')
+      throw new Error(`unexpected fetch ${url}`)
+    }) as unknown as typeof fetch
+    vi.stubGlobal('fetch', fetchImpl)
+
+    const router = createOverlayTestRouter()
+    await router.push('/spaces?space=/markets/us-sec&overlay=ov-a')
+    await router.isReady()
+    const wrapper = mount(App, { global: { plugins: [router] }, attachTo: document.body })
+    mounted.push(wrapper)
+    await flushPromises()
+
+    expect(overlayState.activeOverlayId).toBe('ov-a')
+    expect(wrapper.find('[data-testid="overlay-switcher"]').text()).toContain('Overlay A')
+
+    await router.push('/spaces?space=/markets/us-sec&overlay=ov-b')
+    await flushPromises()
+
+    expect(overlayState.activeOverlayId).toBeNull()
+    expect(overlayState.activeOverlay).toBeNull()
+    expect(overlayState.error).toContain('NOT_FOUND')
+    const switcherText = wrapper.find('[data-testid="overlay-switcher"]').text()
+    expect(switcherText).not.toContain('Overlay A')
+    expect(switcherText).toContain('主底图')
+    await wrapper.find('[data-testid="overlay-switcher"]').trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-testid="overlay-production-row"]').classes()).toContain('active')
+    expect(wrapper.find('[data-testid="overlay-row-ov-a"]').classes()).not.toContain('active')
+  })
+
+  it('overlay_store_ignores_out_of_order_activation_responses', async () => {
+    let resolveA!: (value: OverlayMeta) => void
+    let resolveB!: (value: OverlayMeta) => void
+    const pendingA = new Promise<OverlayMeta>((resolve) => { resolveA = resolve })
+    const pendingB = new Promise<OverlayMeta>((resolve) => { resolveB = resolve })
+    const overlayA = { ...overlay, overlay_id: 'ov-a', title: 'Overlay A' }
+    const overlayB = { ...overlay, overlay_id: 'ov-b', title: 'Overlay B' }
+    const fakeApi = {
+      getOverlay: vi.fn((id: string) => (id === 'ov-a' ? pendingA : pendingB)),
+    } as unknown as OverlayApi
+
+    const activationA = activateOverlay('ov-a', fakeApi)
+    const activationB = activateOverlay('ov-b', fakeApi)
+    expect(overlayState.loading).toBe(true)
+
+    resolveB(overlayB)
+    await activationB
+    expect(overlayState.activeOverlayId).toBe('ov-b')
+    expect(overlayState.activeOverlay?.title).toBe('Overlay B')
+    expect(overlayState.loading).toBe(false)
+    expect(overlayState.error).toBe('')
+
+    resolveA(overlayA)
+    await activationA
+    expect(overlayState.activeOverlayId).toBe('ov-b')
+    expect(overlayState.activeOverlay?.title).toBe('Overlay B')
+    expect(overlayState.loading).toBe(false)
+    expect(overlayState.error).toBe('')
+  })
+
+  it('overlay_store_ignores_stale_activation_errors', async () => {
+    let rejectA!: (reason?: unknown) => void
+    let resolveB!: (value: OverlayMeta) => void
+    const pendingA = new Promise<OverlayMeta>((_, reject) => { rejectA = reject })
+    const pendingB = new Promise<OverlayMeta>((resolve) => { resolveB = resolve })
+    const overlayB = { ...overlay, overlay_id: 'ov-b', title: 'Overlay B' }
+    const fakeApi = {
+      getOverlay: vi.fn((id: string) => (id === 'ov-a' ? pendingA : pendingB)),
+    } as unknown as OverlayApi
+
+    const activationA = activateOverlay('ov-a', fakeApi)
+    const activationB = activateOverlay('ov-b', fakeApi)
+    resolveB(overlayB)
+    await activationB
+    expect(overlayState.activeOverlayId).toBe('ov-b')
+    expect(overlayState.error).toBe('')
+
+    rejectA(new Error('stale failure'))
+    await activationA
+    expect(overlayState.activeOverlayId).toBe('ov-b')
+    expect(overlayState.loading).toBe(false)
+    expect(overlayState.error).toBe('')
+  })
+
+  it('App clears overlay rows on logout and reloads the same directory for a new principal', async () => {
+    const aliceDraft = { ...overlay, overlay_id: 'ov_alice_private', title: 'Alice Private', status: 'DRAFT' }
+    const listCallers: Array<string | null> = []
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/v1/auth/session') {
+        return init?.method === 'DELETE' ? response({}, 204) : response({}, 200)
+      }
+      if (url.startsWith('/api/v1/overlays?')) {
+        const params = new URL(url, 'http://localhost').searchParams
+        expect(params.get('space_path')).toBe('/markets/us-sec')
+        const caller = new Headers(init?.headers).get('X-Erya-Identity-ID')
+        listCallers.push(caller)
+        return response(caller === 'alice' ? [aliceDraft] : [])
+      }
+      throw new Error(`unexpected fetch ${url}`)
+    }) as unknown as typeof fetch
+    vi.stubGlobal('fetch', fetchImpl)
+
+    const router = createOverlayTestRouter()
+    await router.push('/spaces?space=/markets/us-sec')
+    await router.isReady()
+    await establishBrowserSession({ token: 'alice-token', principalKind: 'USER', identityId: 'alice' })
+    const wrapper = mount(App, { global: { plugins: [router] }, attachTo: document.body })
+    mounted.push(wrapper)
+    await flushPromises()
+    await nextTick()
+
+    expect(listCallers).toEqual(['alice'])
+    await wrapper.find('[data-testid="overlay-switcher"]').trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-testid="overlay-row-ov_alice_private"]').exists()).toBe(true)
+
+    await clearBrowserSession()
+    await flushPromises()
+    await nextTick()
+    expect(overlayState.spaceOverlays).toEqual([])
+    expect(wrapper.find('[data-testid="overlay-row-ov_alice_private"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="overlay-switcher"]').text()).toContain('主底图 (0)')
+
+    await establishBrowserSession({ token: 'bob-token', principalKind: 'USER', identityId: 'bob' })
+    await flushPromises()
+    await nextTick()
+    expect(listCallers).toContain('bob')
+    expect(overlayState.spaceOverlays).toEqual([])
+    expect(wrapper.find('[data-testid="overlay-row-ov_alice_private"]').exists()).toBe(false)
+  })
+
+  it('App discards a deferred old-principal overlay list response after logout and relogin', async () => {
+    const aliceDraft = { ...overlay, overlay_id: 'ov_alice_late', title: 'Alice Late', status: 'DRAFT' }
+    let resolveAlice!: (value: Response) => void
+    const aliceResponse = new Promise<Response>((resolve) => { resolveAlice = resolve })
+    const listCallers: Array<string | null> = []
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/v1/auth/session') {
+        return init?.method === 'DELETE' ? response({}, 204) : response({}, 200)
+      }
+      if (url.startsWith('/api/v1/overlays?')) {
+        const caller = new Headers(init?.headers).get('X-Erya-Identity-ID')
+        listCallers.push(caller)
+        if (caller === 'alice') return aliceResponse
+        return response([])
+      }
+      throw new Error(`unexpected fetch ${url}`)
+    }) as unknown as typeof fetch
+    vi.stubGlobal('fetch', fetchImpl)
+
+    const router = createOverlayTestRouter()
+    await router.push('/spaces?space=/markets/us-sec')
+    await router.isReady()
+    await establishBrowserSession({ token: 'alice-token', principalKind: 'USER', identityId: 'alice' })
+    const wrapper = mount(App, { global: { plugins: [router] }, attachTo: document.body })
+    mounted.push(wrapper)
+    await flushPromises()
+    await nextTick()
+    expect(listCallers).toEqual(['alice'])
+
+    await clearBrowserSession()
+    await flushPromises()
+    await nextTick()
+    expect(overlayState.spaceOverlays).toEqual([])
+
+    await establishBrowserSession({ token: 'bob-token', principalKind: 'USER', identityId: 'bob' })
+    await flushPromises()
+    await nextTick()
+    expect(listCallers).toContain('bob')
+    expect(overlayState.spaceOverlays).toEqual([])
+
+    resolveAlice(response([aliceDraft]))
+    await flushPromises()
+    await nextTick()
+    expect(overlayState.spaceOverlays).toEqual([])
+    await wrapper.find('[data-testid="overlay-switcher"]').trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-testid="overlay-row-ov_alice_late"]').exists()).toBe(false)
+  })
+
+  it('App loads root overlays and discards the previous directory list when navigating from a scoped route to /graph', async () => {
+    const secDraft = { ...overlay, overlay_id: 'ov_sec_delayed', title: 'SEC Delayed', status: 'DRAFT' }
+    const rootDraft = { ...overlay, overlay_id: 'ov_root_draft', title: 'Root Draft', space_path: '/', status: 'DRAFT' }
+    let resolveSec!: (value: Response) => void
+    const secResponse = new Promise<Response>((resolve) => { resolveSec = resolve })
+    const listSpaces: string[] = []
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/overlays?')) {
+        const space = new URL(url, 'http://localhost').searchParams.get('space_path') ?? ''
+        listSpaces.push(space)
+        return space === '/markets/us-sec' ? secResponse : response([rootDraft])
+      }
+      throw new Error(`unexpected fetch ${url}`)
+    }) as unknown as typeof fetch
+    vi.stubGlobal('fetch', fetchImpl)
+
+    const router = createOverlayTestRouter()
+    await router.push('/inbox?space=/markets/us-sec')
+    await router.isReady()
+    const wrapper = mount(App, { global: { plugins: [router] }, attachTo: document.body })
+    mounted.push(wrapper)
+    await flushPromises()
+    expect(listSpaces).toEqual(['/markets/us-sec'])
+
+    await wrapper.get('nav a[href="/graph"]').trigger('click')
+    await flushPromises()
+    await nextTick()
+    expect(router.currentRoute.value.fullPath).toBe('/graph')
+    expect(listSpaces).toEqual(['/markets/us-sec', '/'])
+    expect(overlayState.spaceOverlays.map((item) => item.overlay_id)).toEqual(['ov_root_draft'])
+
+    resolveSec(response([secDraft]))
+    await flushPromises()
+    await nextTick()
+    expect(overlayState.spaceOverlays.map((item) => item.overlay_id)).toEqual(['ov_root_draft'])
+    await wrapper.find('[data-testid="overlay-switcher"]').trigger('click')
+    await nextTick()
+    expect(wrapper.get('[data-testid="overlay-dropdown"]').text()).toContain('视图层切换 · /')
+    expect(wrapper.find('[data-testid="overlay-row-ov_root_draft"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="overlay-row-ov_sec_delayed"]').exists()).toBe(false)
+  })
+
+  it('App loads root overlays on a fresh queryless /graph route', async () => {
+    const rootDraft = { ...overlay, overlay_id: 'ov_root_fresh', title: 'Root Fresh', space_path: '/', status: 'DRAFT' }
+    const listSpaces: string[] = []
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/overlays?')) {
+        listSpaces.push(new URL(url, 'http://localhost').searchParams.get('space_path') ?? '')
+        return response([rootDraft])
+      }
+      throw new Error(`unexpected fetch ${url}`)
+    }) as unknown as typeof fetch
+    vi.stubGlobal('fetch', fetchImpl)
+
+    const router = createOverlayTestRouter()
+    await router.push('/graph')
+    await router.isReady()
+    const wrapper = mount(App, { global: { plugins: [router] }, attachTo: document.body })
+    mounted.push(wrapper)
+    await flushPromises()
+    expect(listSpaces).toEqual(['/'])
+    await wrapper.find('[data-testid="overlay-switcher"]').trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-testid="overlay-row-ov_root_fresh"]').exists()).toBe(true)
+  })
 })
 
 describe('Slice 096 adversarial matrix', () => {

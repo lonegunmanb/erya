@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, provide, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import CommandSearchModal from './components/CommandSearchModal.vue'
 import CreateObjectModal from './components/common/CreateObjectModal.vue'
@@ -7,10 +7,23 @@ import DelegationDrawer from './components/common/DelegationDrawer.vue'
 import DirectoryNavSidebar from './components/common/DirectoryNavSidebar.vue'
 import EventTelemetryDrawer from './components/EventTelemetryDrawer.vue'
 import GlobalTopHud from './components/GlobalTopHud.vue'
+import CreateOverlayModal from './components/overlay/CreateOverlayModal.vue'
+import type { OverlayMeta } from './api/overlay'
 import { sessionState } from './api/session'
 import { HttpSpaceApi, normalizeErrorMessage } from './api/spaceApi'
 import type { CreatedObjectResult } from './api/stage7'
 import { refreshSharedCatalog, sharedCatalogState } from './stores/catalog'
+import {
+  activateOverlay,
+  clearActiveOverlay,
+  closeCreateOverlayModal,
+  invalidateSpaceOverlays,
+  loadSpaceOverlays,
+  overlayState,
+  resolveOverlaySpacePath,
+  routeOverlayId,
+  setActiveOverlay,
+} from './stores/overlay'
 import { telemetryState } from './stores/telemetry'
 import {
   ERYA_SHELL_SIDEBAR_KEY,
@@ -31,6 +44,74 @@ const drawerRef = ref<{ toggle: () => void } | null>(null)
 const shellCreatingSpace = ref(false)
 const shellCreateSpaceError = ref('')
 
+const overlaySpaces = computed(() =>
+  Object.keys(sharedCatalogState.catalog?.catalog?.spaces ?? {}),
+)
+
+const defaultOverlaySpace = computed(() => {
+  if (overlayState.activeOverlay?.space_path) {
+    return overlayState.activeOverlay.space_path
+  }
+  const querySpace = typeof route.query.space === 'string' ? route.query.space.trim() : ''
+  if (querySpace) return querySpace
+  return workspaceState.selectedSpacePath || '/'
+})
+
+const routeSpacePath = computed(() => {
+  const raw = route.query.space
+  const value = Array.isArray(raw) ? raw[0] : raw
+  return typeof value === 'string' ? value.trim() : ''
+})
+
+const overlayListSpace = computed(() => resolveOverlaySpacePath(routeSpacePath.value))
+
+const shouldLoadOverlayList = computed(() => {
+  if (routeSpacePath.value || overlayState.activeOverlay?.space_path) return true
+  if (workspaceState.selectedSpacePath !== '/') return true
+  return route.name !== 'wiki'
+})
+
+const overlaySessionKey = computed(() =>
+  [
+    sessionState.generation,
+    sessionState.epoch,
+    sessionState.authenticated ? 'auth' : 'anon',
+    sessionState.signOutUnconfirmed ? 'signout' : '',
+    sessionState.suspended ? 'suspended' : '',
+    sessionState.identityId,
+    sessionState.principalKind,
+  ].join('|'),
+)
+
+const overlayListLoadKey = computed(
+  () => `${overlaySessionKey.value}|${overlayListSpace.value}|${shouldLoadOverlayList.value ? 'load' : 'skip'}`,
+)
+
+watch(
+  overlayListLoadKey,
+  (_key, previous) => {
+    if (previous !== undefined) {
+      invalidateSpaceOverlays()
+    }
+    if (!shouldLoadOverlayList.value) return
+    void loadSpaceOverlays(overlayListSpace.value)
+  },
+  { immediate: true },
+)
+
+function syncOverlayFromRoute(): void {
+  const overlayId = routeOverlayId(route.query)
+  if (overlayId) {
+    if (overlayState.activeOverlayId !== overlayId) {
+      void activateOverlay(overlayId)
+    }
+    return
+  }
+  if (route.name !== 'inbox') {
+    clearActiveOverlay()
+  }
+}
+
 const activeRouteEntityId = computed(() => {
   const raw = route.params.entityId
   if (Array.isArray(raw)) return raw[0] ?? ''
@@ -40,22 +121,45 @@ const activeRouteEntityId = computed(() => {
 function handleShellSelectSpace(spacePath: string): void {
   if (!spacePath) return
   setSelectedSpacePath(spacePath)
+  const routeOverlay = routeOverlayId(route.query)
+  const currentOverlayId = overlayState.activeOverlayId ?? routeOverlay
+  const activeSpacePath = overlayState.activeOverlay?.space_path
+    ?? (typeof route.query.space === 'string' ? route.query.space : '')
+  const keepOverlay = Boolean(currentOverlayId) && activeSpacePath === spacePath
+  if (!keepOverlay && overlayState.activeOverlayId) {
+    clearActiveOverlay()
+  }
+  const overlayPart = keepOverlay && currentOverlayId ? { overlay: currentOverlayId } : {}
   if (route.name === 'graph') {
-    void router.push({ name: 'graph', query: { space: spacePath } })
+    void router.push({ name: 'graph', query: { space: spacePath, ...overlayPart } })
   } else if (route.name === 'inbox') {
-    void router.push({ name: 'inbox', query: { ...route.query, space: spacePath } })
-  } else if (route.name === 'wiki' || route.name === 'object' || route.name === 'wiki-pending') {
+    const query: Record<string, string> = {}
+    for (const [key, value] of Object.entries(route.query)) {
+      if (key !== 'overlay' && typeof value === 'string') {
+        query[key] = value
+      }
+    }
+    query.space = spacePath
+    void router.push({ name: 'inbox', query })
+  } else if (
+    route.name === 'wiki' ||
+    route.name === 'object' ||
+    route.name === 'wiki-pending' ||
+    route.name === 'spaces'
+  ) {
     // Windows Explorer behavior: clicking a folder switches right pane to directory view.
-    void router.push({ name: 'spaces' })
+    void router.push({ name: 'spaces', query: overlayPart })
   }
 }
 
 function handleShellSelectEntity(entityId: string): void {
   if (!entityId) return
+  const overlayId = routeOverlayId(route.query) ?? overlayState.activeOverlayId
+  const query = overlayId ? { overlay: overlayId } : {}
   if (route.name === 'graph') {
-    void router.push({ name: 'graph', params: { entityId } })
+    void router.push({ name: 'graph', params: { entityId }, query })
   } else {
-    void router.push({ name: 'wiki', params: { entityId } })
+    void router.push({ name: 'wiki', params: { entityId }, query })
   }
 }
 
@@ -106,6 +210,15 @@ function closeDelegationDrawer(): void {
   delegationDrawerOpen.value = false
 }
 
+function handleOverlayDropdownOpen(): void {
+  delegationDrawerOpen.value = false
+}
+
+function handleOverlayCreated(overlay: OverlayMeta): void {
+  setActiveOverlay(overlay)
+  closeCreateOverlayModal()
+}
+
 function handleObjectCreated(result: CreatedObjectResult): void {
   createModalOpen.value = false
   void router.push({
@@ -142,8 +255,10 @@ let unregisterAfterEach: (() => void) | null = null
 
 onMounted(() => {
   recordRouteNavigation(route.fullPath)
+  syncOverlayFromRoute()
   unregisterAfterEach = router.afterEach((to) => {
     recordRouteNavigation(to.fullPath)
+    syncOverlayFromRoute()
   })
   window.addEventListener('keydown', handleGlobalKeydown)
   window.addEventListener('erya:open-create-modal', handleOpenCreateEvent)
@@ -168,6 +283,7 @@ onBeforeUnmount(() => {
       @toggle-telemetry="toggleTelemetry"
       @open-create="openCreateModal"
       @toggle-delegation="toggleDelegationDrawer"
+      @open-overlay-dropdown="handleOverlayDropdownOpen"
     />
     <div class="erya-shell__workspace erya-shell__workspace--split">
       <DirectoryNavSidebar
@@ -205,6 +321,13 @@ onBeforeUnmount(() => {
       :open="createModalOpen"
       @close="closeCreateModal"
       @created="handleObjectCreated"
+    />
+    <CreateOverlayModal
+      :open="overlayState.createModalOpen"
+      :space-path="overlayState.createSpacePath || defaultOverlaySpace"
+      :spaces="overlaySpaces"
+      @close="closeCreateOverlayModal"
+      @created="handleOverlayCreated"
     />
     <DelegationDrawer
       :open="delegationDrawerOpen"
