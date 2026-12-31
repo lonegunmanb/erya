@@ -21,6 +21,7 @@
 
 - **Stage 7（`052`–`085`，本体与过程建模、私有草稿委托协同、MCP 控制面与 WebUI v3.0）**：详细总纲、依赖图与 14 大新增 CI 反例（`CE-09`..`CE-22`）见 [docs/stage7/README.md](./stage7/README.md)。
 - **Stage 8（Active — 空间级版本化描图纸 Overlay、高效批量导入、全链路审批与 WebUI 四屏叠影闭环，`086`–`102`）**：详细总纲、可移植 `OverlayStore` SPI（面向未来 PostgreSQL 切换）、四波次 17 个微切片（全部实测 `SWU <= 12` 并逐片通过独立对抗审查）、6 大新增 CI 反例（`CE-23`..`CE-28`）与 Stitch 定稿原型 `s8-01..04.html` 见 [docs/stage8/README.md](./stage8/README.md)。
+- **Stage 9（Active — 文档与外链知识编译，接入 `nib` 双模式底座 + Stage 8 描图纸审批，`103`–`113`）**：详细总纲、8 项架构决策、4 波次 11 个微切片（全部实测 `SWU <= 12`）与 6 大新增 CI 反例（`CE-29`..`CE-34`）见 [docs/stage9/README.md](./stage9/README.md)。
 
 ---
 
