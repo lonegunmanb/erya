@@ -9,12 +9,15 @@ import type {
   WikiProposal,
 } from '../../api/wiki'
 import { HttpWikiApi, isApiError } from '../../api/wiki'
+import { HttpOverlayApi, type OverlayApi } from '../../api/overlay'
 import { sessionState } from '../../api/session'
+import OverlayReviewDetailPane from '../inbox/OverlayReviewDetailPane.vue'
 import MediaEvidencePlayer from '../wiki/MediaEvidencePlayer.vue'
 import { diffLines, foldDiffRows } from '../wiki/editor'
 import { parseWikiMarkdown } from '../wiki/markdown'
 
 type PaneStatus = 'idle' | 'loading' | 'known' | 'error' | 'unavailable'
+type ApprovalFilter = 'ALL' | 'OVERLAY' | 'PEERING' | 'CONTENT' | 'DRIFT'
 
 const props = withDefaults(
   defineProps<{
@@ -31,8 +34,11 @@ const props = withDefaults(
     observations?: Record<string, WikiObservation>
     driftLockedProposalIds?: ReadonlyArray<string>
     limit?: number
+    initialKind?: string
+    overlayApi?: OverlayApi
+    canApproveOverlay?: boolean
   }>(),
-  { canGovern: true, limit: 50, driftLockedProposalIds: () => [] },
+  { canGovern: true, limit: 50, driftLockedProposalIds: () => [], initialKind: '' },
 )
 
 const emit = defineEmits<{
@@ -41,6 +47,9 @@ const emit = defineEmits<{
   (e: 'refresh'): void
   (e: 'count', count: number): void
   (e: 'clear-scope'): void
+  (e: 'open-graph', spacePath: string, overlayId: string, drawerTab?: string): void
+  (e: 'overlay-decided', status: 'APPLIED' | 'DISCARDED', item: InboxItem): void
+  (e: 'request-discard', item: InboxItem): void
 }>()
 
 const fallbackApi = new HttpWikiApi()
@@ -76,6 +85,9 @@ const effectiveCapped = computed(() =>
 )
 
 function itemKey(item: InboxItem, index: number): string {
+  if ((item.overlay_id ?? '').trim() !== '') {
+    return `OVERLAY-${(item.overlay_id ?? '').trim()}`
+  }
   if (item.kind === 'SPACE_PENDING') {
     const space = (item.space_path ?? '').trim()
     return `SPACE_PENDING-${space}-${item.pending_id ?? item.entity_id ?? index}`
@@ -143,9 +155,7 @@ const guardMessage = computed(() => {
 const listReady = computed(() => effectiveStatus.value === 'known')
 const isSelectedDriftLocked = computed(() => {
   const item = selectedItem.value
-  if (!item || item.kind !== 'WIKI_PROPOSAL') return false
-  const pid = (item.proposal_id ?? '').trim()
-  return pid !== '' && (props.driftLockedProposalIds ?? []).includes(pid)
+  return item ? isDriftLocked(item) : false
 })
 const canAct = computed(() => guardMessage.value === '' && !busy.value && listReady.value)
 const canApprove = computed(
@@ -162,6 +172,30 @@ const canRevoke = computed(
 const countLabel = computed(() =>
   effectiveCapped.value ? `${effectiveItems.value.length}+` : `${effectiveItems.value.length}`,
 )
+const fallbackOverlayApi = new HttpOverlayApi()
+const overlayApiClient = computed<OverlayApi>(() => props.overlayApi ?? fallbackOverlayApi)
+const overlayApproveAllowed = computed(() => props.canApproveOverlay ?? props.canGovern)
+const overlayDiscardFocusToken = ref(0)
+const activeFilter = ref<ApprovalFilter>(normalizeApprovalFilter(props.initialKind))
+const filterCounts = computed(() => ({
+  ALL: effectiveItems.value.length,
+  OVERLAY: effectiveItems.value.filter((item) => item.kind === 'OVERLAY').length,
+  PEERING: effectiveItems.value.filter((item) => isPeerLink(item)).length,
+  CONTENT: effectiveItems.value.filter((item) => item.kind === 'WIKI_PROPOSAL').length,
+  DRIFT: effectiveItems.value.filter((item) => isDriftLocked(item)).length,
+}))
+const filterPills = computed<Array<{ key: ApprovalFilter; label: string; count: number }>>(() => [
+  { key: 'ALL', label: '全部', count: filterCounts.value.ALL },
+  { key: 'OVERLAY', label: '描图纸待审', count: filterCounts.value.OVERLAY },
+  { key: 'PEERING', label: '跨目录握手', count: filterCounts.value.PEERING },
+  { key: 'CONTENT', label: '内容更改请求', count: filterCounts.value.CONTENT },
+  { key: 'DRIFT', label: '自动建单漂移', count: filterCounts.value.DRIFT },
+])
+const filteredEntries = computed(() =>
+  effectiveItems.value
+    .map((item, index) => ({ item, index }))
+    .filter(({ item }) => matchesApprovalFilter(item, activeFilter.value)),
+)
 const evidenceEntries = computed<Array<[string, WikiObservation]>>(() => {
   const merged: Record<string, WikiObservation> = {
     ...(props.observations ?? {}),
@@ -177,6 +211,10 @@ const selectedReviewSignature = computed(() => {
     String(item.version ?? ''),
     item.predicate ?? '',
     item.proposal_id ?? '',
+    item.overlay_id ?? '',
+    String(item.current_rev ?? ''),
+    item.title ?? '',
+    item.updated_at ?? '',
     item.summary ?? '',
     item.is_modification_review ? 'mod' : '',
   ].join('|')
@@ -205,9 +243,86 @@ function inboxKindLabel(kind: string): string {
       return '外部关联申请'
     case 'SPACE_PENDING':
       return '目录待审项'
+    case 'OVERLAY':
+      return '描图纸待审'
     default:
       return '待审项'
   }
+}
+
+function isDriftLocked(item: InboxItem): boolean {
+  if (item.kind !== 'WIKI_PROPOSAL') return false
+  const pid = (item.proposal_id ?? '').trim()
+  return pid !== '' && (props.driftLockedProposalIds ?? []).includes(pid)
+}
+
+function matchesApprovalFilter(item: InboxItem, filter: ApprovalFilter): boolean {
+  switch (filter) {
+    case 'OVERLAY':
+      return item.kind === 'OVERLAY'
+    case 'PEERING':
+      return isPeerLink(item)
+    case 'CONTENT':
+      return item.kind === 'WIKI_PROPOSAL'
+    case 'DRIFT':
+      return isDriftLocked(item)
+    default:
+      return true
+  }
+}
+
+function normalizeApprovalFilter(raw?: string): ApprovalFilter {
+  switch ((raw ?? '').trim().toUpperCase()) {
+    case 'OVERLAY':
+      return 'OVERLAY'
+    case 'PEER_LINK':
+    case 'PEER_LINK_SOURCE':
+    case 'PEER_LINK_TARGET':
+    case 'PEERING':
+      return 'PEERING'
+    case 'WIKI_PROPOSAL':
+    case 'CONTENT':
+    case 'CONTENT_CHANGE':
+      return 'CONTENT'
+    case 'DRIFT':
+    case 'AUTO_SPAWN_DRIFT':
+      return 'DRIFT'
+    default:
+      return 'ALL'
+  }
+}
+
+function setApprovalFilter(next: ApprovalFilter): void {
+  activeFilter.value = next
+}
+
+function selectFirstVisible(): void {
+  const first = filteredEntries.value[0]
+  if (first) selectItem(first.item, first.index, true)
+}
+
+function handleOverlayOpenGraph(item: InboxItem): void {
+  const id = (item.overlay_id ?? '').trim()
+  if (id === '') return
+  emit('open-graph', (item.space_path ?? props.spacePath ?? '').trim(), id)
+}
+
+function requestOverlayDiscard(item: InboxItem, index: number): void {
+  selectItem(item, index)
+  overlayDiscardFocusToken.value += 1
+  emit('request-discard', item)
+}
+
+function handleFallbackOverlayOpenGraph(spacePath: string, overlayId: string, drawerTab?: string): void {
+  emit('open-graph', spacePath, overlayId, drawerTab)
+}
+
+async function handleFallbackOverlayDecided(status: 'APPLIED' | 'DISCARDED'): Promise<void> {
+  const item = selectedItem.value
+  if (!item) return
+  emit('overlay-decided', status, item)
+  clearSelection()
+  await reload()
 }
 
 function peerStatusLabel(item: InboxItem): string {
@@ -246,6 +361,9 @@ function peerSentence(item: InboxItem): string {
 }
 
 function cardHeadline(item: InboxItem): string {
+  if (item.kind === 'OVERLAY') {
+    return item.title || item.change_summary || item.description_excerpt || item.summary || '描图纸待审'
+  }
   if (isPeerLink(item)) return peerSentence(item)
   return item.summary || item.predicate || '待审项'
 }
@@ -412,6 +530,11 @@ async function loadEvidence(item: InboxItem): Promise<void> {
   const token = ++evidenceToken
   resolvedEvidence.value = {}
   const hasExplicit = Object.keys(props.observations ?? {}).length > 0
+
+  if (item.kind === 'OVERLAY') {
+    evidenceStatus.value = 'idle'
+    return
+  }
 
   if (item.kind === 'SPACE_PENDING') {
     evidenceStatus.value = hasExplicit ? 'ready' : 'empty'
@@ -656,6 +779,7 @@ async function handleConflictRefresh(error: unknown): Promise<boolean> {
 
 async function decide(item: InboxItem, approve: boolean): Promise<void> {
   if (busy.value) return
+  if (item.kind === 'OVERLAY') return
   if (!canAct.value) {
     alertKind.value = 'error'
     alertMessage.value = guardMessage.value || '当前无法执行审批操作。'
@@ -768,14 +892,31 @@ watch(
   effectiveItems,
   (items) => {
     emit('count', items.length)
-    if (items.length > 0 && !selectedKey.value) {
-      selectItem(items[0], 0, true)
+    const visible = items
+      .map((item, index) => ({ item, index }))
+      .filter(({ item }) => matchesApprovalFilter(item, activeFilter.value))
+    if (!selectedKey.value) {
+      if (visible.length > 0) selectItem(visible[0].item, visible[0].index, true)
     } else if (selectedKey.value && !items.some((item, index) => itemKey(item, index) === selectedKey.value)) {
       clearSelection()
     }
   },
   { immediate: true },
 )
+
+watch(
+  () => props.initialKind,
+  (next) => {
+    activeFilter.value = normalizeApprovalFilter(next)
+  },
+)
+
+watch(activeFilter, () => {
+  const current = selectedItem.value
+  if (current && matchesApprovalFilter(current, activeFilter.value)) return
+  clearSelection()
+  selectFirstVisible()
+})
 
 if (!controlled.value) void reload()
 
@@ -876,6 +1017,20 @@ defineExpose({ reload })
 
     <div class="approval-queue__body">
       <div class="approval-queue__list" data-testid="approval-list">
+        <div class="approval-queue__filters" role="group" aria-label="待审项筛选">
+          <button
+            v-for="pill in filterPills"
+            :key="pill.key"
+            type="button"
+            class="approval-filter-pill"
+            :class="{ 'is-active': activeFilter === pill.key }"
+            :aria-pressed="activeFilter === pill.key"
+            :data-testid="`approval-filter-${pill.key.toLowerCase()}`"
+            @click="setApprovalFilter(pill.key)"
+          >
+            {{ pill.label }} ({{ pill.count }})
+          </button>
+        </div>
         <p v-if="effectiveStatus === 'loading' || effectiveStatus === 'idle'" class="approval-queue__state">
           正在加载待审项…
         </p>
@@ -888,17 +1043,71 @@ defineExpose({ reload })
         <p v-else-if="effectiveItems.length === 0" class="approval-queue__state" data-testid="approval-empty">
           当前范围暂无待我审批的内容。
         </p>
+        <p v-else-if="filteredEntries.length === 0" class="approval-queue__state" data-testid="approval-filter-empty">
+          当前筛选条件下暂无待审项。
+        </p>
         <template v-else>
           <p v-if="effectiveCapped" class="approval-queue__capped" data-testid="approval-capped">
             仅显示前 {{ effectiveItems.length }} 项，可能还有更多待审内容。
           </p>
           <ul class="wiki-pending-list approval-queue__items">
             <li
-              v-for="(item, index) in effectiveItems"
+              v-for="{ item, index } in filteredEntries"
               :key="itemKey(item, index)"
               :data-testid="`inbox-item-${index}`"
             >
+              <div
+                v-if="item.kind === 'OVERLAY'"
+                class="approval-card overlay-card"
+                :class="{ 'is-selected': selectedKey === itemKey(item, index) }"
+                role="button"
+                tabindex="0"
+                :aria-pressed="selectedKey === itemKey(item, index)"
+                :data-testid="`overlay-card-${item.overlay_id ?? index}`"
+                @click="selectItem(item, index)"
+                @keydown.enter.prevent="selectItem(item, index)"
+                @keydown.space.prevent="selectItem(item, index)"
+              >
+                <span class="approval-card__top">
+                  <span class="wiki-pending-list__kind">描图纸待审 (OVERLAY)</span>
+                  <span v-if="item.current_rev !== undefined" class="approval-card__rev">v{{ item.current_rev }}</span>
+                  <span v-if="unresolvedCount(item) > 0" class="approval-card__comments" data-testid="overlay-unresolved-comments">
+                    {{ unresolvedCount(item) }} 条未解决留言
+                  </span>
+                </span>
+                <span class="approval-card__headline">{{ cardHeadline(item) }}</span>
+                <span v-if="item.description_excerpt" class="approval-card__excerpt">{{ item.description_excerpt }}</span>
+                <span v-if="item.change_summary" class="approval-card__change">{{ item.change_summary }}</span>
+                <span class="approval-card__author">{{ item.space_path }}</span>
+                <div class="overlay-card__actions">
+                  <button
+                    type="button"
+                    class="approval-card__action approval-card__action--ice"
+                    data-testid="overlay-card-open-graph"
+                    @click.stop="handleOverlayOpenGraph(item)"
+                  >
+                    在图谱中叠影查看 →
+                  </button>
+                  <button
+                    type="button"
+                    class="approval-card__action"
+                    data-testid="overlay-card-view-detail"
+                    @click.stop="selectItem(item, index)"
+                  >
+                    查看说明与留言
+                  </button>
+                  <button
+                    type="button"
+                    class="approval-card__action approval-card__action--crimson"
+                    data-testid="overlay-card-discard"
+                    @click.stop="requestOverlayDiscard(item, index)"
+                  >
+                    撤销描图
+                  </button>
+                </div>
+              </div>
               <button
+                v-else
                 type="button"
                 class="approval-card"
                 :class="{ 'is-selected': selectedIndex === index }"
@@ -928,6 +1137,20 @@ defineExpose({ reload })
         <p v-if="!selectedItem" class="approval-queue__inspector-empty" data-testid="inspector-empty">
           请从左侧选择一项待审内容，在右侧核对后填写审查批注。
         </p>
+        <template v-else-if="selectedItem.kind === 'OVERLAY'">
+          <slot name="overlay-inspector" :item="selectedItem" :can-approve="overlayApproveAllowed">
+            <OverlayReviewDetailPane
+              :overlay-id="selectedItem.overlay_id ?? ''"
+              :space-path="selectedItem.space_path || spacePath || ''"
+              :api="overlayApiClient"
+              :can-approve="overlayApproveAllowed"
+              :item="selectedItem"
+              :focus-discard-token="overlayDiscardFocusToken"
+              @open-graph="handleFallbackOverlayOpenGraph"
+              @decided="handleFallbackOverlayDecided"
+            />
+          </slot>
+        </template>
         <template v-else>
           <header class="inspector__header">
             <div class="inspector__kind">{{ inboxKindLabel(selectedItem.kind) }}</div>
@@ -1177,6 +1400,16 @@ defineExpose({ reload })
 .approval-card__status, .approval-card__comments { font-size: 11px; color: var(--erya-signal-amber); }
 .approval-card__headline { font-size: 13px; color: var(--erya-text-primary); }
 .approval-card__author { font-size: 11px; color: var(--erya-text-muted); }
+.approval-queue__filters { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 10px; }
+.approval-filter-pill { border: 1px solid var(--erya-border-strong); background: var(--erya-bg-elevated); color: var(--erya-text-secondary); font-family: var(--erya-font-body); font-size: 11px; padding: 3px 8px; cursor: pointer; white-space: nowrap; }
+.approval-filter-pill.is-active { border-color: var(--erya-signal-ice); color: #dce5f0; background: rgba(77, 115, 150, 0.18); }
+.overlay-card { cursor: pointer; }
+.overlay-card__actions { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 2px; }
+.approval-card__action { border: 1px solid var(--erya-border-strong); background: var(--erya-bg-elevated); color: var(--erya-text-primary); font-family: var(--erya-font-body); font-size: 11px; padding: 2px 7px; cursor: pointer; }
+.approval-card__action--ice { border-color: var(--erya-signal-ice); color: var(--erya-signal-ice); }
+.approval-card__action--crimson { border-color: var(--erya-signal-crimson); color: #df7b7e; }
+.approval-card__rev { font-family: var(--erya-font-mono, monospace); font-size: 10.5px; color: var(--erya-text-muted); }
+.approval-card__excerpt, .approval-card__change { font-size: 11.5px; color: var(--erya-text-secondary); }
 .inspector__header { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
 .inspector__kind { font-family: var(--erya-font-display); font-size: 14px; font-weight: 600; }
 .inspector__status { font-size: 11px; color: var(--erya-signal-amber); }
