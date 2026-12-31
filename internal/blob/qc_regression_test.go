@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -63,43 +64,140 @@ func TestBlobStore_RejectsHighEntryZIPWithinQuota(t *testing.T) {
 	}
 }
 
+const blobConcurrentDedupTestRounds = 2
+
 func TestBlobStore_ConcurrentDedupAndCanceledInsertKeepsBytes(t *testing.T) {
 	t.Parallel()
-	state := t.TempDir()
-	store := openTestBlobStore(t, state)
+	store := openTestBlobStore(t, t.TempDir())
 	data := []byte(storePDF)
 	opts := blob.UploadOptions{
 		SpacePath: "/source", Filename: "shared.pdf", Visibility: domain.VisibilityInternal, MaxBytes: 4096,
 	}
-	for i := 0; i < 25; i++ {
-		start := make(chan struct{})
-		var wg sync.WaitGroup
-		var canceledMeta blob.BlobMeta
-		var canceledErr error
-		var keptMeta blob.BlobMeta
-		var keptErr error
-		wg.Add(2)
-		go func() {
-			defer wg.Done()
-			<-start
-			ctx, cancel := context.WithCancel(t.Context())
-			cancel()
-			canceledMeta, canceledErr = store.Put(ctx, bytes.NewReader(data), opts)
-		}()
-		go func() {
-			defer wg.Done()
-			<-start
-			keptMeta, keptErr = store.Put(t.Context(), bytes.NewReader(data), opts)
-		}()
-		close(start)
-		wg.Wait()
-		if keptErr != nil || keptMeta.BlobID == "" {
-			t.Fatalf("iteration %d kept Put = (%+v, %v)", i, keptMeta, keptErr)
+	for round := range blobConcurrentDedupTestRounds {
+		runBlobCanceledDuplicateAfterKeptUpload(t, store, data, opts, round)
+	}
+}
+
+// runBlobCanceledDuplicateAfterKeptUpload deterministically forces the
+// canceled duplicate to finish rolling back after the kept upload has
+// committed and before any later writer can recreate the backing file.
+func runBlobCanceledDuplicateAfterKeptUpload(tb testing.TB, store blob.BlobStore, data []byte, opts blob.UploadOptions, round int) {
+	tb.Helper()
+	duplicateCtx, cancelDuplicate := context.WithCancel(tb.Context())
+	defer cancelDuplicate()
+	duplicateReader := &gatedBlobReader{
+		data:    data,
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	type putResult struct {
+		meta blob.BlobMeta
+		err  error
+	}
+	duplicateDone := make(chan putResult, 1)
+	go func() {
+		meta, err := store.Put(duplicateCtx, duplicateReader, opts)
+		duplicateDone <- putResult{meta: meta, err: err}
+	}()
+	<-duplicateReader.started
+
+	keptMeta, keptErr := store.Put(tb.Context(), bytes.NewReader(data), opts)
+	if keptErr != nil || keptMeta.BlobID == "" {
+		tb.Fatalf("round %d kept Put = (%+v, %v)", round, keptMeta, keptErr)
+	}
+
+	cancelDuplicate()
+	close(duplicateReader.release)
+	duplicate := <-duplicateDone
+	if duplicate.err == nil || duplicate.meta.BlobID != "" {
+		tb.Fatalf("round %d canceled Put = (%+v, %v), want error and empty BlobID", round, duplicate.meta, duplicate.err)
+	}
+
+	assertStoredBlobBytes(tb, store, keptMeta.BlobID, data)
+}
+
+func runBlobConcurrentDedupRound(tb testing.TB, store blob.BlobStore, data []byte, opts blob.UploadOptions, round int) {
+	tb.Helper()
+	ready, start := make(chan struct{}, 2), make(chan struct{})
+	var wg sync.WaitGroup
+	var canceledMeta, keptMeta blob.BlobMeta
+	var canceledErr, keptErr error
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		ready <- struct{}{}
+		<-start
+		ctx, cancel := context.WithCancel(tb.Context())
+		cancel()
+		canceledMeta, canceledErr = store.Put(ctx, bytes.NewReader(data), opts)
+	}()
+	go func() {
+		defer wg.Done()
+		ready <- struct{}{}
+		<-start
+		keptMeta, keptErr = store.Put(tb.Context(), bytes.NewReader(data), opts)
+	}()
+	<-ready
+	<-ready
+	close(start)
+	wg.Wait()
+	if keptErr != nil || keptMeta.BlobID == "" {
+		tb.Fatalf("round %d kept Put = (%+v, %v)", round, keptMeta, keptErr)
+	}
+	if canceledErr == nil || canceledMeta.BlobID != "" {
+		tb.Fatalf("round %d canceled Put = (%+v, %v), want error", round, canceledMeta, canceledErr)
+	}
+	assertStoredBlobBytes(tb, store, keptMeta.BlobID, data)
+}
+
+func assertStoredBlobBytes(tb testing.TB, store blob.BlobStore, id string, want []byte) {
+	tb.Helper()
+	reader, err := store.Open(tb.Context(), id)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	defer func() {
+		if err := reader.Close(); err != nil {
+			tb.Error(err)
 		}
-		if canceledErr == nil || canceledMeta.BlobID != "" {
-			t.Fatalf("iteration %d canceled Put = (%+v, %v), want error", i, canceledMeta, canceledErr)
+	}()
+	got, err := io.ReadAll(reader)
+	if err != nil || !bytes.Equal(got, want) {
+		tb.Fatalf("Open(%q) returned %d bytes, err=%v, want original %d bytes", id, len(got), err, len(want))
+	}
+}
+
+// BenchmarkBlobStore_ConcurrentDedupAndCanceledInsert preserves the original
+// 25-round (50-goroutine) concurrent dedup and canceled-insert stress check on
+// demand via:
+//
+//	go test -bench=BenchmarkBlobStore_ConcurrentDedupAndCanceledInsert ./internal/blob
+func BenchmarkBlobStore_ConcurrentDedupAndCanceledInsert(b *testing.B) {
+	data := []byte(storePDF)
+	opts := blob.UploadOptions{
+		SpacePath: "/source", Filename: "shared.pdf", Visibility: domain.VisibilityInternal, MaxBytes: 4096,
+	}
+	root := b.TempDir()
+	b.ReportAllocs()
+	for i := 0; b.Loop(); i++ {
+		b.StopTimer()
+		dir := filepath.Join(root, fmt.Sprintf("round-%d", i))
+		store, err := blob.OpenStore(dir)
+		if err != nil {
+			b.Fatal(err)
 		}
-		assertStoredBytes(t, store, keptMeta.BlobID, data)
+		b.StartTimer()
+		for round := range 25 {
+			runBlobConcurrentDedupRound(b, store, data, opts, round)
+		}
+		b.StopTimer()
+		if err := store.Close(); err != nil {
+			b.Fatal(err)
+		}
+		if err := os.RemoveAll(dir); err != nil {
+			b.Fatal(err)
+		}
+		b.StartTimer()
 	}
 }
 

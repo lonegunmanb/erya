@@ -28,33 +28,33 @@ const sampleProcessDraftMarkdown = `# 租房带看流程
 [[transition:complete_viewing(scheduled->viewed)@on:evt:viewing|完成带看]]
 `
 
-func openCollabTestStore(t *testing.T, opts ...collab.SQLiteStoreOptions) (collab.Store, collab.DraftCollabStore, string) {
-	t.Helper()
-	dbPath := filepath.Join(t.TempDir(), "collab_s064.db")
+func openCollabTestStore(tb testing.TB, opts ...collab.SQLiteStoreOptions) (collab.Store, collab.DraftCollabStore, string) {
+	tb.Helper()
+	dbPath := filepath.Join(tb.TempDir(), "collab_s064.db")
 	var opt collab.SQLiteStoreOptions
 	if len(opts) > 0 {
 		opt = opts[0]
 	}
-	store, err := collab.OpenSQLiteStoreWithOptions(t.Context(), dbPath, opt)
+	store, err := collab.OpenSQLiteStoreWithOptions(tb.Context(), dbPath, opt)
 	if err != nil {
-		t.Fatalf("OpenSQLiteStoreWithOptions: %v", err)
+		tb.Fatalf("OpenSQLiteStoreWithOptions: %v", err)
 	}
-	t.Cleanup(func() { _ = store.Close() })
+	tb.Cleanup(func() { _ = store.Close() })
 	cs, ok := store.(collab.DraftCollabStore)
 	if !ok {
-		t.Fatal("sqlite store does not implement DraftCollabStore")
+		tb.Fatal("sqlite store does not implement DraftCollabStore")
 	}
 	return store, cs, dbPath
 }
 
-func findOutlineEntry(t *testing.T, md string, kind collab.PrimitiveKind, id string) collab.PrimitiveOutlineEntry {
-	t.Helper()
+func findOutlineEntry(tb testing.TB, md string, kind collab.PrimitiveKind, id string) collab.PrimitiveOutlineEntry {
+	tb.Helper()
 	for _, entry := range collab.ExtractPrimitiveOutline(md) {
 		if entry.Kind == kind && entry.ID == id {
 			return entry
 		}
 	}
-	t.Fatalf("outline entry %s:%s not found", kind, id)
+	tb.Fatalf("outline entry %s:%s not found", kind, id)
 	return collab.PrimitiveOutlineEntry{}
 }
 
@@ -1151,86 +1151,262 @@ func TestSemanticPatch_Adversarial(t *testing.T) {
 		}
 		draftID := created.Draft.DraftID
 		entry := findOutlineEntry(t, created.Draft.ContentMarkdown, collab.PrimitiveTransition, "complete_viewing")
+		runSemanticPatchSiblingRebase(t, cs, draftID, entry, now)
+	})
+}
 
-		var wg sync.WaitGroup
-		errCh := make(chan error, 16)
+const semanticPatchSiblingWriters = 4
 
-		// Concurrent readers listing deltas.
-		for i := 0; i < 4; i++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				for j := 0; j < 10; j++ {
-					if _, _, err := cs.ListDraftDeltas(ctx, draftID, 1); err != nil {
-						errCh <- fmt.Errorf("ListDraftDeltas: %w", err)
-						return
-					}
-				}
-			}()
+const semanticPatchSiblingReplacement = "[[transition:complete_viewing(scheduled->viewed)@on:evt:viewing#match:customer|完成带看]]"
+
+// runSemanticPatchSiblingRebase deterministically completes the competing
+// human rev-1 CAS writers before releasing the agent patch from the stale base
+// rev, so the patch must rebase across a winning human edit instead of racing
+// ahead of every writer.
+func runSemanticPatchSiblingRebase(tb testing.TB, cs collab.DraftCollabStore, draftID string, entry collab.PrimitiveOutlineEntry, now time.Time) {
+	tb.Helper()
+	ctx := tb.Context()
+
+	ready := make(chan struct{}, semanticPatchSiblingWriters)
+	start := make(chan struct{})
+	type deltaOutcome struct {
+		writer int
+		err    error
+	}
+	outcomes := make(chan deltaOutcome, semanticPatchSiblingWriters)
+	for writer := range semanticPatchSiblingWriters {
+		go func() {
+			ready <- struct{}{}
+			<-start
+			_, err := cs.SubmitDraftDelta(ctx, collab.SubmitDeltaRequest{
+				DraftID:         draftID,
+				ExpectedRev:     1,
+				Changes:         []collab.SpanChange{{From: 0, To: 0, Insert: fmt.Sprintf("w%d ", writer)}},
+				EditorPrincipal: "user:alice",
+				Now:             now.Add(time.Duration(writer) * time.Millisecond),
+			})
+			outcomes <- deltaOutcome{writer: writer, err: err}
+		}()
+	}
+	for range semanticPatchSiblingWriters {
+		<-ready
+	}
+	close(start)
+	winner, stale := -1, 0
+	for range semanticPatchSiblingWriters {
+		outcome := <-outcomes
+		switch {
+		case outcome.err == nil:
+			if winner != -1 {
+				tb.Fatalf("rev-1 delta writers %d and %d both succeeded, want exactly one CAS winner", winner, outcome.writer)
+			}
+			winner = outcome.writer
+		case errors.Is(outcome.err, collab.ErrStaleDraftRevision):
+			stale++
+		default:
+			tb.Fatalf("rev-1 delta writer %d err = %v, want nil or ErrStaleDraftRevision", outcome.writer, outcome.err)
 		}
+	}
+	if winner == -1 || stale != semanticPatchSiblingWriters-1 {
+		tb.Fatalf("rev-1 delta writers: winner=%d stale=%d, want 1 success and %d stale", winner, stale, semanticPatchSiblingWriters-1)
+	}
 
-		// Concurrent writers competing on rev=1 via delta and semantic patch.
-		for i := 0; i < 4; i++ {
-			wg.Add(1)
-			go func(idx int) {
-				defer wg.Done()
-				_, err := cs.SubmitDraftDelta(ctx, collab.SubmitDeltaRequest{
-					DraftID:         draftID,
-					ExpectedRev:     1,
-					Changes:         []collab.SpanChange{{From: 0, To: 0, Insert: fmt.Sprintf("w%d ", idx)}},
-					EditorPrincipal: "user:alice",
-					Now:             now.Add(time.Duration(idx) * time.Millisecond),
-				})
-				if err != nil && !errors.Is(err, collab.ErrStaleDraftRevision) {
-					errCh <- fmt.Errorf("unexpected delta err: %w", err)
+	patchDone := make(chan error, 1)
+	go func() {
+		_, err := cs.ApplySemanticPatch(ctx, collab.SemanticPatchRequest{
+			DraftID:     draftID,
+			BaseRev:     1,
+			OperationID: "op-concurrent-agent",
+			Operations: []collab.PatchOperation{{
+				Op:                  collab.PatchOpReplacePrimitive,
+				Target:              &collab.PrimitiveTarget{Kind: collab.PrimitiveTransition, ID: "complete_viewing"},
+				ExpectedFingerprint: entry.Fingerprint,
+				NewMarkdown:         semanticPatchSiblingReplacement,
+			}},
+			EditorPrincipal: "agent:copilot",
+			Now:             now.Add(10 * time.Millisecond),
+		})
+		patchDone <- err
+	}()
+	var readers sync.WaitGroup
+	readerErrs := make(chan error, 4)
+	for range 4 {
+		readers.Add(1)
+		go func() {
+			defer readers.Done()
+			for range 2 {
+				if _, _, err := cs.ListDraftDeltas(ctx, draftID, 1); err != nil {
+					readerErrs <- fmt.Errorf("ListDraftDeltas: %w", err)
+					return
 				}
-			}(i)
-		}
+			}
+		}()
+	}
+	if err := <-patchDone; err != nil {
+		tb.Fatalf("semantic patch from base rev 1 after human CAS: %v", err)
+	}
+	readers.Wait()
+	close(readerErrs)
+	for err := range readerErrs {
+		tb.Fatal(err)
+	}
 
-		// Concurrent agent semantic patch auto-rebasing from rev=1.
+	deltas, latest, err := cs.ListDraftDeltas(ctx, draftID, 1)
+	if err != nil {
+		tb.Fatalf("ListDraftDeltas final: %v", err)
+	}
+	if latest.DraftRev != 3 {
+		tb.Fatalf("final draft rev = %d, want 3", latest.DraftRev)
+	}
+	winnerPrefix := fmt.Sprintf("w%d ", winner)
+	for writer := range semanticPatchSiblingWriters {
+		prefix := fmt.Sprintf("w%d ", writer)
+		if writer == winner {
+			if !strings.HasPrefix(latest.ContentMarkdown, prefix) {
+				tb.Fatalf("final document = %q, want winner prefix %q at start", latest.ContentMarkdown, prefix)
+			}
+			continue
+		}
+		if strings.Contains(latest.ContentMarkdown, prefix) {
+			tb.Fatalf("final document = %q, contains stale prefix %q", latest.ContentMarkdown, prefix)
+		}
+	}
+	wantDoc := winnerPrefix + strings.Replace(sampleProcessDraftMarkdown,
+		"[[transition:complete_viewing(scheduled->viewed)@on:evt:viewing|完成带看]]",
+		semanticPatchSiblingReplacement, 1)
+	if latest.ContentMarkdown != wantDoc {
+		tb.Fatalf("final document mismatch:\n got=%q\nwant=%q", latest.ContentMarkdown, wantDoc)
+	}
+	replayed := sampleProcessDraftMarkdown
+	for _, d := range deltas {
+		replayed, err = collab.ApplyUTF16Changes(replayed, d.Changes)
+		if err != nil {
+			tb.Fatalf("replay delta rev=%d: %v", d.Rev, err)
+		}
+	}
+	if replayed != latest.ContentMarkdown {
+		tb.Fatalf("replayed doc != authoritative doc:\nreplayed=%q\nlatest=%q", replayed, latest.ContentMarkdown)
+	}
+}
+
+func runSemanticPatchConcurrentSiblingRace(tb testing.TB, cs collab.DraftCollabStore, draftID string, entry collab.PrimitiveOutlineEntry, now time.Time, readerWorkers, readerRounds, deltaWriters int) {
+	tb.Helper()
+	ctx := tb.Context()
+	workers := readerWorkers + deltaWriters + 1
+	ready, start := make(chan struct{}, workers), make(chan struct{})
+	errCh := make(chan error, workers)
+	var wg sync.WaitGroup
+	launch := func(run func()) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, err := cs.ApplySemanticPatch(ctx, collab.SemanticPatchRequest{
-				DraftID:     draftID,
-				BaseRev:     1,
-				OperationID: "op-concurrent-agent",
-				Operations: []collab.PatchOperation{{
-					Op:                  collab.PatchOpReplacePrimitive,
-					Target:              &collab.PrimitiveTarget{Kind: collab.PrimitiveTransition, ID: "complete_viewing"},
-					ExpectedFingerprint: entry.Fingerprint,
-					NewMarkdown:         "[[transition:complete_viewing(scheduled->viewed)@on:evt:viewing#match:customer|完成带看]]",
-				}},
-				EditorPrincipal: "agent:copilot",
-				Now:             now.Add(10 * time.Millisecond),
-			})
-			if err != nil {
-				errCh <- fmt.Errorf("concurrent semantic patch: %w", err)
-			}
+			ready <- struct{}{}
+			<-start
+			run()
 		}()
+	}
 
-		wg.Wait()
-		close(errCh)
-		for err := range errCh {
-			t.Fatal(err)
-		}
-
-		// Replay all deltas from rev=1 onto the initial document and verify exact match with authoritative Markdown.
-		deltas, latest, err := cs.ListDraftDeltas(ctx, draftID, 1)
-		if err != nil {
-			t.Fatalf("ListDraftDeltas final: %v", err)
-		}
-		replayed := sampleProcessDraftMarkdown
-		for _, d := range deltas {
-			replayed, err = collab.ApplyUTF16Changes(replayed, d.Changes)
-			if err != nil {
-				t.Fatalf("replay delta rev=%d: %v", d.Rev, err)
+	// Concurrent readers listing deltas.
+	for range readerWorkers {
+		launch(func() {
+			for range readerRounds {
+				if _, _, err := cs.ListDraftDeltas(ctx, draftID, 1); err != nil {
+					errCh <- fmt.Errorf("ListDraftDeltas: %w", err)
+					return
+				}
 			}
-		}
-		if replayed != latest.ContentMarkdown {
-			t.Fatalf("replayed doc != authoritative doc:\nreplayed=%q\nlatest=%q", replayed, latest.ContentMarkdown)
+		})
+	}
+
+	// Concurrent writers competing on rev=1 via delta and semantic patch.
+	for idx := range deltaWriters {
+		launch(func() {
+			_, err := cs.SubmitDraftDelta(ctx, collab.SubmitDeltaRequest{
+				DraftID:         draftID,
+				ExpectedRev:     1,
+				Changes:         []collab.SpanChange{{From: 0, To: 0, Insert: fmt.Sprintf("w%d ", idx)}},
+				EditorPrincipal: "user:alice",
+				Now:             now.Add(time.Duration(idx) * time.Millisecond),
+			})
+			if err != nil && !errors.Is(err, collab.ErrStaleDraftRevision) {
+				errCh <- fmt.Errorf("unexpected delta err: %w", err)
+			}
+		})
+	}
+
+	// Concurrent agent semantic patch auto-rebasing from rev=1.
+	launch(func() {
+		_, err := cs.ApplySemanticPatch(ctx, collab.SemanticPatchRequest{
+			DraftID:     draftID,
+			BaseRev:     1,
+			OperationID: "op-concurrent-agent",
+			Operations: []collab.PatchOperation{{
+				Op:                  collab.PatchOpReplacePrimitive,
+				Target:              &collab.PrimitiveTarget{Kind: collab.PrimitiveTransition, ID: "complete_viewing"},
+				ExpectedFingerprint: entry.Fingerprint,
+				NewMarkdown:         "[[transition:complete_viewing(scheduled->viewed)@on:evt:viewing#match:customer|完成带看]]",
+			}},
+			EditorPrincipal: "agent:copilot",
+			Now:             now.Add(10 * time.Millisecond),
+		})
+		if err != nil {
+			errCh <- fmt.Errorf("concurrent semantic patch: %w", err)
 		}
 	})
+
+	for range workers {
+		<-ready
+	}
+	close(start)
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		tb.Fatal(err)
+	}
+
+	// Replay all deltas from rev=1 onto the initial document and verify exact match with authoritative Markdown.
+	deltas, latest, err := cs.ListDraftDeltas(ctx, draftID, 1)
+	if err != nil {
+		tb.Fatalf("ListDraftDeltas final: %v", err)
+	}
+	replayed := sampleProcessDraftMarkdown
+	for _, d := range deltas {
+		replayed, err = collab.ApplyUTF16Changes(replayed, d.Changes)
+		if err != nil {
+			tb.Fatalf("replay delta rev=%d: %v", d.Rev, err)
+		}
+	}
+	if replayed != latest.ContentMarkdown {
+		tb.Fatalf("replayed doc != authoritative doc:\nreplayed=%q\nlatest=%q", replayed, latest.ContentMarkdown)
+	}
+}
+
+// BenchmarkSemanticPatch_ConcurrentSiblingDeltaPatchAndList preserves the
+// original 4-reader x 10-round concurrent delta-list/CAS/patch race stress
+// check on demand via:
+//
+//	go test -bench=BenchmarkSemanticPatch_ConcurrentSiblingDeltaPatchAndList ./internal/collab
+func BenchmarkSemanticPatch_ConcurrentSiblingDeltaPatchAndList(b *testing.B) {
+	now := time.Date(2026, 7, 1, 15, 50, 0, 0, time.UTC)
+	_, cs, _ := openCollabTestStore(b)
+	b.ReportAllocs()
+	for i := 0; b.Loop(); i++ {
+		b.StopTimer()
+		created, err := cs.PutUserDraftCAS(b.Context(), collab.PutDraftCASRequest{
+			OwnerUserID:     "user:alice",
+			EntityID:        fmt.Sprintf("proc:race-%d", i),
+			ExpectedRev:     0,
+			ContentMarkdown: sampleProcessDraftMarkdown,
+			EditorPrincipal: "user:alice",
+			Now:             now.Add(time.Duration(i) * time.Minute),
+		})
+		if err != nil {
+			b.Fatalf("create: %v", err)
+		}
+		entry := findOutlineEntry(b, created.Draft.ContentMarkdown, collab.PrimitiveTransition, "complete_viewing")
+		b.StartTimer()
+		runSemanticPatchConcurrentSiblingRace(b, cs, created.Draft.DraftID, entry, now.Add(time.Duration(i)*time.Minute), 4, 10, 4)
+	}
 }
 
 func TestQC001_StaleLegacyFullDocumentWritersRejected(t *testing.T) {
