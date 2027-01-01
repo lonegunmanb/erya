@@ -3,8 +3,11 @@ import { computed, inject, onBeforeUnmount, ref, watch } from 'vue'
 import { routerKey } from 'vue-router'
 import type { OverlayApi, OverlayMeta } from '../../api/overlay'
 import { HttpOverlayApi } from '../../api/overlay'
+import type { IngestApi } from '../../api/ingest'
+import type { BlobMeta, BlobUploadOptions } from '../../api/wiki'
 import * as overlayStore from '../../stores/overlay'
 import { setSelectedSpacePath } from '../../stores/workspace'
+import OverlayIngestModal from './OverlayIngestModal.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -16,6 +19,8 @@ const props = withDefaults(
 
 const router = inject(routerKey, null)
 const injectedOverlayApi = inject<OverlayApi | null>('overlayApi', null)
+const injectedWikiApi = inject<{ uploadBlob?: (file: File | Blob, options: BlobUploadOptions) => Promise<BlobMeta> } | null>('wikiApi', null)
+const injectedIngestApi = inject<IngestApi | null>('ingestApi', null)
 let fallbackOverlayApi: OverlayApi | null = null
 
 function overlayApi(): OverlayApi {
@@ -47,8 +52,10 @@ const activeFilter = ref<OverlayFilter>('all')
 const loading = ref(false)
 const error = ref('')
 const unavailable = ref(false)
+const ingestModalOpen = ref(false)
 let requestSeq = 0
 let disposed = false
+let ingestListShared = false
 
 function normalizeStatus(status: unknown): string {
   return typeof status === 'string' ? status.toUpperCase() : ''
@@ -182,6 +189,31 @@ function handleCreate(): void {
   overlayStore.openCreateOverlayModal(props.spacePath)
 }
 
+function openIngestModal(): void {
+  ingestModalOpen.value = true
+}
+
+function handleIngestCompleted(): void {
+  if (ingestListShared) {
+    ingestListShared = false
+    return
+  }
+  void loadOverlays()
+}
+
+function handleIngestOverlaysRefreshed(payload: { spacePath: string; overlays: unknown[] }): void {
+  if (payload.spacePath !== props.spacePath) return
+  overlays.value = Array.isArray(payload.overlays) ? (payload.overlays as OverlayMeta[]) : []
+  loading.value = false
+  error.value = ''
+  unavailable.value = false
+  ingestListShared = true
+}
+
+function handleIngestOpenGraph(): void {
+  ingestModalOpen.value = false
+}
+
 function enterGraph(item: OverlayMeta): void {
   if (!router) return
   const spacePath = stringField(item, 'space_path') || props.spacePath
@@ -212,6 +244,7 @@ watch(
   () => props.spacePath,
   () => {
     activeFilter.value = 'all'
+    ingestModalOpen.value = false
     void loadOverlays()
   },
   { immediate: true },
@@ -238,14 +271,24 @@ onBeforeUnmount(() => {
           @click="activeFilter = filter.key"
         >{{ filter.label }} ({{ counts[filter.key] }})</button>
       </div>
-      <button
-        type="button"
-        class="overlay-btn overlay-btn--primary"
-        data-testid="create-overlay-button"
-        @click="handleCreate"
-      >
-        + 在此目录新建描图纸
-      </button>
+      <div class="overlay-pane__actions">
+        <button
+          type="button"
+          class="overlay-btn overlay-btn--ice"
+          data-testid="ingest-overlay-button"
+          @click="openIngestModal"
+        >
+          ⬆ 从文档/外链编译描图
+        </button>
+        <button
+          type="button"
+          class="overlay-btn overlay-btn--primary"
+          data-testid="create-overlay-button"
+          @click="handleCreate"
+        >
+          + 在此目录新建描图纸
+        </button>
+      </div>
     </header>
 
     <div v-if="loading" class="overlay-pane__state" data-testid="overlay-loading">
@@ -371,6 +414,19 @@ onBeforeUnmount(() => {
         </div>
       </article>
     </div>
+
+    <OverlayIngestModal
+      v-if="ingestModalOpen"
+      :open="ingestModalOpen"
+      :space-path="spacePath"
+      :overlay-api="overlayApi()"
+      :wiki-api="injectedWikiApi"
+      :ingest-api="injectedIngestApi"
+      @close="ingestModalOpen = false"
+      @completed="handleIngestCompleted"
+      @overlays-refreshed="handleIngestOverlaysRefreshed"
+      @open-graph="handleIngestOpenGraph"
+    />
   </section>
 </template>
 
@@ -406,6 +462,13 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 6px;
+  flex-wrap: wrap;
+}
+
+.overlay-pane__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   flex-wrap: wrap;
 }
 

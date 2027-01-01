@@ -391,6 +391,8 @@ describe('Stage 8 Overlay Inbox and four-screen E2E (Slice 102)', () => {
     await wrapper.get('[data-testid="overlay-approval-comment"]').setValue('已核对并批准')
     await wrapper.get('[data-testid="overlay-apply-button"]').trigger('click')
     await flushPromises()
+    await wrapper.get('[data-testid="overlay-apply-confirm-accept"]').trigger('click')
+    await flushPromises()
 
     expect(backend.api.applyOverlay).toHaveBeenCalledWith('ov-8f2a1c', {
       expected_overlay_rev: 3,
@@ -684,6 +686,8 @@ describe('Stage 8 Overlay Inbox and four-screen E2E (Slice 102)', () => {
     await inboxWrapper.get('[data-testid="overlay-approval-comment"]').setValue('已核对 10-K/A 并批准')
     await inboxWrapper.get('[data-testid="overlay-apply-button"]').trigger('click')
     await flushPromises()
+    await inboxWrapper.get('[data-testid="overlay-apply-confirm-accept"]').trigger('click')
+    await flushPromises()
 
     expect(backend.api.applyOverlay).toHaveBeenLastCalledWith('ov-8f2a1c', {
       expected_overlay_rev: 3,
@@ -693,6 +697,8 @@ describe('Stage 8 Overlay Inbox and four-screen E2E (Slice 102)', () => {
     expect(inboxWrapper.get('[data-testid="overlay-apply-button"]').text()).toContain('(校验 v4)')
 
     await inboxWrapper.get('[data-testid="overlay-apply-button"]').trigger('click')
+    await flushPromises()
+    await inboxWrapper.get('[data-testid="overlay-apply-confirm-accept"]').trigger('click')
     await flushPromises()
     expect(backend.api.applyOverlay).toHaveBeenLastCalledWith('ov-8f2a1c', {
       expected_overlay_rev: 4,
@@ -739,7 +745,7 @@ describe('Stage 8 Overlay Inbox and four-screen E2E (Slice 102)', () => {
     await forbidden.get('[data-testid="overlay-apply-button"]').trigger('click')
     await flushPromises()
 
-    expect(forbidden.get('[data-testid="overlay-review-required"]').text()).toContain('fail-closed')
+    expect(forbidden.get('[data-testid="overlay-review-required"]').text()).toContain('保守策略')
     expect(forbidden.get('[data-testid="overlay-action-error"]').text()).toContain('只读核查模式')
     expect(forbidden.get('[data-testid="overlay-apply-button"]').attributes('disabled')).toBeDefined()
     expect(forbidden.get('[data-testid="overlay-discard-button"]').attributes('disabled')).toBeDefined()
