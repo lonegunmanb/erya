@@ -13,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/lonegunmanb/erya/internal/actor/catalog"
 	"github.com/lonegunmanb/erya/internal/blob"
+	"github.com/lonegunmanb/erya/internal/collab"
 	"github.com/lonegunmanb/erya/internal/domain"
 	"github.com/lonegunmanb/erya/internal/protocol"
 )
@@ -316,6 +317,10 @@ func (h *blobHandlers) authorizeUpload(
 		WriteError(w, http.StatusBadRequest, "INVALID_INPUT", "invalid space path")
 		return authorizedUpload{}, err
 	}
+	if err := enforceDelegationSpaceScope(r, norm, string(collab.DelegationScopeDraftWrite)); err != nil {
+		writeDelegationForbidden(w)
+		return authorizedUpload{}, err
+	}
 	snap, err := h.client.GetCatalogSnapshotPreservingArchived(r.Context(), catalog.GetCatalogReq{Caller: &principal})
 	if err != nil {
 		writeInternalError(w)
@@ -555,6 +560,10 @@ func (h *blobHandlers) authorizedMeta(
 			return blob.BlobMeta{}, false
 		}
 		writeInternalError(w)
+		return blob.BlobMeta{}, false
+	}
+	if err := enforceDelegationSpaceScope(r, meta.SpacePath, string(collab.DelegationScopeDraftRead)); err != nil {
+		writeDelegationForbidden(w)
 		return blob.BlobMeta{}, false
 	}
 	snap, err := h.client.GetCatalogSnapshotPreservingArchived(r.Context(), catalog.GetCatalogReq{Caller: &principal})

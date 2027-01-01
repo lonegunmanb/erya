@@ -214,6 +214,7 @@ func registerGlobalFlags(root *cobra.Command) {
 	flags.String("batch-id", "", "caller batch id (env ERYA_BATCH_ID)")
 	flags.String("token", "", "bearer token for authenticated servers (env ERYA_TOKEN)")
 	flags.String("delegation-token", "", "delegation credential token")
+	flags.String("state-dir", "", "server state directory used to locate server.token (env ERYA_STATE_DIR)")
 	flags.Bool("json", false, "render output as JSON (env ERYA_JSON)")
 	flags.Duration("timeout", DefaultTimeout, "HTTP request timeout (env ERYA_TIMEOUT)")
 }

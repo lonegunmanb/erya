@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -112,8 +111,8 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	apiAuth := mcpDelegationAwareAuthenticator(opts.Authenticator, delegationStore, opts.Now)
-	router := newConfiguredRouter()
+	apiAuth := newRestDelegationAwareAuthenticator(opts.Authenticator, delegationStore, opts.Now)
+	router := newConfiguredRouter(restDelegationRouteGuard(delegationStore, opts.Now))
 	router.Route("/api/v1", func(r chi.Router) {
 		r.Group(func(r chi.Router) {
 			r.Use(PrincipalOrReadOnlySessionMiddleware(apiAuth, sessions))
@@ -125,7 +124,7 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 			r.Use(PrincipalMiddleware(apiAuth))
 			r.Use(DelegationMiddleware(delegationStore, opts.Now))
 			registerCoreAPIRoutes(r, handlers, spaces, archive, graph, events, searchHandlers, inbox, spawnSaga)
-			registerV2AndCollabRoutes(r, v2, sessionHandlers, blobHandlers, wiki, draftAuthz, draftCollab, replay, spawnSaga, spawnGov)
+			registerV2AndCollabRoutes(r, client, v2, sessionHandlers, blobHandlers, wiki, draftAuthz, draftCollab, replay, spawnSaga, spawnGov)
 			registerOverlayRoutes(r, overlayHandlers)
 			registerURIRoutes(r, uriResolver, jsonldExporter)
 		})
@@ -171,8 +170,9 @@ func resolveOverlayStore(opts Options) collab.OverlayStore {
 	return nil
 }
 
-func newConfiguredRouter() chi.Router {
+func newConfiguredRouter(middlewares ...func(http.Handler) http.Handler) chi.Router {
 	router := chi.NewRouter()
+	router.Use(middlewares...)
 	configureWebUI(router)
 	router.Get("/healthz", handleHealthz)
 	return router
@@ -224,7 +224,7 @@ func registerCoreAPIRoutes(
 	inbox *inboxHandlers,
 	spawnSaga *SpawnSagaCoordinator,
 ) {
-	r.Get("/catalog", spawnSaga.wrapGetCatalog(handlers.handleGetCatalog))
+	r.Get("/catalog", spawnSaga.wrapGetCatalog(wrapDelegationScopedCatalog(handlers.handleGetCatalog)))
 	r.Post("/spaces", handlers.handleCreateSpace)
 	r.Post("/spaces/archive", archive.handleArchiveSpace)
 	r.Post("/entities/archive", archive.handleArchiveEntities)
@@ -241,11 +241,11 @@ func registerCoreAPIRoutes(
 	r.Post("/spaces/pending/{pendingID}/comments/{commentID}/resolve", inbox.handleResolveComment)
 	r.Get("/inbox", inbox.handleInbox)
 	r.Post("/spaces/rollback-bot", spaces.handleRollbackBot)
-	r.Post("/spaces/query", spaces.handleQuerySpace)
+	r.Post("/spaces/query", wrapDelegationScopedSpaceQuery(spaces.handleQuerySpace))
 	r.Post("/entities/preview", spawnSaga.wrapPreview(graph.handlePreview))
 	r.Get("/events/poll", events.handlePoll)
 	r.Get("/events/stream", events.handleStream)
-	r.Get("/search", searchHandlers.handleSearch)
+	r.Get("/search", wrapDelegationScopedSearch(searchHandlers.handleSearch))
 }
 
 func mountMCPServer(
@@ -286,6 +286,7 @@ func mountMCPServer(
 
 func registerV2AndCollabRoutes(
 	r chi.Router,
+	client *ActorClient,
 	v2 *v2Handlers,
 	sessionHandlers *sessionHandlers,
 	blobHandlers *blobHandlers,
@@ -322,7 +323,7 @@ func registerV2AndCollabRoutes(
 	r.Post("/wiki/proposals/{proposalID}/review", wiki.handleReviewProposal)
 	r.Get("/wiki/proposals/{proposalID}/spawn-preview", spawnGov.handleGetProposalSpawnPreview)
 	r.Post("/wiki/proposals/{proposalID}/repreview", spawnGov.handleRepreviewProposal)
-	r.Get("/wiki/{entityID}", spawnSaga.wrapEntityVisibility(draftAuthz.wrapGetWiki(wiki.handleGetWiki)))
+	r.Get("/wiki/{entityID}", spawnSaga.wrapEntityVisibility(wrapDelegationScopedWiki(client, draftAuthz.wrapGetWiki(wiki.handleGetWiki))))
 	r.Put("/wiki/{entityID}", draftAuthz.wrapPutWiki(wiki.handlePutWiki))
 	r.Post("/wiki/{entityID}/publish-draft", wiki.handlePublishDraft)
 	registerProcessPublishRoutes(r, wiki, replay, spawnSaga)
@@ -530,49 +531,6 @@ func mcpAuthMiddleware(
 
 type mcpInternalDelegationDispatchKey struct{}
 
-type delegationAwareAuthenticator struct {
-	base  PrincipalAuthenticator
-	store collab.DelegationStore
-	nowFn func() time.Time
-}
-
-func mcpDelegationAwareAuthenticator(
-	base PrincipalAuthenticator,
-	store collab.DelegationStore,
-	nowFn func() time.Time,
-) PrincipalAuthenticator {
-	if base == nil {
-		return nil
-	}
-	if nowFn == nil {
-		nowFn = func() time.Time { return time.Now().UTC() }
-	}
-	return &delegationAwareAuthenticator{base: base, store: store, nowFn: nowFn}
-}
-
-func (a *delegationAwareAuthenticator) Authenticate(r *http.Request) (protocol.CallerPrincipal, error) {
-	if ok, _ := r.Context().Value(mcpInternalDelegationDispatchKey{}).(bool); ok {
-		token := strings.TrimSpace(r.Header.Get(HeaderDelegationToken))
-		if token == "" || a.store == nil {
-			return protocol.CallerPrincipal{}, errors.New("server: delegation token required")
-		}
-		cred, err := a.store.VerifyDelegationToken(r.Context(), token, a.nowFn().UTC())
-		if err != nil {
-			return protocol.CallerPrincipal{}, err
-		}
-		principal := protocol.CallerPrincipal{
-			Kind:           protocol.PrincipalAgent,
-			IdentityID:     cred.AgentID,
-			OnBehalfOfUser: cred.OwnerUserID,
-		}
-		if err := principal.Validate(); err != nil {
-			return protocol.CallerPrincipal{}, err
-		}
-		return principal, nil
-	}
-	return a.base.Authenticate(r)
-}
-
 func extractMCPPersonalDelegation(r *http.Request, allowAnyBearer bool) (string, bool) {
 	if token := strings.TrimSpace(r.Header.Get(HeaderDelegationToken)); token != "" {
 		return token, true
@@ -717,60 +675,6 @@ func pollFormalEventUpdate(
 		return resp.Result.NextCursor, resp.Result.JournalEpoch, true
 	}
 	return cursor, resp.Result.JournalEpoch, false
-}
-
-func verifyDelegationOnlyToken(
-	ctx context.Context,
-	store collab.DelegationStore,
-	token string,
-	now time.Time,
-) (AuthContext, int, string, string) {
-	if store == nil {
-		return AuthContext{}, http.StatusUnauthorized, ErrCodeDelegationInvalid, "delegation store unavailable"
-	}
-	cred, err := store.VerifyDelegationToken(ctx, token, now)
-	if err != nil {
-		return AuthContext{}, http.StatusUnauthorized, delegationErrCode(err), delegationErrMessage(err)
-	}
-	principal := protocol.CallerPrincipal{
-		Kind:           protocol.PrincipalAgent,
-		IdentityID:     cred.AgentID,
-		OnBehalfOfUser: cred.OwnerUserID,
-	}
-	if err := principal.Validate(); err != nil {
-		return AuthContext{}, http.StatusUnauthorized, ErrCodeDelegationInvalid, "invalid delegation principal"
-	}
-	credCopy := cred
-	return AuthContext{
-		ActualPrincipal:        principal,
-		OwnerUserID:            cred.OwnerUserID,
-		DelegationID:           cred.DelegationID,
-		Delegation:             &credCopy,
-		DelegationTokenPresent: true,
-		Now:                    now,
-	}, 0, "", ""
-}
-
-func delegationErrCode(err error) string {
-	switch {
-	case errors.Is(err, collab.ErrDelegationRevoked):
-		return ErrCodeDelegationRevoked
-	case errors.Is(err, collab.ErrDelegationExpired):
-		return ErrCodeDelegationExpired
-	default:
-		return ErrCodeDelegationInvalid
-	}
-}
-
-func delegationErrMessage(err error) string {
-	switch {
-	case errors.Is(err, collab.ErrDelegationRevoked):
-		return "delegation credential revoked"
-	case errors.Is(err, collab.ErrDelegationExpired):
-		return "delegation credential expired"
-	default:
-		return "invalid delegation credential"
-	}
 }
 
 func cloneWithVerifiedAuthHeaders(r *http.Request, authCtx AuthContext) *http.Request {
