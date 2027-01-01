@@ -199,6 +199,12 @@ func (s *fakeDelegationStore) waitRevoked(t *testing.T, delegationID string, tim
 	}
 }
 
+func (s *fakeDelegationStore) revocationCount(delegationID string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.revoked[delegationID]
+}
+
 type fakeLease struct {
 	leaseID   string
 	appID     string
@@ -377,6 +383,20 @@ func (c *fakeTaskClient) setStatus(taskID string, status model.TaskStatus) {
 	c.mu.Lock()
 	c.statuses[taskID] = status
 	c.mu.Unlock()
+}
+
+// sweepTask models nib retention dropping a completed task so a later submit
+// for the same idempotency key is accepted as a fresh task incarnation.
+func (c *fakeTaskClient) sweepTask(taskID string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.specs, taskID)
+	delete(c.statuses, taskID)
+	delete(c.terminals, taskID)
+	delete(c.generations, taskID)
+	delete(c.controlVersions, taskID)
+	delete(c.leases, taskID)
+	delete(c.terminalNotify, taskID)
 }
 
 func (c *fakeTaskClient) setLease(taskID string, lease fakeLease) {
@@ -909,6 +929,179 @@ func TestIngestDispatcher_FreshDispatcherRecoversTerminalIdentity(t *testing.T) 
 			}
 		})
 	}
+}
+
+func TestIngestDispatcher_TerminalReplayCannotRevokeReplacement(t *testing.T) {
+	const (
+		firstDelegation  = "dlg-test-001"
+		secondDelegation = "dlg-test-002"
+		secondToken      = "erya_dlg_test_secret_token_002"
+	)
+
+	t.Run("warm_record", func(t *testing.T) {
+		store := newFakeDelegationStore()
+		client := newFakeTaskClient()
+		clock := time.Date(2027, 1, 2, 3, 4, 5, 0, time.UTC)
+		now := func() time.Time { return clock }
+		dispatcher := newRemoteDispatcherWithClient(client, DispatcherOptions{
+			Delegations: store,
+			ServerURL:   testServerURL,
+			Now:         now,
+		})
+		t.Cleanup(func() { _ = dispatcher.Close() })
+
+		first, err := dispatcher.SubmitIngest(context.Background(), validRemoteSpec())
+		if err != nil {
+			t.Fatalf("first SubmitIngest: %v", err)
+		}
+		firstSpec := client.submittedSpecs()[0]
+		firstOwner := firstSpec.Owner
+		if firstOwner.CorrelationID != firstDelegation {
+			t.Fatalf("first owner correlation = %q, want %q", firstOwner.CorrelationID, firstDelegation)
+		}
+		firstReceipt := task.TerminalReceipt{
+			TaskID:     first.TaskID,
+			Generation: 1,
+			Status:     model.TaskStatusSucceeded,
+		}
+		dispatcher.notifyTerminal(firstReceipt, firstOwner)
+		store.waitRevoked(t, firstDelegation, 3*time.Second)
+
+		// Model nib retention sweeping the completed task and local retention
+		// expiring the old record before the same key is submitted again.
+		client.sweepTask(first.TaskID)
+		clock = clock.Add(IngestDelegationTTL + time.Minute)
+		replacement, err := dispatcher.SubmitIngest(context.Background(), validRemoteSpec())
+		if err != nil {
+			t.Fatalf("replacement SubmitIngest: %v", err)
+		}
+		if replacement.TaskID != first.TaskID || replacement.Generation != first.Generation {
+			t.Fatalf("replacement handle = %+v, want reused task %s generation %d", replacement, first.TaskID, first.Generation)
+		}
+		replacementOwner := client.submittedSpecs()[1].Owner
+		if replacementOwner.CorrelationID != secondDelegation || replacementOwner.CorrelationID == firstOwner.CorrelationID {
+			t.Fatalf("replacement owner correlation = %q, want fresh %q", replacementOwner.CorrelationID, secondDelegation)
+		}
+		client.setStatus(replacement.TaskID, model.TaskStatusRunning)
+		if !store.tokenValid(secondToken, clock) {
+			t.Fatal("replacement credential was not valid before replay")
+		}
+
+		// Replay the first receipt with its original OwnerRef against the warm
+		// replacement record.
+		dispatcher.notifyTerminal(firstReceipt, firstOwner)
+		if !store.tokenValid(secondToken, clock) {
+			t.Fatal("replayed old receipt revoked the replacement credential")
+		}
+		if got := store.revocationCount(secondDelegation); got != 0 {
+			t.Fatalf("replayed old receipt revoked replacement %d time(s), want 0", got)
+		}
+		rec := dispatcher.record(replacement.TaskID)
+		if rec == nil || rec.terminal || rec.delegationID != secondDelegation {
+			t.Fatalf("replayed old receipt mutated replacement record: %+v", rec)
+		}
+
+		replacementReceipt := task.TerminalReceipt{
+			TaskID:     replacement.TaskID,
+			Generation: replacement.Generation,
+			Status:     model.TaskStatusSucceeded,
+		}
+		dispatcher.notifyTerminal(replacementReceipt, replacementOwner)
+		store.waitRevoked(t, secondDelegation, 3*time.Second)
+		dispatcher.notifyTerminal(replacementReceipt, replacementOwner)
+		time.Sleep(20 * time.Millisecond)
+		if got := store.revocationCount(secondDelegation); got != 1 {
+			t.Fatalf("replacement credential revoked %d time(s), want exactly 1", got)
+		}
+		if store.tokenValid(secondToken, clock) {
+			t.Fatal("replacement credential remained valid after its own terminal receipt")
+		}
+	})
+
+	t.Run("cold_snapshot", func(t *testing.T) {
+		store := newFakeDelegationStore()
+		client := newFakeTaskClient()
+		clock := time.Date(2027, 1, 2, 3, 4, 5, 0, time.UTC)
+		now := func() time.Time { return clock }
+		seed := newRemoteDispatcherWithClient(client, DispatcherOptions{
+			Delegations: store,
+			ServerURL:   testServerURL,
+			Now:         now,
+		})
+		first, err := seed.SubmitIngest(context.Background(), validRemoteSpec())
+		if err != nil {
+			t.Fatalf("first SubmitIngest: %v", err)
+		}
+		firstOwner := client.submittedSpecs()[0].Owner
+		if err := seed.Close(); err != nil {
+			t.Fatalf("close seed dispatcher: %v", err)
+		}
+		firstReceipt := task.TerminalReceipt{
+			TaskID:     first.TaskID,
+			Generation: 1,
+			Status:     model.TaskStatusSucceeded,
+		}
+		client.sweepTask(first.TaskID)
+		clock = clock.Add(IngestDelegationTTL + time.Minute)
+
+		submitter := newRemoteDispatcherWithClient(client, DispatcherOptions{
+			Delegations: store,
+			ServerURL:   testServerURL,
+			Now:         now,
+		})
+		replacement, err := submitter.SubmitIngest(context.Background(), validRemoteSpec())
+		if err != nil {
+			t.Fatalf("replacement SubmitIngest: %v", err)
+		}
+		replacementOwner := client.submittedSpecs()[1].Owner
+		if replacementOwner.CorrelationID != secondDelegation {
+			t.Fatalf("replacement owner correlation = %q, want %q", replacementOwner.CorrelationID, secondDelegation)
+		}
+		if err := submitter.Close(); err != nil {
+			t.Fatalf("close submitter dispatcher: %v", err)
+		}
+		client.setStatus(replacement.TaskID, model.TaskStatusRunning)
+
+		cold := newRemoteDispatcherWithClient(client, DispatcherOptions{
+			Delegations: store,
+			ServerURL:   testServerURL,
+			Now:         now,
+		})
+		t.Cleanup(func() { _ = cold.Close() })
+		if cold.record(replacement.TaskID) != nil {
+			t.Fatal("cold dispatcher unexpectedly had a warm replacement record")
+		}
+
+		cold.notifyTerminal(firstReceipt, firstOwner)
+		cold.wg.Wait()
+		if !store.tokenValid(secondToken, clock) {
+			t.Fatal("cold recovery promoted a running replacement snapshot and revoked its credential")
+		}
+		if got := store.revocationCount(secondDelegation); got != 0 {
+			t.Fatalf("cold replay revoked replacement %d time(s), want 0", got)
+		}
+		if cold.record(replacement.TaskID) != nil {
+			t.Fatal("cold replay adopted the running replacement task as terminal")
+		}
+
+		client.setTerminal(replacement.TaskID, model.TaskStatusSucceeded, "")
+		replacementReceipt := task.TerminalReceipt{
+			TaskID:     replacement.TaskID,
+			Generation: replacement.Generation,
+			Status:     model.TaskStatusSucceeded,
+		}
+		cold.notifyTerminal(replacementReceipt, replacementOwner)
+		store.waitRevoked(t, secondDelegation, 3*time.Second)
+		cold.wg.Wait()
+		cold.notifyTerminal(replacementReceipt, replacementOwner)
+		time.Sleep(20 * time.Millisecond)
+		if got := store.revocationCount(secondDelegation); got != 1 {
+			t.Fatalf("cold replacement credential revoked %d time(s), want exactly 1", got)
+		}
+		if store.tokenValid(secondToken, clock) {
+			t.Fatal("cold dispatcher left replacement credential valid after its own terminal receipt")
+		}
+	})
 }
 
 func TestIngestDispatcher_TerminalRevokeRetriesTransientStoreFailure(t *testing.T) {
