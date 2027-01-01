@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -18,10 +19,13 @@ import (
 	"time"
 
 	daprclient "github.com/dapr/go-sdk/client"
+	"github.com/lonegunmanb/erya/internal/actor/catalog"
 	"github.com/lonegunmanb/erya/internal/actorhost"
 	"github.com/lonegunmanb/erya/internal/blob"
 	"github.com/lonegunmanb/erya/internal/collab"
 	"github.com/lonegunmanb/erya/internal/daprhost"
+	"github.com/lonegunmanb/erya/internal/domain"
+	"github.com/lonegunmanb/erya/internal/ingest"
 	"github.com/lonegunmanb/erya/internal/protocol"
 	"github.com/lonegunmanb/erya/internal/relay"
 	"github.com/lonegunmanb/erya/internal/search"
@@ -64,6 +68,15 @@ const (
 	envServerTLSKey            = "ERYA_SERVER_TLS_KEY"
 	envServerPublicOrigin      = "ERYA_SERVER_PUBLIC_ORIGIN"
 	envServerTrustedProxies    = "ERYA_SERVER_TRUSTED_PROXIES"
+	envServerNibEndpoint       = "ERYA_NIB_ENDPOINT"
+	envServerNibToken          = "ERYA_NIB_TOKEN" //nolint:gosec // Environment variable name, not a credential value.
+	envServerDisableNib        = "ERYA_DISABLE_NIB"
+	envServerAdvertisedAddress = "ERYA_ADVERTISED_ADDRESS"
+	envServerHarnessBin        = "ERYA_INGEST_HARNESS_BIN"
+	envServerHarnessWorkDir    = "ERYA_INGEST_HARNESS_WORKDIR"
+	envServerHarnessModel      = "ERYA_INGEST_HARNESS_MODEL"
+	envServerHarnessProfile    = "ERYA_INGEST_HARNESS_PROFILE"
+	envServerHarnessPermMode   = "ERYA_INGEST_HARNESS_PERMISSION_MODE"
 )
 
 var startDaprActorHost = actorhost.StartDaprActorHost
@@ -88,6 +101,16 @@ type serverOptions struct {
 	TLSKey                     string
 	PublicOrigin               string
 	TrustedProxies             []string
+	NibEndpoint                string
+	NibToken                   string
+	DisableNib                 bool
+	DisableNibExplicit         bool
+	AdvertisedAddress          string
+	HarnessBin                 string
+	HarnessWorkDir             string
+	HarnessModel               string
+	HarnessProfile             string
+	HarnessPermissionMode      string
 }
 
 func newServerCmd(rt *Runtime) *cobra.Command {
@@ -128,6 +151,15 @@ func registerServerFlags(cmd *cobra.Command) {
 	flags.String("tls-key", "", "TLS private key PEM path for serving HTTPS (env ERYA_SERVER_TLS_KEY)")
 	flags.String("public-origin", "", "canonical browser-facing origin, e.g. https://erya.example (env ERYA_SERVER_PUBLIC_ORIGIN)")
 	flags.StringSlice("trusted-proxy", nil, "trusted reverse-proxy IP/CIDR or loopback (repeatable; env ERYA_SERVER_TRUSTED_PROXIES)")
+	flags.String("nib-endpoint", "", "shared nib server base URL; omit for embedded mode (env ERYA_NIB_ENDPOINT)")
+	flags.String("nib-token", "", "bearer token for --nib-endpoint (env ERYA_NIB_TOKEN)")
+	flags.Bool("disable-nib", false, "disable the nib ingest dispatcher (env ERYA_DISABLE_NIB)")
+	flags.String("advertised-address", "", "worker-reachable host[:port] advertised to shared nib workers (env ERYA_ADVERTISED_ADDRESS)")
+	flags.String("ingest-harness-bin", "", "operator-owned harness executable for ingest workers (env ERYA_INGEST_HARNESS_BIN)")
+	flags.String("ingest-harness-workdir", "", "working directory for the ingest harness (env ERYA_INGEST_HARNESS_WORKDIR)")
+	flags.String("ingest-harness-model", "", "model name passed to the ingest harness (env ERYA_INGEST_HARNESS_MODEL)")
+	flags.String("ingest-harness-profile", "", "profile passed to the ingest harness (env ERYA_INGEST_HARNESS_PROFILE)")
+	flags.String("ingest-harness-permission-mode", "", "permission mode passed to the ingest harness (env ERYA_INGEST_HARNESS_PERMISSION_MODE)")
 }
 
 func resolveServerOptions(cmd *cobra.Command, envLookup func(string) string) (serverOptions, error) {
@@ -144,6 +176,24 @@ func resolveServerOptions(cmd *cobra.Command, envLookup func(string) string) (se
 		TLSCert:        resolveString(cmd, envLookup, "tls-cert", envServerTLSCert, ""),
 		TLSKey:         resolveString(cmd, envLookup, "tls-key", envServerTLSKey, ""),
 		PublicOrigin:   resolveString(cmd, envLookup, "public-origin", envServerPublicOrigin, ""),
+		NibEndpoint:    resolveString(cmd, envLookup, "nib-endpoint", envServerNibEndpoint, ""),
+		NibToken:       resolveString(cmd, envLookup, "nib-token", envServerNibToken, ""),
+		AdvertisedAddress: resolveString(
+			cmd, envLookup, "advertised-address", envServerAdvertisedAddress, "",
+		),
+		HarnessBin: resolveString(cmd, envLookup, "ingest-harness-bin", envServerHarnessBin, ""),
+		HarnessWorkDir: resolveString(
+			cmd, envLookup, "ingest-harness-workdir", envServerHarnessWorkDir, "",
+		),
+		HarnessModel: resolveString(
+			cmd, envLookup, "ingest-harness-model", envServerHarnessModel, "",
+		),
+		HarnessProfile: resolveString(
+			cmd, envLookup, "ingest-harness-profile", envServerHarnessProfile, "",
+		),
+		HarnessPermissionMode: resolveString(
+			cmd, envLookup, "ingest-harness-permission-mode", envServerHarnessPermMode, "",
+		),
 	}
 	trustedProxies, err := resolveServerTrustedProxies(cmd, envLookup)
 	if err != nil {
@@ -159,6 +209,7 @@ func resolveServerOptions(cmd *cobra.Command, envLookup func(string) string) (se
 		{"allow-unauthenticated-remote", envServerAllowUnauthRemote, &opts.AllowUnauthenticatedRemote, false},
 		{"in-memory", envServerInMemory, &opts.InMemory, false},
 		{"disable-search", envServerDisableSearch, &opts.DisableSearch, false},
+		{"disable-nib", envServerDisableNib, &opts.DisableNib, false},
 	}
 	for _, item := range boolOptions {
 		value, err := resolveServerBool(cmd, envLookup, item.flag, item.env, item.def)
@@ -167,6 +218,8 @@ func resolveServerOptions(cmd *cobra.Command, envLookup func(string) string) (se
 		}
 		*item.dst = value
 	}
+	opts.DisableNibExplicit = flagChanged(cmd, "disable-nib") ||
+		(envLookup != nil && strings.TrimSpace(envLookup(envServerDisableNib)) != "")
 	durationOptions := []struct {
 		flag, env string
 		dst       *time.Duration
@@ -284,6 +337,9 @@ func validateServerOptions(opts serverOptions) error {
 	if err := validateServerAdmin(opts.BootstrapAdmin); err != nil {
 		return err
 	}
+	if err := validateServerNib(opts); err != nil {
+		return err
+	}
 	if !opts.InMemory && strings.TrimSpace(opts.StateDir) == "" {
 		return usageError("state-dir must not be empty")
 	}
@@ -291,6 +347,163 @@ func validateServerOptions(opts serverOptions) error {
 		return err
 	}
 	return nil
+}
+
+func serverNibEnabled(opts serverOptions) bool {
+	if opts.DisableNib {
+		return false
+	}
+	if strings.TrimSpace(opts.NibEndpoint) != "" {
+		return true
+	}
+	return !opts.InMemory
+}
+
+func validateServerNib(opts serverOptions) error {
+	endpoint := strings.TrimSpace(opts.NibEndpoint)
+	if endpoint != "" {
+		parsed, err := url.Parse(endpoint)
+		if err != nil || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" ||
+			(strings.ToLower(parsed.Scheme) != "http" && strings.ToLower(parsed.Scheme) != "https") {
+			return usageError("nib-endpoint must be an absolute http or https URL")
+		}
+	}
+	if opts.InMemory && endpoint == "" && opts.DisableNibExplicit && !opts.DisableNib {
+		return usageError("cannot enable embedded nib with --in-memory; provide --nib-endpoint or leave nib disabled")
+	}
+	if !serverNibEnabled(opts) {
+		return nil
+	}
+	if err := validateIngestHarnessConfig(opts); err != nil {
+		return err
+	}
+	if endpoint == "" {
+		if strings.TrimSpace(opts.AdvertisedAddress) != "" {
+			if _, err := validateAdvertisedAddress(opts); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if strings.TrimSpace(opts.AdvertisedAddress) != "" {
+		target, err := validateAdvertisedAddress(opts)
+		if err != nil {
+			return err
+		}
+		if !isRoutableWorkerHost(target.host) {
+			return usageError("advertised-address must use a routable host in shared nib mode")
+		}
+		return nil
+	}
+	host, _, err := splitListenAddress(opts.ListenAddr)
+	if err != nil {
+		return err
+	}
+	if !isRoutableWorkerHost(host) {
+		return usageError("shared nib mode requires --advertised-address with a routable host when --listen uses a wildcard or loopback address")
+	}
+	return nil
+}
+
+func validateIngestHarnessConfig(opts serverOptions) error {
+	binPath := strings.TrimSpace(opts.HarnessBin)
+	if binPath == "" {
+		return usageError("ingest-harness-bin is required when nib is enabled")
+	}
+	info, err := os.Stat(binPath)
+	if err != nil {
+		return usageError("ingest-harness-bin is not accessible: %s", binPath)
+	}
+	if info.IsDir() || info.Mode().Perm()&0o111 == 0 {
+		return usageError("ingest-harness-bin must be an executable file")
+	}
+	if workDir := strings.TrimSpace(opts.HarnessWorkDir); workDir != "" {
+		workInfo, statErr := os.Stat(workDir)
+		if statErr != nil || !workInfo.IsDir() {
+			return usageError("ingest-harness-workdir must be an existing directory")
+		}
+	}
+	return nil
+}
+
+type advertisedTarget struct {
+	host string
+	port string
+}
+
+func validateAdvertisedAddress(opts serverOptions) (advertisedTarget, error) {
+	raw := strings.TrimSpace(opts.AdvertisedAddress)
+	scheme := ""
+	if strings.Contains(raw, "://") {
+		parsed, err := url.Parse(raw)
+		if err != nil || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" ||
+			(parsed.Path != "" && parsed.Path != "/") {
+			return advertisedTarget{}, usageError("advertised-address must be host[:port] or an http(s) URL")
+		}
+		scheme = strings.ToLower(parsed.Scheme)
+		if scheme != "http" && scheme != "https" {
+			return advertisedTarget{}, usageError("advertised-address must be host[:port] or an http(s) URL")
+		}
+		raw = parsed.Host
+	}
+	host, port, err := splitAdvertisedHostPort(raw)
+	if err != nil || strings.TrimSpace(host) == "" {
+		return advertisedTarget{}, usageError("advertised-address must be host[:port] or an http(s) URL")
+	}
+	host = strings.Trim(host, "[]")
+	if strings.ContainsAny(host, " \t\r\n") || isWildcardHost(host) {
+		return advertisedTarget{}, usageError("advertised-address must use a concrete host")
+	}
+	if port != "" {
+		portNum, parseErr := strconv.Atoi(port)
+		if parseErr != nil || portNum < 1 || portNum > 65535 {
+			return advertisedTarget{}, usageError("advertised-address contains an invalid port")
+		}
+	}
+	if scheme != "" {
+		expected := "http"
+		if strings.TrimSpace(opts.TLSCert) != "" {
+			expected = "https"
+		}
+		if scheme != expected {
+			return advertisedTarget{}, usageError("advertised-address scheme conflicts with TLS configuration")
+		}
+	}
+	return advertisedTarget{host: host, port: port}, nil
+}
+
+func splitAdvertisedHostPort(raw string) (string, string, error) {
+	raw = strings.TrimSpace(raw)
+	if host, port, err := net.SplitHostPort(raw); err == nil {
+		return host, port, nil
+	}
+	if strings.HasPrefix(raw, "[") && strings.HasSuffix(raw, "]") {
+		inner := strings.TrimSuffix(strings.TrimPrefix(raw, "["), "]")
+		if net.ParseIP(inner) == nil {
+			return "", "", errors.New("invalid bracketed host")
+		}
+		return inner, "", nil
+	}
+	if net.ParseIP(raw) != nil {
+		return raw, "", nil
+	}
+	if strings.ContainsAny(raw, ":/?[]@") {
+		return "", "", errors.New("invalid host or host:port")
+	}
+	return raw, "", nil
+}
+
+func isWildcardHost(host string) bool {
+	trimmed := strings.Trim(host, "[]")
+	if trimmed == "" || trimmed == "0.0.0.0" || trimmed == "::" {
+		return true
+	}
+	ip := net.ParseIP(trimmed)
+	return ip != nil && ip.IsUnspecified()
+}
+
+func isRoutableWorkerHost(host string) bool {
+	return !isWildcardHost(host) && !isLoopbackHost(strings.Trim(host, "[]"))
 }
 
 func validateServerTransport(opts serverOptions) error {
@@ -411,32 +624,64 @@ func (r *Runtime) runServer(cmd *cobra.Command, opts serverOptions) error {
 }
 
 type serverInstance struct {
-	cmd           *cobra.Command
-	rt            *Runtime
-	opts          serverOptions
-	secrets       []string
-	httpSrv       *http.Server
-	srv           *server.Server
-	cluster       *actorhost.MemCluster
-	daprHost      *actorhost.DaprActorHost
-	backend       *search.SQLiteFTS5Backend
-	blobStore     blob.BlobStore
-	blobTempDir   string
-	collabStore   collab.Store
-	indexerCancel context.CancelFunc
-	indexerDone   chan error
-	streamCtx     context.Context
-	streamCancel  context.CancelFunc
-	streamMu      sync.Mutex
-	streamWG      sync.WaitGroup
-	streamsClosed bool
-	logMu         sync.Mutex
+	cmd              *cobra.Command
+	rt               *Runtime
+	opts             serverOptions
+	secrets          []string
+	listener         net.Listener
+	httpSrv          *http.Server
+	srv              *server.Server
+	cluster          *actorhost.MemCluster
+	daprHost         *actorhost.DaprActorHost
+	backend          *search.SQLiteFTS5Backend
+	blobStore        blob.BlobStore
+	blobTempDir      string
+	collabStore      collab.Store
+	ingestDispatcher ingest.IngestDispatcher
+	embeddedIngest   embeddedIngestDispatcher
+	indexerCancel    context.CancelFunc
+	indexerDone      chan error
+	streamCtx        context.Context
+	streamCancel     context.CancelFunc
+	streamMu         sync.Mutex
+	streamWG         sync.WaitGroup
+	streamsClosed    bool
+	logMu            sync.Mutex
+}
+
+type embeddedIngestDispatcher interface {
+	ingest.IngestDispatcher
+	HostServiceRegistrar() actorhost.HostServiceRegistrar
+	BeforeStop(context.Context) error
+	Start(context.Context) error
+	StopAdmission()
+	Drain(context.Context) error
+	Stop(context.Context) error
 }
 
 func (inst *serverInstance) start(ctx context.Context) error {
+	if err := inst.ensureServerToken(); err != nil {
+		return inst.wrapError("failed to initialize server token", err)
+	}
+	collabStore, err := inst.openCollabStore(ctx)
+	if err != nil {
+		return inst.wrapError("failed to open collaboration store", err)
+	}
+	inst.collabStore = collabStore
+	if err := inst.bindListener(ctx); err != nil {
+		return inst.wrapError("failed to listen", err)
+	}
+	if err := inst.configureIngestDispatcher(); err != nil {
+		return inst.wrapError("failed to configure ingest dispatcher", err)
+	}
 	invoker, err := inst.startActorRuntime(ctx)
 	if err != nil {
 		return inst.wrapError("failed to start actor runtime", err)
+	}
+	if serverNibEnabled(inst.opts) {
+		if err := bootstrapIngestAgentCeiling(ctx, invoker, inst.opts.BootstrapAdmin); err != nil {
+			return inst.wrapError("failed to bootstrap ingest agent ceiling", err)
+		}
 	}
 	if err := inst.openBlobStore(); err != nil {
 		return inst.wrapError("failed to open blob store", err)
@@ -445,11 +690,6 @@ func (inst *serverInstance) start(ctx context.Context) error {
 	if err != nil {
 		return inst.wrapError("failed to open search backend", err)
 	}
-	collabStore, err := inst.openCollabStore(ctx)
-	if err != nil {
-		return inst.wrapError("failed to open collaboration store", err)
-	}
-	inst.collabStore = collabStore
 	handler, err := inst.buildHandler(invoker, backend)
 	if err != nil {
 		return inst.wrapError("failed to initialize server", err)
@@ -472,19 +712,30 @@ func (inst *serverInstance) startActorRuntime(ctx context.Context) (relay.ActorI
 		return cluster.Invoker(), nil
 	}
 	inst.configureDaprLogger()
-	host, err := startDaprActorHost(ctx, actorhost.HostOptions{
+	hostOpts := actorhost.HostOptions{
 		StateDir:              inst.opts.StateDir,
 		Store:                 daprhost.StoreBackend(inst.opts.Store),
 		PostgresConnectionStr: inst.opts.PostgresDSN,
 		BootstrapAdminUserID:  inst.opts.BootstrapAdmin,
 		DaprdBin:              inst.opts.DaprdBin,
 		SchedulerBin:          inst.opts.SchedulerBin,
-	})
+	}
+	if inst.embeddedIngest != nil {
+		hostOpts.EnableEmbeddedNib = true
+		hostOpts.ExtraServiceRegistrar = inst.embeddedIngest.HostServiceRegistrar()
+		hostOpts.BeforeStop = inst.embeddedIngest.BeforeStop
+	}
+	host, err := startDaprActorHost(ctx, hostOpts)
 	if err != nil {
 		daprclient.SetLogger(nil)
 		return nil, err
 	}
 	inst.daprHost = host
+	if inst.embeddedIngest != nil {
+		if err := inst.embeddedIngest.Start(ctx); err != nil {
+			return nil, err
+		}
+	}
 	return host.Invoker(), nil
 }
 
@@ -570,6 +821,228 @@ func (inst *serverInstance) openCollabStore(ctx context.Context) (collab.Store, 
 		}
 	}
 	return collab.OpenSQLiteStore(ctx, dbPath)
+}
+
+func (inst *serverInstance) ensureServerToken() error {
+	if !serverNibEnabled(inst.opts) || strings.TrimSpace(inst.opts.AuthToken) != "" {
+		return nil
+	}
+	token, _, tokenPath, err := EnsurePersistedServerToken(inst.opts.StateDir)
+	if err != nil {
+		return err
+	}
+	inst.opts.AuthToken = token
+	inst.secrets = serverSecrets(inst.opts)
+	inst.logf("erya: server token path: %s\n", tokenPath)
+	return nil
+}
+
+func (inst *serverInstance) bindListener(ctx context.Context) error {
+	var listenConfig net.ListenConfig
+	listener, err := listenConfig.Listen(ctx, "tcp", inst.opts.ListenAddr)
+	if err != nil {
+		return err
+	}
+	inst.listener = listener
+	return nil
+}
+
+func (inst *serverInstance) serverURL() string {
+	resolved, err := inst.resolveServerURL()
+	if err != nil {
+		return ""
+	}
+	return resolved
+}
+
+func (inst *serverInstance) resolveServerURL() (string, error) {
+	if inst.listener == nil {
+		return "", errors.New("server listener is not bound")
+	}
+	scheme := "http"
+	if strings.TrimSpace(inst.opts.TLSCert) != "" {
+		scheme = "https"
+	}
+	_, boundPort, err := net.SplitHostPort(inst.listener.Addr().String())
+	if err != nil || boundPort == "" {
+		return "", fmt.Errorf("resolve bound listener port: %w", err)
+	}
+	if advertised := strings.TrimSpace(inst.opts.AdvertisedAddress); advertised != "" {
+		target, err := validateAdvertisedAddress(inst.opts)
+		if err != nil {
+			return "", err
+		}
+		port := target.port
+		if port == "" {
+			port = boundPort
+		}
+		return scheme + "://" + net.JoinHostPort(target.host, port), nil
+	}
+	host, _, err := splitListenAddress(inst.opts.ListenAddr)
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(inst.opts.NibEndpoint) != "" {
+		if !isRoutableWorkerHost(host) {
+			return "", errors.New("shared nib mode requires an advertised routable worker address")
+		}
+	} else if isWildcardHost(host) {
+		if strings.Contains(host, ":") {
+			host = "::1"
+		} else {
+			host = "127.0.0.1"
+		}
+	}
+	return scheme + "://" + net.JoinHostPort(host, boundPort), nil
+}
+
+func (inst *serverInstance) configureIngestDispatcher() error {
+	if !serverNibEnabled(inst.opts) {
+		return nil
+	}
+	if err := validateIngestHarnessConfig(inst.opts); err != nil {
+		return err
+	}
+	delegations, ok := inst.collabStore.(collab.DelegationStore)
+	if !ok {
+		return errors.New("collaboration store does not implement DelegationStore")
+	}
+	serverURL, err := inst.resolveServerURL()
+	if err != nil {
+		return err
+	}
+	opts := ingest.DispatcherOptions{
+		Delegations:       delegations,
+		ServerURL:         serverURL,
+		Harness:           inst.ingestHarnessConfig(),
+		OverlayIDResolver: newOverlayIDResolver(inst.collabStore),
+	}
+	if endpoint := strings.TrimSpace(inst.opts.NibEndpoint); endpoint != "" {
+		dispatcher, err := ingest.NewRemoteDispatcher(endpoint, inst.opts.NibToken, opts)
+		if err != nil {
+			return err
+		}
+		inst.ingestDispatcher = dispatcher
+		return nil
+	}
+	if inst.opts.InMemory {
+		return usageError("cannot enable embedded nib with --in-memory; provide --nib-endpoint")
+	}
+	dispatcher, err := newEmbeddedIngestDispatcher(ingest.EmbeddedDispatcherOptions{DispatcherOptions: opts})
+	if err != nil {
+		return err
+	}
+	inst.embeddedIngest = dispatcher
+	inst.ingestDispatcher = dispatcher
+	return nil
+}
+
+var newEmbeddedIngestDispatcher = ingest.NewEmbeddedDispatcher
+
+func (inst *serverInstance) ingestHarnessConfig() ingest.HarnessConfig {
+	return ingest.HarnessConfig{
+		BinPath:        strings.TrimSpace(inst.opts.HarnessBin),
+		WorkDir:        strings.TrimSpace(inst.opts.HarnessWorkDir),
+		Model:          strings.TrimSpace(inst.opts.HarnessModel),
+		Profile:        strings.TrimSpace(inst.opts.HarnessProfile),
+		PermissionMode: strings.TrimSpace(inst.opts.HarnessPermissionMode),
+	}
+}
+
+func newOverlayIDResolver(store collab.Store) ingest.OverlayIDResolver {
+	overlayStore, ok := store.(collab.OverlayStore)
+	if !ok {
+		return nil
+	}
+	return func(ctx context.Context, spacePath, idempotencyKey string) (string, error) {
+		overlays, err := overlayStore.ListOverlays(ctx, spacePath, nil)
+		if err != nil {
+			return "", err
+		}
+		for _, overlay := range overlays {
+			if overlay.IdempotencyKey == idempotencyKey {
+				return overlay.OverlayID, nil
+			}
+		}
+		return "", nil
+	}
+}
+
+func bootstrapIngestAgentCeiling(ctx context.Context, invoker relay.ActorInvoker, bootstrapAdmin string) error {
+	queryPayload, err := json.Marshal(catalog.GetCatalogReq{})
+	if err != nil {
+		return fmt.Errorf("marshal catalog query: %w", err)
+	}
+	rawSnapshot, err := invoker.InvokeActor(ctx, "SpaceCatalogActor", "global", "GetCatalogSnapshot", queryPayload)
+	if err != nil {
+		return fmt.Errorf("read catalog snapshot: %w", err)
+	}
+	if len(rawSnapshot) > 0 {
+		var snapshot catalog.GetCatalogResp
+		if err := json.Unmarshal(rawSnapshot, &snapshot); err != nil {
+			return fmt.Errorf("decode catalog snapshot: %w", err)
+		}
+		if existing, ok := snapshot.Catalog.AgentCeilings[ingest.IngestAgentID]; ok &&
+			ingestCeilingMatches(existing) {
+			return nil
+		}
+	}
+	cmd := catalog.CatalogCommandReq{
+		Kind:      catalog.CmdSetAgentCeiling,
+		Actor:     protocol.CallerPrincipal{Kind: protocol.PrincipalUser, IdentityID: bootstrapAdmin},
+		SpacePath: "/",
+		Ceiling: &domain.AgentCeiling{
+			AgentID:         ingest.IngestAgentID,
+			MaxPerm:         domain.PermRead | domain.PermWrite,
+			AllowedPrefixes: []string{"/"},
+		},
+	}
+	payload, err := json.Marshal(cmd)
+	if err != nil {
+		return fmt.Errorf("marshal agent ceiling command: %w", err)
+	}
+	raw, err := invoker.InvokeActor(ctx, "SpaceCatalogActor", "global", "ApplyCatalogCommand", payload)
+	if err != nil {
+		return err
+	}
+	var resp catalog.CatalogCommandResp
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &resp); err != nil {
+			return fmt.Errorf("decode agent ceiling response: %w", err)
+		}
+	}
+	if !resp.Accepted {
+		code := strings.TrimSpace(resp.ErrorCode)
+		if code == "" {
+			code = "REJECTED"
+		}
+		return fmt.Errorf("catalog rejected ingest agent ceiling: %s", code)
+	}
+	return nil
+}
+
+func ingestCeilingMatches(ceiling domain.AgentCeiling) bool {
+	return ceiling.MaxPerm == domain.PermRead|domain.PermWrite &&
+		len(ceiling.AllowedPrefixes) == 1 && ceiling.AllowedPrefixes[0] == "/"
+}
+
+func (inst *serverInstance) stopIngestDispatcher() {
+	if inst.embeddedIngest != nil {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), serverShutdownTimeout)
+		if err := inst.embeddedIngest.Stop(shutdownCtx); err != nil {
+			inst.logf("erya: ingest dispatcher stop error: %s\n", inst.sanitize(err.Error()))
+		}
+		cancel()
+		inst.embeddedIngest = nil
+		inst.ingestDispatcher = nil
+		return
+	}
+	if closer, ok := inst.ingestDispatcher.(interface{ Close() error }); ok && inst.ingestDispatcher != nil {
+		if err := closer.Close(); err != nil {
+			inst.logf("erya: ingest dispatcher close error: %s\n", inst.sanitize(err.Error()))
+		}
+	}
+	inst.ingestDispatcher = nil
 }
 
 func (inst *serverInstance) resolveSearchDBPath() string {
@@ -735,11 +1208,10 @@ func (inst *serverInstance) waitEventStreams(ctx context.Context) {
 }
 
 func (inst *serverInstance) serve(ctx context.Context) error {
-	var listenConfig net.ListenConfig
-	listener, err := listenConfig.Listen(ctx, "tcp", inst.opts.ListenAddr)
-	if err != nil {
+	listener := inst.listener
+	if listener == nil {
 		inst.cleanupResources()
-		return inst.wrapError("failed to listen", err)
+		return inst.wrapError("failed to listen", errors.New("server listener is not bound"))
 	}
 	addr := listener.Addr().String()
 	scheme := "http"
@@ -778,6 +1250,12 @@ func (inst *serverInstance) serve(ctx context.Context) error {
 func (inst *serverInstance) gracefulShutdown(serveErr <-chan error) error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), serverShutdownTimeout)
 	defer cancel()
+	if inst.embeddedIngest != nil {
+		inst.embeddedIngest.StopAdmission()
+		if err := inst.embeddedIngest.Drain(shutdownCtx); err != nil {
+			inst.logf("erya: http drain of embedded ingest worker failed: %s\n", inst.sanitize(err.Error()))
+		}
+	}
 	inst.beginEventStreamShutdown()
 	shutdownErr := inst.httpSrv.Shutdown(shutdownCtx)
 	if shutdownErr != nil {
@@ -796,7 +1274,9 @@ func (inst *serverInstance) gracefulShutdown(serveErr <-chan error) error {
 func (inst *serverInstance) cleanupResources() {
 	inst.beginEventStreamShutdown()
 	inst.closeServer()
+	inst.closeListener()
 	inst.stopIndexer()
+	inst.stopIngestDispatcher()
 	inst.stopActorRuntime()
 	inst.closeBackend()
 	inst.closeBlobStore()
@@ -807,6 +1287,13 @@ func (inst *serverInstance) closeServer() {
 	if inst.srv != nil {
 		inst.srv.Close()
 		inst.srv = nil
+	}
+}
+
+func (inst *serverInstance) closeListener() {
+	if inst.listener != nil {
+		_ = inst.listener.Close()
+		inst.listener = nil
 	}
 }
 
@@ -897,9 +1384,12 @@ func (inst *serverInstance) sanitize(text string) string {
 }
 
 func serverSecrets(opts serverOptions) []string {
-	secrets := make([]string, 0, 3)
+	secrets := make([]string, 0, 4)
 	if opts.AuthToken != "" {
 		secrets = append(secrets, opts.AuthToken)
+	}
+	if opts.NibToken != "" {
+		secrets = append(secrets, opts.NibToken)
 	}
 	if opts.PostgresDSN != "" {
 		secrets = append(secrets, opts.PostgresDSN)

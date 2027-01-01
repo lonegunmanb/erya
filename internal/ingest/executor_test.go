@@ -620,6 +620,73 @@ func assertOpsDependencyOrder(t *testing.T, ops []domain.OverlayItemOp) {
 
 // ---- tests ----
 
+func TestIngestExecutor_DispatchedPayloadExecutesConfiguredHarness(t *testing.T) {
+	spec := executorTestSpec()
+	cp := newFakeControlPlane(t)
+	srv := cp.server()
+	harness := HarnessConfig{
+		BinPath:        os.Args[0],
+		WorkDir:        t.TempDir(),
+		Model:          "configured-model",
+		Profile:        "configured-profile",
+		PermissionMode: "configured-safe",
+	}
+	store := newFakeDelegationStore()
+	store.tokenOverride = testExecutorToken
+	client := newFakeTaskClient()
+	dispatcher := newRemoteDispatcherWithClient(client, DispatcherOptions{
+		Delegations: store,
+		ServerURL:   srv.URL,
+		Harness:     harness,
+	})
+	handle, err := dispatcher.SubmitIngest(context.Background(), spec)
+	if err != nil {
+		t.Fatalf("SubmitIngest: %v", err)
+	}
+	if handle.TaskID == "" {
+		t.Fatal("SubmitIngest returned empty handle")
+	}
+	_ = dispatcher.Close()
+
+	client.mu.Lock()
+	submitted := append([]model.TaskSpec(nil), client.submitted...)
+	client.mu.Unlock()
+	if len(submitted) != 1 {
+		t.Fatalf("submitted tasks = %d, want 1", len(submitted))
+	}
+	taskSpec := submitted[0]
+	payload, err := DecodeIngestTaskPayload(taskSpec.Payload)
+	if err != nil {
+		t.Fatalf("decode dispatched payload: %v", err)
+	}
+	if payload.ServerURL != srv.URL {
+		t.Fatalf("payload server URL = %q, want %q", payload.ServerURL, srv.URL)
+	}
+	if payload.Harness.BinPath != harness.BinPath ||
+		payload.Harness.WorkDir != harness.WorkDir ||
+		payload.Harness.Model != harness.Model ||
+		payload.Harness.Profile != harness.Profile ||
+		payload.Harness.PermissionMode != harness.PermissionMode {
+		t.Fatalf("payload harness = %+v, want %+v", payload.Harness, harness)
+	}
+	if payload.DelegationToken != testExecutorToken {
+		t.Fatalf("payload delegation token = %q, want dispatched token", payload.DelegationToken)
+	}
+
+	exec := NewExecutor(WithHTTPClient(srv.Client()))
+	outcome, err := exec.Execute(context.Background(), executor.AssignedTask{
+		TaskID:  handle.TaskID,
+		Spec:    taskSpec,
+		Attempt: 1,
+	}, nil)
+	if err != nil {
+		t.Fatalf("Execute returned Go error: %v", err)
+	}
+	if outcome.Status != model.TaskStatusSucceeded {
+		t.Fatalf("outcome = %+v, want succeeded", outcome)
+	}
+}
+
 func TestIngestExecutor_CompilesDocCreatesIdempotentOverlayEvalsAndSubmitsReview(t *testing.T) {
 	spec := executorTestSpec()
 	cp := newFakeControlPlane(t)
