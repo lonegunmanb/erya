@@ -65,6 +65,19 @@ func (a AuthContext) EffectiveActorPrincipal() protocol.CallerPrincipal {
 type principalContextKey struct{}
 type authContextKey struct{}
 
+type authRejectionError struct {
+	Status  int
+	Code    string
+	Message string
+}
+
+func (e *authRejectionError) Error() string {
+	if e == nil {
+		return "authentication failed"
+	}
+	return e.Message
+}
+
 // WithAuthContext returns a copy of ctx carrying authCtx.
 func WithAuthContext(ctx context.Context, authCtx AuthContext) context.Context {
 	return context.WithValue(ctx, authContextKey{}, authCtx)
@@ -102,7 +115,7 @@ func PrincipalMiddleware(authenticator PrincipalAuthenticator) func(http.Handler
 				err = principal.Validate()
 			}
 			if err != nil {
-				WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "authentication failed")
+				writeAuthRejection(w, err)
 				return
 			}
 			ctx := context.WithValue(r.Context(), principalContextKey{}, principal)
@@ -110,6 +123,27 @@ func PrincipalMiddleware(authenticator PrincipalAuthenticator) func(http.Handler
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
+}
+
+func writeAuthRejection(w http.ResponseWriter, err error) {
+	var rejection *authRejectionError
+	if errors.As(err, &rejection) && rejection != nil {
+		status := rejection.Status
+		if status == 0 {
+			status = http.StatusUnauthorized
+		}
+		code := rejection.Code
+		if code == "" {
+			code = "UNAUTHORIZED"
+		}
+		message := rejection.Message
+		if message == "" {
+			message = "authentication failed"
+		}
+		WriteError(w, status, code, message)
+		return
+	}
+	WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "authentication failed")
 }
 
 // DelegationMiddleware resolves optional personal-bound delegation credentials
@@ -181,6 +215,60 @@ func verifyDelegationHeader(
 		DelegationTokenPresent: true,
 		Now:                    now,
 	}, 0, "", ""
+}
+
+func verifyDelegationOnlyToken(
+	ctx context.Context,
+	store collab.DelegationStore,
+	token string,
+	now time.Time,
+) (AuthContext, int, string, string) {
+	if store == nil {
+		return AuthContext{}, http.StatusUnauthorized, ErrCodeDelegationInvalid, "delegation store unavailable"
+	}
+	cred, err := store.VerifyDelegationToken(ctx, token, now)
+	if err != nil {
+		return AuthContext{}, http.StatusUnauthorized, delegationErrCode(err), delegationErrMessage(err)
+	}
+	principal := protocol.CallerPrincipal{
+		Kind:           protocol.PrincipalAgent,
+		IdentityID:     cred.AgentID,
+		OnBehalfOfUser: cred.OwnerUserID,
+	}
+	if err := principal.Validate(); err != nil {
+		return AuthContext{}, http.StatusUnauthorized, ErrCodeDelegationInvalid, "invalid delegation principal"
+	}
+	credCopy := cred
+	return AuthContext{
+		ActualPrincipal:        principal,
+		OwnerUserID:            cred.OwnerUserID,
+		DelegationID:           cred.DelegationID,
+		Delegation:             &credCopy,
+		DelegationTokenPresent: true,
+		Now:                    now,
+	}, 0, "", ""
+}
+
+func delegationErrCode(err error) string {
+	switch {
+	case errors.Is(err, collab.ErrDelegationRevoked):
+		return ErrCodeDelegationRevoked
+	case errors.Is(err, collab.ErrDelegationExpired):
+		return ErrCodeDelegationExpired
+	default:
+		return ErrCodeDelegationInvalid
+	}
+}
+
+func delegationErrMessage(err error) string {
+	switch {
+	case errors.Is(err, collab.ErrDelegationRevoked):
+		return "delegation credential revoked"
+	case errors.Is(err, collab.ErrDelegationExpired):
+		return "delegation credential expired"
+	default:
+		return "invalid delegation credential"
+	}
 }
 
 // PrincipalFromContext returns the authenticated caller principal, if present.

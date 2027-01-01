@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"net"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -33,6 +35,7 @@ type GlobalOptions struct {
 	OnBehalfOf    string
 	BatchID       string
 	Token         string
+	StateDir      string
 	JSON          bool
 	Timeout       time.Duration
 }
@@ -66,6 +69,14 @@ func ResolveConfig(cmd *cobra.Command, envLookup func(string) string) (GlobalOpt
 		return opts, err
 	}
 	token := resolveString(cmd, envLookup, "token", envToken, "")
+	stateDir := strings.TrimSpace(resolveString(cmd, envLookup, "state-dir", envServerStateDir, ""))
+	if token == "" && !tokenExplicitlyConfigured(cmd, envLookup) && !delegationTokenConfigured(cmd) {
+		stateDirExplicit := flagChanged(cmd, "state-dir") && stateDir != ""
+		token, err = resolvePersistedServerToken(server, stateDir, stateDirExplicit)
+		if err != nil {
+			return opts, err
+		}
+	}
 	if err := validateBearerToken(token); err != nil {
 		return opts, err
 	}
@@ -84,10 +95,56 @@ func ResolveConfig(cmd *cobra.Command, envLookup func(string) string) (GlobalOpt
 		OnBehalfOf:    onBehalfOf,
 		BatchID:       batchID,
 		Token:         token,
+		StateDir:      stateDir,
 		JSON:          jsonOutput,
 		Timeout:       timeout,
 	}
 	return opts, nil
+}
+
+func tokenExplicitlyConfigured(cmd *cobra.Command, envLookup func(string) string) bool {
+	if flagChanged(cmd, "token") {
+		return true
+	}
+	return envLookup != nil && envLookup(envToken) != ""
+}
+
+func delegationTokenConfigured(cmd *cobra.Command) bool {
+	if !flagChanged(cmd, "delegation-token") {
+		return false
+	}
+	return strings.TrimSpace(getStringFlag(cmd, "delegation-token")) != ""
+}
+
+func resolvePersistedServerToken(server, stateDir string, stateDirExplicit bool) (string, error) {
+	if !stateDirExplicit && !isLoopbackServerURL(server) {
+		return "", nil
+	}
+	if stateDir == "" {
+		stateDir = serverDefaultStateDir
+	}
+	tokenPath := filepath.Join(stateDir, serverTokenFilename)
+	token, present, err := readPersistedServerToken(tokenPath)
+	if err != nil {
+		return "", err
+	}
+	if !present {
+		return "", nil
+	}
+	return token, nil
+}
+
+func isLoopbackServerURL(raw string) bool {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	host := strings.TrimSuffix(strings.ToLower(parsed.Hostname()), ".")
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // ValidateServerURL rejects non-http(s) schemes, embedded credentials, and
@@ -246,6 +303,23 @@ func flagChanged(cmd *cobra.Command, name string) bool {
 }
 
 func getStringFlag(cmd *cobra.Command, name string) string {
+	if f := cmd.Flags().Lookup(name); f != nil && f.Changed {
+		if v, err := cmd.Flags().GetString(name); err == nil {
+			return v
+		}
+	}
+	if f := cmd.InheritedFlags().Lookup(name); f != nil && f.Changed {
+		if v, err := cmd.InheritedFlags().GetString(name); err == nil {
+			return v
+		}
+	}
+	if root := cmd.Root(); root != nil {
+		if f := root.PersistentFlags().Lookup(name); f != nil && f.Changed {
+			if rv, rootErr := root.PersistentFlags().GetString(name); rootErr == nil {
+				return rv
+			}
+		}
+	}
 	v, err := cmd.Flags().GetString(name)
 	if err == nil {
 		return v

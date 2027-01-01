@@ -6,11 +6,17 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/lonegunmanb/erya/internal/auth"
 	"github.com/lonegunmanb/erya/internal/protocol"
 	"github.com/lonegunmanb/erya/internal/server"
 )
 
 const bearerSchemePrefix = "Bearer "
+
+const (
+	serverTokenFilename = auth.ServerTokenFilename
+	serverTokenBytes    = auth.ServerTokenBytes
+)
 
 // BearerTokenAuthenticator validates a constant-time bearer token before
 // resolving the dual-principal X-Erya headers.
@@ -50,4 +56,15 @@ func (a *BearerTokenAuthenticator) Authenticate(r *http.Request) (protocol.Calle
 		return protocol.CallerPrincipal{}, err
 	}
 	return principal, nil
+}
+
+// EnsurePersistedServerToken returns the persisted server bearer token from
+// <stateDir>/server.token, creating it with 0600 permissions when absent or
+// empty. The token is never logged or placed in the process environment.
+func EnsurePersistedServerToken(stateDir string) (token string, created bool, tokenPath string, err error) {
+	return auth.EnsurePersistedServerToken(stateDir)
+}
+
+func readPersistedServerToken(tokenPath string) (string, bool, error) {
+	return auth.ReadServerTokenFile(tokenPath)
 }

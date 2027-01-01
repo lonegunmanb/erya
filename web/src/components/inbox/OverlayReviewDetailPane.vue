@@ -1,7 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { ApiError } from '../../api/client'
-import { HttpOverlayApi, type OverlayApi, type OverlayComment, type OverlayMeta } from '../../api/overlay'
+import {
+  HttpOverlayApi,
+  type OverlayApi,
+  type OverlayComment,
+  type OverlayGraphDiffQuery,
+  type OverlayMeta,
+} from '../../api/overlay'
 import type { InboxItem } from '../../api/wiki'
 
 const props = withDefaults(
@@ -42,11 +48,28 @@ const readOnlyFallback = ref(false)
 const versionBanner = ref<{ from: number; to: number } | null>(null)
 const conflicts = ref<Array<Record<string, unknown>>>([])
 const graphReviewHighlighted = ref(false)
+const candidateEdgeCount = ref(0)
+const graphDiffError = ref('')
+const graphDiffLoading = ref(false)
+const graphDiffTruncated = ref(false)
+const graphDiffTotalChangedEntities = ref<number | null>(null)
+const graphDiffReturnedNodes = ref(0)
+const commentsLoaded = ref(false)
+const showApplyConfirm = ref(false)
+const pendingApplySummary = ref('')
+const pendingApplyOverlayId = ref('')
+const pendingApplyRev = ref<number | null>(null)
 const commentInput = ref('')
 const commentInputEl = ref<HTMLInputElement | null>(null)
+const applyButtonEl = ref<HTMLButtonElement | null>(null)
+const confirmDialogEl = ref<HTMLDivElement | null>(null)
+const confirmCancelEl = ref<HTMLButtonElement | null>(null)
+const confirmAcceptEl = ref<HTMLButtonElement | null>(null)
 
 const seenRevisions = new Map<string, number>()
 let requestSeq = 0
+let graphDiffController: AbortController | null = null
+let confirmReturnFocus: HTMLElement | null = null
 
 function normalizeRev(value: unknown): number | null {
   const parsed = typeof value === 'number' ? value : Number(value)
@@ -185,11 +208,24 @@ const recentComments = computed(() => sortedComments.value.slice(0, 2))
 const unresolvedFromComments = computed(
   () => comments.value.filter((comment) => !commentResolved(comment)).length,
 )
-const unresolvedComments = computed(() => {
-  if (comments.value.length > 0) return unresolvedFromComments.value
-  return unresolvedCommentCount(props.item)
-})
+const commentsUncertain = computed(() => !commentsLoaded.value)
+const unresolvedComments = computed(() =>
+  commentsLoaded.value ? unresolvedFromComments.value : unresolvedCommentCount(props.item),
+)
 const totalComments = computed(() => Math.max(comments.value.length, unresolvedComments.value))
+const graphDiffCountUnavailable = computed(
+  () => graphDiffError.value !== '' || graphDiffLoading.value,
+)
+const graphDiffDegraded = computed(
+  () => graphDiffCountUnavailable.value || graphDiffTruncated.value,
+)
+const hasReviewRisk = computed(
+  () =>
+    unresolvedComments.value > 0 ||
+    candidateEdgeCount.value > 0 ||
+    graphDiffDegraded.value ||
+    commentsUncertain.value,
+)
 
 const canApproveNow = computed(
   () =>
@@ -197,6 +233,7 @@ const canApproveNow = computed(
     !readOnlyFallback.value &&
     !busy.value &&
     !terminal.value &&
+    !showApplyConfirm.value &&
     detail.value !== null,
 )
 const showReadOnlyNotice = computed(() => props.canApprove !== true || readOnlyFallback.value)
@@ -219,6 +256,39 @@ function formatConflict(conflict: Record<string, unknown>): string {
   return parts.length > 0 ? parts.join(' · ') : JSON.stringify(conflict)
 }
 
+interface GraphDiffSummary {
+  candidateCount: number
+  complete: boolean
+  totalChangedEntities: number | null
+  returnedNodes: number
+}
+
+function summarizeGraphDiff(value: unknown): GraphDiffSummary | null {
+  if (!value || typeof value !== 'object') return null
+  const record = value as Record<string, unknown>
+  const edges = record.edges
+  if (!Array.isArray(edges)) return null
+  let candidateCount = 0
+  for (const edge of edges) {
+    const edgeRecord = recordOf(edge)
+    if (edgeRecord.is_candidate === true && cleanText(edgeRecord.status).toUpperCase() !== 'REMOVED') {
+      candidateCount += 1
+    }
+  }
+  const nodes = Array.isArray(record.nodes) ? record.nodes : null
+  const returnedNodes = nodes?.length ?? 0
+  const totalChangedEntities = normalizeRev(record.total_changed_entities)
+  const explicitlyTruncated = record.truncated === true
+  const countBelowTotal =
+    totalChangedEntities !== null && nodes !== null && returnedNodes < totalChangedEntities
+  return {
+    candidateCount,
+    complete: !explicitlyTruncated && !countBelowTotal,
+    totalChangedEntities,
+    returnedNodes,
+  }
+}
+
 function errorText(cause: unknown, fallback: string): string {
   if (cause instanceof ApiError) {
     if (cause.code === 'OVERLAY_TERMINAL') return '描图纸已处理，无法重复操作。'
@@ -231,6 +301,8 @@ function errorText(cause: unknown, fallback: string): string {
 
 function resetForOverlay(): void {
   requestSeq += 1
+  graphDiffController?.abort()
+  graphDiffController = null
   detail.value = null
   comments.value = []
   loading.value = false
@@ -244,6 +316,18 @@ function resetForOverlay(): void {
   versionBanner.value = null
   conflicts.value = []
   graphReviewHighlighted.value = false
+  candidateEdgeCount.value = 0
+  graphDiffError.value = ''
+  graphDiffLoading.value = false
+  graphDiffTruncated.value = false
+  graphDiffTotalChangedEntities.value = null
+  graphDiffReturnedNodes.value = 0
+  commentsLoaded.value = false
+  showApplyConfirm.value = false
+  pendingApplySummary.value = ''
+  pendingApplyOverlayId.value = ''
+  pendingApplyRev.value = null
+  confirmReturnFocus = null
   commentInput.value = ''
 }
 
@@ -254,22 +338,39 @@ async function loadDetail(): Promise<void> {
   loading.value = true
   detailError.value = ''
   commentsError.value = ''
+  commentsLoaded.value = false
+  graphDiffLoading.value = true
+  graphDiffError.value = ''
+  graphDiffTruncated.value = false
+  graphDiffTotalChangedEntities.value = null
+  graphDiffReturnedNodes.value = 0
+  candidateEdgeCount.value = 0
   const api = client.value
+  graphDiffController?.abort()
+  const controller = new AbortController()
+  graphDiffController = controller
+  const knownRev = normalizeRev(props.item?.current_rev)
+  const initialGraphQuery: OverlayGraphDiffQuery = { diff_only: true, include_working: false }
+  if (knownRev !== null) initialGraphQuery.rev = knownRev
   try {
-    const [detailResult, commentsResult] = await Promise.allSettled([
+    const [detailResult, commentsResult, graphDiffResult] = await Promise.allSettled([
       api.getOverlay(id),
       api.listOverlayComments(id),
+      typeof api.getOverlayGraphDiff === 'function'
+        ? api.getOverlayGraphDiff(id, initialGraphQuery, { signal: controller.signal })
+        : Promise.reject(new Error('graph-diff API unavailable')),
     ])
-    if (seq !== requestSeq || cleanText(props.overlayId) !== id) return
+    if (controller.signal.aborted || seq !== requestSeq || cleanText(props.overlayId) !== id) return
 
+    let metadataRev: number | null = null
     if (detailResult.status === 'fulfilled') {
       const meta = detailResult.value
-      const nextRev = normalizeRev(meta?.current_rev)
-      const previousRev = seenRevisions.get(id) ?? normalizeRev(props.item?.current_rev)
-      if (previousRev !== null && nextRev !== null && nextRev > previousRev) {
-        versionBanner.value = { from: previousRev, to: nextRev }
+      metadataRev = normalizeRev(meta?.current_rev)
+      const previousRev = seenRevisions.get(id) ?? knownRev
+      if (previousRev !== null && metadataRev !== null && metadataRev > previousRev) {
+        versionBanner.value = { from: previousRev, to: metadataRev }
       }
-      if (nextRev !== null) seenRevisions.set(id, nextRev)
+      if (metadataRev !== null) seenRevisions.set(id, metadataRev)
       detail.value = meta ?? null
     } else {
       detailError.value = errorText(detailResult.reason, '描图纸详情加载失败，请稍后重试。')
@@ -277,13 +378,82 @@ async function loadDetail(): Promise<void> {
 
     if (commentsResult.status === 'fulfilled') {
       const response = commentsResult.value
-      comments.value = Array.isArray(response?.comments) ? response.comments : []
+      if (response && Array.isArray(response.comments)) {
+        comments.value = response.comments
+        commentsLoaded.value = true
+        commentsError.value = ''
+      } else {
+        comments.value = []
+        commentsLoaded.value = false
+        commentsError.value = '留言响应格式异常，未解决疑问数无法确认。'
+      }
     } else {
       comments.value = []
+      commentsLoaded.value = false
       commentsError.value = errorText(commentsResult.reason, '留言加载失败，请稍后重试。')
     }
+
+    let effectiveGraphResult: PromiseSettledResult<unknown> = graphDiffResult
+    let graphRevision: number | null = knownRev
+    if (graphDiffResult.status === 'fulfilled') {
+      if (metadataRev === null) {
+        graphRevision = null
+      } else if (knownRev === null || knownRev !== metadataRev) {
+        try {
+          const refetched = await api.getOverlayGraphDiff(
+            id,
+            { diff_only: true, include_working: false, rev: metadataRev },
+            { signal: controller.signal },
+          )
+          if (controller.signal.aborted || seq !== requestSeq || cleanText(props.overlayId) !== id) {
+            return
+          }
+          effectiveGraphResult = { status: 'fulfilled', value: refetched }
+          graphRevision = metadataRev
+        } catch (refetchCause) {
+          if (controller.signal.aborted || seq !== requestSeq || cleanText(props.overlayId) !== id) {
+            return
+          }
+          effectiveGraphResult = { status: 'rejected', reason: refetchCause }
+          graphRevision = null
+        }
+      }
+    }
+
+    if (effectiveGraphResult.status === 'fulfilled') {
+      if (metadataRev === null || graphRevision !== metadataRev) {
+        candidateEdgeCount.value = 0
+        graphDiffTruncated.value = false
+        graphDiffError.value = '无法确认图谱差异与当前描图版本一致，候选虚线计数不可用，已要求二次确认。'
+      } else {
+        const summary = summarizeGraphDiff(effectiveGraphResult.value)
+        if (summary === null) {
+          candidateEdgeCount.value = 0
+          graphDiffTruncated.value = false
+          graphDiffError.value = '图谱差异响应格式异常，候选虚线计数不可用，已要求二次确认。'
+        } else {
+          candidateEdgeCount.value = summary.candidateCount
+          graphDiffTruncated.value = !summary.complete
+          graphDiffTotalChangedEntities.value = summary.totalChangedEntities
+          graphDiffReturnedNodes.value = summary.returnedNodes
+          graphDiffError.value = ''
+        }
+      }
+    } else {
+      candidateEdgeCount.value = 0
+      graphDiffTruncated.value = false
+      graphDiffError.value = `图谱差异加载失败：${errorText(
+        effectiveGraphResult.reason,
+        '候选虚线计数不可用。',
+      )}已要求二次确认。`
+    }
+    graphDiffLoading.value = false
   } finally {
-    if (seq === requestSeq) loading.value = false
+    if (graphDiffController === controller) graphDiffController = null
+    if (seq === requestSeq) {
+      loading.value = false
+      graphDiffLoading.value = false
+    }
   }
 }
 
@@ -301,7 +471,86 @@ function validateInput(action: 'apply' | 'discard'): string | null {
   return trimmed
 }
 
+function clearApplyConfirmState(): void {
+  showApplyConfirm.value = false
+  pendingApplySummary.value = ''
+  pendingApplyOverlayId.value = ''
+  pendingApplyRev.value = null
+}
+
+function restoreConfirmFocus(): void {
+  const target = confirmReturnFocus ?? applyButtonEl.value
+  confirmReturnFocus = null
+  void nextTick(() => {
+    if (target && target.isConnected && !(target as HTMLButtonElement).disabled) {
+      target.focus()
+    }
+  })
+}
+
+function closeApplyConfirm(restoreFocus = true): void {
+  clearApplyConfirmState()
+  if (restoreFocus) restoreConfirmFocus()
+}
+
+function invalidatePendingConfirmation(nextRev?: number): void {
+  const hadConfirmation = showApplyConfirm.value
+  clearApplyConfirmState()
+  if (hadConfirmation) restoreConfirmFocus()
+  const suffix = nextRev && nextRev > 0 ? `（当前 v${nextRev}）` : ''
+  actionError.value = `描图纸版本已更新${suffix}，原二次确认已失效，请重新核查并确认后再批准。`
+}
+
+function confirmFocusables(): HTMLElement[] {
+  return [confirmCancelEl.value, confirmAcceptEl.value].filter(
+    (element): element is HTMLButtonElement => element !== null && !element.disabled,
+  )
+}
+
+function handleConfirmKeydown(event: KeyboardEvent): void {
+  if (!showApplyConfirm.value) return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    cancelApplyConfirm()
+    return
+  }
+  if (event.key !== 'Tab') return
+  const focusables = confirmFocusables()
+  if (focusables.length === 0) return
+  event.preventDefault()
+  const active = document.activeElement as HTMLElement | null
+  const currentIndex = active ? focusables.indexOf(active) : -1
+  const nextIndex = event.shiftKey
+    ? currentIndex <= 0
+      ? focusables.length - 1
+      : currentIndex - 1
+    : currentIndex < 0 || currentIndex >= focusables.length - 1
+      ? 0
+      : currentIndex + 1
+  focusables[nextIndex].focus()
+}
+
+function handleConfirmFocusIn(event: FocusEvent): void {
+  if (!showApplyConfirm.value) return
+  const dialog = confirmDialogEl.value
+  const target = event.target as Node | null
+  if (dialog && target && !dialog.contains(target)) {
+    confirmCancelEl.value?.focus()
+  }
+}
+
+function attachConfirmListeners(): void {
+  document.addEventListener('keydown', handleConfirmKeydown)
+  document.addEventListener('focusin', handleConfirmFocusIn)
+}
+
+function detachConfirmListeners(): void {
+  document.removeEventListener('keydown', handleConfirmKeydown)
+  document.removeEventListener('focusin', handleConfirmFocusIn)
+}
+
 async function handleActionFailure(cause: unknown, action: 'apply' | 'discard'): Promise<void> {
+  closeApplyConfirm(false)
   const code = cause instanceof ApiError ? cause.code : ''
   if (cause instanceof ApiError && (cause.status === 403 || code === 'OVERLAY_REVIEW_REQUIRED')) {
     readOnlyFallback.value = true
@@ -315,10 +564,10 @@ async function handleActionFailure(cause: unknown, action: 'apply' | 'discard'):
     return
   }
   if (code === 'STALE_OVERLAY_REVISION' || (cause instanceof ApiError && cause.status === 409)) {
-    actionError.value = '描图纸版本已更新，正在刷新最新版本，请重新核对后再批准。'
+    actionError.value = '描图纸版本已更新，正在刷新最新版本，请在新版本上重新确认后再批准。'
     await loadDetail()
     if (detailError.value === '') {
-      actionError.value = '描图纸版本已更新，已刷新最新版本，请重新核对后再批准。'
+      actionError.value = '描图纸版本已更新，已刷新最新版本，请在新版本上重新确认后再批准。'
     }
     return
   }
@@ -328,16 +577,16 @@ async function handleActionFailure(cause: unknown, action: 'apply' | 'discard'):
   )
 }
 
-async function applyOverlay(): Promise<void> {
+function cancelApplyConfirm(): void {
+  closeApplyConfirm(true)
+}
+
+async function submitApply(summary: string, expectedRev: number): Promise<void> {
   if (busy.value) return
-  if (!canApproveNow.value) {
-    actionError.value = readOnlyFallback.value
-      ? '当前账号没有审批权限，已切换为只读核查模式。'
-      : '仅人类目录 Owner 可执行 Apply 审批。'
+  if (expectedRev !== currentRev.value) {
+    invalidatePendingConfirmation(currentRev.value)
     return
   }
-  const summary = validateInput('apply')
-  if (summary === null) return
   busy.value = true
   actionError.value = ''
   successMessage.value = ''
@@ -345,10 +594,10 @@ async function applyOverlay(): Promise<void> {
   graphReviewHighlighted.value = false
   try {
     await client.value.applyOverlay(cleanText(props.overlayId), {
-      expected_overlay_rev: currentRev.value,
+      expected_overlay_rev: expectedRev,
       apply_summary: summary,
     })
-    successMessage.value = `✓ 版本锁校验 (v${currentRev.value}) 通过，已批准并 Apply 合入底图`
+    successMessage.value = `✓ 版本锁校验 (v${expectedRev}) 通过，已批准并 Apply 合入底图`
     emit('decided', 'APPLIED')
   } catch (cause) {
     await handleActionFailure(cause, 'apply')
@@ -357,8 +606,54 @@ async function applyOverlay(): Promise<void> {
   }
 }
 
+function applyOverlay(): void {
+  if (busy.value || showApplyConfirm.value) return
+  if (!canApproveNow.value) {
+    actionError.value = readOnlyFallback.value
+      ? '当前账号没有审批权限，已切换为只读核查模式。'
+      : '仅人类目录 Owner 可执行 Apply 审批。'
+    return
+  }
+  const summary = validateInput('apply')
+  if (summary === null) return
+  actionError.value = ''
+  if (hasReviewRisk.value) {
+    const active = document.activeElement
+    confirmReturnFocus =
+      active instanceof HTMLElement && active !== document.body ? active : applyButtonEl.value
+    pendingApplySummary.value = summary
+    pendingApplyOverlayId.value = cleanText(props.overlayId)
+    pendingApplyRev.value = currentRev.value
+    showApplyConfirm.value = true
+    return
+  }
+  void submitApply(summary, currentRev.value)
+}
+
+async function confirmApply(): Promise<void> {
+  if (busy.value || !showApplyConfirm.value) return
+  const summary = pendingApplySummary.value.trim()
+  if (summary === '') {
+    closeApplyConfirm(true)
+    actionError.value = '请先填写审批批注再执行 Apply 合入'
+    return
+  }
+  const overlayId = cleanText(props.overlayId)
+  const expectedRev = pendingApplyRev.value
+  if (
+    expectedRev === null ||
+    pendingApplyOverlayId.value !== overlayId ||
+    expectedRev !== currentRev.value
+  ) {
+    invalidatePendingConfirmation(currentRev.value)
+    return
+  }
+  closeApplyConfirm(true)
+  await submitApply(summary, expectedRev)
+}
+
 async function discardOverlay(): Promise<void> {
-  if (busy.value) return
+  if (busy.value || showApplyConfirm.value) return
   if (!canApproveNow.value) {
     actionError.value = readOnlyFallback.value
       ? '当前账号没有审批权限，已切换为只读核查模式。'
@@ -400,10 +695,30 @@ watch(
   () => normalizeRev(props.item?.current_rev),
   (next) => {
     if (next === null) return
+    if (showApplyConfirm.value && pendingApplyRev.value !== null && pendingApplyRev.value !== next) {
+      invalidatePendingConfirmation(next)
+    }
     const current = normalizeRev(detail.value?.current_rev)
     if (current === null || next > current) void loadDetail()
   },
 )
+
+watch(currentRev, (next) => {
+  if (showApplyConfirm.value && pendingApplyRev.value !== null && pendingApplyRev.value !== next) {
+    invalidatePendingConfirmation(next)
+  }
+})
+
+watch(showApplyConfirm, (open) => {
+  if (open) {
+    attachConfirmListeners()
+    void nextTick(() => {
+      if (showApplyConfirm.value) confirmCancelEl.value?.focus()
+    })
+  } else {
+    detachConfirmListeners()
+  }
+})
 
 watch(
   () => props.focusDiscardToken,
@@ -416,6 +731,9 @@ watch(
 
 onBeforeUnmount(() => {
   requestSeq += 1
+  graphDiffController?.abort()
+  graphDiffController = null
+  detachConfirmListeners()
 })
 </script>
 
@@ -428,7 +746,36 @@ onBeforeUnmount(() => {
       {{ detailError }}
     </p>
 
-    <template v-if="detail || (!loading && !detailError)">
+    <div
+      v-if="detail || (!loading && !detailError)"
+      class="overlay-review-content"
+      :inert="showApplyConfirm ? true : undefined"
+      :aria-hidden="showApplyConfirm ? 'true' : undefined"
+    >
+      <div
+        v-if="hasReviewRisk"
+        class="overlay-risk-banner"
+        data-testid="overlay-review-risk-banner"
+        role="alert"
+      >
+        <strong v-if="graphDiffDegraded || commentsUncertain">
+          ⚠ 本描图仍有 {{ unresolvedComments }} 条未解决疑问 / {{ candidateEdgeCount }} 条待消歧候选虚线<template v-if="graphDiffTruncated">（图谱差异已截断，候选虚线计数不完整）</template><template v-else-if="graphDiffCountUnavailable">（候选虚线计数不可用）</template><template v-if="commentsUncertain">（留言状态待确认）</template>
+        </strong>
+        <strong v-else>⚠ 本描图仍有 {{ unresolvedComments }} 条未解决疑问 / {{ candidateEdgeCount }} 条待消歧候选虚线</strong>
+        <span v-if="graphDiffTruncated" class="overlay-risk-banner__detail" data-testid="overlay-graph-diff-degraded">
+          图谱差异结果已截断（共 {{ graphDiffTotalChangedEntities ?? '未知' }} 个变更实体，仅返回 {{ graphDiffReturnedNodes }} 个），候选虚线计数不完整，已要求二次确认。
+        </span>
+        <span v-else-if="graphDiffError" class="overlay-risk-banner__detail" data-testid="overlay-graph-diff-degraded">
+          {{ graphDiffError }}
+        </span>
+        <span v-else-if="graphDiffLoading" class="overlay-risk-banner__detail" data-testid="overlay-graph-diff-degraded">
+          图谱差异正在刷新，候选虚线计数尚未确认，已要求二次确认。
+        </span>
+        <span v-if="commentsUncertain" class="overlay-risk-banner__detail" data-testid="overlay-comments-uncertain">
+          {{ commentsError ? '留言加载失败，未解决疑问数无法确认，已要求二次确认。' : '留言正在刷新，未解决疑问数尚未确认，已要求二次确认。' }}
+        </span>
+      </div>
+
       <div class="detail-box">
         <div class="overlay-detail-head">
           <div class="overlay-detail-head__main">
@@ -449,6 +796,7 @@ onBeforeUnmount(() => {
             type="button"
             class="overlay-btn overlay-btn--ice"
             data-testid="overlay-open-graph"
+            :disabled="showApplyConfirm"
             @click="openGraph()"
           >
             在图谱中叠影核查 →
@@ -506,6 +854,7 @@ onBeforeUnmount(() => {
             type="button"
             class="overlay-btn overlay-btn--sm"
             data-testid="overlay-view-all-comments"
+            :disabled="showApplyConfirm"
             @click="openGraph('comments')"
           >
             查看全部留言 →
@@ -540,7 +889,7 @@ onBeforeUnmount(() => {
 
         <div v-if="showReadOnlyNotice" class="overlay-readonly-notice" data-testid="overlay-readonly-notice">
           <span v-if="readOnlyFallback" data-testid="overlay-review-required">
-            当前账号没有该描图纸的审批权限，已按 fail-closed 降级为只读核查模式。
+            当前账号没有该描图纸的审批权限，已按保守策略降级为只读核查模式。
           </span>
           <span v-else>当前为只读核查模式，仅人类目录 Owner 可执行 Apply 或 Discard。</span>
         </div>
@@ -553,7 +902,7 @@ onBeforeUnmount(() => {
             type="text"
             data-testid="overlay-approval-comment"
             placeholder="填写审批批注（必填，例如：已核查叠影图谱，准予合入）..."
-            :disabled="busy"
+            :disabled="busy || showApplyConfirm"
           />
         </label>
 
@@ -596,27 +945,68 @@ onBeforeUnmount(() => {
             :class="{ 'is-highlighted': graphReviewHighlighted }"
             :data-highlighted="graphReviewHighlighted ? 'true' : 'false'"
             data-testid="overlay-graph-review"
+            :disabled="showApplyConfirm"
             @click="openGraph()"
           >
             在图谱中叠影核查
           </button>
           <button
+            ref="applyButtonEl"
             type="button"
             class="overlay-btn overlay-btn--sage"
             data-testid="overlay-apply-button"
             :disabled="!canApproveNow"
             @click="applyOverlay"
+            @keydown.enter.prevent="applyOverlay"
           >
             {{ applyButtonLabel }}
           </button>
         </div>
       </div>
-    </template>
+    </div>
+
+    <div
+      v-if="showApplyConfirm"
+      class="overlay-confirm-backdrop"
+      data-testid="overlay-apply-confirm-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-label="带疑合入二次确认"
+    >
+      <div
+        ref="confirmDialogEl"
+        class="overlay-confirm-dialog"
+        tabindex="-1"
+      >
+        <h3 class="overlay-confirm-title">⚠ 带疑合入二次确认</h3>
+        <p class="overlay-confirm-text" data-testid="overlay-apply-confirm-summary">本描图仍有 {{ unresolvedComments }} 条未解决疑问 / <template v-if="graphDiffTruncated">候选虚线计数不完整（图谱差异已截断，共 {{ graphDiffTotalChangedEntities ?? '未知' }} 个变更实体）</template><template v-else-if="graphDiffCountUnavailable">候选虚线计数不可用</template><template v-else>{{ candidateEdgeCount }} 条待消歧候选虚线</template><template v-if="commentsUncertain">；留言状态尚未确认</template>。</p>
+        <p class="overlay-confirm-text">知情确认后将带 <code>$possibly_same</code> 候选线索合入底图，且绝不创建重复空壳实体。</p>
+        <div class="overlay-confirm-actions">
+          <button
+            ref="confirmCancelEl"
+            type="button"
+            class="overlay-btn"
+            data-testid="overlay-apply-confirm-cancel"
+            :disabled="busy"
+            @click="cancelApplyConfirm"
+          >返回核查</button>
+          <button
+            ref="confirmAcceptEl"
+            type="button"
+            class="overlay-btn overlay-btn--crimson"
+            data-testid="overlay-apply-confirm-accept"
+            :disabled="busy"
+            @click="confirmApply"
+          >知情确认，仍要合入底图</button>
+        </div>
+      </div>
+    </div>
   </section>
 </template>
 
 <style scoped>
 .overlay-review-detail-pane { display: flex; flex-direction: column; gap: 12px; color: var(--erya-text-primary); }
+.overlay-review-content { display: contents; }
 .overlay-detail-state { margin: 0; font-size: 12px; color: var(--erya-text-secondary); }
 .overlay-detail-error, .overlay-inline-error { color: #e4b6b8; font-size: 12px; margin: 0; }
 .overlay-success { color: #a9d3c3; font-size: 12px; margin: 0; }
@@ -631,6 +1021,14 @@ onBeforeUnmount(() => {
 .overlay-detail-meta { display: flex; flex-wrap: wrap; gap: 10px; font-size: 11.5px; color: var(--erya-text-secondary); }
 .overlay-detail-meta code { font-family: var(--erya-font-mono, monospace); color: var(--erya-text-primary); }
 .overlay-version-banner { padding: 7px 10px; background: rgba(154, 120, 56, 0.14); border: 1px solid var(--erya-signal-amber); color: #f2d59b; font-size: 12px; font-weight: 600; }
+.overlay-risk-banner { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; background: rgba(158, 62, 66, 0.16); border: 1px solid var(--erya-signal-crimson); color: #f2c6c8; font-size: 12px; font-weight: 600; }
+.overlay-risk-banner__detail { color: #e2cb9b; font-size: 11.5px; font-weight: 400; }
+.overlay-confirm-backdrop { position: fixed; inset: 0; z-index: 90; display: flex; align-items: center; justify-content: center; padding: 20px; background: rgba(5, 10, 18, 0.74); }
+.overlay-confirm-dialog { width: min(520px, 100%); display: flex; flex-direction: column; gap: 10px; padding: 16px 18px; background: #1B2638; border: 1px solid #4D7396; border-radius: 0; color: #c2ccd9; box-shadow: 0 18px 48px rgba(0, 0, 0, 0.5); }
+.overlay-confirm-title { margin: 0; font-family: var(--erya-font-display); font-size: 15px; color: #f2d59b; }
+.overlay-confirm-text { margin: 0; font-size: 12.5px; line-height: 1.65; color: #c2ccd9; }
+.overlay-confirm-text code { color: #8db4d6; font-family: var(--erya-font-mono, monospace); }
+.overlay-confirm-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; padding-top: 4px; }
 .overlay-meta-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(72px, 1fr)); gap: 7px; }
 .overlay-meta-cell { background: var(--erya-bg-inset); border: 1px solid var(--erya-border-subtle); display: flex; flex-direction: column; gap: 2px; padding: 6px 8px; font-size: 11px; color: var(--erya-text-muted); }
 .overlay-meta-cell strong { font-size: 12px; color: var(--erya-text-primary); }

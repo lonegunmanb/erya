@@ -969,31 +969,20 @@ func TestActorHost_ActivationDuringStopTimeoutFailsWithoutNilProvider(t *testing
 
 type stopTimeoutTestService struct {
 	common.Service
-	firstStop     chan struct{}
-	secondEntered chan struct{}
-	secondRelease chan struct{}
-	calls         atomic.Int32
+	stopEntered chan struct{}
+	stopOnce    sync.Once
+	calls       atomic.Int32
 }
 
 func newStopTimeoutTestService() *stopTimeoutTestService {
 	return &stopTimeoutTestService{
-		firstStop:     make(chan struct{}),
-		secondEntered: make(chan struct{}),
-		secondRelease: make(chan struct{}),
+		stopEntered: make(chan struct{}),
 	}
 }
 
 func (s *stopTimeoutTestService) Stop() error {
-	if s.calls.Add(1) == 1 {
-		close(s.firstStop)
-		return context.DeadlineExceeded
-	}
-	select {
-	case <-s.secondEntered:
-	default:
-		close(s.secondEntered)
-	}
-	<-s.secondRelease
+	s.calls.Add(1)
+	s.stopOnce.Do(func() { close(s.stopEntered) })
 	return nil
 }
 
@@ -1014,8 +1003,6 @@ func TestActorHost_StopTimeoutRetainsLeaseUntilDeferredDrainCompletes(t *testing
 	})
 	server := httptest.NewServer(router)
 	svc := newStopTimeoutTestService()
-	var releaseSecondOnce sync.Once
-	releaseSecond := func() { releaseSecondOnce.Do(func() { close(svc.secondRelease) }) }
 	releaseLease, err := acquireProcessActorHostLease()
 	if err != nil {
 		t.Fatalf("acquire process lease: %v", err)
@@ -1024,7 +1011,6 @@ func TestActorHost_StopTimeoutRetainsLeaseUntilDeferredDrainCompletes(t *testing
 	tracker.track("SpaceActor", "abc")
 	t.Cleanup(func() {
 		unblockHandler()
-		releaseSecond()
 		deadline := time.Now().Add(2 * time.Second)
 		for {
 			nextRelease, leaseErr := acquireProcessActorHostLease()
@@ -1040,10 +1026,10 @@ func TestActorHost_StopTimeoutRetainsLeaseUntilDeferredDrainCompletes(t *testing
 		server.Close()
 	})
 	host := &DaprActorHost{
-		service:      svc,
-		tracker:      tracker,
-		admission:    gate,
-		releaseLease: releaseLease,
+		service:        svc,
+		tracker:        tracker,
+		actorAdmission: gate,
+		releaseLease:   releaseLease,
 	}
 
 	resultErr := make(chan error, 1)
@@ -1077,11 +1063,9 @@ func TestActorHost_StopTimeoutRetainsLeaseUntilDeferredDrainCompletes(t *testing
 	if !errors.Is(stopErr, context.DeadlineExceeded) {
 		t.Fatalf("Stop error=%v, want deadline exceeded", stopErr)
 	}
-	if !strings.Contains(stopErr.Error(), "drain actor callbacks") ||
-		!strings.Contains(stopErr.Error(), "stop callback service") {
-		t.Fatalf("Stop error=%q, want drain and service timeout details", stopErr)
+	if !strings.Contains(stopErr.Error(), "drain actor callbacks") {
+		t.Fatalf("Stop error=%q, want drain timeout details", stopErr)
 	}
-	<-svc.firstStop
 	if _, err := acquireProcessActorHostLease(); err == nil || !strings.Contains(err.Error(), "single-host lease") {
 		t.Fatalf("lease was released while admitted callback remained active: err=%v", err)
 	}
@@ -1092,7 +1076,7 @@ func TestActorHost_StopTimeoutRetainsLeaseUntilDeferredDrainCompletes(t *testing
 		t.Fatalf("replacement StartDaprActorHost error=%v, want single-host lease rejection", replacementErr)
 	}
 	select {
-	case <-svc.secondEntered:
+	case <-svc.stopEntered:
 		t.Fatal("deferred service teardown proceeded before admitted callback drained")
 	default:
 	}
@@ -1107,21 +1091,10 @@ func TestActorHost_StopTimeoutRetainsLeaseUntilDeferredDrainCompletes(t *testing
 		t.Fatal("admitted callback did not finish")
 	}
 	select {
-	case <-svc.secondEntered:
+	case <-svc.stopEntered:
 	case <-time.After(2 * time.Second):
 		t.Fatal("deferred finalizer did not reach callback service teardown")
 	}
-	if _, err := acquireProcessActorHostLease(); err == nil || !strings.Contains(err.Error(), "single-host lease") {
-		t.Fatalf("lease was released before callback service teardown completed: err=%v", err)
-	}
-	replacementCtx2, replacementCancel2 := context.WithTimeout(context.Background(), time.Second)
-	_, replacementErr2 := StartDaprActorHost(replacementCtx2, HostOptions{StateDir: t.TempDir()})
-	replacementCancel2()
-	if replacementErr2 == nil || !strings.Contains(replacementErr2.Error(), "single-host lease") {
-		t.Fatalf("replacement StartDaprActorHost error=%v, want single-host lease rejection during service teardown", replacementErr2)
-	}
-
-	releaseSecond()
 	deadline := time.NewTimer(2 * time.Second)
 	defer deadline.Stop()
 	for {

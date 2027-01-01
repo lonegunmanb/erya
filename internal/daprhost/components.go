@@ -3,11 +3,14 @@ package daprhost
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	nibdaprhost "github.com/lonegunmanb/sofa/nib/daprhost"
 )
 
 type StoreBackend string
@@ -20,6 +23,17 @@ const (
 const StateStoreName = "statestore"
 const PubSubName = "eryapubsub"
 
+const (
+	// NibStateStoreName is the non-actor state store component mounted for
+	// embedded nib KV compatibility. It must never set actorStateStore: "true"
+	// because erya's StateStoreName already owns the single daprd actor store.
+	NibStateStoreName = nibdaprhost.StateStoreComponentName
+	// NibSecretStoreName is the local file secret store holding nib's master key.
+	NibSecretStoreName = nibdaprhost.SecretStoreComponentName
+	// NibPubSubName is the in-memory pubsub component carrying nib relay topics.
+	NibPubSubName = nibdaprhost.PubSubComponentName
+)
+
 type Options struct {
 	AppID                 string
 	StateDir              string
@@ -31,6 +45,9 @@ type Options struct {
 	ExternalSchedulerAddr string
 	AppAPIToken           string
 	DaprAPIToken          string
+	// EnableEmbeddedNib mounts nib's non-actor Dapr components (state, secrets,
+	// pubsub) next to erya's own components under distinct nib-*.yaml names.
+	EnableEmbeddedNib bool
 }
 
 type hostConfig struct {
@@ -44,6 +61,7 @@ type hostConfig struct {
 	externalSchedulerAddr string
 	appAPIToken           string
 	daprAPIToken          string
+	enableEmbeddedNib     bool
 }
 
 func NewManager(opts Options) (*Manager, error) {
@@ -119,6 +137,7 @@ func normalizeOptions(opts Options) (hostConfig, error) {
 		externalSchedulerAddr: strings.TrimSpace(opts.ExternalSchedulerAddr),
 		appAPIToken:           appToken,
 		daprAPIToken:          daprToken,
+		enableEmbeddedNib:     opts.EnableEmbeddedNib,
 	}, nil
 }
 
@@ -187,17 +206,70 @@ func writeManifests(cfg hostConfig) error {
 		return fmt.Errorf("daprhost: create components directory: %w", err)
 	}
 	slashStateDir := filepath.ToSlash(cfg.stateDir)
-	files := []struct {
+	type manifestFile struct {
 		path    string
 		content string
-	}{
+	}
+	files := []manifestFile{
 		{filepath.Join(cfg.stateDir, "config.yaml"), renderConfigYAML(slashStateDir)},
 		{filepath.Join(componentsDir, "statestore.yaml"), renderStateStoreYAML(cfg, slashStateDir)},
 		{filepath.Join(componentsDir, "pubsub.yaml"), renderPubSubYAML()},
 	}
+	if cfg.enableEmbeddedNib {
+		keyPath, err := prepareNibMasterKey(cfg.stateDir)
+		if err != nil {
+			return fmt.Errorf("daprhost: prepare embedded nib master key: %w", err)
+		}
+		slashKeyPath := filepath.ToSlash(keyPath)
+		files = append(files,
+			manifestFile{filepath.Join(componentsDir, "nib-statestore.yaml"), renderNibStateStoreYAML(slashStateDir)},
+			manifestFile{filepath.Join(componentsDir, "nib-secrets.yaml"), renderNibSecretsYAML(slashKeyPath)},
+			manifestFile{filepath.Join(componentsDir, "nib-pubsub.yaml"), renderNibPubSubYAML()},
+		)
+	}
 	for _, file := range files {
 		if err := writeManifestFile(file.path, file.content); err != nil {
 			return fmt.Errorf("daprhost: write %s: %w", file.path, err)
+		}
+	}
+	if !cfg.enableEmbeddedNib {
+		if err := removeResidualNibManifests(componentsDir); err != nil {
+			return fmt.Errorf("daprhost: clean residual embedded nib manifests: %w", err)
+		}
+	}
+	return nil
+}
+
+func prepareNibMasterKey(stateDir string) (string, error) {
+	keyPath, err := nibdaprhost.EnsureMasterKey(stateDir)
+	if err != nil {
+		return "", err
+	}
+	if err := os.Chmod(keyPath, 0o600); err != nil {
+		return "", fmt.Errorf("restrict nib master key permissions: %w", err)
+	}
+	return keyPath, nil
+}
+
+func removeResidualNibManifests(componentsDir string) error {
+	entries, err := os.ReadDir(componentsDir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if !strings.HasPrefix(name, "nib-") || !strings.HasSuffix(name, ".yaml") {
+			continue
+		}
+		path := filepath.Join(componentsDir, name)
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
 		}
 	}
 	return nil
@@ -290,6 +362,52 @@ func renderPubSubYAML() string {
 	b.WriteString("kind: Component\n")
 	b.WriteString("metadata:\n")
 	b.WriteString("  name: " + PubSubName + "\n")
+	b.WriteString("spec:\n")
+	b.WriteString("  type: pubsub.in-memory\n")
+	b.WriteString("  version: v1\n")
+	return b.String()
+}
+
+func renderNibStateStoreYAML(slashStateDir string) string {
+	var b strings.Builder
+	b.WriteString("apiVersion: dapr.io/v1alpha1\n")
+	b.WriteString("kind: Component\n")
+	b.WriteString("metadata:\n")
+	b.WriteString("  name: " + NibStateStoreName + "\n")
+	b.WriteString("spec:\n")
+	b.WriteString("  type: state.sqlite\n")
+	b.WriteString("  version: v1\n")
+	b.WriteString("  metadata:\n")
+	b.WriteString("  - name: connectionString\n")
+	b.WriteString("    value: " + yamlQuote(slashStateDir+"/nib-kv-state.db") + "\n")
+	b.WriteString("  - name: actorStateStore\n")
+	b.WriteString("    value: \"false\"\n")
+	b.WriteString("  - name: busyTimeout\n")
+	b.WriteString("    value: \"5s\"\n")
+	return b.String()
+}
+
+func renderNibSecretsYAML(slashKeyPath string) string {
+	var b strings.Builder
+	b.WriteString("apiVersion: dapr.io/v1alpha1\n")
+	b.WriteString("kind: Component\n")
+	b.WriteString("metadata:\n")
+	b.WriteString("  name: " + NibSecretStoreName + "\n")
+	b.WriteString("spec:\n")
+	b.WriteString("  type: secretstores.local.file\n")
+	b.WriteString("  version: v1\n")
+	b.WriteString("  metadata:\n")
+	b.WriteString("  - name: secretsFile\n")
+	b.WriteString("    value: " + yamlQuote(slashKeyPath) + "\n")
+	return b.String()
+}
+
+func renderNibPubSubYAML() string {
+	var b strings.Builder
+	b.WriteString("apiVersion: dapr.io/v1alpha1\n")
+	b.WriteString("kind: Component\n")
+	b.WriteString("metadata:\n")
+	b.WriteString("  name: " + NibPubSubName + "\n")
 	b.WriteString("spec:\n")
 	b.WriteString("  type: pubsub.in-memory\n")
 	b.WriteString("  version: v1\n")

@@ -47,6 +47,7 @@ func newOverlayCmd(rt *Runtime) *cobra.Command {
 		overlayCheckpointCmd(rt), overlayDiscardWorkingCmd(rt), overlayRevisionsCmd(rt), overlayDiffCmd(rt),
 		overlayRollbackCmd(rt), overlayEvalCmd(rt), overlayGraphDiffCmd(rt), overlayEntityCmd(rt),
 		overlaySubmitCmd(rt), overlayApplyCmd(rt), overlayDiscardCmd(rt), overlayCommentCmd(rt), overlayImportCmd(rt),
+		overlayIngestCmd(rt), overlayIngestStatusCmd(rt), overlayIngestCancelCmd(rt),
 	)
 	return cmd
 }

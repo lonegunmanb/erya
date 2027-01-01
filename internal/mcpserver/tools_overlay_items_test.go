@@ -162,8 +162,8 @@ func TestMCPOverlayItemsListPassthrough(t *testing.T) {
 				t.Errorf("advertised parameters = %v; want exactly six", schema.Properties)
 			}
 		}
-		if count != 21 || found != 1 {
-			t.Fatalf("found %d overlay tools and %d %s registrations, want 21 and 1", count, found, mcpOverlayItemsTool)
+		if count != 24 || found != 1 {
+			t.Fatalf("found %d overlay tools and %d %s registrations, want 24 and 1", count, found, mcpOverlayItemsTool)
 		}
 		if missing.Error == nil {
 			missing.requireError(t, "INVALID_INPUT")

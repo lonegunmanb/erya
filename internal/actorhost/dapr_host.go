@@ -12,11 +12,20 @@ import (
 	"time"
 
 	"github.com/dapr/go-sdk/actor"
-	actorruntime "github.com/dapr/go-sdk/actor/runtime"
+	actorerr "github.com/dapr/go-sdk/actor/error"
 	"github.com/dapr/go-sdk/actor/state"
+	daprclient "github.com/dapr/go-sdk/client"
 	"github.com/dapr/go-sdk/service/common"
-	daprhttp "github.com/dapr/go-sdk/service/http"
-	"github.com/go-chi/chi/v5"
+
+	depgatert "github.com/lonegunmanb/sofa/nib/actor/depgate/runtime"
+	genregistry "github.com/lonegunmanb/sofa/nib/actor/gen/registry"
+	gentask "github.com/lonegunmanb/sofa/nib/actor/gen/task"
+	"github.com/lonegunmanb/sofa/nib/actor/registry"
+	nibrelay "github.com/lonegunmanb/sofa/nib/actor/relay"
+	nibdaprhost "github.com/lonegunmanb/sofa/nib/daprhost"
+	nibprotocol "github.com/lonegunmanb/sofa/nib/protocol"
+	"github.com/lonegunmanb/sofa/nib/sched"
+	nibserver "github.com/lonegunmanb/sofa/nib/server"
 
 	"github.com/lonegunmanb/erya/internal/actor/catalog"
 	catalogdomain "github.com/lonegunmanb/erya/internal/actor/catalog/domain"
@@ -44,19 +53,69 @@ type HostOptions struct {
 	BootstrapAdminUserID  string
 	DaprdBin              string
 	SchedulerBin          string
+	// EnableEmbeddedNib mounts nib's Dapr components and (with
+	// ExtraServiceRegistrar) its actors on this single host.
+	EnableEmbeddedNib bool
+	// ExtraServiceRegistrar mounts additional actor factories and PubSub
+	// subscriptions on the host's callback service before it starts.
+	ExtraServiceRegistrar HostServiceRegistrar
+	// BeforeStop runs first during Stop, before embedded nib cleanup and actor
+	// deactivation, so callers can drain workers while daprd is still up.
+	BeforeStop func(context.Context) error
+}
+
+// HostServiceRegistrar mounts additional services (nib actors and PubSub
+// subscriptions) onto the single Dapr callback service before it starts.
+type HostServiceRegistrar = func(svc common.Service, provider func() daprclient.Client) (cleanup func(context.Context) error, err error)
+
+// EmbeddedNibOptions configures the nib actors mounted by
+// EmbeddedNibServiceRegistrar.
+type EmbeddedNibOptions struct {
+	BaseContext       func() context.Context
+	SchedulerAlg      sched.ScoringStrategy
+	TerminalNotifier  gentask.TerminalNotifier
+	ReadinessNotifier gentask.ReadinessNotifier
+	JournalNotifier   gentask.JournalNotifier
+	WorkerEventsTopic string
 }
 
 type DaprActorHost struct {
-	manager      *daprhost.Manager
-	invoker      relay.ActorInvoker
-	bus          *relay.InMemoryBus
-	service      common.Service
-	tracker      *actorActivationTracker
-	admission    *callbackAdmission
-	releaseLease func()
+	manager        *daprhost.Manager
+	invoker        relay.ActorInvoker
+	bus            *relay.InMemoryBus
+	service        common.Service
+	tracker        *actorActivationTracker
+	relayAdmission *callbackAdmission
+	actorAdmission *callbackAdmission
+	beforeStop     func(context.Context) error
+	extraCleanup   func(context.Context) error
+	releaseLease   func()
 
-	stopOnce sync.Once
-	stopErr  error
+	// Test seams for ordered teardown assertions.
+	processStop func(context.Context) error
+	serviceStop func() error
+
+	teardown     hostTeardown
+	stopMu       sync.Mutex
+	stopStarted  bool
+	deferStarted bool
+	teardownDone chan struct{}
+	stopComplete bool
+	finalStopErr error
+}
+
+type hostTeardown struct {
+	mu            sync.Mutex
+	beforeDone    bool
+	relayDrained  bool
+	actorDrained  bool
+	cleanupDone   bool
+	trackerDone   bool
+	serviceDone   bool
+	busDone       bool
+	processDone   bool
+	leaseDone     bool
+	permanentErrs []error
 }
 
 var processActorHostLease = struct {
@@ -85,8 +144,8 @@ func StartDaprActorHost(ctx context.Context, opts HostOptions) (*DaprActorHost, 
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if strings.TrimSpace(opts.StateDir) == "" {
-		return nil, errors.New("actorhost: StateDir is required")
+	if err := validateHostOptions(opts); err != nil {
+		return nil, err
 	}
 	releaseLease, err := acquireProcessActorHostLease()
 	if err != nil {
@@ -111,6 +170,7 @@ func StartDaprActorHost(ctx context.Context, opts HostOptions) (*DaprActorHost, 
 		PostgresConnectionStr: opts.PostgresConnectionStr,
 		DaprdBin:              opts.DaprdBin,
 		SchedulerBin:          opts.SchedulerBin,
+		EnableEmbeddedNib:     opts.EnableEmbeddedNib,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("actorhost: create dapr manager: %w", err)
@@ -119,29 +179,59 @@ func StartDaprActorHost(ctx context.Context, opts HostOptions) (*DaprActorHost, 
 	invoker := &daprClientInvoker{provider: mgr}
 	bus := relay.NewInMemoryBus(invoker, relay.BusOptions{})
 	tracker := newActorActivationTracker()
-	admission := newCallbackAdmission(mgr)
-	svc, err := startHostCallbackService(ctx, addr, mgr, bus, opts.BootstrapAdminUserID, tracker, admission)
+	relayAdmission := newCallbackAdmission(mgr)
+	actorAdmission := newCallbackAdmission(mgr)
+	svc, extraCleanup, err := startHostCallbackService(
+		ctx,
+		addr,
+		mgr,
+		bus,
+		opts.BootstrapAdminUserID,
+		tracker,
+		relayAdmission,
+		actorAdmission,
+		opts.ExtraServiceRegistrar,
+	)
 	if err != nil {
 		_ = bus.Close()
 		return nil, err
 	}
 	if _, err := mgr.Start(ctx); err != nil {
 		_ = svc.Stop()
-		_ = bus.Close()
+		if extraCleanup != nil {
+			_ = extraCleanup(context.Background())
+		}
 		tracker.deactivateAll(context.Background())
+		_ = bus.Close()
 		return nil, fmt.Errorf("actorhost: start dapr manager: %w", err)
 	}
 	host := &DaprActorHost{
-		manager:      mgr,
-		invoker:      invoker,
-		bus:          bus,
-		service:      svc,
-		tracker:      tracker,
-		admission:    admission,
-		releaseLease: releaseLease,
+		manager:        mgr,
+		invoker:        invoker,
+		bus:            bus,
+		service:        svc,
+		tracker:        tracker,
+		relayAdmission: relayAdmission,
+		actorAdmission: actorAdmission,
+		beforeStop:     opts.BeforeStop,
+		extraCleanup:   extraCleanup,
+		releaseLease:   releaseLease,
 	}
 	leaseHeld = false
 	return host, nil
+}
+
+func validateHostOptions(opts HostOptions) error {
+	if strings.TrimSpace(opts.StateDir) == "" {
+		if opts.EnableEmbeddedNib {
+			return errors.New("actorhost: EnableEmbeddedNib requires a StateDir")
+		}
+		return errors.New("actorhost: StateDir is required")
+	}
+	if opts.EnableEmbeddedNib && opts.ExtraServiceRegistrar == nil {
+		return errors.New("actorhost: EnableEmbeddedNib requires ExtraServiceRegistrar")
+	}
+	return nil
 }
 
 func startHostCallbackService(
@@ -151,22 +241,65 @@ func startHostCallbackService(
 	bus *relay.InMemoryBus,
 	adminID string,
 	tracker *actorActivationTracker,
-	admission *callbackAdmission,
-) (common.Service, error) {
-	router := chi.NewRouter()
-	router.Use(callbackAuthMiddleware(mgr.AppAPIToken()))
-	router.Use(callbackGateMiddleware(admission))
-	svc := daprhttp.NewServiceWithMux(addr, router)
-	registerProductionActors(svc, mgr, bus, adminID, tracker)
+	relayAdmission *callbackAdmission,
+	actorAdmission *callbackAdmission,
+	registrar HostServiceRegistrar,
+) (*hostCallbackService, func(context.Context) error, error) {
+	svc, cleanup, err := newHostCallbackService(
+		addr,
+		mgr.AppAPIToken(),
+		mgr,
+		bus,
+		adminID,
+		tracker,
+		relayAdmission,
+		actorAdmission,
+		registrar,
+	)
+	if err != nil {
+		return nil, nil, err
+	}
 	callbackErr := make(chan error, 1)
 	go func() {
 		callbackErr <- svc.Start()
 	}()
 	if err := waitForCallback(ctx, addr, callbackErr); err != nil {
 		_ = svc.Stop()
-		return nil, err
+		if cleanup != nil {
+			_ = cleanup(context.Background())
+		}
+		return nil, nil, err
 	}
-	return svc, nil
+	return svc, cleanup, nil
+}
+
+func newHostCallbackService(
+	addr string,
+	appAPIToken string,
+	provider daprClientProvider,
+	bus *relay.InMemoryBus,
+	adminID string,
+	tracker *actorActivationTracker,
+	relayAdmission *callbackAdmission,
+	actorAdmission *callbackAdmission,
+	registrar HostServiceRegistrar,
+) (*hostCallbackService, func(context.Context) error, error) {
+	svc := newHostCallbackServiceImpl(addr, appAPIToken, provider, relayAdmission, actorAdmission)
+	registerProductionActors(svc, provider, bus, adminID, tracker)
+	bindTrackerToService(tracker, svc)
+	var cleanup func(context.Context) error
+	if registrar != nil {
+		var clientProvider func() daprclient.Client
+		if provider != nil {
+			clientProvider = provider.Client
+		}
+		registeredCleanup, err := registrar(svc, clientProvider)
+		if err != nil {
+			return nil, nil, fmt.Errorf("actorhost: register extra services: %w", err)
+		}
+		cleanup = registeredCleanup
+	}
+	return svc, cleanup, nil
 }
 
 func normalizeHostOptions(opts HostOptions) HostOptions {
@@ -240,7 +373,7 @@ func newCallbackAdmission(provider daprClientProvider) *callbackAdmission {
 func (g *callbackAdmission) admit() (func(), bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.closing || g.provider.Client() == nil {
+	if g.closing || g.provider == nil || g.provider.Client() == nil {
 		return nil, false
 	}
 	if g.active == 0 {
@@ -267,6 +400,10 @@ func (g *callbackAdmission) stopAndDrain(ctx context.Context) error {
 		g.closing = true
 		close(g.stopping)
 	}
+	if g.active == 0 {
+		g.mu.Unlock()
+		return nil
+	}
 	idle := g.idle
 	g.mu.Unlock()
 	select {
@@ -274,19 +411,6 @@ func (g *callbackAdmission) stopAndDrain(ctx context.Context) error {
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
-	}
-}
-
-func (g *callbackAdmission) waitDrained() {
-	for {
-		g.mu.Lock()
-		if g.active == 0 {
-			g.mu.Unlock()
-			return
-		}
-		idle := g.idle
-		g.mu.Unlock()
-		<-idle
 	}
 }
 
@@ -363,74 +487,289 @@ func (h *DaprActorHost) Stop(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	h.stopOnce.Do(func() {
-		h.stopErr = h.stopWithContext(ctx)
-	})
-	return h.stopErr
+	h.stopMu.Lock()
+	if !h.stopStarted {
+		h.stopStarted = true
+		h.teardownDone = make(chan struct{})
+		h.stopMu.Unlock()
+		return h.runStop(ctx)
+	}
+	if h.stopComplete {
+		err := h.finalStopErr
+		h.stopMu.Unlock()
+		return err
+	}
+	done := h.teardownDone
+	h.stopMu.Unlock()
+	if done == nil {
+		return nil
+	}
+	select {
+	case <-done:
+		h.stopMu.Lock()
+		defer h.stopMu.Unlock()
+		return h.finalStopErr
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
-func (h *DaprActorHost) stopWithContext(ctx context.Context) error {
-	var errs []error
-	drained := true
-	if h.admission != nil {
-		if err := h.admission.stopAndDrain(ctx); err != nil {
-			drained = false
-			errs = append(errs, fmt.Errorf("actorhost: drain actor callbacks: %w", err))
+const deferredTeardownTimeout = 30 * time.Second
+
+func (h *DaprActorHost) runStop(ctx context.Context) error {
+	if err := h.runBeforeStop(ctx); err != nil {
+		h.recordTeardownErr(fmt.Errorf("actorhost: before stop: %w", err))
+	}
+	if err := h.drainRelay(ctx); err != nil {
+		drainErr := fmt.Errorf("actorhost: drain relay callbacks: %w", err)
+		h.scheduleDeferredStop()
+		return errors.Join(drainErr, h.teardownErr())
+	}
+	if err := h.drainActors(ctx); err != nil {
+		drainErr := fmt.Errorf("actorhost: drain actor callbacks: %w", err)
+		h.scheduleDeferredStop()
+		return errors.Join(drainErr, h.teardownErr())
+	}
+	teardownCtx, cancel := context.WithTimeout(context.Background(), deferredTeardownTimeout)
+	defer cancel()
+	if err := h.runRemainingTeardown(teardownCtx); err != nil {
+		h.scheduleDeferredStop()
+		return errors.Join(err, h.teardownErr())
+	}
+	h.completeTeardown()
+	return h.teardownErr()
+}
+
+func (h *DaprActorHost) runBeforeStop(ctx context.Context) error {
+	h.teardown.mu.Lock()
+	if h.teardown.beforeDone {
+		h.teardown.mu.Unlock()
+		return nil
+	}
+	h.teardown.beforeDone = true
+	h.teardown.mu.Unlock()
+	if h.beforeStop == nil {
+		return nil
+	}
+	return h.beforeStop(ctx)
+}
+
+func (h *DaprActorHost) drainRelay(ctx context.Context) error {
+	h.teardown.mu.Lock()
+	if h.teardown.relayDrained {
+		h.teardown.mu.Unlock()
+		return nil
+	}
+	h.teardown.mu.Unlock()
+	if h.relayAdmission == nil {
+		h.teardown.mu.Lock()
+		h.teardown.relayDrained = true
+		h.teardown.mu.Unlock()
+		return nil
+	}
+	if err := h.relayAdmission.stopAndDrain(ctx); err != nil {
+		return err
+	}
+	h.teardown.mu.Lock()
+	h.teardown.relayDrained = true
+	h.teardown.mu.Unlock()
+	return nil
+}
+
+func (h *DaprActorHost) drainActors(ctx context.Context) error {
+	h.teardown.mu.Lock()
+	if h.teardown.actorDrained {
+		h.teardown.mu.Unlock()
+		return nil
+	}
+	h.teardown.mu.Unlock()
+	if h.actorAdmission == nil {
+		h.teardown.mu.Lock()
+		h.teardown.actorDrained = true
+		h.teardown.mu.Unlock()
+		return nil
+	}
+	if err := h.actorAdmission.stopAndDrain(ctx); err != nil {
+		return err
+	}
+	h.teardown.mu.Lock()
+	h.teardown.actorDrained = true
+	h.teardown.mu.Unlock()
+	return nil
+}
+
+func (h *DaprActorHost) runRemainingTeardown(ctx context.Context) error {
+	h.teardown.mu.Lock()
+	cleanupDone := h.teardown.cleanupDone
+	h.teardown.mu.Unlock()
+	if !cleanupDone {
+		h.teardown.mu.Lock()
+		h.teardown.cleanupDone = true
+		h.teardown.mu.Unlock()
+		if h.extraCleanup != nil {
+			if err := h.extraCleanup(ctx); err != nil {
+				h.recordTeardownErr(fmt.Errorf("actorhost: cleanup embedded nib: %w", err))
+			}
 		}
 	}
-	serviceStopFailed := false
-	if h.bus != nil {
-		if err := h.bus.Close(); err != nil {
-			errs = append(errs, fmt.Errorf("actorhost: close relay bus: %w", err))
+
+	h.teardown.mu.Lock()
+	trackerDone := h.teardown.trackerDone
+	h.teardown.mu.Unlock()
+	if !trackerDone {
+		h.teardown.mu.Lock()
+		h.teardown.trackerDone = true
+		h.teardown.mu.Unlock()
+		if h.tracker != nil {
+			h.tracker.deactivateAll(ctx)
 		}
+	}
+
+	h.teardown.mu.Lock()
+	serviceDone := h.teardown.serviceDone
+	h.teardown.mu.Unlock()
+	if !serviceDone {
+		if err := h.stopCallbackService(); err != nil {
+			return fmt.Errorf("actorhost: stop callback service: %w", err)
+		}
+		h.teardown.mu.Lock()
+		h.teardown.serviceDone = true
+		h.teardown.mu.Unlock()
+	}
+
+	h.teardown.mu.Lock()
+	busDone := h.teardown.busDone
+	h.teardown.mu.Unlock()
+	if !busDone {
+		h.teardown.mu.Lock()
+		h.teardown.busDone = true
+		h.teardown.mu.Unlock()
+		if h.bus != nil {
+			if err := h.bus.Close(); err != nil {
+				h.recordTeardownErr(fmt.Errorf("actorhost: close relay bus: %w", err))
+			}
+		}
+	}
+
+	h.teardown.mu.Lock()
+	processDone := h.teardown.processDone
+	h.teardown.mu.Unlock()
+	if !processDone {
+		h.teardown.mu.Lock()
+		h.teardown.processDone = true
+		h.teardown.mu.Unlock()
+		if err := h.stopProcess(ctx); err != nil {
+			h.recordTeardownErr(fmt.Errorf("actorhost: stop dapr manager: %w", err))
+		}
+	}
+
+	h.teardown.mu.Lock()
+	leaseDone := h.teardown.leaseDone
+	h.teardown.mu.Unlock()
+	if !leaseDone {
+		h.teardown.mu.Lock()
+		h.teardown.leaseDone = true
+		h.teardown.mu.Unlock()
+		if h.releaseLease != nil {
+			h.releaseLease()
+		}
+	}
+	return nil
+}
+
+func (h *DaprActorHost) stopCallbackService() error {
+	if h.serviceStop != nil {
+		err := h.serviceStop()
+		if err == nil || errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	}
+	if h.service == nil {
+		return nil
+	}
+	err := h.service.Stop()
+	if err == nil || errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
+}
+
+func (h *DaprActorHost) stopProcess(ctx context.Context) error {
+	if h.processStop != nil {
+		return h.processStop(ctx)
 	}
 	if h.manager != nil {
-		if err := h.manager.Stop(ctx); err != nil {
-			errs = append(errs, fmt.Errorf("actorhost: stop dapr manager: %w", err))
-		}
+		return h.manager.Stop(ctx)
 	}
-	if h.service != nil {
-		if err := h.service.Stop(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			serviceStopFailed = true
-			errs = append(errs, fmt.Errorf("actorhost: stop callback service: %w", err))
-		}
-	}
-	if !drained || serviceStopFailed {
-		go h.finishDeferredStop(context.WithoutCancel(ctx))
-		return errors.Join(errs...)
-	}
-	if h.tracker != nil {
-		h.tracker.deactivateAll(context.Background())
-	}
-	if h.releaseLease != nil {
-		h.releaseLease()
-	}
-	return errors.Join(errs...)
+	return nil
 }
 
-// finishDeferredStop keeps the single-host lease held after a timed-out Stop
-// until every admitted callback has left the shared SDK actor runtime, the
-// callback service has fully shut down, and a final container deactivation has
-// cleared the process-wide SDK actor cache.
-func (h *DaprActorHost) finishDeferredStop(ctx context.Context) {
-	if h.admission != nil {
-		h.admission.waitDrained()
+func (h *DaprActorHost) scheduleDeferredStop() {
+	h.stopMu.Lock()
+	if h.deferStarted {
+		h.stopMu.Unlock()
+		return
 	}
-	if h.service != nil {
-		for {
-			err := h.service.Stop()
-			if err == nil || errors.Is(err, http.ErrServerClosed) {
-				break
-			}
-			time.Sleep(10 * time.Millisecond)
+	h.deferStarted = true
+	h.stopMu.Unlock()
+	go h.finishDeferredStop()
+}
+
+// finishDeferredStop owns the remaining ordered teardown after Stop's caller
+// deadline expires. The single-host lease stays held until every admitted
+// callback has drained, cleanup and deactivation ran with the manager client
+// still live, the callback service shut down, daprd/scheduler stopped, and the
+// lease was released.
+func (h *DaprActorHost) finishDeferredStop() {
+	if err := h.drainRelay(context.Background()); err != nil {
+		h.recordTeardownErr(fmt.Errorf("actorhost: drain relay callbacks: %w", err))
+	}
+	if err := h.drainActors(context.Background()); err != nil {
+		h.recordTeardownErr(fmt.Errorf("actorhost: drain actor callbacks: %w", err))
+	}
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), deferredTeardownTimeout)
+		err := h.runRemainingTeardown(ctx)
+		cancel()
+		if err == nil {
+			break
 		}
+		time.Sleep(10 * time.Millisecond)
 	}
-	if h.tracker != nil {
-		h.tracker.deactivateAll(ctx)
+	h.completeTeardown()
+}
+
+func (h *DaprActorHost) completeTeardown() {
+	h.stopMu.Lock()
+	if h.stopComplete {
+		h.stopMu.Unlock()
+		return
 	}
-	if h.releaseLease != nil {
-		h.releaseLease()
+	h.stopComplete = true
+	h.finalStopErr = h.teardownErr()
+	done := h.teardownDone
+	h.stopMu.Unlock()
+	if done != nil {
+		close(done)
 	}
+}
+
+func (h *DaprActorHost) recordTeardownErr(err error) {
+	if err == nil {
+		return
+	}
+	h.teardown.mu.Lock()
+	h.teardown.permanentErrs = append(h.teardown.permanentErrs, err)
+	h.teardown.mu.Unlock()
+}
+
+func (h *DaprActorHost) teardownErr() error {
+	h.teardown.mu.Lock()
+	defer h.teardown.mu.Unlock()
+	errs := make([]error, len(h.teardown.permanentErrs))
+	copy(errs, h.teardown.permanentErrs)
+	return errors.Join(errs...)
 }
 
 type actorActivationKey struct {
@@ -442,8 +781,9 @@ type actorActivationKey struct {
 // for this host so Stop can explicitly deactivate them before a cold restart
 // re-registers factories in the same process.
 type actorActivationTracker struct {
-	mu     sync.Mutex
-	active map[actorActivationKey]struct{}
+	mu         sync.Mutex
+	active     map[actorActivationKey]struct{}
+	deactivate func(context.Context, string, string) actorerr.ActorErr
 }
 
 func newActorActivationTracker() *actorActivationTracker {
@@ -459,9 +799,34 @@ func (t *actorActivationTracker) track(actorType, transportID string) {
 	t.active[actorActivationKey{actorType: actorType, transportID: transportID}] = struct{}{}
 }
 
+func (t *actorActivationTracker) bindDeactivator(fn func(context.Context, string, string) actorerr.ActorErr) {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	t.deactivate = fn
+	t.mu.Unlock()
+}
+
+type sessionActorDeactivator interface {
+	deactivateSessionActor(context.Context, string, string) actorerr.ActorErr
+}
+
+func bindTrackerToService(tracker *actorActivationTracker, svc common.Service) {
+	if tracker == nil {
+		return
+	}
+	if deactivator, ok := svc.(sessionActorDeactivator); ok {
+		tracker.bindDeactivator(deactivator.deactivateSessionActor)
+	}
+}
+
 func (t *actorActivationTracker) deactivateAll(ctx context.Context) {
 	if t == nil {
 		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
 	}
 	t.mu.Lock()
 	keys := make([]actorActivationKey, 0, len(t.active))
@@ -469,10 +834,13 @@ func (t *actorActivationTracker) deactivateAll(ctx context.Context) {
 		keys = append(keys, key)
 	}
 	t.active = make(map[actorActivationKey]struct{})
+	deactivate := t.deactivate
 	t.mu.Unlock()
-	rt := actorruntime.GetActorRuntimeInstanceContext()
+	if deactivate == nil {
+		return
+	}
 	for _, key := range keys {
-		_ = rt.Deactivate(ctx, key.actorType, key.transportID)
+		_ = deactivate(ctx, key.actorType, key.transportID)
 	}
 }
 
@@ -518,6 +886,199 @@ func registerProductionActors(
 		)
 		return newJournalActorServer(provider, tracker, inner)
 	})
+}
+
+// EmbeddedNibServiceRegistrar merges nib's TaskActor, ProcessRegistryActor and
+// DependencyGateActor plus the sofa-pubsub relay subscriptions into the single
+// erya DaprActorHost callback service. The returned cleanup deactivates every
+// nib actor container activated through this host and shuts the relay bus down
+// so a cold restart cannot reuse a stale process-wide SDK ClientProvider.
+func EmbeddedNibServiceRegistrar(opts EmbeddedNibOptions) HostServiceRegistrar {
+	return func(svc common.Service, provider func() daprclient.Client) (func(context.Context) error, error) {
+		if svc == nil {
+			return nil, errors.New("actorhost: embedded nib registrar requires a dapr service")
+		}
+		wiring, err := newEmbeddedNibWiring(opts, provider)
+		if err != nil {
+			return nil, err
+		}
+		registerEmbeddedNibActors(svc, provider, opts, wiring)
+		bindTrackerToService(wiring.tracker, svc)
+		if err := subscribeEmbeddedNibRelayTopics(svc, wiring.bus); err != nil {
+			wiring.bus.Shutdown()
+			return nil, err
+		}
+		var cleanupOnce sync.Once
+		cleanup := func(ctx context.Context) error {
+			cleanupOnce.Do(func() {
+				if ctx == nil {
+					ctx = context.Background()
+				}
+				wiring.tracker.deactivateAll(ctx)
+				wiring.bus.Shutdown()
+			})
+			return nil
+		}
+		return cleanup, nil
+	}
+}
+
+type embeddedNibWiring struct {
+	tracker   *actorActivationTracker
+	publisher *nibserver.DaprEventPublisher
+	invoker   *nibserver.DaprActorInvoker
+	bus       *nibrelay.DaprRelayBus
+	reminders *nibserver.DaprReminderScheduler
+}
+
+func newEmbeddedNibWiring(opts EmbeddedNibOptions, provider func() daprclient.Client) (*embeddedNibWiring, error) {
+	publisher := &nibserver.DaprEventPublisher{ClientProvider: provider}
+	invoker := &nibserver.DaprActorInvoker{ClientProvider: provider}
+	var eventProvider func() nibrelay.EventPublisher
+	if provider != nil {
+		eventProvider = func() nibrelay.EventPublisher { return publisher }
+	}
+	bus, err := nibrelay.NewDaprRelayBus(eventProvider, invoker)
+	if err != nil {
+		return nil, fmt.Errorf("actorhost: create nib relay bus: %w", err)
+	}
+	return &embeddedNibWiring{
+		tracker:   newActorActivationTracker(),
+		publisher: publisher,
+		invoker:   invoker,
+		bus:       bus,
+		reminders: &nibserver.DaprReminderScheduler{ClientProvider: provider},
+	}, nil
+}
+
+func registerEmbeddedNibActors(svc common.Service, provider func() daprclient.Client, opts EmbeddedNibOptions, wiring *embeddedNibWiring) {
+	beat, suspect, probe, deadThreshold := registry.LivenessDefaultsFromEnv()
+	workerEventsTopic := strings.TrimSpace(opts.WorkerEventsTopic)
+	if workerEventsTopic == "" {
+		workerEventsTopic = registry.DefaultWorkerEventsTopic
+	}
+	svc.RegisterActorImplFactoryContext(func() actor.ServerContext {
+		return &NibProcessRegistryActorServer{
+			ProcessRegistryActor: genregistry.NewProcessRegistryActor(genregistry.Options{
+				ClientProvider:    provider,
+				ReminderScheduler: wiring.reminders,
+				RelayPublisher:    wiring.bus,
+				SchedulerAlg:      opts.SchedulerAlg,
+				HeartbeatInterval: beat,
+				SuspectTimeout:    suspect,
+				ProbeInterval:     probe,
+				DeadThreshold:     deadThreshold,
+				BaseContext:       opts.BaseContext,
+				EventPublisher:    wiring.publisher,
+				PubSubName:        daprhost.NibPubSubName,
+				WorkerEventsTopic: workerEventsTopic,
+			}),
+			tracker: wiring.tracker,
+		}
+	})
+	svc.RegisterActorImplFactoryContext(func() actor.ServerContext {
+		return &NibTaskActorServer{
+			TaskActor: gentask.NewTaskActor(gentask.Options{
+				ClientProvider:        provider,
+				ReminderScheduler:     wiring.reminders,
+				Releaser:              gentask.InvokerClaimReleaser{Invoker: wiring.invoker},
+				RelayPublisher:        wiring.bus,
+				TerminalNotifier:      opts.TerminalNotifier,
+				ReadinessNotifier:     opts.ReadinessNotifier,
+				JournalNotifier:       opts.JournalNotifier,
+				HasDaprClient:         provider != nil,
+				SuppressNonDaprOutbox: true,
+				BaseContext:           opts.BaseContext,
+			}),
+			tracker: wiring.tracker,
+		}
+	})
+	svc.RegisterActorImplFactoryContext(func() actor.ServerContext {
+		return &NibDependencyGateActorServer{
+			DependencyGateActor: depgatert.NewDependencyGateActor(depgatert.Options{}),
+			provider:            provider,
+			tracker:             wiring.tracker,
+		}
+	})
+}
+
+func subscribeEmbeddedNibRelayTopics(svc common.Service, bus *nibrelay.DaprRelayBus) error {
+	subscriptions := []struct {
+		topic   string
+		route   string
+		handler common.TopicEventHandler
+	}{
+		{topic: nibprotocol.TopicActorBus, route: "/pubsub/nib-actor-bus", handler: bus.HandleOutboxEvent},
+		{topic: nibprotocol.TopicActorWake, route: "/pubsub/nib-actor-wake", handler: bus.HandleWakeEvent},
+	}
+	for _, sub := range subscriptions {
+		if err := svc.AddTopicEventHandler(&common.Subscription{
+			PubsubName: daprhost.NibPubSubName,
+			Topic:      sub.topic,
+			Route:      sub.route,
+		}, sub.handler); err != nil {
+			return fmt.Errorf("actorhost: subscribe nib topic %q: %w", sub.topic, err)
+		}
+	}
+	return nil
+}
+
+// NibTaskActorServer wraps nib's TaskActor with activation tracking so the
+// host can deactivate it before releasing the single-host lease.
+type NibTaskActorServer struct {
+	*gentask.TaskActor
+	tracker *actorActivationTracker
+}
+
+func (a *NibTaskActorServer) SetID(id string) {
+	a.tracker.track(a.Type(), id)
+	a.TaskActor.SetID(id)
+}
+
+// NibProcessRegistryActorServer wraps nib's ProcessRegistryActor with
+// activation tracking.
+type NibProcessRegistryActorServer struct {
+	*genregistry.ProcessRegistryActor
+	tracker *actorActivationTracker
+}
+
+func (a *NibProcessRegistryActorServer) SetID(id string) {
+	a.tracker.track(a.Type(), id)
+	a.ProcessRegistryActor.SetID(id)
+}
+
+// NibDependencyGateActorServer wraps nib's DependencyGateActor and binds the
+// rollback-safe nib state manager whenever a Dapr client is available.
+type NibDependencyGateActorServer struct {
+	*depgatert.DependencyGateActor
+	provider             func() daprclient.Client
+	tracker              *actorActivationTracker
+	fallbackStateManager actor.StateManagerContext
+}
+
+func (a *NibDependencyGateActorServer) SetID(id string) {
+	a.tracker.track(a.Type(), id)
+	a.DependencyGateActor.SetID(id)
+	if a.fallbackStateManager != nil {
+		a.installNibStateManager(a.fallbackStateManager)
+	}
+}
+
+func (a *NibDependencyGateActorServer) SetStateManager(sm actor.StateManagerContext) {
+	a.fallbackStateManager = sm
+	a.installNibStateManager(sm)
+}
+
+func (a *NibDependencyGateActorServer) installNibStateManager(sm actor.StateManagerContext) {
+	if a.provider != nil && a.ID() != "" {
+		if c := a.provider(); c != nil {
+			if bound := nibdaprhost.NewActorStateManager(a.Type(), a.ID(), c); bound != nil {
+				a.DependencyGateActor.SetStateManager(bound)
+				return
+			}
+		}
+	}
+	a.DependencyGateActor.SetStateManager(sm)
 }
 
 // managedStateBinder records the transport-safe actor ID received from Dapr
