@@ -577,6 +577,83 @@ func executorPayload(t *testing.T, spec IngestTaskSpec, serverURL string, harnes
 	}
 }
 
+func TestIngestExecutor_InvalidServerURLDoesNotLeakPayloadSecrets(t *testing.T) {
+	const hostSentinel = "erya-conformance-stripped-host-sentinel-42"
+	t.Setenv("OPENAI_API_KEY", hostSentinel)
+
+	network := &countingRoundTripper{}
+	launches := 0
+	exec := NewExecutor(
+		WithHTTPClient(&http.Client{Transport: network}),
+		WithHarnessOpener(func(string, string, []string, harnessruntime.OpenerOptions) (harnessruntime.Opener, error) {
+			launches++
+			return nil, errors.New("unexpected harness launch")
+		}),
+	)
+	spec := executorTestSpec()
+	raw, err := json.Marshal(IngestTaskPayload{
+		Spec:            spec,
+		ServerURL:       "http://127.0.0.1:43210/bad%zz?api_key=" + hostSentinel + "&token=" + testExecutorToken,
+		DelegationToken: testExecutorToken,
+		Harness:         HarnessConfig{BinPath: os.Args[0], WorkDir: t.TempDir()},
+	})
+	if err != nil {
+		t.Fatalf("marshal invalid-server-url payload: %v", err)
+	}
+	assigned := executor.AssignedTask{
+		TaskID:     spec.TaskID,
+		Generation: 1,
+		Attempt:    1,
+		Spec: model.TaskSpec{
+			TaskID:     spec.TaskID,
+			Generation: 1,
+			Executor:   ExecutorName,
+			Payload:    raw,
+		},
+	}
+
+	var firstError string
+	for attempt := 0; attempt < 2; attempt++ {
+		outcome, callErr := exec.Execute(context.Background(), assigned, nil)
+		if callErr == nil {
+			t.Fatalf("attempt %d: malformed server_url unexpectedly succeeded", attempt)
+		}
+		if outcome.Status != "" || outcome.OutcomeDigest != "" || outcome.ErrorMessage != "" ||
+			!outcome.FinishedAt.IsZero() || len(outcome.ArtifactRefs) != 0 {
+			t.Fatalf("attempt %d: outcome = %+v, want zero outcome", attempt, outcome)
+		}
+		if !errors.Is(callErr, ErrControlPlane) {
+			t.Fatalf("attempt %d: error = %v, want ErrControlPlane classification", attempt, callErr)
+		}
+		if !strings.Contains(callErr.Error(), "server_url") {
+			t.Fatalf("attempt %d: error = %q, want useful server_url diagnostic", attempt, callErr.Error())
+		}
+		if strings.Contains(callErr.Error(), testExecutorToken) || strings.Contains(callErr.Error(), hostSentinel) {
+			t.Fatalf("attempt %d: public error leaked payload secret: %q", attempt, callErr.Error())
+		}
+		if attempt == 0 {
+			firstError = callErr.Error()
+		} else if callErr.Error() != firstError {
+			t.Fatalf("malformed server_url errors varied: %q vs %q", firstError, callErr.Error())
+		}
+	}
+	if network.calls != 0 {
+		t.Fatalf("malformed server_url made %d network request(s), want 0", network.calls)
+	}
+	if launches != 0 {
+		t.Fatalf("malformed server_url launched %d harness child(ren), want 0", launches)
+	}
+}
+
+type countingRoundTripper struct {
+	calls int
+}
+
+func (c *countingRoundTripper) RoundTrip(*http.Request) (*http.Response, error) {
+	c.calls++
+	return nil, errors.New("unexpected control-plane network request")
+}
+
 func runExecutor(t *testing.T, exec *Executor, spec IngestTaskSpec, cp *fakeControlPlane) executor.Outcome {
 	t.Helper()
 	task := executorPayload(t, spec, cp.server().URL, HarnessConfig{BinPath: "/bin/true", WorkDir: t.TempDir()})
@@ -1552,11 +1629,11 @@ func TestIngestExecutor_Adversarial(t *testing.T) {
 			TaskID: "task:bad",
 			Spec:   model.TaskSpec{Payload: json.RawMessage(`{"spec":{},"unknown":true}`)},
 		}, nil)
-		if err != nil {
-			t.Fatalf("Execute returned Go error: %v", err)
+		if err == nil {
+			t.Fatal("malformed payload unexpectedly returned no error")
 		}
-		if outcome.Status != model.TaskStatusFailed || outcome.ErrorMessage == "" {
-			t.Fatalf("malformed payload outcome = %+v, want failed", outcome)
+		if outcome.Status != "" || outcome.ErrorMessage != "" {
+			t.Fatalf("malformed payload outcome = %+v, want zero outcome", outcome)
 		}
 	})
 

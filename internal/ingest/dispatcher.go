@@ -118,10 +118,12 @@ type remoteTaskClient interface {
 type taskRecord struct {
 	taskID       string
 	generation   uint64
+	owner        model.OwnerRef
 	ownerUserID  string
 	delegationID string
 	token        string
 	spec         IngestTaskSpec
+	status       model.TaskStatus
 	expiresAt    time.Time
 	terminal     bool
 }
@@ -139,6 +141,7 @@ type revocationState struct {
 type canonicalIngestTask struct {
 	taskID       string
 	generation   uint64
+	owner        model.OwnerRef
 	ownerUserID  string
 	delegationID string
 	token        string
@@ -284,15 +287,105 @@ func (b *dispatcherBase) record(taskID string) *taskRecord {
 	return b.records[strings.TrimSpace(taskID)]
 }
 
-func (b *dispatcherBase) markRecordTerminal(taskID string) {
+func (b *dispatcherBase) markRecordTerminal(taskID string, status model.TaskStatus) {
 	if b == nil {
 		return
 	}
 	b.mu.Lock()
 	if rec := b.records[strings.TrimSpace(taskID)]; rec != nil {
 		rec.terminal = true
+		if status != "" {
+			rec.status = status
+		}
 	}
 	b.mu.Unlock()
+}
+
+func (b *dispatcherBase) settleTerminalRecord(
+	receipt tasktypes.TerminalReceipt,
+	owner model.OwnerRef,
+) (rec *taskRecord, known bool, accepted bool) {
+	if b == nil {
+		return nil, false, false
+	}
+	taskID := strings.TrimSpace(receipt.TaskID)
+	if taskID == "" {
+		return nil, false, false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.pruneLocked(b.now())
+	rec = b.records[taskID]
+	if rec == nil {
+		return nil, false, false
+	}
+	if !ownerCompatible(rec.owner, owner) {
+		return rec, true, false
+	}
+	if !sameTerminalIncarnation(rec, owner) {
+		return rec, true, false
+	}
+	if rec.owner != (model.OwnerRef{}) {
+		currentGeneration := rec.generation
+		for _, other := range b.records {
+			if other != nil && sameOwnerIdentity(other.owner, rec.owner) && other.generation > currentGeneration {
+				currentGeneration = other.generation
+			}
+		}
+		if rec.generation < currentGeneration {
+			return rec, true, false
+		}
+	}
+	if receipt.Generation != 0 && rec.generation != 0 && receipt.Generation != rec.generation {
+		return rec, true, false
+	}
+	if rec.terminal {
+		return rec, true, false
+	}
+	rec.terminal = true
+	if receipt.Status != "" {
+		rec.status = receipt.Status
+	}
+	return rec, true, true
+}
+
+func ownerCompatible(recordOwner, callbackOwner model.OwnerRef) bool {
+	if recordOwner == (model.OwnerRef{}) || callbackOwner == (model.OwnerRef{}) {
+		return true
+	}
+	return sameOwnerIdentity(recordOwner, callbackOwner)
+}
+
+func sameOwnerIdentity(left, right model.OwnerRef) bool {
+	return left.Namespace == right.Namespace &&
+		left.Kind == right.Kind &&
+		left.ID == right.ID &&
+		left.SubID == right.SubID
+}
+
+// sameTerminalIncarnation fences terminal callbacks on the delegation
+// incarnation when the callback carries one. Task IDs intentionally exclude
+// Owner.CorrelationID, so a completed task can be reused with a fresh
+// delegation; a late receipt for the old delegation must not settle the
+// replacement. Callbacks without a correlation retain logical-owner and
+// generation fencing for compatibility with non-nib callers.
+func sameTerminalIncarnation(rec *taskRecord, callbackOwner model.OwnerRef) bool {
+	if rec == nil {
+		return false
+	}
+	callbackCorrelation := strings.TrimSpace(callbackOwner.CorrelationID)
+	if callbackCorrelation == "" {
+		return true
+	}
+	recordCorrelation := strings.TrimSpace(rec.owner.CorrelationID)
+	if recordCorrelation != "" && callbackCorrelation != recordCorrelation {
+		return false
+	}
+	recordDelegation := strings.TrimSpace(rec.delegationID)
+	if recordDelegation != "" && callbackCorrelation != recordDelegation {
+		return false
+	}
+	return recordCorrelation != "" || recordDelegation != ""
 }
 
 func (b *dispatcherBase) prepareSubmission(ctx context.Context, spec IngestTaskSpec) (model.TaskSpec, *taskRecord, error) {
@@ -365,10 +458,12 @@ func (b *dispatcherBase) prepareSubmission(ctx context.Context, spec IngestTaskS
 	return submitted, &taskRecord{
 		taskID:       taskID,
 		generation:   ingestTaskGeneration,
+		owner:        owner,
 		ownerUserID:  normalized.OwnerUserID,
 		delegationID: issued.Credential.DelegationID,
 		token:        issued.Token,
 		spec:         normalized,
+		status:       model.TaskStatusQueued,
 		expiresAt:    now.Add(IngestDelegationTTL),
 	}, nil
 }
@@ -569,10 +664,12 @@ func (b *dispatcherBase) adoptCanonical(ctx context.Context, canonical canonical
 	rec := &taskRecord{
 		taskID:       canonical.taskID,
 		generation:   canonical.generation,
+		owner:        canonical.owner,
 		ownerUserID:  canonical.ownerUserID,
 		delegationID: canonical.delegationID,
 		token:        canonical.token,
 		spec:         canonical.spec,
+		status:       canonical.status,
 		expiresAt:    expiresAt,
 		terminal:     canonical.terminal,
 	}
@@ -697,6 +794,7 @@ func classifySnapshot(taskID string, snapshot *tasktypes.GetTaskResp) (canonical
 	return canonicalIngestTask{
 		taskID:       taskID,
 		generation:   spec.Generation,
+		owner:        spec.Owner,
 		ownerUserID:  normalized.OwnerUserID,
 		delegationID: delegationID,
 		token:        payload.DelegationToken,
@@ -727,7 +825,7 @@ func (b *dispatcherBase) taskStatus(ctx context.Context, taskID string, canonica
 	}
 	status.ErrorSummary = redactIngestText(status.ErrorSummary, canonical.token)
 	if canonical.terminal {
-		b.markRecordTerminal(taskID)
+		b.markRecordTerminal(taskID, canonical.status)
 		expiresAt := b.delegationExpiry(ctx, canonical.ownerUserID, canonical.delegationID, b.now().Add(IngestDelegationTTL))
 		b.scheduleRevocation(taskID, canonical.ownerUserID, canonical.delegationID, expiresAt)
 	}
@@ -832,7 +930,7 @@ func (b *dispatcherBase) handleTerminalSnapshot(
 	}
 	if !resp.Found {
 		if resp.Terminal != nil && rec != nil {
-			b.markRecordTerminal(taskID)
+			b.markRecordTerminal(taskID, resp.Terminal.Status)
 			expiresAt := b.delegationExpiry(ctx, rec.ownerUserID, rec.delegationID, rec.expiresAt)
 			b.scheduleRevocation(taskID, rec.ownerUserID, rec.delegationID, expiresAt)
 			return true
@@ -861,20 +959,28 @@ func (b *dispatcherBase) notifyTerminal(receipt tasktypes.TerminalReceipt, owner
 	if taskID == "" {
 		return
 	}
-	if rec := b.record(taskID); rec != nil && rec.delegationID != "" {
-		b.markRecordTerminal(taskID)
+	if rec, known, accepted := b.settleTerminalRecord(receipt, owner); accepted {
 		b.scheduleRevocation(taskID, rec.ownerUserID, rec.delegationID, rec.expiresAt)
+		return
+	} else if known {
+		return
+	}
+	if b.snapshotClientRef() == nil {
 		return
 	}
 	generation := receipt.Generation
 	if generation == 0 {
 		generation = ingestTaskGeneration
 	}
-	_ = owner
-	b.startBackground(func() { b.recoverTerminalIdentity(taskID, generation) })
+	b.startBackground(func() { b.recoverTerminalIdentity(receipt, owner, taskID, generation) })
 }
 
-func (b *dispatcherBase) recoverTerminalIdentity(taskID string, generation uint64) {
+func (b *dispatcherBase) recoverTerminalIdentity(
+	receipt tasktypes.TerminalReceipt,
+	owner model.OwnerRef,
+	taskID string,
+	generation uint64,
+) {
 	client := b.snapshotClientRef()
 	if client == nil {
 		return
@@ -892,10 +998,14 @@ func (b *dispatcherBase) recoverTerminalIdentity(taskID string, generation uint6
 			if classifyErr != nil {
 				return
 			}
-			canonical.terminal = true
-			rec := b.adoptCanonical(ctx, canonical, nil)
-			b.scheduleRevocation(rec.taskID, rec.ownerUserID, rec.delegationID, rec.expiresAt)
-			return
+			if terminalReceiptMatchesSnapshot(receipt, owner, canonical) {
+				rec := b.adoptCanonical(ctx, canonical, nil)
+				b.scheduleRevocation(rec.taskID, rec.ownerUserID, rec.delegationID, rec.expiresAt)
+				return
+			}
+			if snapshotClaimsDifferentIncarnation(owner, canonical) || canonical.terminal {
+				return
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -903,6 +1013,52 @@ func (b *dispatcherBase) recoverTerminalIdentity(taskID string, generation uint6
 		case <-time.After(reconcileRetryDelay):
 		}
 	}
+}
+
+// terminalReceiptMatchesSnapshot requires both a terminal canonical snapshot
+// and proof that the receipt belongs to that same delegation incarnation. A
+// running snapshot is never promoted to terminal.
+func terminalReceiptMatchesSnapshot(
+	receipt tasktypes.TerminalReceipt,
+	owner model.OwnerRef,
+	canonical canonicalIngestTask,
+) bool {
+	if !canonical.terminal {
+		return false
+	}
+	if receipt.Generation != 0 && canonical.generation != 0 && receipt.Generation != canonical.generation {
+		return false
+	}
+	if receipt.Status != "" && canonical.status != "" && receipt.Status != canonical.status {
+		return false
+	}
+	if callbackCorrelation := strings.TrimSpace(owner.CorrelationID); callbackCorrelation != "" {
+		if strings.TrimSpace(canonical.delegationID) != callbackCorrelation {
+			return false
+		}
+		if canonicalCorrelation := strings.TrimSpace(canonical.owner.CorrelationID); canonicalCorrelation != "" &&
+			canonicalCorrelation != callbackCorrelation {
+			return false
+		}
+	}
+	if owner != (model.OwnerRef{}) && !sameOwnerIdentity(owner, canonical.owner) {
+		return false
+	}
+	return true
+}
+
+func snapshotClaimsDifferentIncarnation(owner model.OwnerRef, canonical canonicalIngestTask) bool {
+	if callbackCorrelation := strings.TrimSpace(owner.CorrelationID); callbackCorrelation != "" {
+		canonicalCorrelation := strings.TrimSpace(canonical.owner.CorrelationID)
+		if canonicalCorrelation != "" && canonicalCorrelation != callbackCorrelation {
+			return true
+		}
+		if canonicalDelegation := strings.TrimSpace(canonical.delegationID); canonicalDelegation != "" &&
+			canonicalDelegation != callbackCorrelation {
+			return true
+		}
+	}
+	return owner != (model.OwnerRef{}) && !sameOwnerIdentity(owner, canonical.owner)
 }
 
 func (b *dispatcherBase) revokeDelegation(
@@ -950,7 +1106,6 @@ func (b *dispatcherBase) revokeDelegation(
 	if err == nil || errors.Is(err, collab.ErrNotFound) {
 		state.done = true
 		state.mu.Unlock()
-		b.finishRevocation(taskID, state)
 		return nil
 	}
 	state.attempts++
@@ -1026,13 +1181,11 @@ func (b *dispatcherBase) runRevocationLoop(taskID string, state *revocationState
 		if err == nil || errors.Is(err, collab.ErrNotFound) {
 			state.done = true
 			state.mu.Unlock()
-			b.finishRevocation(taskID, state)
 			return
 		}
 		state.attempts++
 		state.mu.Unlock()
 		if !expiresAt.IsZero() && !b.now().Before(expiresAt) {
-			b.finishRevocation(taskID, state)
 			return
 		}
 		timer := time.NewTimer(delay)
@@ -1049,20 +1202,6 @@ func (b *dispatcherBase) runRevocationLoop(taskID string, state *revocationState
 	}
 }
 
-func (b *dispatcherBase) finishRevocation(taskID string, state *revocationState) {
-	if b == nil || state == nil {
-		return
-	}
-	b.mu.Lock()
-	if current := b.revokers[state.delegationID]; current == state {
-		delete(b.revokers, state.delegationID)
-	}
-	if rec := b.records[taskID]; taskID != "" && rec != nil && rec.terminal {
-		delete(b.records, taskID)
-	}
-	b.mu.Unlock()
-}
-
 func (b *dispatcherBase) closeBase() {
 	if b == nil {
 		return
@@ -1072,6 +1211,11 @@ func (b *dispatcherBase) closeBase() {
 	b.cancel()
 	b.wgMu.Unlock()
 	b.wg.Wait()
+	b.mu.Lock()
+	clear(b.records)
+	clear(b.revokers)
+	clear(b.watchers)
+	b.mu.Unlock()
 }
 
 func redactIngestText(text, token string) string {
@@ -1184,7 +1328,7 @@ func (b *dispatcherBase) cancelWithClient(
 		return ErrIngestTaskNotFound
 	}
 	if canonical.terminal {
-		b.markRecordTerminal(taskID)
+		b.markRecordTerminal(taskID, canonical.status)
 		expiresAt := b.delegationExpiry(ctx, canonical.ownerUserID, canonical.delegationID, b.now().Add(IngestDelegationTTL))
 		b.scheduleRevocation(taskID, canonical.ownerUserID, canonical.delegationID, expiresAt)
 		return nil
@@ -1224,7 +1368,7 @@ func (b *dispatcherBase) cancelWithClient(
 			forwardAbort(context.WithoutCancel(ctx), appID, abortReq)
 		}
 	}
-	b.markRecordTerminal(taskID)
+	b.markRecordTerminal(taskID, model.TaskStatusCanceled)
 	expiresAt := b.delegationExpiry(ctx, canonical.ownerUserID, canonical.delegationID, b.now().Add(IngestDelegationTTL))
 	revokeErr := b.revokeDelegation(ctx, taskID, canonical.ownerUserID, canonical.delegationID, expiresAt)
 	return revokeErr
@@ -1239,7 +1383,7 @@ func (b *dispatcherBase) terminalAfterRejectedCancel(ctx context.Context, client
 	if err != nil || !canonical.terminal {
 		return false
 	}
-	b.markRecordTerminal(taskID)
+	b.markRecordTerminal(taskID, canonical.status)
 	expiresAt := b.delegationExpiry(ctx, canonical.ownerUserID, canonical.delegationID, b.now().Add(IngestDelegationTTL))
 	b.scheduleRevocation(taskID, canonical.ownerUserID, canonical.delegationID, expiresAt)
 	return true

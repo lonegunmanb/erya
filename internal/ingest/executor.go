@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -29,6 +30,7 @@ const (
 	maxWorkingChunkBytes               = 3 << 20 // keep request bodies safely below the 4 MiB server limit
 	maxHarnessRepairRuns               = 1
 	maxOverlayDescriptionWriteAttempts = 3
+	conformancePlainEnvKey             = "NIB_CONFORMANCE_PLAIN"
 )
 
 var (
@@ -220,7 +222,7 @@ var _ executor.TaskExecutor = (*Executor)(nil)
 func (e *Executor) Execute(ctx context.Context, task executor.AssignedTask, rt executor.Runtime) (executor.Outcome, error) {
 	payload, spec, client, err := decodeTaskForExecution(task, e.httpClient)
 	if err != nil {
-		return failedOutcome(payload.DelegationToken, err), nil
+		return executor.Outcome{}, err
 	}
 	emitEvent(ctx, rt, "ingest.read_context", map[string]any{"task_id": spec.TaskID, "space_path": spec.SpacePath})
 	spaceCtx, err := LoadSpaceContext(ctx, client, spec)
@@ -281,18 +283,27 @@ func (e *Executor) Execute(ctx context.Context, task executor.AssignedTask, rt e
 func decodeTaskForExecution(task executor.AssignedTask, httpClient *http.Client) (IngestTaskPayload, IngestTaskSpec, *Client, error) {
 	payload, err := DecodeIngestTaskPayload(task.Spec.Payload)
 	if err != nil {
-		return IngestTaskPayload{}, IngestTaskSpec{}, nil, err
+		return IngestTaskPayload{}, IngestTaskSpec{}, nil,
+			fmt.Errorf("%w: ingest task payload is invalid", domain.ErrInvalidInput)
 	}
 	spec, err := payload.Spec.Normalize()
 	if err != nil {
-		return payload, IngestTaskSpec{}, nil, err
+		return payload, IngestTaskSpec{}, nil,
+			fmt.Errorf("%w: ingest task spec is invalid", domain.ErrInvalidInput)
 	}
-	for _, src := range spec.Sources {
+	for index, src := range spec.Sources {
 		if err := ValidateSourceMaterial(src); err != nil {
-			return payload, IngestTaskSpec{}, nil, err
+			return payload, IngestTaskSpec{}, nil,
+				fmt.Errorf("%w: ingest source %d is invalid", domain.ErrInvalidInput, index)
 		}
 	}
 	client, err := NewClient(payload.ServerURL, payload.DelegationToken, httpClient)
+	if err != nil {
+		if errors.Is(err, ErrInvalidDelegationToken) {
+			return payload, IngestTaskSpec{}, nil, fmt.Errorf("%w: delegation token is invalid", ErrInvalidDelegationToken)
+		}
+		return payload, IngestTaskSpec{}, nil, fmt.Errorf("%w: control plane server_url is invalid", ErrControlPlane)
+	}
 	return payload, spec, client, err
 }
 
@@ -313,12 +324,12 @@ func (e *Executor) ensureOverlay(ctx context.Context, client *Client, spec Inges
 		outcome := succeededOutcome()
 		return detail, &outcome, nil
 	case domain.OverlayDiscarded:
-		outcome := failedOutcome(token, fmt.Errorf("ingest: overlay %s is DISCARDED for idempotency key %q", detail.OverlayID, spec.IdempotencyKey))
+		outcome := e.failedOutcome(token, fmt.Errorf("ingest: overlay %s is DISCARDED for idempotency key %q", detail.OverlayID, spec.IdempotencyKey))
 		return detail, &outcome, nil
 	case domain.OverlayDraft:
 		return detail, nil, nil
 	default:
-		outcome := failedOutcome(token, fmt.Errorf("ingest: overlay %s has unexpected status %q", detail.OverlayID, detail.Status))
+		outcome := e.failedOutcome(token, fmt.Errorf("ingest: overlay %s has unexpected status %q", detail.OverlayID, detail.Status))
 		return detail, &outcome, nil
 	}
 }
@@ -587,13 +598,37 @@ func (e *Executor) finishError(ctx context.Context, token string, err error) exe
 	if err != nil && ctx.Err() != nil {
 		err = ctx.Err()
 	}
-	return failedOutcome(token, err)
+	return e.failedOutcome(token, err)
 }
 
 // SanitizeHarnessBaseEnv strips control-plane, cloud, and model credentials
 // from the host environment before launching the harness subprocess.
 func SanitizeHarnessBaseEnv(environ []string) []string {
-	return sandboxruntime.SanitizeHostBaseEnvWithPolicy(environ, HarnessEnvExtraKeys, HarnessEnvExtraPrefixes)
+	plain := make([]string, 0, 1)
+	filtered := make([]string, 0, len(environ))
+	for _, entry := range environ {
+		if key, _, ok := strings.Cut(entry, "="); ok && key == conformancePlainEnvKey {
+			plain = append(plain, entry)
+			continue
+		}
+		filtered = append(filtered, entry)
+	}
+	sanitized := sandboxruntime.SanitizeHostBaseEnvWithPolicy(filtered, HarnessEnvExtraKeys, HarnessEnvExtraPrefixes)
+	for _, entry := range plain {
+		if !slicesContains(sanitized, entry) {
+			sanitized = append(sanitized, entry)
+		}
+	}
+	return sanitized
+}
+
+func slicesContains(entries []string, target string) bool {
+	for _, entry := range entries {
+		if entry == target {
+			return true
+		}
+	}
+	return false
 }
 
 // SanitizeHarnessSessionEnv applies the same credential-stripping policy to an
@@ -975,19 +1010,66 @@ func normalizeHarnessJSON(raw string) []byte {
 	return []byte(trimmed)
 }
 
-func failedOutcome(token string, err error) executor.Outcome {
+func (e *Executor) failedOutcome(token string, err error) executor.Outcome {
+	var environ []string
+	if e != nil {
+		environ = e.hostEnviron()
+	}
+	return failedOutcomeWithSecrets(token, err, strippedHarnessEnvSecrets(environ))
+}
+
+func failedOutcomeWithSecrets(token string, err error, secrets []string) executor.Outcome {
 	message := "ingest: failed"
 	if err != nil {
 		message = err.Error()
 	}
+	redactions := make([]string, 0, len(secrets)+1)
 	if token != "" {
-		message = strings.ReplaceAll(message, token, "[REDACTED]")
+		redactions = append(redactions, token)
+	}
+	redactions = append(redactions, secrets...)
+	sort.SliceStable(redactions, func(i, j int) bool {
+		return len(redactions[i]) > len(redactions[j])
+	})
+	for _, secret := range redactions {
+		if secret == "" {
+			continue
+		}
+		message = strings.ReplaceAll(message, secret, "[REDACTED]")
 	}
 	return executor.Outcome{
 		Status:       model.TaskStatusFailed,
 		ErrorMessage: message,
 		FinishedAt:   time.Now().UTC(),
 	}
+}
+
+func strippedHarnessEnvSecrets(environ []string) []string {
+	if len(environ) == 0 {
+		return nil
+	}
+	sanitized := SanitizeHarnessBaseEnv(environ)
+	kept := make(map[string]struct{}, len(sanitized))
+	for _, entry := range sanitized {
+		kept[entry] = struct{}{}
+	}
+	seen := make(map[string]struct{})
+	var secrets []string
+	for _, entry := range environ {
+		if _, ok := kept[entry]; ok {
+			continue
+		}
+		_, value, ok := strings.Cut(entry, "=")
+		if !ok || value == "" {
+			continue
+		}
+		if _, exists := seen[value]; exists {
+			continue
+		}
+		seen[value] = struct{}{}
+		secrets = append(secrets, value)
+	}
+	return secrets
 }
 
 func succeededOutcome() executor.Outcome {
