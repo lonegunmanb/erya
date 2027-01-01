@@ -143,6 +143,7 @@ func buildRootCmd(rt *Runtime) *cobra.Command {
 		newResolveCmd(rt),
 		newMCPCmd(rt),
 		newOverlayCmd(rt),
+		newNibExecutorCmd(rt),
 	)
 	root.SetHelpCommand(newHelpCmd(root))
 	return root
