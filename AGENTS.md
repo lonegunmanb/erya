@@ -26,7 +26,7 @@ This repository implements **`erya` (`尔雅`)** (`github.com/lonegunmanb/erya`)
 
 - **`cmd/` Contains ONLY `cmd/erya`**: `cmd/erya` is the sole user-facing shippable binary (`erya server`, `erya mcp stdio`, `erya events watch`, and domain subcommands).
 - **Internal Tooling Lives Under `tools/`**: Developer-only tools (`tools/specgen`, `tools/hookspurity`, `tools/tla/tla2tools.jar`) MUST live under `tools/` and be invoked via `go run ./tools/...` or `go test`, never placed under `cmd/`.
-- **Zero `sofa` Coupling**: `erya` owns its independent Actors (`SpaceActor`, `SpaceCatalogActor`, `EventJournalActor`) and its independent control plane. Never import `github.com/lonegunmanb/sofa/...`.
+- **`sofa` Dependency Boundary**: `erya` owns its independent Actors (`SpaceActor`, `SpaceCatalogActor`, `EventJournalActor`) and its independent control plane. Never import `github.com/lonegunmanb/sofa/internal/...` or `github.com/lonegunmanb/sofa/cmd/...`; only the independent, decoupled `github.com/lonegunmanb/sofa/nib/...` package tree may be imported.
 - **Strict L3 Delivery Order & 4-Surface Parity (API / CLI / WebUI / MCP)**:
   1. **REST + WebSocket API (`internal/server`)** — Completed in Stage 4; evolved to v2 + Wave B in Stage 6.
   2. **`erya` CLI (`cmd/erya` + `internal/cli`)** — Completed in Stage 5; kept 1:1 in sync with every Stage 6 API addition (`038`, `041`–`043`, `045`).
