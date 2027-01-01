@@ -6,6 +6,7 @@ import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 
 const EMBEDDED_OUT_DIR = '../internal/webui/dist'
+const FALLBACK_OUT_DIR = join(tmpdir(), 'erya-webui-dist')
 
 function isWritable(target: string): boolean {
   try {
@@ -17,12 +18,16 @@ function isWritable(target: string): boolean {
 }
 
 function resolveOutDir(): string {
+  const override = process.env.WEBUI_OUT_DIR?.trim()
+  if (override) {
+    return override
+  }
   const embeddedDir = fileURLToPath(new URL(EMBEDDED_OUT_DIR, import.meta.url))
   const parentDir = fileURLToPath(new URL('../internal/webui', import.meta.url))
   if (isWritable(embeddedDir) || (!existsSync(embeddedDir) && isWritable(parentDir))) {
     return EMBEDDED_OUT_DIR
   }
-  return join(tmpdir(), 'erya-webui-dist')
+  return FALLBACK_OUT_DIR
 }
 
 export default defineConfig({

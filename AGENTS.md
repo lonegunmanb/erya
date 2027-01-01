@@ -58,3 +58,8 @@ This repository implements **`erya` (`尔雅`)** (`github.com/lonegunmanb/erya`)
 - **Model-First TLA+ & `proofs.lock.json` Cache Discipline**:
   - Every timing/concurrency Actor protocol MUST be defined in `contracts/actors/*_spec.go` and verified via `tools/specgen` + containerized TLC before merge.
   - Rely on `verification/tla/generated/proofs.lock.json` LF-normalized SHA-256 caching so unchanged models skip TLC in 0s; **NEVER pass `--force` by default** unless explicitly requested.
+
+## 6. WebUI Container Development Notes
+
+- **Shared npm cache**: When running repeated WebUI tasks (`npm ci`, `npm run typecheck`, `npm run test`, `npm run build:check`) in containers, mount a persistent host npm cache and point `NPM_CONFIG_CACHE` at it (for example, `NPM_CONFIG_CACHE=/host/npm-cache npm ci` from `web/`) so dependencies are not re-downloaded on every container run.
+- **Non-mutating build check**: Run `npm run build:check` from `web/` to validate a full Vite production build in a temporary directory under `os.tmpdir()` without modifying Git-tracked `internal/webui/dist/index.html`; run `npm run build` only when intentionally updating the embedded WebUI bundle.
