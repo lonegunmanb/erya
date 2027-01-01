@@ -524,7 +524,7 @@ func TestNibExecutor_ExecuteDelegatesToRealIngestExecutor(t *testing.T) {
 	if result.outcome == nil || result.outcome.GetStatus() != string(model.TaskStatusFailed) {
 		t.Fatalf("outcome = %v, want FAILED", result.outcome)
 	}
-	if !nibTestContainsProgress(result.progresses, "ingest task payload must be a JSON object") {
+	if !nibTestContainsProgress(result.progresses, "ingest task payload is invalid") {
 		t.Fatalf("progresses = %v, want ingest payload failure message", result.progresses)
 	}
 	if runtimeState.eventCount() != 0 {

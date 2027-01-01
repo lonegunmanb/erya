@@ -222,7 +222,7 @@ func writeManifests(cfg hostConfig) error {
 		}
 		slashKeyPath := filepath.ToSlash(keyPath)
 		files = append(files,
-			manifestFile{filepath.Join(componentsDir, "nib-statestore.yaml"), renderNibStateStoreYAML(slashStateDir)},
+			manifestFile{filepath.Join(componentsDir, "nib-statestore.yaml"), renderNibStateStoreYAML(cfg, slashStateDir)},
 			manifestFile{filepath.Join(componentsDir, "nib-secrets.yaml"), renderNibSecretsYAML(slashKeyPath)},
 			manifestFile{filepath.Join(componentsDir, "nib-pubsub.yaml"), renderNibPubSubYAML()},
 		)
@@ -368,13 +368,27 @@ func renderPubSubYAML() string {
 	return b.String()
 }
 
-func renderNibStateStoreYAML(slashStateDir string) string {
+func renderNibStateStoreYAML(cfg hostConfig, slashStateDir string) string {
 	var b strings.Builder
 	b.WriteString("apiVersion: dapr.io/v1alpha1\n")
 	b.WriteString("kind: Component\n")
 	b.WriteString("metadata:\n")
 	b.WriteString("  name: " + NibStateStoreName + "\n")
 	b.WriteString("spec:\n")
+	if cfg.store == StorePostgreSQL {
+		b.WriteString("  type: state.postgresql\n")
+		b.WriteString("  version: v2\n")
+		b.WriteString("  metadata:\n")
+		b.WriteString("  - name: connectionString\n")
+		b.WriteString("    value: " + yamlQuote(cfg.postgresConnectionStr) + "\n")
+		b.WriteString("  - name: actorStateStore\n")
+		b.WriteString("    value: \"false\"\n")
+		b.WriteString("  - name: tablePrefix\n")
+		b.WriteString("    value: \"nib_\"\n")
+		b.WriteString("  - name: metadataTableName\n")
+		b.WriteString("    value: \"nib_metadata\"\n")
+		return b.String()
+	}
 	b.WriteString("  type: state.sqlite\n")
 	b.WriteString("  version: v1\n")
 	b.WriteString("  metadata:\n")

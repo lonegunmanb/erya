@@ -319,3 +319,77 @@ func TestComponents_DisabledCleanupHandlesLiteralGlobCharactersInStateDir(t *tes
 		t.Fatalf("pubsub.yaml changed after disabled cleanup\n--- got ---\n%s\n--- want ---\n%s", got, pubsubBefore)
 	}
 }
+
+func TestComponents_EmbeddedNibPostgreSQL_TablePrefixAndSingleActorStore(t *testing.T) {
+	t.Parallel()
+	stateDir := t.TempDir()
+	dsn := "postgres://erya:p\"a\\s\ns@127.0.0.1:5432/erya?sslmode=disable"
+	if _, err := host.NewManager(host.Options{
+		AppID:                 "erya-server",
+		StateDir:              stateDir,
+		Store:                 host.StorePostgreSQL,
+		PostgresConnectionStr: dsn,
+		EnableEmbeddedNib:     true,
+	}); err != nil {
+		t.Fatalf("NewManager postgres + embedded nib: %v", err)
+	}
+
+	componentsDir := filepath.Join(stateDir, "components")
+	docs := readComponentManifests(t, componentsDir)
+	assertSingleActorStateStoreInvariant(t, docs)
+
+	statestore, ok := docs["statestore.yaml"]
+	if !ok {
+		t.Fatal("statestore.yaml was not generated")
+	}
+	if statestore.Spec.Type != "state.postgresql" || statestore.Spec.Version != "v2" {
+		t.Fatalf("statestore spec = %s/%s, want state.postgresql/v2", statestore.Spec.Type, statestore.Spec.Version)
+	}
+	if value, ok := statestore.metadataValue("actorStateStore"); !ok || value != "true" {
+		t.Fatalf("statestore actorStateStore = %q/%v, want \"true\"", value, ok)
+	}
+
+	nib, ok := docs["nib-statestore.yaml"]
+	if !ok {
+		t.Fatal("nib-statestore.yaml was not generated")
+	}
+	if nib.Metadata.Name != "sofa-statestore" {
+		t.Fatalf("nib statestore name = %q, want sofa-statestore", nib.Metadata.Name)
+	}
+	if nib.Spec.Type != "state.postgresql" || nib.Spec.Version != "v2" {
+		t.Fatalf("nib statestore spec = %s/%s, want state.postgresql/v2", nib.Spec.Type, nib.Spec.Version)
+	}
+	if value, ok := nib.metadataValue("actorStateStore"); !ok || value != "false" {
+		t.Fatalf("nib statestore actorStateStore = %q/%v, want \"false\"", value, ok)
+	}
+	if value, ok := nib.metadataValue("tablePrefix"); !ok || value != "nib_" {
+		t.Fatalf("nib statestore tablePrefix = %q/%v, want nib_", value, ok)
+	}
+	if value, ok := nib.metadataValue("metadataTableName"); !ok || value != "nib_metadata" {
+		t.Fatalf("nib statestore metadataTableName = %q/%v, want nib_metadata", value, ok)
+	}
+	connection, ok := nib.metadataValue("connectionString")
+	if !ok || connection != dsn {
+		t.Fatalf("nib statestore connectionString = %q/%v, want original DSN", connection, ok)
+	}
+
+	raw, err := os.ReadFile(filepath.Join(componentsDir, "nib-statestore.yaml"))
+	if err != nil {
+		t.Fatalf("read nib-statestore.yaml: %v", err)
+	}
+	rawText := string(raw)
+	for _, forbiddenKey := range []string{"tableName", "busyTimeout"} {
+		if value, ok := nib.metadataValue(forbiddenKey); ok {
+			t.Fatalf("nib statestore must not define metadata %q (got %q):\n%s", forbiddenKey, value, rawText)
+		}
+	}
+	for _, forbidden := range []string{"state.sqlite", "nib-kv-state.db"} {
+		if strings.Contains(rawText, forbidden) {
+			t.Fatalf("nib-statestore.yaml must not contain %q:\n%s", forbidden, rawText)
+		}
+	}
+	if strings.Contains(rawText, dsn) {
+		t.Fatalf("raw DSN must be YAML-escaped:\n%s", rawText)
+	}
+	assertContainsAll(t, "nib-statestore.yaml", rawText, `\"`, `\\`, `\n`)
+}
