@@ -95,6 +95,7 @@ func New(opts Options) (*Server, error) {
 
 	registerV2Tools(mcpSrv, api)
 	registerOverlayTools(mcpSrv, api)
+	registerIngestTools(mcpSrv, api)
 	registerFormalEventResources(mcpSrv, api)
 	registerDraftTools(mcpSrv, api, opts.Awareness, wsID)
 	registerDraftResources(mcpSrv, api, opts.Awareness, wsID)

@@ -783,8 +783,14 @@ func TestMCPOverlayTools_RegistersOverlayToolSet(t *testing.T) {
 		t.Fatalf("tools/list dispatched %d REST calls", n)
 	}
 	want := overlayDelegationCalls(overlayMCPSpace, "ov_0123456789ab", "entity:one", "comment-1", 1)
-	if len(tools) != 21 {
-		t.Errorf("registered %d overlay tools, want exactly 21", len(tools))
+	want["overlay_ingest_submit"] = overlayArgs{
+		"space_path": overlayMCPSpace,
+		"sources":    []map[string]any{{"external_url": "https://example.com/doc"}},
+	}
+	want["overlay_ingest_status"] = overlayArgs{"task_id": "ingest_task"}
+	want["overlay_ingest_cancel"] = overlayArgs{"task_id": "ingest_task"}
+	if len(tools) != 24 {
+		t.Errorf("registered %d overlay tools, want exactly 24", len(tools))
 	}
 	for _, tool := range tools {
 		if _, ok := want[tool.Name]; !ok {
