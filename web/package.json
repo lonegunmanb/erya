@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:check": "node -e \"const{spawnSync}=require('node:child_process');const{tmpdir}=require('node:os');const{join,dirname}=require('node:path');const outDir=process.env.WEBUI_OUT_DIR||join(tmpdir(),'erya-webui-build-check');const viteBin=join(dirname(require.resolve('vite')),'..','..','bin','vite.js');const result=spawnSync(process.execPath,[viteBin,'build'],{stdio:'inherit',env:{...process.env,WEBUI_OUT_DIR:outDir}});if(result.error)throw result.error;process.exit(result.status??1)\"",
     "preview": "vite preview",
     "typecheck": "vue-tsc --noEmit -p tsconfig.json",
     "test": "vitest run"
