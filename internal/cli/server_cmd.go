@@ -1127,6 +1127,7 @@ func (inst *serverInstance) buildHandler(
 		SearchBackend:     backend,
 		BlobStore:         inst.blobStore,
 		CollabStore:       inst.collabStore,
+		IngestDispatcher:  inst.ingestDispatcher,
 		PublicOrigin:      inst.opts.PublicOrigin,
 		TrustedProxies:    inst.opts.TrustedProxies,
 		StateDir:          stateDir,

@@ -13,6 +13,7 @@ import (
 	"github.com/lonegunmanb/erya/internal/blob"
 	"github.com/lonegunmanb/erya/internal/collab"
 	"github.com/lonegunmanb/erya/internal/domain"
+	"github.com/lonegunmanb/erya/internal/ingest"
 	"github.com/lonegunmanb/erya/internal/mcpserver"
 	"github.com/lonegunmanb/erya/internal/protocol"
 	"github.com/lonegunmanb/erya/internal/relay"
@@ -50,6 +51,9 @@ type Options struct {
 	BackendGeneration uint64
 	// EphemeralBackend keeps an in-memory actor backend off durable projection.
 	EphemeralBackend bool
+	// IngestDispatcher schedules document and external-link ingest tasks.
+	// When nil, the /overlays/ingest* routes fail closed with 503 NIB_UNAVAILABLE.
+	IngestDispatcher ingest.IngestDispatcher
 }
 
 // Server hosts the L3 control-plane HTTP API.
@@ -107,6 +111,7 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 	assignURIWorkspaceID(wsID, wiki, replay)
 	spawnGov.workspaceID = wsID
 	inbox, overlayHandlers := newServerOverlayHandlers(client, wikiStore, wiki, opts)
+	ingestHandlers := newIngestHandlers(client, opts.IngestDispatcher, opts.BlobStore)
 	uriResolver, jsonldExporter, err := newServerURIHandlers(wsID, client, opts)
 	if err != nil {
 		return nil, err
@@ -126,6 +131,7 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 			registerCoreAPIRoutes(r, handlers, spaces, archive, graph, events, searchHandlers, inbox, spawnSaga)
 			registerV2AndCollabRoutes(r, client, v2, sessionHandlers, blobHandlers, wiki, draftAuthz, draftCollab, replay, spawnSaga, spawnGov)
 			registerOverlayRoutes(r, overlayHandlers)
+			registerIngestRoutes(r, ingestHandlers)
 			registerURIRoutes(r, uriResolver, jsonldExporter)
 		})
 	})

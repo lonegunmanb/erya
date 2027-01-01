@@ -1650,3 +1650,112 @@ func TestServerCmd_Adversarial(t *testing.T) {
 		t.Run(tc.name, tc.run)
 	}
 }
+
+type wiringIngestDispatcher struct {
+	mu      sync.Mutex
+	submits []ingest.IngestTaskSpec
+}
+
+func (d *wiringIngestDispatcher) SubmitIngest(_ context.Context, spec ingest.IngestTaskSpec) (ingest.TaskHandle, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.submits = append(d.submits, spec)
+	return ingest.TaskHandle{TaskID: "wired-task-1", Status: model.TaskStatusQueued}, nil
+}
+
+func (d *wiringIngestDispatcher) GetIngestStatus(context.Context, string) (ingest.TaskStatus, error) {
+	return ingest.TaskStatus{TaskID: "wired-task-1", Status: model.TaskStatusQueued}, nil
+}
+
+func (d *wiringIngestDispatcher) CancelIngest(context.Context, string) error { return nil }
+
+func TestServerNib_BuildHandlerWiresIngestDispatcher(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name       string
+		dispatcher ingest.IngestDispatcher
+		wantStatus int
+	}{
+		{name: "wired dispatcher accepts ingest", dispatcher: &wiringIngestDispatcher{}, wantStatus: http.StatusAccepted},
+		{name: "nil dispatcher fails closed", dispatcher: nil, wantStatus: http.StatusServiceUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cluster, err := actorhost.NewMemCluster("user:admin")
+			if err != nil {
+				t.Fatalf("NewMemCluster: %v", err)
+			}
+			t.Cleanup(func() { _ = cluster.Close() })
+			inst := &serverInstance{
+				opts:             serverOptions{InMemory: true, BootstrapAdmin: "user:admin"},
+				ingestDispatcher: tc.dispatcher,
+			}
+			handler, err := inst.buildHandler(cluster.Invoker(), nil)
+			if err != nil {
+				t.Fatalf("buildHandler: %v", err)
+			}
+
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/spaces", strings.NewReader(`{"space_path":"/wire"}`))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set(server.HeaderPrincipalKind, string(protocol.PrincipalUser))
+			req.Header.Set(server.HeaderIdentityID, "user:admin")
+			handler.ServeHTTP(rec, req)
+			if rec.Code != http.StatusCreated {
+				t.Fatalf("create space status = %d body=%s, want 201", rec.Code, rec.Body.String())
+			}
+			if tc.wantStatus == http.StatusAccepted {
+				for _, setup := range []struct {
+					path string
+					body map[string]any
+				}{
+					{
+						path: "/api/v1/agents/ceilings",
+						body: map[string]any{
+							"agent_id":         ingest.IngestAgentID,
+							"max_perm":         int(domain.PermRead | domain.PermWrite),
+							"allowed_prefixes": []string{"/"},
+						},
+					},
+					{
+						path: "/api/v1/spaces/mode",
+						body: map[string]any{"space_path": "/wire", "explicit_mode": "REVIEW_REQUIRED"},
+					},
+				} {
+					raw, err := json.Marshal(setup.body)
+					if err != nil {
+						t.Fatalf("marshal setup body: %v", err)
+					}
+					rec = httptest.NewRecorder()
+					req = httptest.NewRequest(http.MethodPut, setup.path, bytes.NewReader(raw))
+					req.Header.Set("Content-Type", "application/json")
+					req.Header.Set(server.HeaderPrincipalKind, string(protocol.PrincipalUser))
+					req.Header.Set(server.HeaderIdentityID, "user:admin")
+					handler.ServeHTTP(rec, req)
+					if rec.Code != http.StatusOK {
+						t.Fatalf("setup %s status = %d body=%s, want 200", setup.path, rec.Code, rec.Body.String())
+					}
+				}
+			}
+
+			rec = httptest.NewRecorder()
+			req = httptest.NewRequest(http.MethodPost, "/api/v1/overlays/ingest",
+				strings.NewReader(`{"space_path":"/wire","mode":"SINGLE_DOC","sources":[{"external_url":"https://93.184.216.34/wire"}]}`))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set(server.HeaderPrincipalKind, string(protocol.PrincipalUser))
+			req.Header.Set(server.HeaderIdentityID, "user:admin")
+			handler.ServeHTTP(rec, req)
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("ingest status = %d body=%s, want %d", rec.Code, rec.Body.String(), tc.wantStatus)
+			}
+			if tc.wantStatus == http.StatusAccepted {
+				recorder := tc.dispatcher.(*wiringIngestDispatcher)
+				recorder.mu.Lock()
+				submits := append([]ingest.IngestTaskSpec(nil), recorder.submits...)
+				recorder.mu.Unlock()
+				if len(submits) != 1 || submits[0].SpacePath != "/wire" || submits[0].OwnerUserID != "user:admin" {
+					t.Fatalf("wired dispatcher submissions = %+v", submits)
+				}
+			}
+		})
+	}
+}
