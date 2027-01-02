@@ -122,7 +122,14 @@ func authorizeOverlayDelegation(authCtx AuthContext, spacePath string, scope col
 	if cred.DraftID != "" {
 		return overlayErr(http.StatusForbidden, ErrCodeDelegationDraftPinned, "draft-pinned delegation cannot access overlays")
 	}
-	if !spacePathWithinPrefix(cred.SpacePrefix, spacePath) {
+	writeOperation := scope == collab.DelegationScopeDraftWrite ||
+		scope == collab.DelegationScopeWikiPublish ||
+		scope == collab.DelegationScopeObservationWrite
+	if writeOperation {
+		if !cred.CoversWriteSpace(spacePath) {
+			return overlayErr(http.StatusForbidden, ErrCodeDelegationScopeDenied, "delegation scope does not cover overlay space")
+		}
+	} else if !cred.CoversReadSpace(spacePath) {
 		return overlayErr(http.StatusForbidden, ErrCodeDelegationScopeDenied, "delegation scope does not cover overlay space")
 	}
 	if !cred.HasScope(scope) {
@@ -398,7 +405,7 @@ func (s *OverlayService) ListOverlays(
 		if err != nil || !perm.Has(domain.PermRead) {
 			continue
 		}
-		if authCtx.Delegation != nil && !spacePathWithinPrefix(authCtx.Delegation.SpacePrefix, spacePath) {
+		if authCtx.Delegation != nil && !authCtx.Delegation.CoversReadSpace(spacePath) {
 			continue
 		}
 		metas, err := s.store.ListOverlays(ctx, spacePath, statusFilter)

@@ -62,6 +62,12 @@ func evObservationPayloadEqual(a, b Observation) bool {
 		a.MediaCategory == b.MediaCategory && slices.Equal(a.Timestamps, b.Timestamps)
 }
 
+// ObservationPayloadEqual reports whether two observations have the same
+// immutable content, ignoring actor-assigned sequence numbers.
+func ObservationPayloadEqual(a, b Observation) bool {
+	return evObservationPayloadEqual(a, b)
+}
+
 func evMentionPayloadEqual(a, b ScopedMention) bool {
 	return a.ID == b.ID && a.ObsID == b.ObsID && a.EntityKind == b.EntityKind &&
 		a.SurfaceText == b.SurfaceText && a.SurfaceOnly == b.SurfaceOnly

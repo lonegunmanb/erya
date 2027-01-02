@@ -3,6 +3,7 @@ package server
 import (
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -12,6 +13,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/lonegunmanb/erya/internal/actor/catalog"
 	"github.com/lonegunmanb/erya/internal/actor/journal"
+	"github.com/lonegunmanb/erya/internal/collab"
 	"github.com/lonegunmanb/erya/internal/domain"
 )
 
@@ -30,6 +32,10 @@ func (s *eventServer) handlePoll(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	authCtx, _ := AuthContextFromContext(r.Context())
+	if authCtx.Delegation != nil {
+		principal = authCtx.EffectiveActorPrincipal()
+	}
 	params, ok := parseStreamParamsOrFail(w, r)
 	if !ok {
 		return
@@ -39,13 +45,25 @@ func (s *eventServer) handlePoll(w http.ResponseWriter, r *http.Request) {
 		writeEventTransportError(w, err)
 		return
 	}
+	scope, err := resolveDelegationEventPollScope(r, snapshot, params)
+	if err != nil {
+		writeDelegationForbidden(w)
+		return
+	}
+	spacePrefix := params.SpacePrefix
+	spacePrefixes := params.SpacePrefixes
+	if scope.delegationScoped {
+		spacePrefix = ""
+		spacePrefixes = scope.journalPrefixes
+	}
 	resp, err := s.client.PollEvents(r.Context(), journal.PollEventsReq{
 		CatalogSnapshot: snapshot.Catalog,
 		Subscriber:      principal,
 		Poll: domain.JournalPollReq{
 			AfterCursor:   params.AfterCursor,
 			ExpectedEpoch: params.ExpectedEpoch,
-			SpacePrefix:   params.SpacePrefix,
+			SpacePrefix:   spacePrefix,
+			SpacePrefixes: spacePrefixes,
 			EventTypes:    params.EventTypes,
 			Limit:         params.Limit,
 		},
@@ -54,7 +72,86 @@ func (s *eventServer) handlePoll(w http.ResponseWriter, r *http.Request) {
 		writeEventTransportError(w, err)
 		return
 	}
-	WriteJSON(w, http.StatusOK, resp.Result)
+	result := resp.Result
+	if scope.delegationScoped {
+		result.Records = filterDelegationJournalRecords(result.Records, scope)
+	}
+	WriteJSON(w, http.StatusOK, result)
+}
+
+type delegationEventPollScope struct {
+	delegationScoped bool
+	readPrefixes     []string
+	allowed          []string
+	denied           []string
+	journalPrefixes  []string
+}
+
+func resolveDelegationEventPollScope(
+	r *http.Request,
+	snapshot *catalog.GetCatalogResp,
+	params StreamParams,
+) (delegationEventPollScope, error) {
+	authCtx, ok := AuthContextFromContext(r.Context())
+	if !ok || authCtx.Delegation == nil {
+		return delegationEventPollScope{}, nil
+	}
+	cred := authCtx.Delegation
+	if cred.DraftID != "" {
+		return delegationEventPollScope{}, errDelegationSpaceScope
+	}
+	readPrefixes := normalizeDelegationFilterPrefixes(cred.EffectiveReadSpacePrefixes())
+	if len(readPrefixes) == 0 {
+		return delegationEventPollScope{}, errDelegationSpaceScope
+	}
+	if !cred.HasScope(collab.DelegationScopeEventsPoll) {
+		return delegationEventPollScope{}, errDelegationSpaceScope
+	}
+	originalAllowed := snapshot.AllowedPrefixes
+	originalDenied := snapshot.DeniedVaultFences
+	allowed := filterDelegationAllowedPrefixes(originalAllowed, originalDenied, readPrefixes...)
+	denied := filterDelegationPrefixes(originalDenied, readPrefixes...)
+	journalPrefixes := make([]string, 0, len(params.SpacePrefixes))
+	if len(params.SpacePrefixes) > 0 {
+		for _, requested := range params.SpacePrefixes {
+			if !spacePathCoveredByAnyDelegationPrefix(readPrefixes, requested) {
+				return delegationEventPollScope{}, errDelegationSpaceScope
+			}
+			if !domain.MatchSearchScope(requested, allowed, denied) {
+				return delegationEventPollScope{}, errDelegationSpaceScope
+			}
+			journalPrefixes = append(journalPrefixes, requested)
+		}
+	} else {
+		journalPrefixes = append(journalPrefixes, readPrefixes...)
+	}
+	return delegationEventPollScope{
+		delegationScoped: true,
+		readPrefixes:     readPrefixes,
+		allowed:          allowed,
+		denied:           denied,
+		journalPrefixes:  journalPrefixes,
+	}, nil
+}
+
+func filterDelegationJournalRecords(
+	records []domain.JournalRecord,
+	scope delegationEventPollScope,
+) []domain.JournalRecord {
+	if !scope.delegationScoped {
+		return records
+	}
+	filtered := make([]domain.JournalRecord, 0, len(records))
+	for _, rec := range records {
+		if !spacePathCoveredByAnyDelegationPrefix(scope.readPrefixes, rec.Event.SpacePath) {
+			continue
+		}
+		if !domain.MatchSearchScope(rec.Event.SpacePath, scope.allowed, scope.denied) {
+			continue
+		}
+		filtered = append(filtered, rec)
+	}
+	return filtered
 }
 
 func (s *eventServer) handleStream(w http.ResponseWriter, r *http.Request) {
@@ -164,6 +261,10 @@ func parseStreamParamsOrFail(w http.ResponseWriter, r *http.Request) (StreamPara
 }
 
 func writeEventTransportError(w http.ResponseWriter, err error) {
+	if errors.Is(err, domain.ErrInvalidJournalConfig) || errors.Is(err, domain.ErrInvalidSpacePath) {
+		WriteError(w, http.StatusBadRequest, "INVALID_INPUT", "invalid query parameters")
+		return
+	}
 	if err != nil {
 		writeInternalError(w)
 	}

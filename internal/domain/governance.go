@@ -330,6 +330,11 @@ func enqueuePendingRevision(
 	summary string,
 	mut WriteMutation,
 ) (SpaceState, ApplyResult, error) {
+	for _, obs := range mut.Observations {
+		if err := validateObservationPayload(obs); err != nil {
+			return state, ApplyResult{}, err
+		}
+	}
 	next := state.Clone()
 	pendingNum := next.NextPendingID
 	if pendingNum == 0 {

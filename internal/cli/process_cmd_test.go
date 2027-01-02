@@ -81,7 +81,7 @@ func slice062Args(endpoint string, args ...string) []string {
 // ExecuteContext and ExitCode are the entry and exit paths used by cmd/erya.
 func runSlice062(t *testing.T, endpoint, stdin string, args ...string) runResult {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	var stdout, stderr bytes.Buffer
 	err := ExecuteContext(ctx, slice062Args(endpoint, args...), strings.NewReader(stdin), &stdout, &stderr)

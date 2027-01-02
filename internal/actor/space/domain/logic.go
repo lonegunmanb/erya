@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/lonegunmanb/erya/internal/actor/space"
 	domaincore "github.com/lonegunmanb/erya/internal/domain"
+	"github.com/lonegunmanb/erya/internal/protocol"
 )
 
 const (
@@ -86,6 +88,156 @@ func (l *Logic) DecideApplyMutation(
 		NeedsReeval: needsReeval,
 		Events:      events,
 	}, nil
+}
+
+// DecideAppendObservations validates the dedicated observation batch, honors
+// the current write gate before any receipt replay, and atomically records an
+// idempotency receipt for each accepted append.
+func (l *Logic) DecideAppendObservations(
+	ctrl space.SpaceCtrl,
+	dom space.SpaceDomain,
+	req space.AppendObservationsReq,
+) (space.SpaceDomain, space.MutOutcome, *space.ApplyMutationResp, bool, error) {
+	base, err := initializeSpace(dom, req.SpacePath)
+	if err != nil {
+		return clearEvalCache(dom), space.MutRejected, rejectedMutationResp(err), false, nil
+	}
+	idempotencyKey := strings.TrimSpace(req.IdempotencyKey)
+	if idempotencyKey == "" {
+		err := fmt.Errorf("%w: idempotency_key must not be blank", domaincore.ErrInvalidInput)
+		return clearEvalCache(dom), space.MutRejected, rejectedMutationResp(err), false, nil
+	}
+	if len(req.Mutation.Observations) == 0 {
+		err := fmt.Errorf("%w: observations must not be empty", domaincore.ErrInvalidInput)
+		return clearEvalCache(dom), space.MutRejected, rejectedMutationResp(err), false, nil
+	}
+
+	observations, err := normalizeObservationAppendBatch(base.State.SpacePath, req.Mutation.Observations)
+	if err != nil {
+		return clearEvalCache(dom), space.MutRejected, rejectedMutationResp(err), false, nil
+	}
+
+	decision, err := domaincore.EvaluateV2WriteGate(req.Catalog, req.Principal, base.State.SpacePath)
+	if err != nil {
+		return clearEvalCache(dom), space.MutRejected, rejectedMutationResp(err), false, nil
+	}
+	if decision.Outcome == domaincore.WriteGateReject {
+		return clearEvalCache(dom), space.MutRejected, rejectedMutationResp(observationWriteGateError(decision)), false, nil
+	}
+
+	for _, obs := range observations {
+		if existing, ok := base.State.Ledger.Observations[obs.ID]; ok && !domaincore.ObservationPayloadEqual(existing, obs) {
+			err := fmt.Errorf("append observation %q: %w", obs.ID, domaincore.ErrConflictingID)
+			return clearEvalCache(dom), space.MutRejected, rejectedMutationResp(err), false, nil
+		}
+	}
+
+	digest, err := observationBatchDigest(observations)
+	if err != nil {
+		return clearEvalCache(dom), space.MutRejected, rejectedMutationResp(err), false, nil
+	}
+	receiptKey := observationAppendReceiptKey(base.State.SpacePath, req.Principal, idempotencyKey)
+	if receipt, ok := base.ObservationAppendReceipts[receiptKey]; ok {
+		if receipt.BatchDigest != digest {
+			err := fmt.Errorf("%w: idempotency_key %q was reused with a different observation batch", domaincore.ErrConflictingID, idempotencyKey)
+			return clearEvalCache(dom), space.MutRejected, rejectedMutationResp(err), false, nil
+		}
+		return base, applyOutcome(receipt.Result.Outcome), &space.ApplyMutationResp{Accepted: true, Result: receipt.Result}, true, nil
+	}
+
+	applyReq := space.ApplyMutationReq{
+		SpacePath:          base.State.SpacePath,
+		Catalog:            req.Catalog,
+		AncestorOntologies: req.AncestorOntologies,
+		Principal:          req.Principal,
+		WriteDiffMaxFacts:  req.WriteDiffMaxFacts,
+		Summary:            req.Summary,
+		Mutation:           domaincore.WriteMutation{Observations: observations},
+	}
+	nextDom, outcome, resp, err := l.DecideApplyMutation(ctrl, base, applyReq)
+	if err != nil {
+		return nextDom, outcome, resp, false, err
+	}
+	if resp != nil && resp.Accepted && (outcome == space.MutCommitted || outcome == space.MutQueuedForReview) {
+		if nextDom.ObservationAppendReceipts == nil {
+			nextDom.ObservationAppendReceipts = make(map[string]space.ObservationAppendReceipt)
+		}
+		nextDom.ObservationAppendReceipts[receiptKey] = space.ObservationAppendReceipt{
+			IdempotencyKey: idempotencyKey,
+			Principal:      req.Principal,
+			BatchDigest:    digest,
+			Result:         resp.Result,
+		}
+	}
+	return nextDom, outcome, resp, false, nil
+}
+
+func normalizeObservationAppendBatch(spacePath string, input []domaincore.Observation) ([]domaincore.Observation, error) {
+	observations := make([]domaincore.Observation, 0, len(input))
+	seen := make(map[string]domaincore.Observation, len(input))
+	for _, raw := range input {
+		obs := raw
+		if strings.TrimSpace(obs.SpacePath) == "" {
+			obs.SpacePath = spacePath
+		} else {
+			norm, err := domaincore.NormalizeSpacePath(obs.SpacePath)
+			if err != nil || norm != spacePath {
+				return nil, fmt.Errorf("%w: observation space_path must match request space_path", domaincore.ErrInvalidInput)
+			}
+			obs.SpacePath = norm
+		}
+		obs.Seq = 0
+		if err := domaincore.ValidateObservationPayload(obs); err != nil {
+			return nil, err
+		}
+		if prior, ok := seen[obs.ID]; ok {
+			if !domaincore.ObservationPayloadEqual(prior, obs) {
+				return nil, fmt.Errorf("append observation %q: %w", obs.ID, domaincore.ErrConflictingID)
+			}
+			continue
+		}
+		seen[obs.ID] = obs
+		observations = append(observations, obs)
+	}
+	return observations, nil
+}
+
+func observationBatchDigest(observations []domaincore.Observation) (string, error) {
+	ordered := make([]domaincore.Observation, len(observations))
+	for i, obs := range observations {
+		obs.Seq = 0
+		ordered[i] = obs
+	}
+	slices.SortFunc(ordered, func(a, b domaincore.Observation) int {
+		return strings.Compare(a.ID, b.ID)
+	})
+	raw, err := json.Marshal(ordered)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(raw)), nil
+}
+
+func observationAppendReceiptKey(spacePath string, principal protocol.CallerPrincipal, idempotencyKey string) string {
+	return strings.Join([]string{
+		spacePath,
+		string(principal.Kind),
+		principal.IdentityID,
+		principal.OnBehalfOfUser,
+		principal.BatchID,
+		idempotencyKey,
+	}, "\x00")
+}
+
+func observationWriteGateError(decision domaincore.WriteGateDecision) error {
+	reason := decision.Reason
+	if reason == "" {
+		reason = "write gate rejected mutation"
+	}
+	if decision.AgentMode == domaincore.AgentModeReadOnly {
+		return fmt.Errorf("%w: %s", domaincore.ErrAgentModeReadOnly, reason)
+	}
+	return fmt.Errorf("%w: %s", domaincore.ErrPermissionDenied, reason)
 }
 
 func resolvePrevSnap(
@@ -1883,6 +2035,8 @@ func mapDomainErrCode(err error) string {
 		return "REVIEW_COMMENT_REQUIRED"
 	case errors.Is(err, domaincore.ErrEmptyMutation):
 		return "EMPTY_MUTATION"
+	case errors.Is(err, domaincore.ErrConflictingID):
+		return "CONFLICT"
 	default:
 		return "INVALID_INPUT"
 	}

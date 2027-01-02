@@ -43,12 +43,47 @@ var (
 
 // DelegationCreateReq creates a personal-bound delegation credential.
 type DelegationCreateReq struct {
-	AgentID     string                   `json:"agent_id"`
-	Scopes      []collab.DelegationScope `json:"scopes"`
-	DraftID     string                   `json:"draft_id,omitempty"`
-	SpacePrefix string                   `json:"space_prefix,omitempty"`
-	TTLSeconds  int64                    `json:"ttl_seconds,omitempty"`
-	ExpiresAt   *time.Time               `json:"expires_at,omitempty"`
+	AgentID            string                   `json:"agent_id"`
+	Scopes             []collab.DelegationScope `json:"scopes"`
+	DraftID            string                   `json:"draft_id,omitempty"`
+	SpacePrefix        string                   `json:"space_prefix,omitempty"`
+	ReadSpacePrefixes  []string                 `json:"read_space_prefixes,omitempty"`
+	WriteSpacePrefixes []string                 `json:"write_space_prefixes,omitempty"`
+	ParentDelegationID string                   `json:"parent_delegation_id,omitempty"`
+	TTLSeconds         int64                    `json:"ttl_seconds,omitempty"`
+	ExpiresAt          *time.Time               `json:"expires_at,omitempty"`
+}
+
+func (r DelegationCreateReq) MarshalJSON() ([]byte, error) {
+	type delegationCreateWire struct {
+		AgentID            string                   `json:"agent_id"`
+		Scopes             []collab.DelegationScope `json:"scopes"`
+		DraftID            string                   `json:"draft_id,omitempty"`
+		SpacePrefix        string                   `json:"space_prefix,omitempty"`
+		ReadSpacePrefixes  *[]string                `json:"read_space_prefixes,omitempty"`
+		WriteSpacePrefixes *[]string                `json:"write_space_prefixes,omitempty"`
+		ParentDelegationID string                   `json:"parent_delegation_id,omitempty"`
+		TTLSeconds         int64                    `json:"ttl_seconds,omitempty"`
+		ExpiresAt          *time.Time               `json:"expires_at,omitempty"`
+	}
+	wireReq := delegationCreateWire{
+		AgentID:            r.AgentID,
+		Scopes:             r.Scopes,
+		DraftID:            r.DraftID,
+		SpacePrefix:        r.SpacePrefix,
+		ParentDelegationID: r.ParentDelegationID,
+		TTLSeconds:         r.TTLSeconds,
+		ExpiresAt:          r.ExpiresAt,
+	}
+	if r.ReadSpacePrefixes != nil {
+		readPrefixes := r.ReadSpacePrefixes
+		wireReq.ReadSpacePrefixes = &readPrefixes
+	}
+	if r.WriteSpacePrefixes != nil {
+		writePrefixes := r.WriteSpacePrefixes
+		wireReq.WriteSpacePrefixes = &writePrefixes
+	}
+	return json.Marshal(wireReq)
 }
 
 // DelegationsResp lists a user's personal delegation credentials.
@@ -124,12 +159,28 @@ func authorizeDelegatedAgentDraft(
 		cred.AgentID != authCtx.ActualPrincipal.IdentityID {
 		return ErrDraftDelegationRequired
 	}
-	if !delegationMatchesResource(*cred, meta.OwnerSpacePath, targetDraft.DraftID) {
+	if cred.DraftID == "" && len(cred.EffectiveReadSpacePrefixes()) == 0 && len(cred.EffectiveWriteSpacePrefixes()) == 0 {
 		return ErrDraftNotAccessible
 	}
-	requiredScope, ok := requiredDelegationScope(action)
-	if !ok || !cred.HasScope(requiredScope) {
-		return ErrDraftScopeDenied
+	if cred.DraftID != "" && (targetDraft.DraftID == "" || targetDraft.DraftID != cred.DraftID) {
+		return ErrDraftNotAccessible
+	}
+	if action == DraftActionRead {
+		if !delegationSpaceAllowsAction(*cred, meta.OwnerSpacePath, DraftActionRead) {
+			return ErrDraftNotAccessible
+		}
+		requiredScope, ok := requiredDelegationScope(action)
+		if !ok || !cred.HasScope(requiredScope) {
+			return ErrDraftScopeDenied
+		}
+	} else {
+		requiredScope, ok := requiredDelegationScope(action)
+		if !ok || !cred.HasScope(requiredScope) {
+			return ErrDraftScopeDenied
+		}
+		if !delegationSpaceAllowsAction(*cred, meta.OwnerSpacePath, action) {
+			return ErrDraftScopeDenied
+		}
 	}
 	return checkAgentCeilingForDraft(authCtx.EffectiveActorPrincipal(), cat, meta, targetDraft.EntityID, action)
 }
@@ -147,17 +198,27 @@ func requiredDelegationScope(action DraftAction) (collab.DelegationScope, bool) 
 	}
 }
 
-func delegationMatchesResource(cred collab.DelegationCredential, spacePath, draftID string) bool {
-	if cred.DraftID == "" && cred.SpacePrefix == "" {
+func delegationSpaceAllowsAction(cred collab.DelegationCredential, spacePath string, action DraftAction) bool {
+	if spacePath == "" {
+		return true
+	}
+	writeAction := action == DraftActionWrite || action == DraftActionDelete || action == DraftActionPublish
+	prefixes := cred.EffectiveReadSpacePrefixes()
+	if writeAction {
+		prefixes = cred.EffectiveWriteSpacePrefixes()
+	}
+	if len(prefixes) == 0 {
+		if cred.DraftID != "" && len(cred.ReadSpacePrefixes) == 0 && len(cred.WriteSpacePrefixes) == 0 && strings.TrimSpace(cred.SpacePrefix) == "" {
+			return true
+		}
 		return false
 	}
-	if cred.DraftID != "" && (draftID == "" || draftID != cred.DraftID) {
-		return false
+	for _, prefix := range prefixes {
+		if spacePathWithinPrefix(prefix, spacePath) {
+			return true
+		}
 	}
-	if cred.SpacePrefix != "" && !spacePathWithinPrefix(cred.SpacePrefix, spacePath) {
-		return false
-	}
-	return true
+	return false
 }
 
 func checkAgentCeilingForDraft(
@@ -347,13 +408,14 @@ func (h *draftEventHub) subscriberAuthorized(
 }
 
 type draftAuthzHandlers struct {
-	client      *ActorClient
-	store       collab.Store
-	lookup      collab.DraftLookupStore
-	delegations collab.DelegationStore
-	origins     publicOriginConfig
-	hub         *draftEventHub
-	nowFn       func() time.Time
+	client            *ActorClient
+	store             collab.Store
+	lookup            collab.DraftLookupStore
+	delegations       collab.DelegationStore
+	origins           publicOriginConfig
+	hub               *draftEventHub
+	nowFn             func() time.Time
+	serviceDelegation serviceDelegationConfig
 }
 
 func newDraftAuthzHandlers(
@@ -362,6 +424,7 @@ func newDraftAuthzHandlers(
 	delegations collab.DelegationStore,
 	origins publicOriginConfig,
 	nowFn func() time.Time,
+	serviceDelegation serviceDelegationConfig,
 ) *draftAuthzHandlers {
 	if nowFn == nil {
 		nowFn = func() time.Time { return time.Now().UTC() }
@@ -374,13 +437,14 @@ func newDraftAuthzHandlers(
 		delegations, _ = store.(collab.DelegationStore)
 	}
 	return &draftAuthzHandlers{
-		client:      client,
-		store:       store,
-		lookup:      lookup,
-		delegations: delegations,
-		origins:     origins,
-		hub:         newDraftEventHub(),
-		nowFn:       nowFn,
+		client:            client,
+		store:             store,
+		lookup:            lookup,
+		delegations:       delegations,
+		origins:           origins,
+		hub:               newDraftEventHub(),
+		nowFn:             nowFn,
+		serviceDelegation: serviceDelegation,
 	}
 }
 
@@ -432,7 +496,7 @@ func (h *draftAuthzHandlers) requireHumanUser(w http.ResponseWriter, r *http.Req
 }
 
 func (h *draftAuthzHandlers) handleCreateDelegation(w http.ResponseWriter, r *http.Request) {
-	authCtx, ok := h.requireHumanUser(w, r)
+	selection, ok := h.selectDelegationMintPath(w, r)
 	if !ok {
 		return
 	}
@@ -444,17 +508,7 @@ func (h *draftAuthzHandlers) handleCreateDelegation(w http.ResponseWriter, r *ht
 	if !decodeV2OrFail(w, r, &req, "agent_id", "scopes") {
 		return
 	}
-	expiresAt, err := resolveDelegationExpiry(authCtx.Now, req.TTLSeconds, req.ExpiresAt)
-	if err != nil {
-		WriteError(w, http.StatusBadRequest, "INVALID_INPUT", err.Error())
-		return
-	}
-	draftID := strings.TrimSpace(req.DraftID)
-	if draftID != "" {
-		if !h.verifyOwnedDraftForDelegation(w, r.Context(), authCtx.OwnerUserID, draftID) {
-			return
-		}
-	}
+	now := selection.authCtx.Now
 	spacePrefix := strings.TrimSpace(req.SpacePrefix)
 	if spacePrefix != "" {
 		norm, normErr := domain.NormalizeSpacePath(spacePrefix)
@@ -464,24 +518,288 @@ func (h *draftAuthzHandlers) handleCreateDelegation(w http.ResponseWriter, r *ht
 		}
 		spacePrefix = norm
 	}
+	draftID := strings.TrimSpace(req.DraftID)
+	switch selection.path {
+	case delegationMintParentToken:
+		h.handleDerivedDelegationMint(w, r, selection, req, now, spacePrefix, draftID)
+	case delegationMintServiceRoot:
+		h.handleServiceRootDelegationMint(w, r, selection, req, now, spacePrefix, draftID)
+	default:
+		h.handleHumanDelegationMint(w, r, selection, req, now, spacePrefix, draftID)
+	}
+}
+
+func (h *draftAuthzHandlers) handleDerivedDelegationMint(
+	w http.ResponseWriter,
+	r *http.Request,
+	selection delegationMintSelection,
+	req DelegationCreateReq,
+	now time.Time,
+	spacePrefix, draftID string,
+) {
+	parent := selection.parent
+	if parent == nil {
+		WriteError(w, http.StatusUnauthorized, ErrCodeDelegationInvalid, "invalid delegation credential")
+		return
+	}
+	requestedParent := strings.TrimSpace(req.ParentDelegationID)
+	if requestedParent != "" && requestedParent != parent.DelegationID {
+		WriteError(w, http.StatusBadRequest, "INVALID_INPUT", "parent_delegation_id must match the active delegation token")
+		return
+	}
+	if draftID != "" && !h.verifyOwnedDraftForDelegation(w, r.Context(), selection.ownerUserID, draftID) {
+		return
+	}
+	expiresAt, err := resolveDerivedDelegationExpiry(now, req.TTLSeconds, req.ExpiresAt, parent.ExpiresAt)
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "INVALID_INPUT", err.Error())
+		return
+	}
 	issued, err := h.delegations.CreateDelegation(r.Context(), collab.CreateDelegationRequest{
-		OwnerUserID: authCtx.OwnerUserID,
-		AgentID:     req.AgentID,
-		Scopes:      req.Scopes,
-		DraftID:     draftID,
-		SpacePrefix: spacePrefix,
-		Now:         authCtx.Now,
-		ExpiresAt:   expiresAt,
+		OwnerUserID:        selection.ownerUserID,
+		AgentID:            req.AgentID,
+		Scopes:             req.Scopes,
+		DraftID:            draftID,
+		SpacePrefix:        spacePrefix,
+		ReadSpacePrefixes:  req.ReadSpacePrefixes,
+		WriteSpacePrefixes: req.WriteSpacePrefixes,
+		ParentDelegationID: parent.DelegationID,
+		Now:                now,
+		ExpiresAt:          expiresAt,
 	})
 	if err != nil {
-		if errors.Is(err, collab.ErrInvalidDelegation) {
-			WriteError(w, http.StatusBadRequest, "INVALID_INPUT", err.Error())
+		writeDelegationCreateError(w, err)
+		return
+	}
+	h.logDelegationAudit(newDelegationAuditEvent("derived", selection.minter, issued, now))
+	WriteJSON(w, http.StatusCreated, issued)
+}
+
+func (h *draftAuthzHandlers) handleServiceRootDelegationMint(
+	w http.ResponseWriter,
+	r *http.Request,
+	selection delegationMintSelection,
+	req DelegationCreateReq,
+	now time.Time,
+	spacePrefix, draftID string,
+) {
+	if strings.TrimSpace(req.ParentDelegationID) != "" {
+		WriteError(w, http.StatusForbidden, ErrCodeForbidden, "service principal may only mint root delegations")
+		return
+	}
+	if len(req.Scopes) == 0 {
+		WriteError(w, http.StatusBadRequest, "INVALID_INPUT", "at least one scope is required")
+		return
+	}
+	invalidScopes, deniedScopes := h.serviceDelegation.validateRequestedScopes(req.Scopes)
+	if len(invalidScopes) > 0 {
+		WriteError(w, http.StatusBadRequest, "INVALID_INPUT", "unsupported delegation scope")
+		return
+	}
+	if len(deniedScopes) > 0 {
+		WriteError(w, http.StatusForbidden, ErrCodeForbidden, "delegation scope exceeds service ceiling")
+		return
+	}
+	if err := validateServiceDelegationResourceRequest(req, spacePrefix, draftID); err != nil {
+		WriteError(w, http.StatusBadRequest, "INVALID_INPUT", err.Error())
+		return
+	}
+	expiresAt, err := resolveServiceDelegationExpiry(now, req.TTLSeconds, req.ExpiresAt, h.serviceDelegation.maxTTL)
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "INVALID_INPUT", err.Error())
+		return
+	}
+	var draft *collab.UserDraft
+	if draftID != "" {
+		owned, ok := h.lookupOwnedDraft(w, r.Context(), selection.ownerUserID, draftID)
+		if !ok {
+			return
+		}
+		draft = &owned
+	}
+	if err := h.authorizeServiceDelegationForHuman(r.Context(), selection.ownerUserID, req, draft); err != nil {
+		if errors.Is(err, errServiceDelegationHumanPermission) {
+			WriteError(w, http.StatusForbidden, ErrCodeForbidden, "delegation exceeds on_behalf_of_user permissions")
 			return
 		}
 		writeInternalError(w)
 		return
 	}
+	issued, err := h.delegations.CreateDelegation(r.Context(), collab.CreateDelegationRequest{
+		OwnerUserID:        selection.ownerUserID,
+		AgentID:            req.AgentID,
+		Scopes:             req.Scopes,
+		DraftID:            draftID,
+		SpacePrefix:        spacePrefix,
+		ReadSpacePrefixes:  req.ReadSpacePrefixes,
+		WriteSpacePrefixes: req.WriteSpacePrefixes,
+		ParentDelegationID: "",
+		Now:                now,
+		ExpiresAt:          expiresAt,
+	})
+	if err != nil {
+		writeDelegationCreateError(w, err)
+		return
+	}
+	h.logDelegationAudit(newDelegationAuditEvent("service_minted", selection.minter, issued, now))
 	WriteJSON(w, http.StatusCreated, issued)
+}
+
+func (h *draftAuthzHandlers) handleHumanDelegationMint(
+	w http.ResponseWriter,
+	r *http.Request,
+	selection delegationMintSelection,
+	req DelegationCreateReq,
+	now time.Time,
+	spacePrefix, draftID string,
+) {
+	expiresAt, err := resolveDelegationExpiry(now, req.TTLSeconds, req.ExpiresAt)
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "INVALID_INPUT", err.Error())
+		return
+	}
+	if draftID != "" && !h.verifyOwnedDraftForDelegation(w, r.Context(), selection.ownerUserID, draftID) {
+		return
+	}
+	issued, err := h.delegations.CreateDelegation(r.Context(), collab.CreateDelegationRequest{
+		OwnerUserID:        selection.ownerUserID,
+		AgentID:            req.AgentID,
+		Scopes:             req.Scopes,
+		DraftID:            draftID,
+		SpacePrefix:        spacePrefix,
+		ReadSpacePrefixes:  req.ReadSpacePrefixes,
+		WriteSpacePrefixes: req.WriteSpacePrefixes,
+		ParentDelegationID: strings.TrimSpace(req.ParentDelegationID),
+		Now:                now,
+		ExpiresAt:          expiresAt,
+	})
+	if err != nil {
+		writeDelegationCreateError(w, err)
+		return
+	}
+	if issued.Credential.ParentDelegationID != "" {
+		h.logDelegationAudit(newDelegationAuditEvent("derived", selection.minter, issued, now))
+	}
+	WriteJSON(w, http.StatusCreated, issued)
+}
+
+type delegationMintPath int
+
+const (
+	delegationMintHuman delegationMintPath = iota
+	delegationMintServiceRoot
+	delegationMintParentToken
+)
+
+type delegationMintSelection struct {
+	path        delegationMintPath
+	authCtx     AuthContext
+	ownerUserID string
+	minter      string
+	parent      *collab.DelegationCredential
+}
+
+func (h *draftAuthzHandlers) selectDelegationMintPath(
+	w http.ResponseWriter,
+	r *http.Request,
+) (delegationMintSelection, bool) {
+	authCtx, ok := h.authContext(w, r)
+	if !ok {
+		return delegationMintSelection{}, false
+	}
+	principal := authCtx.ActualPrincipal
+	switch principal.Kind {
+	case protocol.PrincipalSystem:
+		WriteError(w, http.StatusForbidden, ErrCodeForbidden, "system principals may not mint delegations")
+		return delegationMintSelection{}, false
+	case protocol.PrincipalUser:
+		if authCtx.Delegation != nil {
+			WriteError(w, http.StatusForbidden, ErrCodeForbidden, "delegation credentials may not mint delegations for users")
+			return delegationMintSelection{}, false
+		}
+		owner := authCtx.OwnerUserID
+		if owner == "" {
+			owner = principal.IdentityID
+		}
+		return delegationMintSelection{
+			path:        delegationMintHuman,
+			authCtx:     authCtx,
+			ownerUserID: owner,
+			minter:      principal.IdentityID,
+		}, true
+	case protocol.PrincipalAgent:
+		if authCtx.Delegation != nil {
+			if !authCtx.Delegation.IsActive(authCtx.Now) {
+				WriteError(w, http.StatusUnauthorized, ErrCodeDelegationExpired, "delegation credential is not active")
+				return delegationMintSelection{}, false
+			}
+			cred := *authCtx.Delegation
+			return delegationMintSelection{
+				path:        delegationMintParentToken,
+				authCtx:     authCtx,
+				ownerUserID: cred.OwnerUserID,
+				minter:      principal.IdentityID,
+				parent:      &cred,
+			}, true
+		}
+		if !h.serviceDelegation.isTrustedServicePrincipal(principal.IdentityID) {
+			WriteError(w, http.StatusForbidden, ErrCodeForbidden, "agent is not authorized to mint delegations")
+			return delegationMintSelection{}, false
+		}
+		if strings.TrimSpace(principal.OnBehalfOfUser) == "" {
+			WriteError(w, http.StatusForbidden, ErrCodeForbidden, "trusted service principal requires on_behalf_of_user")
+			return delegationMintSelection{}, false
+		}
+		owner := principal.OnBehalfOfUser
+		if err := (protocol.CallerPrincipal{Kind: protocol.PrincipalUser, IdentityID: owner}).Validate(); err != nil {
+			WriteError(w, http.StatusForbidden, ErrCodeForbidden, "invalid on_behalf_of_user")
+			return delegationMintSelection{}, false
+		}
+		return delegationMintSelection{
+			path:        delegationMintServiceRoot,
+			authCtx:     authCtx,
+			ownerUserID: owner,
+			minter:      principal.IdentityID,
+		}, true
+	default:
+		WriteError(w, http.StatusForbidden, ErrCodeForbidden, "principal is not authorized to mint delegations")
+		return delegationMintSelection{}, false
+	}
+}
+
+func validateServiceDelegationResourceRequest(
+	req DelegationCreateReq,
+	spacePrefix, draftID string,
+) error {
+	if err := (protocol.CallerPrincipal{Kind: protocol.PrincipalAgent, IdentityID: req.AgentID}).Validate(); err != nil {
+		return errors.New("invalid agent_id")
+	}
+	hasExplicitPrefixes := req.ReadSpacePrefixes != nil || req.WriteSpacePrefixes != nil
+	if spacePrefix != "" && hasExplicitPrefixes {
+		return errors.New("space_prefix cannot be combined with read/write space prefixes")
+	}
+	if draftID == "" && len(req.ReadSpacePrefixes) == 0 && len(req.WriteSpacePrefixes) == 0 && spacePrefix == "" {
+		return errors.New("draft_id, space_prefix, or read/write space prefixes are required")
+	}
+	for _, raw := range req.ReadSpacePrefixes {
+		if _, ok := normalizeServiceDelegationPrefix(raw); !ok {
+			return errors.New("invalid read_space_prefixes entry")
+		}
+	}
+	for _, raw := range req.WriteSpacePrefixes {
+		if _, ok := normalizeServiceDelegationPrefix(raw); !ok {
+			return errors.New("invalid write_space_prefixes entry")
+		}
+	}
+	return nil
+}
+
+func writeDelegationCreateError(w http.ResponseWriter, err error) {
+	if errors.Is(err, collab.ErrInvalidDelegation) || errors.Is(err, collab.ErrDelegationRevoked) || errors.Is(err, collab.ErrDelegationExpired) {
+		WriteError(w, http.StatusBadRequest, "INVALID_INPUT", err.Error())
+		return
+	}
+	writeInternalError(w)
 }
 
 func resolveDelegationExpiry(now time.Time, ttlSeconds int64, explicit *time.Time) (time.Time, error) {
@@ -505,20 +823,29 @@ func (h *draftAuthzHandlers) verifyOwnedDraftForDelegation(
 	ctx context.Context,
 	ownerUserID, draftID string,
 ) bool {
+	_, ok := h.lookupOwnedDraft(w, ctx, ownerUserID, draftID)
+	return ok
+}
+
+func (h *draftAuthzHandlers) lookupOwnedDraft(
+	w http.ResponseWriter,
+	ctx context.Context,
+	ownerUserID, draftID string,
+) (collab.UserDraft, bool) {
 	if h.lookup == nil {
 		writeInternalError(w)
-		return false
+		return collab.UserDraft{}, false
 	}
 	draft, err := h.lookup.GetUserDraftByID(ctx, draftID)
 	if errors.Is(err, collab.ErrNotFound) || (err == nil && draft.OwnerUserID != ownerUserID) {
 		WriteError(w, http.StatusNotFound, "NOT_FOUND", "draft not found")
-		return false
+		return collab.UserDraft{}, false
 	}
 	if err != nil {
 		writeInternalError(w)
-		return false
+		return collab.UserDraft{}, false
 	}
-	return true
+	return draft, true
 }
 
 func (h *draftAuthzHandlers) handleListDelegations(w http.ResponseWriter, r *http.Request) {
@@ -539,20 +866,43 @@ func (h *draftAuthzHandlers) handleListDelegations(w http.ResponseWriter, r *htt
 }
 
 func (h *draftAuthzHandlers) handleRevokeDelegation(w http.ResponseWriter, r *http.Request) {
-	authCtx, ok := h.requireHumanUser(w, r)
-	if !ok {
-		return
-	}
-	if h.delegations == nil {
-		writeInternalError(w)
-		return
+	var (
+		ownerUserID string
+		now         time.Time
+		ok          bool
+	)
+	if r.Method == http.MethodDelete {
+		authCtx, authOK := h.requireHumanUser(w, r)
+		if !authOK {
+			return
+		}
+		ownerUserID, now = authCtx.OwnerUserID, authCtx.Now
+	} else {
+		authCtx, authOK := h.authContext(w, r)
+		if !authOK {
+			return
+		}
+		delegationID := strings.TrimSpace(chi.URLParam(r, "delegationID"))
+		if delegationID == "" {
+			WriteError(w, http.StatusBadRequest, "INVALID_INPUT", "delegation_id is required")
+			return
+		}
+		ownerUserID, ok = h.authorizeDelegationRevocation(w, r, authCtx, delegationID)
+		if !ok {
+			return
+		}
+		now = authCtx.Now
 	}
 	delegationID := strings.TrimSpace(chi.URLParam(r, "delegationID"))
 	if delegationID == "" {
 		WriteError(w, http.StatusBadRequest, "INVALID_INPUT", "delegation_id is required")
 		return
 	}
-	revoked, err := h.delegations.RevokeDelegation(r.Context(), authCtx.OwnerUserID, delegationID, authCtx.Now)
+	if h.delegations == nil {
+		writeInternalError(w)
+		return
+	}
+	revoked, err := h.delegations.RevokeDelegation(r.Context(), ownerUserID, delegationID, now)
 	if errors.Is(err, collab.ErrNotFound) {
 		WriteError(w, http.StatusNotFound, "NOT_FOUND", "delegation not found")
 		return
@@ -562,6 +912,96 @@ func (h *draftAuthzHandlers) handleRevokeDelegation(w http.ResponseWriter, r *ht
 		return
 	}
 	WriteJSON(w, http.StatusOK, revoked)
+}
+
+func (h *draftAuthzHandlers) authorizeDelegationRevocation(
+	w http.ResponseWriter,
+	r *http.Request,
+	authCtx AuthContext,
+	delegationID string,
+) (string, bool) {
+	principal := authCtx.ActualPrincipal
+	switch principal.Kind {
+	case protocol.PrincipalSystem:
+		WriteError(w, http.StatusForbidden, ErrCodeForbidden, "system principals may not revoke delegations")
+		return "", false
+	case protocol.PrincipalUser:
+		if authCtx.Delegation != nil {
+			WriteError(w, http.StatusForbidden, ErrCodeForbidden, "delegation credentials may not revoke delegations for users")
+			return "", false
+		}
+		owner := authCtx.OwnerUserID
+		if owner == "" {
+			owner = principal.IdentityID
+		}
+		return owner, true
+	case protocol.PrincipalAgent:
+		if authCtx.Delegation != nil {
+			if !authCtx.Delegation.IsActive(authCtx.Now) {
+				WriteError(w, http.StatusUnauthorized, ErrCodeDelegationExpired, "delegation credential is not active")
+				return "", false
+			}
+			owner := authCtx.Delegation.OwnerUserID
+			target, err := h.delegations.GetDelegation(r.Context(), owner, delegationID)
+			if errors.Is(err, collab.ErrNotFound) {
+				WriteError(w, http.StatusNotFound, "NOT_FOUND", "delegation not found")
+				return "", false
+			}
+			if err != nil {
+				writeInternalError(w)
+				return "", false
+			}
+			if !h.delegationDescendsFrom(r.Context(), owner, target, authCtx.Delegation.DelegationID) {
+				WriteError(w, http.StatusForbidden, ErrCodeForbidden, "delegation credential may only revoke itself or its descendants")
+				return "", false
+			}
+			return owner, true
+		}
+		if !h.serviceDelegation.isTrustedServicePrincipal(principal.IdentityID) {
+			WriteError(w, http.StatusForbidden, ErrCodeForbidden, "agent is not authorized to revoke delegations")
+			return "", false
+		}
+		if strings.TrimSpace(principal.OnBehalfOfUser) == "" {
+			WriteError(w, http.StatusForbidden, ErrCodeForbidden, "trusted service principal requires on_behalf_of_user")
+			return "", false
+		}
+		owner := principal.OnBehalfOfUser
+		if err := (protocol.CallerPrincipal{Kind: protocol.PrincipalUser, IdentityID: owner}).Validate(); err != nil {
+			WriteError(w, http.StatusForbidden, ErrCodeForbidden, "invalid on_behalf_of_user")
+			return "", false
+		}
+		return owner, true
+	default:
+		WriteError(w, http.StatusForbidden, ErrCodeForbidden, "principal is not authorized to revoke delegations")
+		return "", false
+	}
+}
+
+func (h *draftAuthzHandlers) delegationDescendsFrom(
+	ctx context.Context,
+	ownerUserID string,
+	target collab.DelegationCredential,
+	ancestorID string,
+) bool {
+	seen := make(map[string]struct{})
+	current := target
+	for {
+		if current.DelegationID == ancestorID {
+			return true
+		}
+		if current.ParentDelegationID == "" {
+			return false
+		}
+		if _, cycle := seen[current.DelegationID]; cycle {
+			return false
+		}
+		seen[current.DelegationID] = struct{}{}
+		parent, err := h.delegations.GetDelegation(ctx, ownerUserID, current.ParentDelegationID)
+		if err != nil {
+			return false
+		}
+		current = parent
+	}
 }
 
 func (h *draftAuthzHandlers) rejectUnbondedAgent(w http.ResponseWriter, authCtx AuthContext) bool {
@@ -944,7 +1384,11 @@ func (h *draftAuthzHandlers) wrapPutWiki(next http.HandlerFunc) http.HandlerFunc
 			writeInternalError(w)
 			return
 		}
-		entityID := chi.URLParam(r, "entityID")
+		entityID, err := extractExportEntityIDParam(r)
+		if err != nil {
+			WriteURIResolveError(w, err)
+			return
+		}
 		target := collab.UserDraft{
 			OwnerUserID: authCtx.OwnerUserID,
 			EntityID:    entityID,
@@ -991,6 +1435,8 @@ func (h *draftAuthzHandlers) handleDraftWebSocket(w http.ResponseWriter, r *http
 	if !ok {
 		return
 	}
+	sub := h.hub.subscribe(authCtx, draftID)
+	defer h.hub.unsubscribe(sub)
 	acceptReq := websocketAcceptRequest(r, scheme, host)
 	conn, err := websocket.Accept(w, acceptReq, nil)
 	if err != nil {
@@ -998,8 +1444,6 @@ func (h *draftAuthzHandlers) handleDraftWebSocket(w http.ResponseWriter, r *http
 	}
 	defer func() { _ = conn.CloseNow() }()
 	wsCtx := conn.CloseRead(r.Context())
-	sub := h.hub.subscribe(authCtx, draftID)
-	defer h.hub.unsubscribe(sub)
 	h.deliverDraftNotifications(wsCtx, sub, func(ctx context.Context, payload []byte) error {
 		return conn.Write(ctx, websocket.MessageText, payload)
 	})

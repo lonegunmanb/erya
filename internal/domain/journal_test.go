@@ -470,3 +470,283 @@ func TestJournal_Adversarial(t *testing.T) {
 		}
 	})
 }
+
+func TestJournal_MultiPrefixPoll(t *testing.T) {
+	t.Parallel()
+	admin := userPrincipal("user:admin")
+	alice := userPrincipal("user:alice")
+	cat := mustBootstrap(t, admin.IdentityID)
+	for _, space := range []string{
+		"/sales", "/sales/pudong", "/sales_archive",
+		"/support", "/support/tickets",
+		"/internal", "/internal/hr",
+	} {
+		cat = mustCreateSpace(t, cat, admin, space, nil, false)
+	}
+	cat = mustGrant(t, cat, admin, "/internal/hr", admin.IdentityID, domain.PermAll)
+	cat = mustSetFence(t, cat, admin, "/internal/hr", true)
+	cat = mustGrant(t, cat, admin, "/", alice.IdentityID, domain.PermRead)
+
+	journal, err := domain.NewJournalState(5, 100)
+	if err != nil {
+		t.Fatalf("NewJournalState: %v", err)
+	}
+	events := []domain.CognitiveEvent{
+		j016Event("/sales", 1),
+		j016Event("/sales/pudong", 2),
+		j016Event("/sales_archive", 3),
+		j016Event("/support", 4),
+		j016Event("/support/tickets", 5),
+		j016Event("/internal/hr", 6),
+		j016Event("/internal", 7),
+	}
+	journal, _, _, err = domain.AppendJournalBatch(journal, "multi-prefix-batch", events)
+	if err != nil {
+		t.Fatalf("AppendJournalBatch: %v", err)
+	}
+
+	recordCursors := func(resp domain.JournalPollResp) []uint64 {
+		out := make([]uint64, len(resp.Records))
+		for i, rec := range resp.Records {
+			out[i] = rec.Cursor
+		}
+		return out
+	}
+
+	t.Run("matches_union_with_strict_segment_boundaries", func(t *testing.T) {
+		t.Parallel()
+		resp, pollErr := domain.PollJournal(cat, journal, admin, domain.JournalPollReq{
+			SpacePrefixes: []string{"/sales", "/support"},
+			Limit:         100,
+		})
+		if pollErr != nil {
+			t.Fatalf("PollJournal: %v", pollErr)
+		}
+		if resp.GapDetected || resp.JournalEpoch != 5 || resp.NextCursor != 7 || resp.HasMore {
+			t.Fatalf("multi-prefix response envelope = %+v", resp)
+		}
+		if got, want := recordCursors(resp), []uint64{1, 2, 4, 5}; !slices.Equal(got, want) {
+			t.Fatalf("multi-prefix cursors = %v, want %v", got, want)
+		}
+
+		root, rootErr := domain.PollJournal(cat, journal, admin, domain.JournalPollReq{
+			SpacePrefixes: []string{"/"},
+			Limit:         100,
+		})
+		if rootErr != nil {
+			t.Fatalf("root prefix PollJournal: %v", rootErr)
+		}
+		if got, want := recordCursors(root), []uint64{1, 2, 3, 4, 5, 6, 7}; !slices.Equal(got, want) {
+			t.Fatalf("root prefix cursors = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("legacy_and_multi_prefix_deduplicate_cleanly", func(t *testing.T) {
+		t.Parallel()
+		combined, pollErr := domain.PollJournal(cat, journal, admin, domain.JournalPollReq{
+			SpacePrefix:   "/sales",
+			SpacePrefixes: []string{"/sales", "/support", "/support"},
+			Limit:         100,
+		})
+		if pollErr != nil {
+			t.Fatalf("combined PollJournal: %v", pollErr)
+		}
+		if got, want := recordCursors(combined), []uint64{1, 2, 4, 5}; !slices.Equal(got, want) {
+			t.Fatalf("combined dedup cursors = %v, want %v", got, want)
+		}
+
+		legacy, legacyErr := domain.PollJournal(cat, journal, admin, domain.JournalPollReq{
+			SpacePrefix: "/sales",
+			Limit:       100,
+		})
+		if legacyErr != nil {
+			t.Fatalf("legacy PollJournal: %v", legacyErr)
+		}
+		if got, want := recordCursors(legacy), []uint64{1, 2}; !slices.Equal(got, want) {
+			t.Fatalf("legacy single-prefix cursors = %v, want %v", got, want)
+		}
+
+		legacyAndList, listErr := domain.PollJournal(cat, journal, admin, domain.JournalPollReq{
+			SpacePrefix:   "/sales",
+			SpacePrefixes: []string{"/support"},
+			Limit:         100,
+		})
+		if listErr != nil {
+			t.Fatalf("legacy+list PollJournal: %v", listErr)
+		}
+		if got, want := recordCursors(legacyAndList), []uint64{1, 2, 4, 5}; !slices.Equal(got, want) {
+			t.Fatalf("legacy+list cursors = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("vault_fence_and_authz_filtering_preserved", func(t *testing.T) {
+		t.Parallel()
+		resp, pollErr := domain.PollJournal(cat, journal, alice, domain.JournalPollReq{
+			SpacePrefixes: []string{"/sales", "/internal"},
+			Limit:         100,
+		})
+		if pollErr != nil {
+			t.Fatalf("alice multi-prefix PollJournal: %v", pollErr)
+		}
+		if resp.GapDetected || resp.NextCursor != 7 {
+			t.Fatalf("alice multi-prefix response = %+v", resp)
+		}
+		if got, want := recordCursors(resp), []uint64{1, 2, 7}; !slices.Equal(got, want) {
+			t.Fatalf("alice visible cursors = %v, want %v", got, want)
+		}
+		for _, rec := range resp.Records {
+			if rec.Event.SpacePath == "/internal/hr" {
+				t.Fatalf("VaultFence event leaked to alice: %+v", rec)
+			}
+		}
+
+		noAccess, noAccessErr := domain.PollJournal(cat, journal, userPrincipal("user:nobody"), domain.JournalPollReq{
+			SpacePrefixes: []string{"/sales", "/support"},
+			Limit:         100,
+		})
+		if noAccessErr != nil {
+			t.Fatalf("unauthorized PollJournal: %v", noAccessErr)
+		}
+		if len(noAccess.Records) != 0 || noAccess.NextCursor != 7 || noAccess.GapDetected {
+			t.Fatalf("unauthorized poll = %+v, want empty records next=7", noAccess)
+		}
+	})
+
+	t.Run("pagination_next_cursor_and_has_more_are_deterministic", func(t *testing.T) {
+		t.Parallel()
+		page1, err1 := domain.PollJournal(cat, journal, admin, domain.JournalPollReq{
+			SpacePrefixes: []string{"/sales", "/support"},
+			Limit:         2,
+		})
+		if err1 != nil {
+			t.Fatalf("page1 PollJournal: %v", err1)
+		}
+		if got, want := recordCursors(page1), []uint64{1, 2}; !slices.Equal(got, want) ||
+			page1.NextCursor != 2 || !page1.HasMore {
+			t.Fatalf("page1 = %+v cursors=%v", page1, got)
+		}
+
+		page2, err2 := domain.PollJournal(cat, journal, admin, domain.JournalPollReq{
+			AfterCursor:   page1.NextCursor,
+			SpacePrefixes: []string{"/sales", "/support"},
+			Limit:         2,
+		})
+		if err2 != nil {
+			t.Fatalf("page2 PollJournal: %v", err2)
+		}
+		if got, want := recordCursors(page2), []uint64{4, 5}; !slices.Equal(got, want) ||
+			page2.NextCursor != 5 || !page2.HasMore {
+			t.Fatalf("page2 = %+v cursors=%v", page2, got)
+		}
+
+		page3, err3 := domain.PollJournal(cat, journal, admin, domain.JournalPollReq{
+			AfterCursor:   page2.NextCursor,
+			SpacePrefixes: []string{"/sales", "/support"},
+			Limit:         2,
+		})
+		if err3 != nil {
+			t.Fatalf("page3 PollJournal: %v", err3)
+		}
+		if len(page3.Records) != 0 || page3.NextCursor != 7 || page3.HasMore || page3.GapDetected {
+			t.Fatalf("page3 = %+v, want empty next=7 has_more=false", page3)
+		}
+	})
+
+	t.Run("gap_detection_semantics_unchanged_with_prefixes", func(t *testing.T) {
+		t.Parallel()
+		epochGap, epochErr := domain.PollJournal(cat, journal, admin, domain.JournalPollReq{
+			ExpectedEpoch: 4,
+			SpacePrefixes: []string{"/sales", "/support"},
+		})
+		if epochErr != nil {
+			t.Fatalf("epoch gap PollJournal: %v", epochErr)
+		}
+		if !epochGap.GapDetected || epochGap.GapReason != domain.GapEpochMismatch ||
+			epochGap.JournalEpoch != 5 || epochGap.NextCursor != 7 {
+			t.Fatalf("epoch gap = %+v, want EPOCH_MISMATCH epoch=5 next=7", epochGap)
+		}
+
+		futureGap, futureErr := domain.PollJournal(cat, journal, admin, domain.JournalPollReq{
+			AfterCursor:   99,
+			SpacePrefixes: []string{"/sales", "/support"},
+		})
+		if futureErr != nil {
+			t.Fatalf("future gap PollJournal: %v", futureErr)
+		}
+		if !futureGap.GapDetected || futureGap.GapReason != domain.GapCursorInFuture || futureGap.NextCursor != 7 {
+			t.Fatalf("future gap = %+v, want CURSOR_IN_FUTURE next=7", futureGap)
+		}
+
+		evictJournal, err := domain.NewJournalState(5, 4)
+		if err != nil {
+			t.Fatalf("NewJournalState evict: %v", err)
+		}
+		evictEvents := make([]domain.CognitiveEvent, 6)
+		for i := range evictEvents {
+			evictEvents[i] = j016Event("/sales", i+1)
+		}
+		evictJournal, _, _, err = domain.AppendJournalBatch(evictJournal, "evict-multi", evictEvents)
+		if err != nil {
+			t.Fatalf("AppendJournalBatch evict: %v", err)
+		}
+		evictedGap, evictedErr := domain.PollJournal(cat, evictJournal, admin, domain.JournalPollReq{
+			AfterCursor:   1,
+			SpacePrefixes: []string{"/sales", "/support"},
+		})
+		if evictedErr != nil {
+			t.Fatalf("evicted gap PollJournal: %v", evictedErr)
+		}
+		if !evictedGap.GapDetected || evictedGap.GapReason != domain.GapCursorEvicted || evictedGap.NextCursor != 2 {
+			t.Fatalf("evicted gap = %+v, want CURSOR_EVICTED next=2", evictedGap)
+		}
+	})
+
+	t.Run("prefix_count_bound_and_invalid_prefixes_fail_closed", func(t *testing.T) {
+		t.Parallel()
+		sixtyFour := make([]string, 64)
+		for i := range sixtyFour {
+			sixtyFour[i] = fmt.Sprintf("/p%02d", i)
+		}
+		okResp, okErr := domain.PollJournal(cat, journal, admin, domain.JournalPollReq{
+			SpacePrefixes: sixtyFour,
+			Limit:         100,
+		})
+		if okErr != nil {
+			t.Fatalf("64 prefixes should be accepted: %v", okErr)
+		}
+		if len(okResp.Records) != 0 {
+			t.Fatalf("64 unrelated prefixes matched records: %+v", okResp.Records)
+		}
+
+		sixtyFive := append(slices.Clone(sixtyFour), "/p64")
+		if _, err := domain.PollJournal(cat, journal, admin, domain.JournalPollReq{
+			SpacePrefixes: sixtyFive,
+		}); !errors.Is(err, domain.ErrInvalidJournalConfig) {
+			t.Fatalf("65 prefixes error = %v, want ErrInvalidJournalConfig", err)
+		}
+
+		dedupAtBound := append(slices.Clone(sixtyFour), sixtyFour[0])
+		if _, err := domain.PollJournal(cat, journal, admin, domain.JournalPollReq{
+			SpacePrefixes: dedupAtBound,
+		}); err != nil {
+			t.Fatalf("64 distinct prefixes plus duplicate should be accepted: %v", err)
+		}
+		if _, err := domain.PollJournal(cat, journal, admin, domain.JournalPollReq{
+			SpacePrefix:   "/legacy",
+			SpacePrefixes: sixtyFour,
+		}); !errors.Is(err, domain.ErrInvalidJournalConfig) {
+			t.Fatalf("legacy+64 distinct prefixes error = %v, want ErrInvalidJournalConfig", err)
+		}
+
+		for _, bad := range []domain.JournalPollReq{
+			{SpacePrefixes: []string{"/sales", "/../bad"}},
+			{SpacePrefixes: []string{"/sales", ""}},
+			{SpacePrefixes: []string{"/sales/"}},
+			{SpacePrefix: "/../bad"},
+		} {
+			if _, err := domain.PollJournal(cat, journal, admin, bad); !errors.Is(err, domain.ErrInvalidJournalConfig) {
+				t.Errorf("invalid prefix request %+v error = %v, want ErrInvalidJournalConfig", bad, err)
+			}
+		}
+	})
+}

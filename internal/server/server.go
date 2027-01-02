@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -54,6 +55,19 @@ type Options struct {
 	// IngestDispatcher schedules document and external-link ingest tasks.
 	// When nil, the /overlays/ingest* routes fail closed with 503 NIB_UNAVAILABLE.
 	IngestDispatcher ingest.IngestDispatcher
+	// TrustedServicePrincipals lists AGENT identities authorized to mint
+	// short-lived root delegations for a human OnBehalfOfUser. Empty disables
+	// service-principal minting.
+	TrustedServicePrincipals []string
+	// MaxServiceDelegationTTL caps service-minted root delegation lifetimes.
+	// Zero or negative defaults to 15 minutes.
+	MaxServiceDelegationTTL time.Duration
+	// ServiceDelegationScopeCeiling limits scopes service principals may mint.
+	// When empty, it defaults to events:poll, observation:write, draft:read,
+	// and draft:write (wiki:publish is banned by default).
+	ServiceDelegationScopeCeiling []collab.DelegationScope
+	// AuditLogger receives structured delegation audit events. Nil uses slog.Default().
+	AuditLogger *slog.Logger
 }
 
 // Server hosts the L3 control-plane HTTP API.
@@ -88,6 +102,10 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	serviceDelegation, err := resolveServiceDelegationConfig(opts)
+	if err != nil {
+		return nil, err
+	}
 	coordinator := newEvalCoordinator(client, opts)
 	handlers := newCatalogHandlers(client)
 	spaces := newSpaceHandlers(client)
@@ -103,7 +121,7 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 	delegationStore := resolveDelegationStore(opts)
 	wikiStore, spawnSaga, spawnGov, wiki := initSpawnAndWiki(client, coordinator, opts)
 	graph.collab = wikiStore
-	draftAuthz := newDraftAuthzHandlers(client, opts.CollabStore, delegationStore, origins, opts.Now)
+	draftAuthz := newDraftAuthzHandlers(client, opts.CollabStore, delegationStore, origins, opts.Now, serviceDelegation)
 	wiki.draftAuthz = draftAuthz
 	draftCollab := newDraftCollabHandlers(draftAuthz, opts.CollabStore)
 	awarenessHub := NewAwarenessHub(opts.AwarenessTTL, opts.Now)
@@ -139,19 +157,38 @@ func NewServer(invoker relay.ActorInvoker, opts Options) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	return newServerInstance(
+		wsID, router, coordinator, client, draftAuthz, awarenessHub,
+		uriResolver, jsonldExporter, spawnSaga, spawnGov, mcpSrv,
+	), nil
+}
+
+func newServerInstance(
+	wsID domain.WorkspaceID,
+	handler http.Handler,
+	coordinator *EvalCoordinator,
+	client *ActorClient,
+	draftAuthz *draftAuthzHandlers,
+	awareness *AwarenessHub,
+	uriResolver *URIResolver,
+	jsonldExporter *JSONLDExporter,
+	spawnSaga *SpawnSagaCoordinator,
+	spawnGov *SpawnGovernance,
+	mcpSrv *mcpserver.Server,
+) *Server {
 	return &Server{
-		handler:        router,
+		handler:        handler,
 		coordinator:    coordinator,
 		client:         client,
 		draftAuthz:     draftAuthz,
-		awareness:      awarenessHub,
+		awareness:      awareness,
 		mcpServer:      mcpSrv,
 		workspaceID:    wsID,
 		uriResolver:    uriResolver,
 		jsonldExporter: jsonldExporter,
 		spawnSaga:      spawnSaga,
 		spawnGov:       spawnGov,
-	}, nil
+	}
 }
 
 func resolveDelegationStore(opts Options) collab.DelegationStore {
@@ -248,6 +285,8 @@ func registerCoreAPIRoutes(
 	r.Get("/inbox", inbox.handleInbox)
 	r.Post("/spaces/rollback-bot", spaces.handleRollbackBot)
 	r.Post("/spaces/query", wrapDelegationScopedSpaceQuery(spaces.handleQuerySpace))
+	r.Post("/spaces/observations", spaces.handleAppendObservations)
+	r.Get("/observations/{obsID}", spaces.handleGetObservation)
 	r.Post("/entities/preview", spawnSaga.wrapPreview(graph.handlePreview))
 	r.Get("/events/poll", events.handlePoll)
 	r.Get("/events/stream", events.handleStream)
@@ -641,6 +680,7 @@ func alignFormalEventCursor(
 	aligned, err := alignTailOnly(ctx, client, principal, StreamParams{
 		ExpectedEpoch: params.ExpectedEpoch,
 		SpacePrefix:   params.SpacePrefix,
+		SpacePrefixes: params.SpacePrefixes,
 		EventTypes:    params.EventTypes,
 		Limit:         1,
 		TailOnly:      true,
@@ -666,6 +706,7 @@ func pollFormalEventUpdate(
 		AfterCursor:   cursor,
 		ExpectedEpoch: epoch,
 		SpacePrefix:   params.SpacePrefix,
+		SpacePrefixes: params.SpacePrefixes,
 		EventTypes:    params.EventTypes,
 		Limit:         1,
 	}

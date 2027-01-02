@@ -553,7 +553,7 @@ func TestDBMigrateCLI_AutoMigrateFalseReadinessGate(t *testing.T) {
 		if err != nil {
 			t.Fatalf("open collab.sqlite: %v", err)
 		}
-		if _, err := db.Exec(`INSERT INTO erya_schema_migrations (component, version, name, checksum, applied_at) VALUES ('collab', 2, 'future', 'deadbeef', '2026-01-01T00:00:00Z')`); err != nil {
+		if _, err := db.Exec(`INSERT INTO erya_schema_migrations (component, version, name, checksum, applied_at) VALUES ('collab', 3, 'future', 'deadbeef', '2026-01-01T00:00:00Z')`); err != nil {
 			_ = db.Close()
 			t.Fatalf("inject future collab version: %v", err)
 		}
