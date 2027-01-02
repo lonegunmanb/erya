@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-chi/chi/v5"
 	"github.com/lonegunmanb/erya/internal/actor/catalog"
 	"github.com/lonegunmanb/erya/internal/collab"
 	"github.com/lonegunmanb/erya/internal/domain"
@@ -233,6 +232,24 @@ func splitRouteSegments(path string) []string {
 	return strings.Split(trimmed, "/")
 }
 
+func delegationScopeRequiresWrite(scope string) bool {
+	switch collab.DelegationScope(scope) {
+	case collab.DelegationScopeDraftWrite, collab.DelegationScopeWikiPublish, collab.DelegationScopeObservationWrite:
+		return true
+	default:
+		return false
+	}
+}
+
+func isWriteHTTPMethod(method string) bool {
+	switch method {
+	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+		return true
+	default:
+		return false
+	}
+}
+
 func enforceDelegationSpaceScope(r *http.Request, targetSpacePath, requiredScope string) error {
 	if r == nil {
 		return nil
@@ -246,14 +263,54 @@ func enforceDelegationSpaceScope(r *http.Request, targetSpacePath, requiredScope
 	if pureDelegation && cred.DraftID != "" {
 		return errDelegationSpaceScope
 	}
-	if strings.TrimSpace(cred.SpacePrefix) == "" {
-		if pureDelegation {
+	writeOperation := delegationScopeRequiresWrite(requiredScope)
+	if strings.TrimSpace(requiredScope) == "" {
+		writeOperation = isWriteHTTPMethod(r.Method)
+	}
+	prefixes := cred.EffectiveReadSpacePrefixes()
+	if writeOperation {
+		prefixes = cred.EffectiveWriteSpacePrefixes()
+	}
+	switch {
+	case len(prefixes) == 0:
+		if !isLegacyDraftPinOnly(cred) {
 			return errDelegationSpaceScope
 		}
-	} else if !spacePathWithinPrefix(cred.SpacePrefix, targetSpacePath) {
-		return errDelegationSpaceScope
+	case writeOperation:
+		if !cred.CoversWriteSpace(targetSpacePath) {
+			return errDelegationSpaceScope
+		}
+	default:
+		if !cred.CoversReadSpace(targetSpacePath) {
+			return errDelegationSpaceScope
+		}
 	}
 	if requiredScope != "" && !cred.HasScope(collab.DelegationScope(requiredScope)) {
+		return errDelegationSpaceScope
+	}
+	return nil
+}
+
+func isLegacyDraftPinOnly(cred *collab.DelegationCredential) bool {
+	return cred != nil && cred.LegacyPrefixInput && cred.DraftID != "" &&
+		len(cred.ReadSpacePrefixes) == 0 && len(cred.WriteSpacePrefixes) == 0 &&
+		strings.TrimSpace(cred.SpacePrefix) == ""
+}
+
+func enforceDelegationCatalogAccess(r *http.Request, cred *collab.DelegationCredential) error {
+	if cred == nil {
+		return errDelegationSpaceScope
+	}
+	pureDelegation := isPureDelegationRequest(r)
+	if pureDelegation && cred.DraftID != "" {
+		return errDelegationSpaceScope
+	}
+	if len(cred.EffectiveReadSpacePrefixes()) == 0 {
+		if pureDelegation || !isLegacyDraftPinOnly(cred) {
+			return errDelegationSpaceScope
+		}
+	}
+	if !cred.HasScope(collab.DelegationScopeDraftRead) {
 		return errDelegationSpaceScope
 	}
 	return nil
@@ -271,11 +328,11 @@ func wrapDelegationScopedCatalog(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		cred := authCtx.Delegation
-		if strings.TrimSpace(cred.SpacePrefix) == "" && !isPureDelegationRequest(r) {
+		if isLegacyDraftPinOnly(cred) && !isPureDelegationRequest(r) {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if err := enforceDelegationSpaceScope(r, cred.SpacePrefix, string(collab.DelegationScopeDraftRead)); err != nil {
+		if err := enforceDelegationCatalogAccess(r, cred); err != nil {
 			writeDelegationForbidden(w)
 			return
 		}
@@ -345,28 +402,56 @@ func filterDelegationCatalogResponse(resp *getCatalogResponse, cred *collab.Dele
 	if resp == nil || cred == nil {
 		return
 	}
-	prefix := cred.SpacePrefix
+	readPrefixes := cred.EffectiveReadSpacePrefixes()
+	originalAllowed := append([]string(nil), resp.AllowedPrefixes...)
+	originalDenied := append([]string(nil), resp.DeniedVaultFences...)
+	originalEntities := resp.Catalog.EntityRegistry
 	filtered := resp.Catalog.Clone()
 	filtered.ArchivedSpaces = nil
-	filterCatalogSpaces(&filtered, prefix)
-	filterCatalogAgentCeilings(&filtered, cred)
-	filterCatalogEntityRegistry(&filtered, prefix)
-	filterCatalogEntityFootprints(&filtered, prefix)
-	filterCatalogPeerLinks(&filtered, prefix)
-	filterCatalogFactIndex(&filtered, prefix)
+	filterCatalogSpaces(&filtered, readPrefixes...)
+	filterCatalogAgentCeilings(&filtered, cred, originalAllowed, originalDenied)
+	filterCatalogEntityRegistry(&filtered, readPrefixes...)
+	filterCatalogEntityFootprints(&filtered, readPrefixes...)
+	filterCatalogPeerLinks(&filtered, readPrefixes...)
+	filterCatalogFactIndex(&filtered, originalEntities, readPrefixes...)
 	resp.Catalog = filtered.WithDerivedIndexes()
-	resp.AllowedPrefixes = filterDelegationPrefixes(resp.AllowedPrefixes, prefix)
-	resp.DeniedVaultFences = filterDelegationPrefixes(resp.DeniedVaultFences, prefix)
+	resp.AllowedPrefixes = filterDelegationAllowedPrefixes(originalAllowed, originalDenied, readPrefixes...)
+	resp.DeniedVaultFences = filterDelegationPrefixes(originalDenied, readPrefixes...)
 }
 
-func filterCatalogSpaces(cat *domain.CatalogState, prefix string) {
+func normalizeDelegationFilterPrefixes(prefixes []string) []string {
+	out := make([]string, 0, len(prefixes))
+	for _, prefix := range prefixes {
+		if strings.TrimSpace(prefix) == "" {
+			continue
+		}
+		norm, err := domain.NormalizeSpacePath(prefix)
+		if err != nil {
+			continue
+		}
+		out = append(out, norm)
+	}
+	return out
+}
+
+func spacePathCoveredByAnyDelegationPrefix(prefixes []string, spacePath string) bool {
+	for _, prefix := range prefixes {
+		if spacePathWithinPrefix(prefix, spacePath) {
+			return true
+		}
+	}
+	return false
+}
+
+func filterCatalogSpaces(cat *domain.CatalogState, prefixes ...string) {
+	normalized := normalizeDelegationFilterPrefixes(prefixes)
 	visible := make(map[string]domain.SpaceNode)
 	for path, node := range cat.Spaces {
-		if spacePathWithinPrefix(prefix, path) {
+		if spacePathCoveredByAnyDelegationPrefix(normalized, path) {
 			cloned := node.Clone()
 			imports := make([]domain.PackageImport, 0, len(cloned.Imports))
 			for _, imported := range cloned.Imports {
-				if spacePathWithinPrefix(prefix, imported.SpacePath) {
+				if spacePathCoveredByAnyDelegationPrefix(normalized, imported.SpacePath) {
 					imports = append(imports, imported)
 				}
 			}
@@ -377,37 +462,47 @@ func filterCatalogSpaces(cat *domain.CatalogState, prefix string) {
 	cat.Spaces = visible
 }
 
-func filterCatalogAgentCeilings(cat *domain.CatalogState, cred *collab.DelegationCredential) {
+func filterCatalogAgentCeilings(
+	cat *domain.CatalogState,
+	cred *collab.DelegationCredential,
+	originalAllowed, originalDenied []string,
+) {
+	readPrefixes := cred.EffectiveReadSpacePrefixes()
 	visible := make(map[string]domain.AgentCeiling)
 	for id, ceiling := range cat.AgentCeilings {
 		if id != cred.AgentID && ceiling.AgentID != cred.AgentID {
 			continue
 		}
 		cloned := ceiling.Clone()
-		if len(cloned.AllowedPrefixes) == 0 {
-			cloned.AllowedPrefixes = []string{cred.SpacePrefix}
-		} else {
-			cloned.AllowedPrefixes = filterDelegationPrefixes(cloned.AllowedPrefixes, cred.SpacePrefix)
-			if len(cloned.AllowedPrefixes) == 0 {
+		allowedBasis := cloned.AllowedPrefixes
+		if len(allowedBasis) == 0 {
+			if len(readPrefixes) == 0 {
 				continue
 			}
+			allowedBasis = originalAllowed
+		}
+		cloned.AllowedPrefixes = filterDelegationAllowedPrefixes(allowedBasis, originalDenied, readPrefixes...)
+		if len(cloned.AllowedPrefixes) == 0 {
+			continue
 		}
 		visible[id] = cloned
 	}
 	cat.AgentCeilings = visible
 }
 
-func filterCatalogEntityRegistry(cat *domain.CatalogState, prefix string) {
+func filterCatalogEntityRegistry(cat *domain.CatalogState, prefixes ...string) {
+	normalized := normalizeDelegationFilterPrefixes(prefixes)
 	visible := make(map[string]domain.EntityMeta)
 	for id, meta := range cat.EntityRegistry {
-		if spacePathWithinPrefix(prefix, meta.OwnerSpacePath) {
+		if spacePathCoveredByAnyDelegationPrefix(normalized, meta.OwnerSpacePath) {
 			visible[id] = meta
 		}
 	}
 	cat.EntityRegistry = visible
 }
 
-func filterCatalogEntityFootprints(cat *domain.CatalogState, prefix string) {
+func filterCatalogEntityFootprints(cat *domain.CatalogState, prefixes ...string) {
+	normalized := normalizeDelegationFilterPrefixes(prefixes)
 	visible := make(map[string][]domain.FootprintEntry)
 	for id, entries := range cat.EntityFootprints {
 		if _, registered := cat.EntityRegistry[id]; !registered {
@@ -415,7 +510,7 @@ func filterCatalogEntityFootprints(cat *domain.CatalogState, prefix string) {
 		}
 		filteredEntries := make([]domain.FootprintEntry, 0, len(entries))
 		for _, entry := range entries {
-			if spacePathWithinPrefix(prefix, entry.SpacePath) {
+			if spacePathCoveredByAnyDelegationPrefix(normalized, entry.SpacePath) {
 				filteredEntries = append(filteredEntries, entry)
 			}
 		}
@@ -426,17 +521,18 @@ func filterCatalogEntityFootprints(cat *domain.CatalogState, prefix string) {
 	cat.EntityFootprints = visible
 }
 
-func filterCatalogPeerLinks(cat *domain.CatalogState, prefix string) {
+func filterCatalogPeerLinks(cat *domain.CatalogState, prefixes ...string) {
+	normalized := normalizeDelegationFilterPrefixes(prefixes)
 	visible := make(map[string]domain.PeerLink)
 	for linkID, link := range cat.PeerLinks {
-		if !spacePathWithinPrefix(prefix, link.SourceSpacePath) ||
-			!spacePathWithinPrefix(prefix, link.TargetSpacePath) {
+		if !spacePathCoveredByAnyDelegationPrefix(normalized, link.SourceSpacePath) ||
+			!spacePathCoveredByAnyDelegationPrefix(normalized, link.TargetSpacePath) {
 			continue
 		}
-		if link.EvidenceOriginSpace != "" && !spacePathWithinPrefix(prefix, link.EvidenceOriginSpace) {
+		if link.EvidenceOriginSpace != "" && !spacePathCoveredByAnyDelegationPrefix(normalized, link.EvidenceOriginSpace) {
 			continue
 		}
-		if link.RevokedBySpace != "" && !spacePathWithinPrefix(prefix, link.RevokedBySpace) {
+		if link.RevokedBySpace != "" && !spacePathCoveredByAnyDelegationPrefix(normalized, link.RevokedBySpace) {
 			continue
 		}
 		visible[linkID] = link
@@ -444,18 +540,33 @@ func filterCatalogPeerLinks(cat *domain.CatalogState, prefix string) {
 	cat.PeerLinks = visible
 }
 
-func filterCatalogFactIndex(cat *domain.CatalogState, prefix string) {
+func filterCatalogFactIndex(
+	cat *domain.CatalogState,
+	originalEntities map[string]domain.EntityMeta,
+	prefixes ...string,
+) {
+	normalized := normalizeDelegationFilterPrefixes(prefixes)
 	visible := make(map[string][]domain.FactLocator)
 	for entityID, locators := range cat.EntityFactIndex {
-		meta, registered := cat.EntityRegistry[entityID]
-		if registered && !spacePathWithinPrefix(prefix, meta.OwnerSpacePath) {
+		if meta, known := originalEntities[entityID]; known && !spacePathCoveredByAnyDelegationPrefix(normalized, meta.OwnerSpacePath) {
 			continue
 		}
 		filteredLocators := make([]domain.FactLocator, 0, len(locators))
 		for _, locator := range locators {
-			if spacePathWithinPrefix(prefix, locator.OriginSpacePath) {
-				filteredLocators = append(filteredLocators, locator)
+			if !spacePathCoveredByAnyDelegationPrefix(normalized, locator.OriginSpacePath) {
+				continue
 			}
+			filteredLocator := locator
+			if len(locator.EntityArgIDs) > 0 {
+				filteredLocator.EntityArgIDs = make([]string, 0, len(locator.EntityArgIDs))
+				for _, argID := range locator.EntityArgIDs {
+					if meta, known := originalEntities[argID]; known && !spacePathCoveredByAnyDelegationPrefix(normalized, meta.OwnerSpacePath) {
+						continue
+					}
+					filteredLocator.EntityArgIDs = append(filteredLocator.EntityArgIDs, argID)
+				}
+			}
+			filteredLocators = append(filteredLocators, filteredLocator)
 		}
 		if len(filteredLocators) > 0 {
 			visible[entityID] = filteredLocators
@@ -464,11 +575,43 @@ func filterCatalogFactIndex(cat *domain.CatalogState, prefix string) {
 	cat.EntityFactIndex = visible
 }
 
-func filterDelegationPrefixes(prefixes []string, delegationPrefix string) []string {
-	normDelegation, err := domain.NormalizeSpacePath(delegationPrefix)
-	if err != nil {
-		return []string{}
+func filterDelegationAllowedPrefixes(
+	originalAllowed, originalDenied []string,
+	delegationPrefixes ...string,
+) []string {
+	normalizedDelegations := normalizeDelegationFilterPrefixes(delegationPrefixes)
+	filtered := make([]string, 0, len(originalAllowed))
+	seen := make(map[string]struct{}, len(originalAllowed))
+	for _, prefix := range originalAllowed {
+		normPrefix, err := domain.NormalizeSpacePath(prefix)
+		if err != nil {
+			continue
+		}
+		for _, normDelegation := range normalizedDelegations {
+			narrowed := ""
+			switch {
+			case spacePathWithinPrefix(normPrefix, normDelegation):
+				narrowed = normDelegation
+			case spacePathWithinPrefix(normDelegation, normPrefix):
+				narrowed = normPrefix
+			default:
+				continue
+			}
+			if !domain.MatchSearchScope(narrowed, originalAllowed, originalDenied) {
+				continue
+			}
+			if _, exists := seen[narrowed]; exists {
+				continue
+			}
+			seen[narrowed] = struct{}{}
+			filtered = append(filtered, narrowed)
+		}
 	}
+	return filtered
+}
+
+func filterDelegationPrefixes(prefixes []string, delegationPrefixes ...string) []string {
+	normalizedDelegations := normalizeDelegationFilterPrefixes(delegationPrefixes)
 	filtered := make([]string, 0, len(prefixes))
 	seen := make(map[string]struct{}, len(prefixes))
 	for _, prefix := range prefixes {
@@ -476,20 +619,22 @@ func filterDelegationPrefixes(prefixes []string, delegationPrefix string) []stri
 		if err != nil {
 			continue
 		}
-		narrowed := ""
-		switch {
-		case spacePathWithinPrefix(normPrefix, normDelegation):
-			narrowed = normDelegation
-		case spacePathWithinPrefix(normDelegation, normPrefix):
-			narrowed = normPrefix
-		default:
-			continue
+		for _, normDelegation := range normalizedDelegations {
+			narrowed := ""
+			switch {
+			case spacePathWithinPrefix(normPrefix, normDelegation):
+				narrowed = normDelegation
+			case spacePathWithinPrefix(normDelegation, normPrefix):
+				narrowed = normPrefix
+			default:
+				continue
+			}
+			if _, exists := seen[narrowed]; exists {
+				continue
+			}
+			seen[narrowed] = struct{}{}
+			filtered = append(filtered, narrowed)
 		}
-		if _, exists := seen[narrowed]; exists {
-			continue
-		}
-		seen[narrowed] = struct{}{}
-		filtered = append(filtered, narrowed)
 	}
 	return filtered
 }
@@ -560,7 +705,12 @@ func wrapDelegationScopedWiki(client *ActorClient, next http.HandlerFunc) http.H
 			return
 		}
 		cred := authCtx.Delegation
-		if err := enforceDelegationSpaceScope(r, cred.SpacePrefix, string(collab.DelegationScopeDraftRead)); err != nil {
+		if len(cred.EffectiveReadSpacePrefixes()) == 0 && !isPureDelegationRequest(r) {
+			if !cred.HasScope(collab.DelegationScopeDraftRead) {
+				writeDelegationForbidden(w)
+				return
+			}
+		} else if err := enforceDelegationCatalogAccess(r, cred); err != nil {
 			writeDelegationForbidden(w)
 			return
 		}
@@ -572,9 +722,9 @@ func wrapDelegationScopedWiki(client *ActorClient, next http.HandlerFunc) http.H
 			next.ServeHTTP(w, r)
 			return
 		}
-		entityID := chi.URLParam(r, "entityID")
-		if entityID == "" {
-			next.ServeHTTP(w, r)
+		entityID, err := extractExportEntityIDParam(r)
+		if err != nil {
+			WriteURIResolveError(w, err)
 			return
 		}
 		principal := authCtx.EffectiveActorPrincipal()

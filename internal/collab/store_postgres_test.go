@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -617,11 +618,11 @@ func testCollabPostgresAutoMigrateFalseAndSchemaShape(t *testing.T) {
 	}
 
 	var appliedVersion int
-	if err := schemaDB.QueryRowContext(ctx, `SELECT version FROM erya_schema_migrations WHERE component = $1`, string(dbmigrate.ComponentCollab)).Scan(&appliedVersion); err != nil {
+	if err := schemaDB.QueryRowContext(ctx, `SELECT MAX(version) FROM erya_schema_migrations WHERE component = $1`, string(dbmigrate.ComponentCollab)).Scan(&appliedVersion); err != nil {
 		t.Fatalf("read applied collab migration: %v", err)
 	}
-	if appliedVersion != 1 {
-		t.Fatalf("applied collab migration version = %d, want 1", appliedVersion)
+	if appliedVersion != 2 {
+		t.Fatalf("applied collab migration version = %d, want 2", appliedVersion)
 	}
 }
 
@@ -769,8 +770,10 @@ func testCollabPostgresConcurrentAcquireProposalApprovalMutex(t *testing.T) {
 func TestCollabSQLiteAutoMigrateFalseAndLegacyAdoption(t *testing.T) {
 	t.Parallel()
 	migrations := Migrations()
-	if len(migrations) != 1 || migrations[0].Version != 1 || migrations[0].Name == "" || migrations[0].UpFunc == nil {
-		t.Fatalf("Migrations() = %+v, want one named v1 migration with UpFunc", migrations)
+	if len(migrations) != 2 ||
+		migrations[0].Version != 1 || migrations[0].Name == "" || migrations[0].UpFunc == nil ||
+		migrations[1].Version != 2 || migrations[1].Name == "" || migrations[1].UpFunc == nil {
+		t.Fatalf("Migrations() = %+v, want named v1 and v2 migrations with UpFunc", migrations)
 	}
 	sqliteDDL := strings.Join(migrations[0].UpSQLite, "\n")
 	postgresDDL := strings.Join(migrations[0].UpPostgres, "\n")
@@ -807,8 +810,23 @@ func TestCollabSQLiteAutoMigrateFalseAndLegacyAdoption(t *testing.T) {
 			t.Errorf("PostgreSQL DDL missing %q", want)
 		}
 	}
-	if migrations[0].Checksum(pgutil.DialectSQLite) == "" || migrations[0].Checksum(pgutil.DialectPostgres) == "" {
-		t.Fatal("Migrations()[0] returned empty checksum")
+	v2SQLiteDDL := strings.Join(migrations[1].UpSQLite, "\n")
+	v2PostgresDDL := strings.Join(migrations[1].UpPostgres, "\n")
+	for _, column := range []string{
+		"read_space_prefixes_json", "write_space_prefixes_json", "legacy_prefix_input",
+		"parent_delegation_id", "delegation_depth",
+	} {
+		if !strings.Contains(v2SQLiteDDL, column) {
+			t.Errorf("SQLite v2 DDL missing %s", column)
+		}
+		if !strings.Contains(v2PostgresDDL, column) {
+			t.Errorf("PostgreSQL v2 DDL missing %s", column)
+		}
+	}
+	for i := range migrations {
+		if migrations[i].Checksum(pgutil.DialectSQLite) == "" || migrations[i].Checksum(pgutil.DialectPostgres) == "" {
+			t.Fatalf("Migrations()[%d] returned empty checksum", i)
+		}
 	}
 
 	falseVal := false
@@ -859,11 +877,11 @@ func TestCollabSQLiteAutoMigrateFalseAndLegacyAdoption(t *testing.T) {
 	}
 	defer func() { _ = raw.Close() }()
 	var applied int
-	if err := raw.QueryRowContext(ctx, `SELECT COUNT(*) FROM erya_schema_migrations WHERE component = 'collab' AND version = 1`).Scan(&applied); err != nil {
+	if err := raw.QueryRowContext(ctx, `SELECT COUNT(*) FROM erya_schema_migrations WHERE component = 'collab'`).Scan(&applied); err != nil {
 		t.Fatalf("read erya_schema_migrations: %v", err)
 	}
-	if applied != 1 {
-		t.Fatalf("applied collab migrations = %d, want 1", applied)
+	if applied != 2 {
+		t.Fatalf("applied collab migrations = %d, want 2", applied)
 	}
 	for _, indexName := range []string{"idx_overlays_space_idempotency", "idx_user_drafts_draft_id"} {
 		var found int
@@ -881,6 +899,11 @@ func TestCollabSQLiteAutoMigrateFalseAndLegacyAdoption(t *testing.T) {
 		{"user_drafts", "draft_rev"},
 		{"user_drafts", "last_editor_principal"},
 		{"user_drafts", "delegation_id"},
+		{"delegation_credentials", "read_space_prefixes_json"},
+		{"delegation_credentials", "write_space_prefixes_json"},
+		{"delegation_credentials", "legacy_prefix_input"},
+		{"delegation_credentials", "parent_delegation_id"},
+		{"delegation_credentials", "delegation_depth"},
 	} {
 		checkTx, beginErr := raw.BeginTx(ctx, nil)
 		if beginErr != nil {
@@ -903,6 +926,172 @@ func TestCollabSQLiteAutoMigrateFalseAndLegacyAdoption(t *testing.T) {
 	if err := reopened.Close(); err != nil {
 		t.Fatalf("close reopened store: %v", err)
 	}
+}
+
+func TestCollabDelegationV1ToV2MigrationBackfillsLegacyPrefixes(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	migrations := Migrations()
+	if len(migrations) != 2 {
+		t.Fatalf("Migrations() count = %d, want 2", len(migrations))
+	}
+	v1Only := migrations[:1]
+	now := time.Date(2026, 10, 8, 12, 0, 0, 0, time.UTC)
+	token := "erya_dlg_legacy_v1_backfill_token"
+	tokenHash := hashDelegationToken(token)
+	legacyPinToken := "erya_dlg_legacy_v1_draft_pin_token"
+	legacyPinTokenHash := hashDelegationToken(legacyPinToken)
+
+	assertBackfilled := func(
+		name string,
+		queryRow func(dest ...any) error,
+		store DelegationStore,
+	) {
+		t.Helper()
+		var readJSON, writeJSON string
+		var legacyPrefixInput int
+		if err := queryRow(&readJSON, &writeJSON, &legacyPrefixInput); err != nil {
+			t.Fatalf("%s: query backfilled prefixes: %v", name, err)
+		}
+		if readJSON != `["/legacy"]` || writeJSON != `["/legacy"]` || legacyPrefixInput != 1 {
+			t.Fatalf("%s: backfilled prefixes = read %s write %s legacy=%d, want both [\"/legacy\"] legacy=1",
+				name, readJSON, writeJSON, legacyPrefixInput)
+		}
+		verified, err := store.VerifyDelegationToken(ctx, token, now.Add(time.Minute))
+		if err != nil {
+			t.Fatalf("%s: VerifyDelegationToken legacy v1 row: %v", name, err)
+		}
+		if !reflect.DeepEqual(verified.ReadSpacePrefixes, []string{"/legacy"}) ||
+			!reflect.DeepEqual(verified.WriteSpacePrefixes, []string{"/legacy"}) || !verified.LegacyPrefixInput {
+			t.Fatalf("%s: verified prefixes = read %v write %v legacy=%t, want both [/legacy] legacy=true",
+				name, verified.ReadSpacePrefixes, verified.WriteSpacePrefixes, verified.LegacyPrefixInput)
+		}
+	}
+
+	sqlitePath := filepath.Join(t.TempDir(), "legacy_delegation_v1.sqlite")
+	sqliteDB, err := sql.Open("sqlite", sqliteCollabDSN(sqlitePath))
+	if err != nil {
+		t.Fatalf("open sqlite v1 db: %v", err)
+	}
+	if _, err := dbmigrate.Migrate(ctx, sqliteDB, pgutil.DialectSQLite, dbmigrate.ComponentCollab, v1Only, dbmigrate.MigrateOptions{}); err != nil {
+		_ = sqliteDB.Close()
+		t.Fatalf("sqlite apply v1: %v", err)
+	}
+	if _, err := sqliteDB.ExecContext(ctx, `INSERT INTO delegation_credentials(
+		delegation_id, owner_user_id, agent_id, token_hash, scopes_json, draft_id, space_prefix, created_at, expires_at, revoked_at
+	) VALUES(?, ?, ?, ?, ?, '', '/legacy', ?, ?, '')`,
+		"dlg-legacy-sqlite", "user:alice", "agent:bot", tokenHash, `["draft:read","draft:write"]`,
+		formatTime(now), formatTime(now.Add(time.Hour))); err != nil {
+		_ = sqliteDB.Close()
+		t.Fatalf("sqlite seed v1 delegation: %v", err)
+	}
+	if _, err := sqliteDB.ExecContext(ctx, `INSERT INTO delegation_credentials(
+		delegation_id, owner_user_id, agent_id, token_hash, scopes_json, draft_id, space_prefix, created_at, expires_at, revoked_at
+	) VALUES(?, ?, ?, ?, ?, 'drf_legacy_pin', '', ?, ?, '')`,
+		"dlg-legacy-pin-sqlite", "user:alice", "agent:bot", legacyPinTokenHash, `["draft:write"]`,
+		formatTime(now), formatTime(now.Add(time.Hour))); err != nil {
+		_ = sqliteDB.Close()
+		t.Fatalf("sqlite seed v1 draft-pin delegation: %v", err)
+	}
+	if _, err := dbmigrate.Migrate(ctx, sqliteDB, pgutil.DialectSQLite, dbmigrate.ComponentCollab, migrations, dbmigrate.MigrateOptions{}); err != nil {
+		_ = sqliteDB.Close()
+		t.Fatalf("sqlite upgrade v1->v2: %v", err)
+	}
+	sqliteStore, err := OpenSQLiteStore(ctx, sqlitePath)
+	if err != nil {
+		_ = sqliteDB.Close()
+		t.Fatalf("OpenSQLiteStore after v1->v2: %v", err)
+	}
+	sqliteDelegations, ok := sqliteStore.(DelegationStore)
+	if !ok {
+		t.Fatalf("sqlite store %T does not implement DelegationStore", sqliteStore)
+	}
+	assertBackfilled("sqlite", sqliteDB.QueryRowContext(ctx,
+		`SELECT read_space_prefixes_json, write_space_prefixes_json, legacy_prefix_input FROM delegation_credentials WHERE delegation_id = ?`,
+		"dlg-legacy-sqlite").Scan, sqliteDelegations)
+	var sqlitePinRead, sqlitePinWrite string
+	var sqlitePinLegacy int
+	if err := sqliteDB.QueryRowContext(ctx,
+		`SELECT read_space_prefixes_json, write_space_prefixes_json, legacy_prefix_input FROM delegation_credentials WHERE delegation_id = ?`,
+		"dlg-legacy-pin-sqlite").Scan(&sqlitePinRead, &sqlitePinWrite, &sqlitePinLegacy); err != nil {
+		t.Fatalf("sqlite query migrated draft-pin prefixes: %v", err)
+	}
+	if sqlitePinRead != `[]` || sqlitePinWrite != `[]` || sqlitePinLegacy != 1 {
+		t.Fatalf("sqlite migrated draft-pin prefixes = read %s write %s legacy=%d, want [] [] legacy=1",
+			sqlitePinRead, sqlitePinWrite, sqlitePinLegacy)
+	}
+	sqlitePinVerified, err := sqliteDelegations.VerifyDelegationToken(ctx, legacyPinToken, now.Add(time.Minute))
+	if err != nil {
+		t.Fatalf("sqlite VerifyDelegationToken migrated draft pin: %v", err)
+	}
+	if !sqlitePinVerified.LegacyPrefixInput {
+		t.Fatalf("sqlite migrated draft pin = %+v, want LegacyPrefixInput=true", sqlitePinVerified)
+	}
+	if err := sqliteStore.Close(); err != nil {
+		t.Fatalf("close sqlite store: %v", err)
+	}
+	if err := sqliteDB.Close(); err != nil {
+		t.Fatalf("close sqlite raw db: %v", err)
+	}
+
+	t.Run("postgres_v1_to_v2_backfill", func(t *testing.T) {
+		pgDB, pgDSN := pgtest.OpenTestSchemaDB(t)
+		if _, err := dbmigrate.Migrate(ctx, pgDB, pgutil.DialectPostgres, dbmigrate.ComponentCollab, v1Only, dbmigrate.MigrateOptions{}); err != nil {
+			t.Fatalf("postgres apply v1: %v", err)
+		}
+		if _, err := pgDB.ExecContext(ctx, `INSERT INTO delegation_credentials(
+			delegation_id, owner_user_id, agent_id, token_hash, scopes_json, draft_id, space_prefix, created_at, expires_at, revoked_at
+		) VALUES($1, $2, $3, $4, $5, '', '/legacy', $6, $7, '')`,
+			"dlg-legacy-postgres", "user:alice", "agent:bot", tokenHash, `["draft:read","draft:write"]`,
+			formatTime(now), formatTime(now.Add(time.Hour))); err != nil {
+			t.Fatalf("postgres seed v1 delegation: %v", err)
+		}
+		if _, err := pgDB.ExecContext(ctx, `INSERT INTO delegation_credentials(
+			delegation_id, owner_user_id, agent_id, token_hash, scopes_json, draft_id, space_prefix, created_at, expires_at, revoked_at
+		) VALUES($1, $2, $3, $4, $5, 'drf_legacy_pin', '', $6, $7, '')`,
+			"dlg-legacy-pin-postgres", "user:alice", "agent:bot", legacyPinTokenHash, `["draft:write"]`,
+			formatTime(now), formatTime(now.Add(time.Hour))); err != nil {
+			t.Fatalf("postgres seed v1 draft-pin delegation: %v", err)
+		}
+		if _, err := dbmigrate.Migrate(ctx, pgDB, pgutil.DialectPostgres, dbmigrate.ComponentCollab, migrations, dbmigrate.MigrateOptions{}); err != nil {
+			t.Fatalf("postgres upgrade v1->v2: %v", err)
+		}
+		pgStore, err := OpenPostgresStore(ctx, pgDSN)
+		if err != nil {
+			t.Fatalf("OpenPostgresStore after v1->v2: %v", err)
+		}
+		t.Cleanup(func() {
+			if err := pgStore.Close(); err != nil {
+				t.Errorf("close postgres store: %v", err)
+			}
+		})
+		pgDelegations, ok := pgStore.(DelegationStore)
+		if !ok {
+			t.Fatalf("postgres store %T does not implement DelegationStore", pgStore)
+		}
+		assertBackfilled("postgres", pgDB.QueryRowContext(ctx,
+			`SELECT read_space_prefixes_json, write_space_prefixes_json, legacy_prefix_input FROM delegation_credentials WHERE delegation_id = $1`,
+			"dlg-legacy-postgres").Scan, pgDelegations)
+		var pgPinRead, pgPinWrite string
+		var pgPinLegacy int
+		if err := pgDB.QueryRowContext(ctx,
+			`SELECT read_space_prefixes_json, write_space_prefixes_json, legacy_prefix_input FROM delegation_credentials WHERE delegation_id = $1`,
+			"dlg-legacy-pin-postgres").Scan(&pgPinRead, &pgPinWrite, &pgPinLegacy); err != nil {
+			t.Fatalf("postgres query migrated draft-pin prefixes: %v", err)
+		}
+		if pgPinRead != `[]` || pgPinWrite != `[]` || pgPinLegacy != 1 {
+			t.Fatalf("postgres migrated draft-pin prefixes = read %s write %s legacy=%d, want [] [] legacy=1",
+				pgPinRead, pgPinWrite, pgPinLegacy)
+		}
+		pgPinVerified, err := pgDelegations.VerifyDelegationToken(ctx, legacyPinToken, now.Add(time.Minute))
+		if err != nil {
+			t.Fatalf("postgres VerifyDelegationToken migrated draft pin: %v", err)
+		}
+		if !pgPinVerified.LegacyPrefixInput {
+			t.Fatalf("postgres migrated draft pin = %+v, want LegacyPrefixInput=true", pgPinVerified)
+		}
+	})
 }
 
 func seedLegacyCollabSQLite(t *testing.T, dbPath string) {

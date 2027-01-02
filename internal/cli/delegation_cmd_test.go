@@ -268,6 +268,85 @@ func TestAuthDelegationCreate_InvalidScopesRejectedLocally(t *testing.T) {
 	}
 }
 
+func TestAuthDelegationCreate_MultiPrefixAndParentFlags(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	var got server.DelegationCreateReq
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body server.DelegationCreateReq
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		got = body
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(collab.IssuedDelegation{
+			Credential: collab.DelegationCredential{
+				DelegationID:       "dlg-child",
+				OwnerUserID:        "user:alice",
+				AgentID:            body.AgentID,
+				Scopes:             body.Scopes,
+				SpacePrefix:        body.SpacePrefix,
+				ReadSpacePrefixes:  body.ReadSpacePrefixes,
+				WriteSpacePrefixes: body.WriteSpacePrefixes,
+				ParentDelegationID: body.ParentDelegationID,
+				Depth:              1,
+			},
+			Token: "erya_dlg_secret",
+		})
+	}))
+	defer endpoint.Close()
+
+	var stdout, stderr bytes.Buffer
+	err := cli.ExecuteContext(t.Context(), []string{
+		"--server", endpoint.URL,
+		"--principal-kind", "USER",
+		"--identity", "user:alice",
+		"auth", "delegation", "create",
+		"--agent", "agent:bot",
+		"--scope", "draft:read,draft:write",
+		"--read-space-prefix", "/sales",
+		"--read-space-prefix", "/sales-other",
+		"--write-space-prefix", "/sales",
+		"--parent-delegation-id", "dlg-parent",
+	}, nil, &stdout, &stderr)
+	if err != nil {
+		t.Fatalf("ExecuteContext: %v (stderr=%s)", err, stderr.String())
+	}
+	mu.Lock()
+	body := got
+	mu.Unlock()
+	wantScopes := []collab.DelegationScope{collab.DelegationScopeDraftRead, collab.DelegationScopeDraftWrite}
+	wantRead := []string{"/sales", "/sales-other"}
+	wantWrite := []string{"/sales"}
+	if !reflect.DeepEqual(body.Scopes, wantScopes) {
+		t.Fatalf("request scopes = %v, want %v", body.Scopes, wantScopes)
+	}
+	if !reflect.DeepEqual(body.ReadSpacePrefixes, wantRead) {
+		t.Fatalf("request read prefixes = %v, want %v", body.ReadSpacePrefixes, wantRead)
+	}
+	if !reflect.DeepEqual(body.WriteSpacePrefixes, wantWrite) {
+		t.Fatalf("request write prefixes = %v, want %v", body.WriteSpacePrefixes, wantWrite)
+	}
+	if body.ParentDelegationID != "dlg-parent" {
+		t.Fatalf("request parent delegation = %q, want dlg-parent", body.ParentDelegationID)
+	}
+
+	var resp collab.IssuedDelegation
+	if err := json.Unmarshal(stdout.Bytes(), &resp); err != nil {
+		t.Fatalf("decode stdout: %v (stdout=%s)", err, stdout.String())
+	}
+	if !reflect.DeepEqual(resp.Credential.ReadSpacePrefixes, wantRead) ||
+		!reflect.DeepEqual(resp.Credential.WriteSpacePrefixes, wantWrite) ||
+		resp.Credential.ParentDelegationID != "dlg-parent" || resp.Credential.Depth != 1 {
+		t.Fatalf("response credential = %+v, want read %v write %v parent dlg-parent depth 1",
+			resp.Credential, wantRead, wantWrite)
+	}
+}
+
 func TestAuthDelegationListAndRevoke_NewScopesRoundTrip(t *testing.T) {
 	t.Parallel()
 	wantScopes := []collab.DelegationScope{collab.DelegationScopeEventsPoll, collab.DelegationScopeObservationWrite}

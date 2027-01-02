@@ -91,14 +91,16 @@ const (
 )
 
 type wikiReadView struct {
-	cat              domain.CatalogState
-	principal        protocol.CallerPrincipal
-	obs              map[string]domain.Observation
-	claims           map[string]domain.Claim
-	claimSpaces      map[string]string
-	mentions         map[string]domain.ScopedMention
-	ledgers          map[string]domain.SpaceLedger
-	aliasToCanonical map[string]string
+	cat                    domain.CatalogState
+	principal              protocol.CallerPrincipal
+	obs                    map[string]domain.Observation
+	claims                 map[string]domain.Claim
+	claimSpaces            map[string]string
+	mentions               map[string]domain.ScopedMention
+	ledgers                map[string]domain.SpaceLedger
+	aliasToCanonical       map[string]string
+	delegationScoped       bool
+	delegationReadPrefixes []string
 }
 
 type wikiViewRefs struct {
@@ -150,6 +152,13 @@ func newWikiReadView(cat domain.CatalogState, principal protocol.CallerPrincipal
 		ledgers:          map[string]domain.SpaceLedger{},
 		aliasToCanonical: map[string]string{},
 	}
+}
+
+func (v *wikiReadView) spaceInReadScope(spacePath string) bool {
+	if v == nil || !v.delegationScoped {
+		return true
+	}
+	return spacePathCoveredByAnyDelegationPrefix(v.delegationReadPrefixes, spacePath)
 }
 
 func (v *wikiReadView) addLedger(path string, ledger domain.SpaceLedger) {
@@ -205,9 +214,16 @@ func (h *wikiHandlers) loadView(
 	refs wikiViewRefs,
 ) (*wikiReadView, *wikiError) {
 	view := newWikiReadView(cat, principal)
+	if authCtx, ok := AuthContextFromContext(ctx); ok && authCtx.Delegation != nil {
+		view.delegationScoped = true
+		view.delegationReadPrefixes = authCtx.Delegation.EffectiveReadSpacePrefixes()
+	}
 	readable := make([]string, 0, len(cat.Spaces))
 	readableSet := make(map[string]bool, len(cat.Spaces))
 	for path := range cat.Spaces {
+		if !view.spaceInReadScope(path) {
+			continue
+		}
 		perm, err := domain.EffectivePermissions(cat, principal, path)
 		if err != nil || !perm.Has(domain.PermRead) {
 			continue
@@ -260,16 +276,23 @@ func (v *wikiReadView) canonicalEntityID(entityID string) string {
 }
 
 func (v *wikiReadView) CanReadEntity(entityID string) bool {
-	if _, registered := wikiLiveMeta(v.cat, entityID); registered {
-		return wikiCanReadEntity(v.cat, v.principal, entityID)
+	if meta, registered := wikiLiveMeta(v.cat, entityID); registered {
+		return v.spaceInReadScope(meta.OwnerSpacePath) && wikiCanReadEntity(v.cat, v.principal, entityID)
 	}
 	canonID, ok := v.aliasToCanonical[entityID]
-	return ok && wikiCanReadEntity(v.cat, v.principal, canonID)
+	if !ok {
+		return false
+	}
+	meta, registered := wikiLiveMeta(v.cat, canonID)
+	return registered && v.spaceInReadScope(meta.OwnerSpacePath) && wikiCanReadEntity(v.cat, v.principal, canonID)
 }
 
 func (v *wikiReadView) CanReadObservation(observationID string) bool {
 	obs, ok := v.obs[observationID]
 	if !ok {
+		return false
+	}
+	if !v.spaceInReadScope(obs.SpacePath) {
 		return false
 	}
 	ledger, ok := v.ledgers[obs.SpacePath]
@@ -294,6 +317,9 @@ func (v *wikiReadView) claimVisible(claimID string) bool {
 	}
 	spacePath, ok := v.claimSpaces[claimID]
 	if !ok {
+		return false
+	}
+	if !v.spaceInReadScope(spacePath) {
 		return false
 	}
 	ledger, ok := v.ledgers[spacePath]

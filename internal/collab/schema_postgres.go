@@ -3,6 +3,7 @@ package collab
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 
 	"github.com/lonegunmanb/erya/internal/dbmigrate"
@@ -188,7 +189,83 @@ func Migrations() []dbmigrate.Migration {
 			UpPostgres: collabPostgresSchema,
 			UpFunc:     adoptSQLiteLegacySchema,
 		},
+		{
+			Version: 2,
+			Name:    "delegation_multi_prefix_and_lineage",
+			UpSQLite: []string{
+				`ALTER TABLE delegation_credentials ADD COLUMN read_space_prefixes_json TEXT NOT NULL DEFAULT '[]'`,
+				`ALTER TABLE delegation_credentials ADD COLUMN write_space_prefixes_json TEXT NOT NULL DEFAULT '[]'`,
+				`ALTER TABLE delegation_credentials ADD COLUMN legacy_prefix_input INTEGER NOT NULL DEFAULT 0`,
+				`ALTER TABLE delegation_credentials ADD COLUMN parent_delegation_id TEXT NOT NULL DEFAULT ''`,
+				`ALTER TABLE delegation_credentials ADD COLUMN delegation_depth INTEGER NOT NULL DEFAULT 0`,
+				`CREATE INDEX IF NOT EXISTS idx_delegation_credentials_parent ON delegation_credentials(parent_delegation_id)`,
+			},
+			UpPostgres: []string{
+				`ALTER TABLE delegation_credentials ADD COLUMN read_space_prefixes_json TEXT NOT NULL DEFAULT '[]'`,
+				`ALTER TABLE delegation_credentials ADD COLUMN write_space_prefixes_json TEXT NOT NULL DEFAULT '[]'`,
+				`ALTER TABLE delegation_credentials ADD COLUMN legacy_prefix_input INTEGER NOT NULL DEFAULT 0`,
+				`ALTER TABLE delegation_credentials ADD COLUMN parent_delegation_id TEXT NOT NULL DEFAULT ''`,
+				`ALTER TABLE delegation_credentials ADD COLUMN delegation_depth INTEGER NOT NULL DEFAULT 0`,
+				`CREATE INDEX IF NOT EXISTS idx_delegation_credentials_parent ON delegation_credentials(parent_delegation_id)`,
+			},
+			UpFunc: backfillLegacyDelegationPrefixes,
+		},
 	}
+}
+
+type legacyDelegationPrefixRow struct {
+	delegationID string
+	spacePrefix  string
+}
+
+func loadLegacyDelegationPrefixesTx(ctx context.Context, tx *sql.Tx) ([]legacyDelegationPrefixRow, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT delegation_id, space_prefix FROM delegation_credentials
+		WHERE space_prefix <> ''
+		  AND (read_space_prefixes_json = '[]' OR read_space_prefixes_json = '')
+		  AND (write_space_prefixes_json = '[]' OR write_space_prefixes_json = '')`)
+	if err != nil {
+		return nil, fmt.Errorf("collab: query legacy delegation prefixes: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	pending := make([]legacyDelegationPrefixRow, 0)
+	for rows.Next() {
+		var item legacyDelegationPrefixRow
+		if scanErr := rows.Scan(&item.delegationID, &item.spacePrefix); scanErr != nil {
+			return nil, fmt.Errorf("collab: scan legacy delegation prefix: %w", scanErr)
+		}
+		pending = append(pending, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("collab: iterate legacy delegation prefixes: %w", err)
+	}
+	return pending, nil
+}
+
+func backfillLegacyDelegationPrefixes(ctx context.Context, tx *sql.Tx, dialect pgutil.Dialect) error {
+	pending, err := loadLegacyDelegationPrefixesTx(ctx, tx)
+	if err != nil {
+		return err
+	}
+	updateQuery := pgutil.Rebind(dialect, `UPDATE delegation_credentials
+		SET read_space_prefixes_json = ?, write_space_prefixes_json = ?
+		WHERE delegation_id = ?`)
+	for _, item := range pending {
+		norm, err := normalizeDelegationSpacePrefix(item.spacePrefix)
+		if err != nil || norm == "" {
+			continue
+		}
+		encoded, err := json.Marshal([]string{norm})
+		if err != nil {
+			return fmt.Errorf("collab: marshal legacy delegation prefixes: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, updateQuery, string(encoded), string(encoded), item.delegationID); err != nil {
+			return fmt.Errorf("collab: backfill delegation %q prefixes: %w", item.delegationID, err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE delegation_credentials SET legacy_prefix_input = 1`); err != nil {
+		return fmt.Errorf("collab: mark legacy delegation prefix inputs: %w", err)
+	}
+	return nil
 }
 
 func adoptSQLiteLegacySchema(ctx context.Context, tx *sql.Tx, dialect pgutil.Dialect) error {
