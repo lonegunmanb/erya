@@ -16,6 +16,22 @@ var (
 	ErrBlobNotFound         = errors.New("blob: not found")
 )
 
+// Supported metadata storage backends.
+const (
+	BackendSQLite   = "sqlite"
+	BackendPostgres = "postgresql"
+)
+
+// StoreOptions configures attachment metadata persistence and migrations.
+// Backend defaults to sqlite when empty, and AutoMigrate defaults to true when
+// nil. Binary blob content always stays in <StateDir>/blobs.
+type StoreOptions struct {
+	StateDir    string
+	Backend     string
+	PostgresDSN string
+	AutoMigrate *bool
+}
+
 // BlobMeta describes an attachment in one authorization scope. BlobID identifies
 // this attachment. Deduplicated backing bytes can be shared by different IDs.
 type BlobMeta struct {

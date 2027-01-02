@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lonegunmanb/erya/internal/pgutil"
 	"github.com/lonegunmanb/erya/internal/protocol"
 )
 
@@ -141,116 +142,6 @@ func generateDelegationToken() (string, string, error) {
 func hashDelegationToken(token string) string {
 	sum := sha256.Sum256([]byte(token))
 	return hex.EncodeToString(sum[:])
-}
-
-func ensureUserDraftMetadataColumns(ctx context.Context, db *sql.DB) error {
-	rows, err := db.QueryContext(ctx, `PRAGMA table_info(user_drafts)`)
-	if err != nil {
-		return fmt.Errorf("collab: inspect user_drafts columns: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	existing := make(map[string]bool)
-	for rows.Next() {
-		var cid, notNull, pk int
-		var name, columnType string
-		var defaultValue sql.NullString
-		if err := rows.Scan(&cid, &name, &columnType, &notNull, &defaultValue, &pk); err != nil {
-			return fmt.Errorf("collab: scan user_drafts columns: %w", err)
-		}
-		existing[name] = true
-	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("collab: iterate user_drafts columns: %w", err)
-	}
-	migrations := []struct {
-		col  string
-		stmt string
-	}{
-		{"draft_id", `ALTER TABLE user_drafts ADD COLUMN draft_id TEXT NOT NULL DEFAULT ''`},
-		{"draft_rev", `ALTER TABLE user_drafts ADD COLUMN draft_rev INTEGER NOT NULL DEFAULT 1`},
-		{"last_editor_principal", `ALTER TABLE user_drafts ADD COLUMN last_editor_principal TEXT NOT NULL DEFAULT ''`},
-		{"delegation_id", `ALTER TABLE user_drafts ADD COLUMN delegation_id TEXT NOT NULL DEFAULT ''`},
-	}
-	for _, m := range migrations {
-		if existing[m.col] {
-			continue
-		}
-		if _, err := db.ExecContext(ctx, m.stmt); err != nil {
-			return fmt.Errorf("collab: migrate user_drafts column %s: %w", m.col, err)
-		}
-	}
-	if err := backfillLegacyDraftIDs(ctx, db); err != nil {
-		return err
-	}
-	if err := normalizeLegacyDraftNewlines(ctx, db); err != nil {
-		return err
-	}
-	if _, err := db.ExecContext(ctx, `CREATE UNIQUE INDEX IF NOT EXISTS idx_user_drafts_draft_id ON user_drafts(draft_id) WHERE draft_id != ''`); err != nil {
-		return fmt.Errorf("collab: create user_drafts draft_id index: %w", err)
-	}
-	return nil
-}
-
-func normalizeLegacyDraftNewlines(ctx context.Context, db *sql.DB) error {
-	if _, err := db.ExecContext(ctx, `UPDATE user_drafts
-		SET content_markdown = REPLACE(REPLACE(content_markdown, char(13) || char(10), char(10)), char(13), char(10))
-		WHERE instr(content_markdown, char(13)) > 0`); err != nil {
-		return fmt.Errorf("collab: normalize legacy draft newlines: %w", err)
-	}
-	return nil
-}
-
-type legacyDraftKey struct {
-	ownerUserID string
-	entityID    string
-}
-
-func queryLegacyDraftKeys(ctx context.Context, tx *sql.Tx) ([]legacyDraftKey, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT owner_user_id, entity_id FROM user_drafts WHERE draft_id = '' ORDER BY owner_user_id ASC, entity_id ASC`)
-	if err != nil {
-		return nil, fmt.Errorf("collab: query legacy drafts without draft_id: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	var pending []legacyDraftKey
-	for rows.Next() {
-		var key legacyDraftKey
-		if scanErr := rows.Scan(&key.ownerUserID, &key.entityID); scanErr != nil {
-			return nil, fmt.Errorf("collab: scan legacy draft key: %w", scanErr)
-		}
-		pending = append(pending, key)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("collab: iterate legacy draft keys: %w", err)
-	}
-	return pending, nil
-}
-
-func backfillLegacyDraftIDs(ctx context.Context, db *sql.DB) error {
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("collab: begin backfill legacy draft_ids: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	pending, err := queryLegacyDraftKeys(ctx, tx)
-	if err != nil {
-		return err
-	}
-	for _, key := range pending {
-		newID, genErr := generateDraftID()
-		if genErr != nil {
-			return genErr
-		}
-		if _, err := tx.ExecContext(ctx,
-			`UPDATE user_drafts SET draft_id = ? WHERE owner_user_id = ? AND entity_id = ? AND draft_id = ''`,
-			newID, key.ownerUserID, key.entityID,
-		); err != nil {
-			return fmt.Errorf("collab: backfill draft_id for (%s, %s): %w", key.ownerUserID, key.entityID, err)
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("collab: commit backfill legacy draft_ids: %w", err)
-	}
-	return nil
 }
 
 func normalizeDelegationScopes(raw []DelegationScope) ([]DelegationScope, error) {
@@ -392,9 +283,9 @@ func (s *sqliteStore) CreateDelegation(ctx context.Context, req CreateDelegation
 	if err != nil {
 		return IssuedDelegation{}, fmt.Errorf("collab: marshal delegation scopes: %w", err)
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO delegation_credentials(
+	_, err = s.db.ExecContext(ctx, s.rebind(`INSERT INTO delegation_credentials(
 			delegation_id, owner_user_id, agent_id, token_hash, scopes_json, draft_id, space_prefix, created_at, expires_at, revoked_at
-		) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, '')`,
+		) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, '')`),
 		delegationID,
 		valid.OwnerUserID,
 		valid.AgentID,
@@ -429,7 +320,7 @@ func (s *sqliteStore) VerifyDelegationToken(ctx context.Context, token string, n
 		return DelegationCredential{}, ErrNotFound
 	}
 	expectedHash := hashDelegationToken(trimmed)
-	row := s.db.QueryRowContext(ctx, delegationSelectColumns+` WHERE token_hash = ?`, expectedHash)
+	row := s.db.QueryRowContext(ctx, s.rebind(delegationSelectColumns+` WHERE token_hash = ?`), expectedHash)
 	cred, storedHash, err := scanDelegationRow(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return DelegationCredential{}, ErrNotFound
@@ -450,7 +341,11 @@ func (s *sqliteStore) VerifyDelegationToken(ctx context.Context, token string, n
 }
 
 func (s *sqliteStore) ListDelegations(ctx context.Context, ownerUserID string) ([]DelegationCredential, error) {
-	rows, err := s.db.QueryContext(ctx, delegationSelectColumns+` WHERE owner_user_id = ? ORDER BY created_at DESC, delegation_id ASC`, ownerUserID)
+	orderBy := `created_at DESC, delegation_id ASC`
+	if s.dialect == pgutil.DialectPostgres {
+		orderBy = `created_at COLLATE "C" DESC, delegation_id COLLATE "C" ASC`
+	}
+	rows, err := s.db.QueryContext(ctx, s.rebind(delegationSelectColumns+` WHERE owner_user_id = ? ORDER BY `+orderBy), ownerUserID)
 	if err != nil {
 		return nil, fmt.Errorf("collab: list delegations: %w", err)
 	}
@@ -470,7 +365,7 @@ func (s *sqliteStore) ListDelegations(ctx context.Context, ownerUserID string) (
 }
 
 func (s *sqliteStore) GetDelegation(ctx context.Context, ownerUserID, delegationID string) (DelegationCredential, error) {
-	row := s.db.QueryRowContext(ctx, delegationSelectColumns+` WHERE owner_user_id = ? AND delegation_id = ?`, ownerUserID, delegationID)
+	row := s.db.QueryRowContext(ctx, s.rebind(delegationSelectColumns+` WHERE owner_user_id = ? AND delegation_id = ?`), ownerUserID, delegationID)
 	cred, _, err := scanDelegationRow(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return DelegationCredential{}, ErrNotFound
@@ -483,12 +378,16 @@ func (s *sqliteStore) GetDelegation(ctx context.Context, ownerUserID, delegation
 
 func (s *sqliteStore) RevokeDelegation(ctx context.Context, ownerUserID, delegationID string, revokedAt time.Time) (DelegationCredential, error) {
 	now := normalizeTime(revokedAt)
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginWriteTx(ctx)
 	if err != nil {
 		return DelegationCredential{}, fmt.Errorf("collab: begin revoke delegation: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	row := tx.QueryRowContext(ctx, delegationSelectColumns+` WHERE owner_user_id = ? AND delegation_id = ?`, ownerUserID, delegationID)
+	query := delegationSelectColumns + ` WHERE owner_user_id = ? AND delegation_id = ?`
+	if s.dialect == pgutil.DialectPostgres {
+		query += ` FOR UPDATE`
+	}
+	row := tx.QueryRowContext(ctx, s.rebind(query), ownerUserID, delegationID)
 	cred, _, err := scanDelegationRow(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return DelegationCredential{}, ErrNotFound
@@ -497,11 +396,28 @@ func (s *sqliteStore) RevokeDelegation(ctx context.Context, ownerUserID, delegat
 		return DelegationCredential{}, err
 	}
 	if cred.RevokedAt == nil {
-		if _, err := tx.ExecContext(ctx, `UPDATE delegation_credentials SET revoked_at = ? WHERE owner_user_id = ? AND delegation_id = ?`,
-			formatTime(now), ownerUserID, delegationID); err != nil {
+		res, err := tx.ExecContext(ctx, s.rebind(`UPDATE delegation_credentials SET revoked_at = ?
+			WHERE owner_user_id = ? AND delegation_id = ? AND revoked_at = ''`),
+			formatTime(now), ownerUserID, delegationID)
+		if err != nil {
 			return DelegationCredential{}, fmt.Errorf("collab: revoke delegation: %w", err)
 		}
-		cred.RevokedAt = &now
+		affected, err := res.RowsAffected()
+		if err != nil {
+			return DelegationCredential{}, fmt.Errorf("collab: check revoke rows: %w", err)
+		}
+		if affected == 1 {
+			cred.RevokedAt = &now
+		} else {
+			row = tx.QueryRowContext(ctx, s.rebind(query), ownerUserID, delegationID)
+			cred, _, err = scanDelegationRow(row)
+			if errors.Is(err, sql.ErrNoRows) {
+				return DelegationCredential{}, ErrNotFound
+			}
+			if err != nil {
+				return DelegationCredential{}, err
+			}
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return DelegationCredential{}, fmt.Errorf("collab: commit revoke delegation: %w", err)

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lonegunmanb/erya/internal/domain"
+	"github.com/lonegunmanb/erya/internal/pgutil"
 )
 
 var _ OverlayStore = (*sqliteStore)(nil)
@@ -57,8 +58,8 @@ func scanOverlayMeta(row rowScanner) (domain.OverlayMeta, error) {
 	return meta, nil
 }
 
-func loadOverlayMeta(ctx context.Context, q sqlQueryer, overlayID string) (domain.OverlayMeta, error) {
-	row := q.QueryRowContext(ctx, overlayMetaSelectColumns+` WHERE overlay_id = ?`, overlayID)
+func (s *sqliteStore) loadOverlayMeta(ctx context.Context, q sqlQueryer, overlayID string) (domain.OverlayMeta, error) {
+	row := q.QueryRowContext(ctx, s.rebind(overlayMetaSelectColumns+` WHERE overlay_id = ?`), overlayID)
 	meta, err := scanOverlayMeta(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.OverlayMeta{}, ErrNotFound
@@ -69,8 +70,24 @@ func loadOverlayMeta(ctx context.Context, q sqlQueryer, overlayID string) (domai
 	return meta, nil
 }
 
-func disambiguateOverlayCAS(ctx context.Context, q sqlQueryer, overlayID string, expectedRev uint64) error {
-	meta, err := loadOverlayMeta(ctx, q, overlayID)
+func (s *sqliteStore) loadOverlayMetaTx(ctx context.Context, tx *sql.Tx, overlayID string, forUpdate bool) (domain.OverlayMeta, error) {
+	query := overlayMetaSelectColumns + ` WHERE overlay_id = ?`
+	if forUpdate && s.dialect == pgutil.DialectPostgres {
+		query += ` FOR UPDATE`
+	}
+	row := tx.QueryRowContext(ctx, s.rebind(query), overlayID)
+	meta, err := scanOverlayMeta(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.OverlayMeta{}, ErrNotFound
+	}
+	if err != nil {
+		return domain.OverlayMeta{}, fmt.Errorf("collab: read overlay meta: %w", err)
+	}
+	return meta, nil
+}
+
+func (s *sqliteStore) disambiguateOverlayCAS(ctx context.Context, q sqlQueryer, overlayID string, expectedRev uint64) error {
+	meta, err := s.loadOverlayMeta(ctx, q, overlayID)
 	if err != nil {
 		return err
 	}
@@ -102,7 +119,7 @@ func (s *sqliteStore) CreateOverlay(ctx context.Context, meta domain.OverlayMeta
 	}
 	defer func() { _ = tx.Rollback() }()
 	if meta.IdempotencyKey != "" {
-		existing, found, lookupErr := loadOverlayMetaByIdempotencyKey(ctx, tx, meta.SpacePath, meta.IdempotencyKey)
+		existing, found, lookupErr := s.loadOverlayMetaByIdempotencyKey(ctx, tx, meta.SpacePath, meta.IdempotencyKey)
 		if lookupErr != nil {
 			return domain.OverlayMeta{}, false, lookupErr
 		}
@@ -110,29 +127,29 @@ func (s *sqliteStore) CreateOverlay(ctx context.Context, meta domain.OverlayMeta
 			return resolveOverlayIdempotencyReplay(existing, meta)
 		}
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO overlays(
+	_, err = tx.ExecContext(ctx, s.rebind(`INSERT INTO overlays(
 			overlay_id, space_path, idempotency_key, title, description_markdown, description_version, author_principal,
 			base_rev_id, status, current_rev, applied_revision_id, created_at, updated_at, updated_by
-		) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, 0, 0, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, 0, 0, ?, ?, ?)`),
 		meta.OverlayID, meta.SpacePath, meta.IdempotencyKey, meta.Title, meta.DescriptionMarkdown, authorRaw,
 		meta.BaseRevID, string(domain.OverlayDraft), now, now, updatedBy)
 	if err != nil {
 		_ = tx.Rollback()
-		if meta.IdempotencyKey != "" {
-			existing, found, lookupErr := loadOverlayMetaByIdempotencyKey(ctx, s.db, meta.SpacePath, meta.IdempotencyKey)
+		if meta.IdempotencyKey != "" && pgutil.IsUniqueViolation(err) {
+			existing, found, lookupErr := s.loadOverlayMetaByIdempotencyKey(ctx, s.db, meta.SpacePath, meta.IdempotencyKey)
 			if lookupErr == nil && found {
 				return resolveOverlayIdempotencyReplay(existing, meta)
 			}
 		}
 		return domain.OverlayMeta{}, false, fmt.Errorf("collab: create overlay: %w", err)
 	}
-	stored, err := loadOverlayMeta(ctx, tx, meta.OverlayID)
+	stored, err := s.loadOverlayMeta(ctx, tx, meta.OverlayID)
 	if err != nil {
 		return domain.OverlayMeta{}, false, err
 	}
 	if err := tx.Commit(); err != nil {
 		if meta.IdempotencyKey != "" {
-			existing, found, lookupErr := loadOverlayMetaByIdempotencyKey(ctx, s.db, meta.SpacePath, meta.IdempotencyKey)
+			existing, found, lookupErr := s.loadOverlayMetaByIdempotencyKey(ctx, s.db, meta.SpacePath, meta.IdempotencyKey)
 			if lookupErr == nil && found {
 				return resolveOverlayIdempotencyReplay(existing, meta)
 			}
@@ -142,8 +159,8 @@ func (s *sqliteStore) CreateOverlay(ctx context.Context, meta domain.OverlayMeta
 	return stored, true, nil
 }
 
-func loadOverlayMetaByIdempotencyKey(ctx context.Context, q sqlQueryer, spacePath, key string) (domain.OverlayMeta, bool, error) {
-	row := q.QueryRowContext(ctx, overlayMetaSelectColumns+` WHERE space_path = ? AND idempotency_key = ?`, spacePath, key)
+func (s *sqliteStore) loadOverlayMetaByIdempotencyKey(ctx context.Context, q sqlQueryer, spacePath, key string) (domain.OverlayMeta, bool, error) {
+	row := q.QueryRowContext(ctx, s.rebind(overlayMetaSelectColumns+` WHERE space_path = ? AND idempotency_key = ?`), spacePath, key)
 	meta, err := scanOverlayMeta(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.OverlayMeta{}, false, nil
@@ -164,11 +181,11 @@ func resolveOverlayIdempotencyReplay(existing, requested domain.OverlayMeta) (do
 }
 
 func (s *sqliteStore) GetOverlay(ctx context.Context, overlayID string) (domain.OverlayMeta, error) {
-	return loadOverlayMeta(ctx, s.db, overlayID)
+	return s.loadOverlayMeta(ctx, s.db, overlayID)
 }
 
 func (s *sqliteStore) ListOverlays(ctx context.Context, spacePath string, statusFilter []domain.OverlayStatus) ([]domain.OverlayMeta, error) {
-	rows, err := s.db.QueryContext(ctx, overlayMetaSelectColumns+` WHERE space_path = ? ORDER BY created_at ASC, overlay_id ASC`, spacePath)
+	rows, err := s.db.QueryContext(ctx, s.rebind(overlayMetaSelectColumns+` WHERE space_path = ? ORDER BY created_at ASC, overlay_id ASC`), spacePath)
 	if err != nil {
 		return nil, fmt.Errorf("collab: list overlays: %w", err)
 	}
@@ -202,16 +219,16 @@ func (s *sqliteStore) UpdateOverlayDescription(ctx context.Context, overlayID st
 		return domain.OverlayMeta{}, fmt.Errorf("collab: begin update overlay description: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	meta, err := loadOverlayMeta(ctx, tx, overlayID)
+	meta, err := s.loadOverlayMetaTx(ctx, tx, overlayID, true)
 	if err != nil {
 		return domain.OverlayMeta{}, err
 	}
 	if err := domain.ValidateOverlayWriteOrCheckpoint(meta); err != nil {
 		return domain.OverlayMeta{}, err
 	}
-	res, err := tx.ExecContext(ctx, `UPDATE overlays
+	res, err := tx.ExecContext(ctx, s.rebind(`UPDATE overlays
 		SET description_markdown = ?, description_version = description_version + 1, updated_by = ?, updated_at = ?
-		WHERE overlay_id = ? AND description_version = ?`,
+		WHERE overlay_id = ? AND description_version = ?`),
 		markdown, editor, formatTime(time.Now()), overlayID, expectedDescVer)
 	if err != nil {
 		return domain.OverlayMeta{}, fmt.Errorf("collab: update overlay description: %w", err)
@@ -221,9 +238,9 @@ func (s *sqliteStore) UpdateOverlayDescription(ctx context.Context, overlayID st
 		return domain.OverlayMeta{}, fmt.Errorf("collab: check overlay description rows: %w", err)
 	}
 	if affected == 0 {
-		return domain.OverlayMeta{}, disambiguateOverlayDescriptionCAS(ctx, tx, overlayID, expectedDescVer)
+		return domain.OverlayMeta{}, s.disambiguateOverlayDescriptionCAS(ctx, tx, overlayID, expectedDescVer)
 	}
-	updated, err := loadOverlayMeta(ctx, tx, overlayID)
+	updated, err := s.loadOverlayMeta(ctx, tx, overlayID)
 	if err != nil {
 		return domain.OverlayMeta{}, err
 	}
@@ -233,8 +250,8 @@ func (s *sqliteStore) UpdateOverlayDescription(ctx context.Context, overlayID st
 	return updated, nil
 }
 
-func disambiguateOverlayDescriptionCAS(ctx context.Context, q sqlQueryer, overlayID string, expectedDescVer uint64) error {
-	meta, err := loadOverlayMeta(ctx, q, overlayID)
+func (s *sqliteStore) disambiguateOverlayDescriptionCAS(ctx context.Context, q sqlQueryer, overlayID string, expectedDescVer uint64) error {
+	meta, err := s.loadOverlayMeta(ctx, q, overlayID)
 	if err != nil {
 		return err
 	}
@@ -258,7 +275,7 @@ func (s *sqliteStore) TransitionOverlayStatus(
 		return domain.OverlayMeta{}, fmt.Errorf("collab: begin transition overlay status: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	meta, err := loadOverlayMeta(ctx, tx, overlayID)
+	meta, err := s.loadOverlayMetaTx(ctx, tx, overlayID, true)
 	if err != nil {
 		return domain.OverlayMeta{}, err
 	}
@@ -269,14 +286,14 @@ func (s *sqliteStore) TransitionOverlayStatus(
 		return domain.OverlayMeta{}, fmt.Errorf("%w: expected rev %d, current rev %d", domain.ErrStaleOverlayRevision, expectedRev, meta.CurrentRev)
 	}
 	if toStatus == domain.OverlayDiscarded {
-		if err := ensureNoActiveOverlayApplySaga(ctx, tx, overlayID); err != nil {
+		if err := s.ensureNoActiveOverlayApplySaga(ctx, tx, overlayID); err != nil {
 			return domain.OverlayMeta{}, err
 		}
 	}
-	if err := updateOverlayStatusTx(ctx, tx, meta, expectedRev, toStatus, appliedRevID); err != nil {
+	if err := s.updateOverlayStatusTx(ctx, tx, meta, expectedRev, toStatus, appliedRevID); err != nil {
 		return domain.OverlayMeta{}, err
 	}
-	updated, err := loadOverlayMeta(ctx, tx, overlayID)
+	updated, err := s.loadOverlayMeta(ctx, tx, overlayID)
 	if err != nil {
 		return domain.OverlayMeta{}, err
 	}
@@ -301,9 +318,9 @@ func validateOverlayStatusFrom(meta domain.OverlayMeta, fromStatuses []domain.Ov
 	return fmt.Errorf("%w: overlay status %s is not an allowed transition source", domain.ErrInvalidInput, meta.Status)
 }
 
-func ensureNoActiveOverlayApplySaga(ctx context.Context, q sqlQueryer, overlayID string) error {
+func (s *sqliteStore) ensureNoActiveOverlayApplySaga(ctx context.Context, q sqlQueryer, overlayID string) error {
 	var count int
-	if err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM overlay_apply_sagas WHERE overlay_id = ? AND phase <> ?`,
+	if err := q.QueryRowContext(ctx, s.rebind(`SELECT COUNT(*) FROM overlay_apply_sagas WHERE overlay_id = ? AND phase <> ?`),
 		overlayID, string(OverlaySagaFailed)).Scan(&count); err != nil {
 		return fmt.Errorf("collab: inspect overlay apply saga: %w", err)
 	}
@@ -313,20 +330,24 @@ func ensureNoActiveOverlayApplySaga(ctx context.Context, q sqlQueryer, overlayID
 	return nil
 }
 
-func updateOverlayStatusTx(ctx context.Context, tx *sql.Tx, meta domain.OverlayMeta, expectedRev uint64, toStatus domain.OverlayStatus, appliedRevID uint64) error {
+func (s *sqliteStore) updateOverlayStatusTx(ctx context.Context, tx *sql.Tx, meta domain.OverlayMeta, expectedRev uint64, toStatus domain.OverlayStatus, appliedRevID uint64) error {
 	now := formatTime(time.Now())
+	nextAppliedRev := meta.AppliedRevisionID
+	if appliedRevID > 0 {
+		nextAppliedRev = appliedRevID
+	}
 	var res sql.Result
 	var err error
 	if expectedRev > 0 {
-		res, err = tx.ExecContext(ctx, `UPDATE overlays
-			SET status = ?, applied_revision_id = CASE WHEN ? > 0 THEN ? ELSE applied_revision_id END, updated_at = ?
-			WHERE overlay_id = ? AND status = ? AND current_rev = ?`,
-			string(toStatus), appliedRevID, appliedRevID, now, meta.OverlayID, string(meta.Status), expectedRev)
+		res, err = tx.ExecContext(ctx, s.rebind(`UPDATE overlays
+			SET status = ?, applied_revision_id = ?, updated_at = ?
+			WHERE overlay_id = ? AND status = ? AND current_rev = ?`),
+			string(toStatus), nextAppliedRev, now, meta.OverlayID, string(meta.Status), expectedRev)
 	} else {
-		res, err = tx.ExecContext(ctx, `UPDATE overlays
-			SET status = ?, applied_revision_id = CASE WHEN ? > 0 THEN ? ELSE applied_revision_id END, updated_at = ?
-			WHERE overlay_id = ? AND status = ?`,
-			string(toStatus), appliedRevID, appliedRevID, now, meta.OverlayID, string(meta.Status))
+		res, err = tx.ExecContext(ctx, s.rebind(`UPDATE overlays
+			SET status = ?, applied_revision_id = ?, updated_at = ?
+			WHERE overlay_id = ? AND status = ?`),
+			string(toStatus), nextAppliedRev, now, meta.OverlayID, string(meta.Status))
 	}
 	if err != nil {
 		return fmt.Errorf("collab: transition overlay status: %w", err)
@@ -336,13 +357,13 @@ func updateOverlayStatusTx(ctx context.Context, tx *sql.Tx, meta domain.OverlayM
 		return fmt.Errorf("collab: check overlay status rows: %w", err)
 	}
 	if affected == 0 {
-		return disambiguateOverlayStatusCAS(ctx, tx, meta.OverlayID, expectedRev)
+		return s.disambiguateOverlayStatusCAS(ctx, tx, meta.OverlayID, expectedRev)
 	}
 	return nil
 }
 
-func disambiguateOverlayStatusCAS(ctx context.Context, q sqlQueryer, overlayID string, expectedRev uint64) error {
-	meta, err := loadOverlayMeta(ctx, q, overlayID)
+func (s *sqliteStore) disambiguateOverlayStatusCAS(ctx context.Context, q sqlQueryer, overlayID string, expectedRev uint64) error {
+	meta, err := s.loadOverlayMeta(ctx, q, overlayID)
 	if err != nil {
 		return err
 	}
@@ -364,11 +385,11 @@ func (s *sqliteStore) UpsertOverlayApplySaga(ctx context.Context, saga OverlayAp
 		return fmt.Errorf("collab: begin upsert overlay saga: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	meta, err := loadOverlayMeta(ctx, tx, saga.OverlayID)
+	meta, err := s.loadOverlayMetaTx(ctx, tx, saga.OverlayID, true)
 	if err != nil {
 		return err
 	}
-	existing, hasExisting, err := loadOverlayApplySagaOptional(ctx, tx, saga.OverlayID)
+	existing, hasExisting, err := s.loadOverlayApplySagaOptional(ctx, tx, saga.OverlayID)
 	if err != nil {
 		return err
 	}
@@ -376,7 +397,7 @@ func (s *sqliteStore) UpsertOverlayApplySaga(ctx context.Context, saga OverlayAp
 	if err != nil {
 		return err
 	}
-	if err := writeOverlayApplySaga(ctx, tx, merged); err != nil {
+	if err := s.writeOverlayApplySaga(ctx, tx, merged); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -503,8 +524,8 @@ func validateOverlaySagaMonotonicApplied(existing, incoming OverlayApplySaga) er
 		ErrIdempotencyConflict, incoming.AppliedRevisionID, existing.AppliedRevisionID)
 }
 
-func loadOverlayApplySagaOptional(ctx context.Context, q sqlQueryer, overlayID string) (OverlayApplySaga, bool, error) {
-	saga, err := queryOverlayApplySaga(ctx, q, overlayID)
+func (s *sqliteStore) loadOverlayApplySagaOptional(ctx context.Context, q sqlQueryer, overlayID string) (OverlayApplySaga, bool, error) {
+	saga, err := s.queryOverlayApplySaga(ctx, q, overlayID)
 	if errors.Is(err, ErrNotFound) {
 		return OverlayApplySaga{}, false, nil
 	}
@@ -514,8 +535,8 @@ func loadOverlayApplySagaOptional(ctx context.Context, q sqlQueryer, overlayID s
 	return saga, true, nil
 }
 
-func queryOverlayApplySaga(ctx context.Context, q sqlQueryer, overlayID string) (OverlayApplySaga, error) {
-	row := q.QueryRowContext(ctx, overlayApplySagaSelectColumns+` WHERE overlay_id = ?`, overlayID)
+func (s *sqliteStore) queryOverlayApplySaga(ctx context.Context, q sqlQueryer, overlayID string) (OverlayApplySaga, error) {
+	row := q.QueryRowContext(ctx, s.rebind(overlayApplySagaSelectColumns+` WHERE overlay_id = ?`), overlayID)
 	saga, err := scanOverlayApplySaga(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return OverlayApplySaga{}, ErrNotFound
@@ -556,7 +577,7 @@ func scanOverlayApplySaga(row rowScanner) (OverlayApplySaga, error) {
 	return saga, nil
 }
 
-func writeOverlayApplySaga(ctx context.Context, tx *sql.Tx, saga OverlayApplySaga) error {
+func (s *sqliteStore) writeOverlayApplySaga(ctx context.Context, tx *sql.Tx, saga OverlayApplySaga) error {
 	registered, err := marshalStringList(saga.RegisteredEntityIDs)
 	if err != nil {
 		return err
@@ -569,7 +590,7 @@ func writeOverlayApplySaga(ctx context.Context, tx *sql.Tx, saga OverlayApplySag
 	if saga.SoftDrift {
 		drift = 1
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO overlay_apply_sagas(
+	_, err = tx.ExecContext(ctx, s.rebind(`INSERT INTO overlay_apply_sagas(
 			overlay_id, operation_id, space_path, overlay_rev, phase, applied_revision_id, base_rev_before,
 			soft_drift, registered_entity_ids_json, applied_wiki_entities_json, last_error, created_at, updated_at
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -584,7 +605,7 @@ func writeOverlayApplySaga(ctx context.Context, tx *sql.Tx, saga OverlayApplySag
 			registered_entity_ids_json = excluded.registered_entity_ids_json,
 			applied_wiki_entities_json = excluded.applied_wiki_entities_json,
 			last_error = excluded.last_error,
-			updated_at = excluded.updated_at`,
+			updated_at = excluded.updated_at`),
 		saga.OverlayID, saga.OperationID, saga.SpacePath, saga.OverlayRev, string(saga.Phase),
 		saga.AppliedRevisionID, saga.BaseRevBefore, drift, registered, appliedWiki, saga.LastError,
 		saga.CreatedAt, saga.UpdatedAt)
@@ -595,7 +616,7 @@ func writeOverlayApplySaga(ctx context.Context, tx *sql.Tx, saga OverlayApplySag
 }
 
 func (s *sqliteStore) GetOverlayApplySaga(ctx context.Context, overlayID string) (OverlayApplySaga, error) {
-	return queryOverlayApplySaga(ctx, s.db, overlayID)
+	return s.queryOverlayApplySaga(ctx, s.db, overlayID)
 }
 
 func marshalStringList(values []string) (string, error) {

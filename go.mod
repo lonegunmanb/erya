@@ -8,6 +8,7 @@ require (
 	github.com/dapr/go-sdk v1.16.0
 	github.com/go-chi/chi/v5 v5.3.2
 	github.com/hashicorp/go-getter/v2 v2.2.6
+	github.com/jackc/pgx/v5 v5.14.1
 	github.com/lonegunmanb/sofa v0.3.0
 	github.com/modelcontextprotocol/go-sdk v1.8.0
 	github.com/spf13/cobra v1.10.2
@@ -45,6 +46,9 @@ require (
 	github.com/hashicorp/go-version v1.7.0 // indirect
 	github.com/hashicorp/yamux v0.1.2 // indirect
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
+	github.com/jackc/pgpassfile v1.0.0 // indirect
+	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
+	github.com/jackc/puddle/v2 v2.2.4 // indirect
 	github.com/klauspost/compress v1.20.3 // indirect
 	github.com/lonegunmanb/sofa/nib/sdk/go v0.3.0 // indirect
 	github.com/mattn/go-colorable v0.1.14 // indirect

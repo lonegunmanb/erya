@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/lonegunmanb/erya/internal/domain"
+	"github.com/lonegunmanb/erya/internal/pgutil"
 	"github.com/lonegunmanb/erya/internal/protocol"
 	modernc "modernc.org/sqlite"
 )
@@ -716,7 +717,7 @@ func testOverlayEmptyCheckpoint(f overlayFixture, _ ReviewCommentStore) {
 }
 
 func testOverlayMaterializeSnapshotDuringCheckpoint(f overlayFixture, _ ReviewCommentStore) {
-	if _, ok := f.store.(*sqliteStore); ok {
+	if st, ok := f.store.(*sqliteStore); ok && st.dialect == pgutil.DialectSQLite {
 		testOverlayMaterializeSnapshotGate(f.t)
 		return
 	}

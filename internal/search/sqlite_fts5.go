@@ -5,13 +5,17 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io/fs"
 	"math"
+	"os"
 	"strings"
 	"unicode"
 
 	_ "modernc.org/sqlite"
 
+	"github.com/lonegunmanb/erya/internal/dbmigrate"
 	"github.com/lonegunmanb/erya/internal/domain"
+	"github.com/lonegunmanb/erya/internal/pgutil"
 )
 
 const (
@@ -48,8 +52,27 @@ type SQLiteFTS5Backend struct {
 }
 
 func OpenSQLiteFTS5(ctx context.Context, dbPath string) (*SQLiteFTS5Backend, error) {
+	return OpenSQLiteFTS5WithOptions(ctx, dbPath, true)
+}
+
+func OpenSQLiteFTS5WithOptions(
+	ctx context.Context,
+	dbPath string,
+	autoMigrate bool,
+) (*SQLiteFTS5Backend, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if strings.TrimSpace(dbPath) == "" {
 		return nil, errors.New("sqlite fts5 path must not be empty")
+	}
+	if !autoMigrate && dbPath != ":memory:" {
+		if _, err := os.Stat(dbPath); err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil, dbmigrate.ErrSchemaNotInitialized
+			}
+			return nil, fmt.Errorf("stat sqlite fts5 %q: %w", dbPath, err)
+		}
 	}
 	db, err := sql.Open("sqlite", sqliteDSN(dbPath))
 	if err != nil {
@@ -60,7 +83,7 @@ func OpenSQLiteFTS5(ctx context.Context, dbPath string) (*SQLiteFTS5Backend, err
 		_ = db.Close()
 		return nil, fmt.Errorf("ping sqlite fts5 %q: %w", dbPath, err)
 	}
-	if err := initSchema(ctx, db); err != nil {
+	if err := migrateSQLiteFTS5Schema(ctx, db, autoMigrate); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -75,11 +98,29 @@ func sqliteDSN(dbPath string) string {
 	return dbPath + sep + "_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"
 }
 
-func initSchema(ctx context.Context, db *sql.DB) error {
-	for _, stmt := range schemaStatements {
-		if _, err := db.ExecContext(ctx, stmt); err != nil {
-			return fmt.Errorf("init sqlite fts5 schema: %w", err)
+func migrateSQLiteFTS5Schema(ctx context.Context, db *sql.DB, autoMigrate bool) error {
+	migrations := Migrations()
+	if autoMigrate {
+		if _, err := dbmigrate.Migrate(
+			ctx,
+			db,
+			pgutil.DialectSQLite,
+			dbmigrate.ComponentSearch,
+			migrations,
+			dbmigrate.MigrateOptions{},
+		); err != nil {
+			return fmt.Errorf("migrate sqlite fts5 schema: %w", err)
 		}
+		return nil
+	}
+	if err := dbmigrate.CheckReady(
+		ctx,
+		db,
+		pgutil.DialectSQLite,
+		dbmigrate.ComponentSearch,
+		migrations,
+	); err != nil {
+		return fmt.Errorf("check sqlite fts5 schema: %w", err)
 	}
 	return nil
 }

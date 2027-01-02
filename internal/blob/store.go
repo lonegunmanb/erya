@@ -12,10 +12,13 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/lonegunmanb/erya/internal/dbmigrate"
 	"github.com/lonegunmanb/erya/internal/domain"
+	"github.com/lonegunmanb/erya/internal/pgutil"
 	_ "modernc.org/sqlite"
 )
 
@@ -35,16 +38,60 @@ type store struct {
 	db          *sql.DB
 	blobDir     string
 	lockRelease func()
+	dialect     pgutil.Dialect
 
 	hashMu sync.Mutex
 	hashes map[string]*hashGuard
 }
 
-// OpenStore opens the attachment store rooted at stateDir.
+// OpenStore opens the SQLite-backed attachment store rooted at stateDir.
 func OpenStore(stateDir string) (BlobStore, error) {
-	if stateDir == "" {
-		return nil, fmt.Errorf("blob: state dir is required")
+	return OpenStoreWithOptions(context.Background(), StoreOptions{StateDir: stateDir, Backend: BackendSQLite})
+}
+
+// OpenStoreWithOptions opens the attachment store using the configured metadata
+// backend. Binary blob content remains in <StateDir>/blobs for both backends.
+func OpenStoreWithOptions(ctx context.Context, opts StoreOptions) (BlobStore, error) {
+	if ctx == nil {
+		ctx = context.Background()
 	}
+	backend, err := validateStoreOptions(opts)
+	if err != nil {
+		return nil, err
+	}
+	autoMigrate := opts.AutoMigrate == nil || *opts.AutoMigrate
+	opened, err := openStore(ctx, opts.StateDir, backend, opts.PostgresDSN, autoMigrate)
+	if err != nil {
+		if backend == BackendPostgres {
+			return nil, pgutil.SanitizeError(err, opts.PostgresDSN)
+		}
+		return nil, err
+	}
+	return opened, nil
+}
+
+func validateStoreOptions(opts StoreOptions) (string, error) {
+	if opts.StateDir == "" {
+		return "", errors.New("blob: state dir is required")
+	}
+	backend := opts.Backend
+	if backend == "" {
+		backend = BackendSQLite
+	}
+	switch backend {
+	case BackendSQLite:
+		return backend, nil
+	case BackendPostgres:
+		if strings.TrimSpace(opts.PostgresDSN) == "" {
+			return "", fmt.Errorf("blob: PostgreSQL DSN is required for %s backend", BackendPostgres)
+		}
+		return backend, nil
+	default:
+		return "", fmt.Errorf("blob: unsupported backend %q", opts.Backend)
+	}
+}
+
+func openStore(ctx context.Context, stateDir, backend, dsn string, autoMigrate bool) (BlobStore, error) {
 	if err := os.MkdirAll(stateDir, 0o750); err != nil {
 		return nil, fmt.Errorf("blob: create state dir: %w", err)
 	}
@@ -52,9 +99,9 @@ func OpenStore(stateDir string) (BlobStore, error) {
 	if err != nil {
 		return nil, err
 	}
-	release := true
+	releaseLock := true
 	defer func() {
-		if release {
+		if releaseLock {
 			lockRelease()
 		}
 	}()
@@ -66,48 +113,87 @@ func OpenStore(stateDir string) (BlobStore, error) {
 	if err != nil {
 		return nil, fmt.Errorf("blob: open blob root: %w", err)
 	}
+	releaseRoot := true
+	defer func() {
+		if releaseRoot {
+			_ = root.Close()
+		}
+	}()
+	var (
+		db      *sql.DB
+		dialect pgutil.Dialect
+	)
+	if backend == BackendPostgres {
+		dialect = pgutil.DialectPostgres
+		db, err = openPostgresMetadataDB(ctx, dsn, autoMigrate)
+	} else {
+		dialect = pgutil.DialectSQLite
+		db, err = openSQLiteMetadataDB(ctx, stateDir, autoMigrate)
+	}
+	if err != nil {
+		return nil, err
+	}
+	releaseRoot = false
+	releaseLock = false
+	return &store{
+		root: root, db: db, blobDir: blobDir, lockRelease: lockRelease,
+		dialect: dialect,
+		hashes:  make(map[string]*hashGuard),
+	}, nil
+}
+
+func openSQLiteMetadataDB(ctx context.Context, stateDir string, autoMigrate bool) (*sql.DB, error) {
 	dbPath := filepath.Join(stateDir, blobDBFilename)
+	if !autoMigrate {
+		if _, err := os.Stat(dbPath); err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil, dbmigrate.ErrSchemaNotInitialized
+			}
+			return nil, fmt.Errorf("blob: stat metadata database: %w", err)
+		}
+	}
 	if err := ensurePrivateFile(dbPath); err != nil {
-		_ = root.Close()
 		return nil, fmt.Errorf("blob: prepare metadata database: %w", err)
 	}
 	db, err := sql.Open("sqlite", dbPath)
 	if err != nil {
-		_ = root.Close()
 		return nil, fmt.Errorf("blob: open metadata database: %w", err)
 	}
 	db.SetMaxOpenConns(1)
-	if _, err := db.ExecContext(context.Background(), `PRAGMA busy_timeout = 5000`); err != nil {
+	if _, err := db.ExecContext(ctx, `PRAGMA busy_timeout = 5000`); err != nil {
 		_ = db.Close()
-		_ = root.Close()
 		return nil, fmt.Errorf("blob: configure metadata database: %w", err)
 	}
-	if _, err := db.ExecContext(context.Background(), `CREATE TABLE IF NOT EXISTS blobs (
-		blob_id TEXT PRIMARY KEY,
-		space_path TEXT NOT NULL,
-		visibility TEXT NOT NULL,
-		filename TEXT NOT NULL,
-		title TEXT NOT NULL,
-		content_type TEXT NOT NULL,
-		media_category TEXT NOT NULL,
-		size_bytes INTEGER NOT NULL,
-		sha256 TEXT NOT NULL,
-		created_at_ns INTEGER NOT NULL
-	)`); err != nil {
+	if err := migrateMetadataDB(ctx, db, pgutil.DialectSQLite, autoMigrate); err != nil {
 		_ = db.Close()
-		_ = root.Close()
 		return nil, fmt.Errorf("blob: initialize metadata schema: %w", err)
 	}
 	if err := tightenSQLiteSidecars(dbPath); err != nil {
 		_ = db.Close()
-		_ = root.Close()
 		return nil, fmt.Errorf("blob: secure metadata database: %w", err)
 	}
-	release = false
-	return &store{
-		root: root, db: db, blobDir: blobDir, lockRelease: lockRelease,
-		hashes: make(map[string]*hashGuard),
-	}, nil
+	return db, nil
+}
+
+func openPostgresMetadataDB(ctx context.Context, dsn string, autoMigrate bool) (*sql.DB, error) {
+	db, err := pgutil.OpenDB(ctx, dsn, pgutil.PoolOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("blob: open metadata database: %w", err)
+	}
+	if err := migrateMetadataDB(ctx, db, pgutil.DialectPostgres, autoMigrate); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("blob: initialize metadata schema: %w", err)
+	}
+	return db, nil
+}
+
+func migrateMetadataDB(ctx context.Context, db *sql.DB, dialect pgutil.Dialect, autoMigrate bool) error {
+	migrations := Migrations()
+	if autoMigrate {
+		_, err := dbmigrate.Migrate(ctx, db, dialect, dbmigrate.ComponentBlob, migrations, dbmigrate.MigrateOptions{})
+		return err
+	}
+	return dbmigrate.CheckReady(ctx, db, dialect, dbmigrate.ComponentBlob, migrations)
 }
 
 func ensurePrivateFile(path string) error {
@@ -241,7 +327,7 @@ func (s *store) commitAndInsert(
 		SizeBytes:     written,
 		CreatedAt:     time.Now().UTC(),
 	}
-	if err := insertMetadata(ctx, s.db, meta, shaHex); err != nil {
+	if err := insertMetadata(ctx, s.db, s.dialect, meta, shaHex); err != nil {
 		if newlyStored {
 			_ = s.root.Remove(shaHex)
 		}
@@ -337,10 +423,11 @@ func (s *store) sniffTemp(tmpName string, written int64, filename string) (strin
 	return contentType, category, nil
 }
 
-func insertMetadata(ctx context.Context, db *sql.DB, meta BlobMeta, shaHex string) error {
-	_, err := db.ExecContext(ctx, `INSERT INTO blobs
+func insertMetadata(ctx context.Context, db *sql.DB, dialect pgutil.Dialect, meta BlobMeta, shaHex string) error {
+	query := pgutil.Rebind(dialect, `INSERT INTO blobs
 		(blob_id, space_path, visibility, filename, title, content_type, media_category, size_bytes, sha256, created_at_ns)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	_, err := db.ExecContext(ctx, query,
 		meta.BlobID, meta.SpacePath, string(meta.Visibility), meta.Filename, meta.Title,
 		meta.ContentType, meta.MediaCategory, meta.SizeBytes, shaHex, meta.CreatedAt.UnixNano(),
 	)
@@ -417,17 +504,18 @@ func (s *store) Stat(ctx context.Context, blobID string) (BlobMeta, error) {
 	if s.closed || s.db == nil {
 		return BlobMeta{}, ErrBlobNotFound
 	}
-	meta, _, err := lookupMetadata(ctx, s.db, blobID)
+	meta, _, err := lookupMetadata(ctx, s.db, s.dialect, blobID)
 	return meta, err
 }
 
-func lookupMetadata(ctx context.Context, db *sql.DB, blobID string) (BlobMeta, string, error) {
+func lookupMetadata(ctx context.Context, db *sql.DB, dialect pgutil.Dialect, blobID string) (BlobMeta, string, error) {
 	var meta BlobMeta
 	var visibility, shaHex string
 	var createdNs int64
-	err := db.QueryRowContext(ctx, `SELECT blob_id, space_path, visibility, filename, title,
+	query := pgutil.Rebind(dialect, `SELECT blob_id, space_path, visibility, filename, title,
 		content_type, media_category, size_bytes, sha256, created_at_ns
-		FROM blobs WHERE blob_id = ?`, blobID).Scan(
+		FROM blobs WHERE blob_id = ?`)
+	err := db.QueryRowContext(ctx, query, blobID).Scan(
 		&meta.BlobID, &meta.SpacePath, &visibility, &meta.Filename, &meta.Title,
 		&meta.ContentType, &meta.MediaCategory, &meta.SizeBytes, &shaHex, &createdNs,
 	)
@@ -454,7 +542,7 @@ func (s *store) Open(ctx context.Context, blobID string) (io.ReadSeekCloser, err
 	if s.closed || s.root == nil || s.db == nil {
 		return nil, ErrBlobNotFound
 	}
-	_, shaHex, err := lookupMetadata(ctx, s.db, blobID)
+	_, shaHex, err := lookupMetadata(ctx, s.db, s.dialect, blobID)
 	if err != nil {
 		return nil, err
 	}

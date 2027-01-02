@@ -21,7 +21,7 @@ func (s *sqliteStore) StageWorkingOps(ctx context.Context, overlayID string, ops
 		return fmt.Errorf("collab: begin stage working ops: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	meta, err := loadOverlayMeta(ctx, tx, overlayID)
+	meta, err := s.loadOverlayMetaTx(ctx, tx, overlayID, true)
 	if err != nil {
 		return err
 	}
@@ -34,10 +34,10 @@ func (s *sqliteStore) StageWorkingOps(ctx context.Context, overlayID string, ops
 		if marshalErr != nil {
 			return marshalErr
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO overlay_working_items(overlay_id, item_key, op, item_json, editor, updated_at)
+		_, err = tx.ExecContext(ctx, s.rebind(`INSERT INTO overlay_working_items(overlay_id, item_key, op, item_json, editor, updated_at)
 			VALUES (?, ?, ?, ?, ?, ?)
 			ON CONFLICT (overlay_id, item_key) DO UPDATE SET
-				op = excluded.op, item_json = excluded.item_json, editor = excluded.editor, updated_at = excluded.updated_at`,
+				op = excluded.op, item_json = excluded.item_json, editor = excluded.editor, updated_at = excluded.updated_at`),
 			overlayID, op.ItemKey, string(op.Kind), itemJSON, editor, now)
 		if err != nil {
 			return fmt.Errorf("collab: stage working op: %w", err)
@@ -50,10 +50,10 @@ func (s *sqliteStore) StageWorkingOps(ctx context.Context, overlayID string, ops
 }
 
 func (s *sqliteStore) GetWorkingOps(ctx context.Context, overlayID string) ([]domain.OverlayItemOp, error) {
-	if _, err := loadOverlayMeta(ctx, s.db, overlayID); err != nil {
+	if _, err := s.loadOverlayMeta(ctx, s.db, overlayID); err != nil {
 		return nil, err
 	}
-	return loadOverlayWorkingOps(ctx, s.db, overlayID)
+	return s.loadOverlayWorkingOps(ctx, s.db, overlayID)
 }
 
 func (s *sqliteStore) ClearWorkingOps(ctx context.Context, overlayID string) error {
@@ -62,10 +62,10 @@ func (s *sqliteStore) ClearWorkingOps(ctx context.Context, overlayID string) err
 		return fmt.Errorf("collab: begin clear working ops: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := loadOverlayMeta(ctx, tx, overlayID); err != nil {
+	if _, err := s.loadOverlayMetaTx(ctx, tx, overlayID, true); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM overlay_working_items WHERE overlay_id = ?`, overlayID); err != nil {
+	if _, err := tx.ExecContext(ctx, s.rebind(`DELETE FROM overlay_working_items WHERE overlay_id = ?`), overlayID); err != nil {
 		return fmt.Errorf("collab: clear working ops: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -74,9 +74,9 @@ func (s *sqliteStore) ClearWorkingOps(ctx context.Context, overlayID string) err
 	return nil
 }
 
-func loadOverlayWorkingOps(ctx context.Context, q sqlQueryer, overlayID string) ([]domain.OverlayItemOp, error) {
-	rows, err := q.QueryContext(ctx, `SELECT item_key, op, item_json FROM overlay_working_items
-		WHERE overlay_id = ? ORDER BY item_key ASC`, overlayID)
+func (s *sqliteStore) loadOverlayWorkingOps(ctx context.Context, q sqlQueryer, overlayID string) ([]domain.OverlayItemOp, error) {
+	rows, err := q.QueryContext(ctx, s.rebind(`SELECT item_key, op, item_json FROM overlay_working_items
+		WHERE overlay_id = ? ORDER BY item_key ASC`), overlayID)
 	if err != nil {
 		return nil, fmt.Errorf("collab: load overlay working ops: %w", err)
 	}
@@ -113,7 +113,7 @@ func (s *sqliteStore) CommitOverlayRevision(
 		return domain.OverlayRevision{}, fmt.Errorf("collab: begin commit overlay revision: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	meta, err := loadOverlayMeta(ctx, tx, overlayID)
+	meta, err := s.loadOverlayMetaTx(ctx, tx, overlayID, true)
 	if err != nil {
 		return domain.OverlayRevision{}, err
 	}
@@ -123,11 +123,11 @@ func (s *sqliteStore) CommitOverlayRevision(
 	if expectedRev != meta.CurrentRev {
 		return domain.OverlayRevision{}, fmt.Errorf("%w: expected rev %d, current rev %d", domain.ErrStaleOverlayRevision, expectedRev, meta.CurrentRev)
 	}
-	effective, err := effectiveOverlayCommitOps(ctx, tx, overlayID, ops, clearWorking)
+	effective, err := s.effectiveOverlayCommitOps(ctx, tx, overlayID, ops, clearWorking)
 	if err != nil {
 		return domain.OverlayRevision{}, err
 	}
-	currentItems, err := materializeOverlayItems(ctx, tx, overlayID, meta.CurrentRev, nil)
+	currentItems, err := s.materializeOverlayItems(ctx, tx, overlayID, meta.CurrentRev, nil)
 	if err != nil {
 		return domain.OverlayRevision{}, err
 	}
@@ -137,7 +137,7 @@ func (s *sqliteStore) CommitOverlayRevision(
 	}
 	if len(delta) == 0 {
 		if clearWorking {
-			if err := clearOverlayWorkingOpsTx(ctx, tx, overlayID); err != nil {
+			if err := s.clearOverlayWorkingOpsTx(ctx, tx, overlayID); err != nil {
 				return domain.OverlayRevision{}, err
 			}
 			if err := tx.Commit(); err != nil {
@@ -146,12 +146,12 @@ func (s *sqliteStore) CommitOverlayRevision(
 		}
 		return domain.OverlayRevision{}, domain.ErrOverlayEmpty
 	}
-	revision, err := writeOverlayRevisionTx(ctx, tx, overlayID, expectedRev, 0, delta, author, summary)
+	revision, err := s.writeOverlayRevisionTx(ctx, tx, overlayID, expectedRev, 0, delta, author, summary)
 	if err != nil {
 		return domain.OverlayRevision{}, err
 	}
 	if clearWorking {
-		if err := clearOverlayWorkingOpsTx(ctx, tx, overlayID); err != nil {
+		if err := s.clearOverlayWorkingOpsTx(ctx, tx, overlayID); err != nil {
 			return domain.OverlayRevision{}, err
 		}
 	}
@@ -161,21 +161,21 @@ func (s *sqliteStore) CommitOverlayRevision(
 	return revision, nil
 }
 
-func clearOverlayWorkingOpsTx(ctx context.Context, tx *sql.Tx, overlayID string) error {
-	if _, err := tx.ExecContext(ctx, `DELETE FROM overlay_working_items WHERE overlay_id = ?`, overlayID); err != nil {
+func (s *sqliteStore) clearOverlayWorkingOpsTx(ctx context.Context, tx *sql.Tx, overlayID string) error {
+	if _, err := tx.ExecContext(ctx, s.rebind(`DELETE FROM overlay_working_items WHERE overlay_id = ?`), overlayID); err != nil {
 		return fmt.Errorf("collab: clear working buffer: %w", err)
 	}
 	return nil
 }
 
-func effectiveOverlayCommitOps(ctx context.Context, q sqlQueryer, overlayID string, ops []domain.OverlayItemOp, clearWorking bool) ([]domain.OverlayItemOp, error) {
+func (s *sqliteStore) effectiveOverlayCommitOps(ctx context.Context, q sqlQueryer, overlayID string, ops []domain.OverlayItemOp, clearWorking bool) ([]domain.OverlayItemOp, error) {
 	if len(ops) == 0 && !clearWorking {
 		return nil, domain.ErrOverlayEmpty
 	}
 	if !clearWorking {
 		return foldOverlayOps(ops)
 	}
-	working, err := loadOverlayWorkingOps(ctx, q, overlayID)
+	working, err := s.loadOverlayWorkingOps(ctx, q, overlayID)
 	if err != nil {
 		return nil, err
 	}
@@ -221,27 +221,27 @@ func (s *sqliteStore) RollbackOverlayToRev(
 		return domain.OverlayRevision{}, fmt.Errorf("collab: begin rollback overlay: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	meta, err := loadOverlayMeta(ctx, tx, overlayID)
+	meta, err := s.loadOverlayMetaTx(ctx, tx, overlayID, true)
 	if err != nil {
 		return domain.OverlayRevision{}, err
 	}
 	if err := domain.ValidateOverlayRollback(meta, expectedRev, targetRev); err != nil {
 		return domain.OverlayRevision{}, err
 	}
-	currentItems, err := materializeOverlayItems(ctx, tx, overlayID, meta.CurrentRev, nil)
+	currentItems, err := s.materializeOverlayItems(ctx, tx, overlayID, meta.CurrentRev, nil)
 	if err != nil {
 		return domain.OverlayRevision{}, err
 	}
-	targetItems, err := materializeOverlayItems(ctx, tx, overlayID, targetRev, nil)
+	targetItems, err := s.materializeOverlayItems(ctx, tx, overlayID, targetRev, nil)
 	if err != nil {
 		return domain.OverlayRevision{}, err
 	}
 	delta := domain.ComputeRollbackDelta(currentItems, targetItems)
-	revision, err := writeOverlayRevisionTx(ctx, tx, overlayID, expectedRev, targetRev, delta, author, summary)
+	revision, err := s.writeOverlayRevisionTx(ctx, tx, overlayID, expectedRev, targetRev, delta, author, summary)
 	if err != nil {
 		return domain.OverlayRevision{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM overlay_working_items WHERE overlay_id = ?`, overlayID); err != nil {
+	if _, err := tx.ExecContext(ctx, s.rebind(`DELETE FROM overlay_working_items WHERE overlay_id = ?`), overlayID); err != nil {
 		return domain.OverlayRevision{}, fmt.Errorf("collab: clear working buffer on rollback: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -250,7 +250,7 @@ func (s *sqliteStore) RollbackOverlayToRev(
 	return revision, nil
 }
 
-func writeOverlayRevisionTx(
+func (s *sqliteStore) writeOverlayRevisionTx(
 	ctx context.Context,
 	tx *sql.Tx,
 	overlayID string,
@@ -266,9 +266,9 @@ func writeOverlayRevisionTx(
 		return domain.OverlayRevision{}, err
 	}
 	newRev := expectedRev + 1
-	res, err := tx.ExecContext(ctx, `UPDATE overlays
+	res, err := tx.ExecContext(ctx, s.rebind(`UPDATE overlays
 		SET current_rev = ?, updated_at = ?, updated_by = ?
-		WHERE overlay_id = ? AND current_rev = ? AND status IN (?, ?)`,
+		WHERE overlay_id = ? AND current_rev = ? AND status IN (?, ?)`),
 		newRev, now, author.IdentityID, overlayID, expectedRev,
 		string(domain.OverlayDraft), string(domain.OverlayPendingReview))
 	if err != nil {
@@ -279,15 +279,15 @@ func writeOverlayRevisionTx(
 		return domain.OverlayRevision{}, fmt.Errorf("collab: check overlay revision rows: %w", err)
 	}
 	if affected == 0 {
-		return domain.OverlayRevision{}, disambiguateOverlayCAS(ctx, tx, overlayID, expectedRev)
+		return domain.OverlayRevision{}, s.disambiguateOverlayCAS(ctx, tx, overlayID, expectedRev)
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO overlay_revisions(
+	if _, err := tx.ExecContext(ctx, s.rebind(`INSERT INTO overlay_revisions(
 			overlay_id, rev, parent_rev, restored_from_rev, author_principal, summary, item_count, created_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`),
 		overlayID, newRev, expectedRev, restoredFromRev, authorRaw, summary, len(delta), now); err != nil {
 		return domain.OverlayRevision{}, fmt.Errorf("collab: insert overlay revision: %w", err)
 	}
-	if err := insertOverlayRevisionItemsTx(ctx, tx, overlayID, newRev, delta); err != nil {
+	if err := s.insertOverlayRevisionItemsTx(ctx, tx, overlayID, newRev, delta); err != nil {
 		return domain.OverlayRevision{}, err
 	}
 	return domain.OverlayRevision{
@@ -301,15 +301,15 @@ func writeOverlayRevisionTx(
 	}, nil
 }
 
-func insertOverlayRevisionItemsTx(ctx context.Context, tx *sql.Tx, overlayID string, rev uint64, ops []domain.OverlayItemOp) error {
+func (s *sqliteStore) insertOverlayRevisionItemsTx(ctx context.Context, tx *sql.Tx, overlayID string, rev uint64, ops []domain.OverlayItemOp) error {
 	for _, op := range ops {
 		itemJSON, err := marshalOverlayOpItem(op)
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO overlay_revision_items(overlay_id, rev, item_key, op, item_json)
+		_, err = tx.ExecContext(ctx, s.rebind(`INSERT INTO overlay_revision_items(overlay_id, rev, item_key, op, item_json)
 			VALUES (?, ?, ?, ?, ?)
-			ON CONFLICT (overlay_id, rev, item_key) DO UPDATE SET op = excluded.op, item_json = excluded.item_json`,
+			ON CONFLICT (overlay_id, rev, item_key) DO UPDATE SET op = excluded.op, item_json = excluded.item_json`),
 			overlayID, rev, op.ItemKey, string(op.Kind), itemJSON)
 		if err != nil {
 			return fmt.Errorf("collab: insert overlay revision item: %w", err)
@@ -319,11 +319,11 @@ func insertOverlayRevisionItemsTx(ctx context.Context, tx *sql.Tx, overlayID str
 }
 
 func (s *sqliteStore) ListOverlayRevisions(ctx context.Context, overlayID string) ([]domain.OverlayRevision, error) {
-	if _, err := loadOverlayMeta(ctx, s.db, overlayID); err != nil {
+	if _, err := s.loadOverlayMeta(ctx, s.db, overlayID); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT rev, parent_rev, restored_from_rev, author_principal, summary, item_count, created_at
-		FROM overlay_revisions WHERE overlay_id = ? ORDER BY rev ASC`, overlayID)
+	rows, err := s.db.QueryContext(ctx, s.rebind(`SELECT rev, parent_rev, restored_from_rev, author_principal, summary, item_count, created_at
+		FROM overlay_revisions WHERE overlay_id = ? ORDER BY rev ASC`), overlayID)
 	if err != nil {
 		return nil, fmt.Errorf("collab: list overlay revisions: %w", err)
 	}
@@ -373,7 +373,7 @@ func (s *sqliteStore) LoadOverlayMaterializedItems(ctx context.Context, overlayI
 		return nil, fmt.Errorf("collab: begin overlay materialization snapshot: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	meta, err := loadOverlayMeta(ctx, tx, overlayID)
+	meta, err := s.loadOverlayMeta(ctx, tx, overlayID)
 	if err != nil {
 		return nil, err
 	}
@@ -389,12 +389,12 @@ func (s *sqliteStore) LoadOverlayMaterializedItems(ctx context.Context, overlayI
 	}
 	var working []domain.OverlayItemOp
 	if includeWorking {
-		working, err = loadOverlayWorkingOps(ctx, tx, overlayID)
+		working, err = s.loadOverlayWorkingOps(ctx, tx, overlayID)
 		if err != nil {
 			return nil, err
 		}
 	}
-	items, err := materializeOverlayItems(ctx, tx, overlayID, rev, working)
+	items, err := s.materializeOverlayItems(ctx, tx, overlayID, rev, working)
 	if err != nil {
 		return nil, err
 	}
@@ -404,8 +404,8 @@ func (s *sqliteStore) LoadOverlayMaterializedItems(ctx context.Context, overlayI
 	return items, nil
 }
 
-func materializeOverlayItems(ctx context.Context, q sqlQueryer, overlayID string, upToRev uint64, working []domain.OverlayItemOp) (map[string]domain.OverlayItem, error) {
-	deltas, err := loadOverlayRevisionDeltas(ctx, q, overlayID, upToRev)
+func (s *sqliteStore) materializeOverlayItems(ctx context.Context, q sqlQueryer, overlayID string, upToRev uint64, working []domain.OverlayItemOp) (map[string]domain.OverlayItem, error) {
+	deltas, err := s.loadOverlayRevisionDeltas(ctx, q, overlayID, upToRev)
 	if err != nil {
 		return nil, err
 	}
@@ -416,12 +416,12 @@ func materializeOverlayItems(ctx context.Context, q sqlQueryer, overlayID string
 	return items, nil
 }
 
-func loadOverlayRevisionDeltas(ctx context.Context, q sqlQueryer, overlayID string, upToRev uint64) ([]domain.OverlayRevisionDelta, error) {
+func (s *sqliteStore) loadOverlayRevisionDeltas(ctx context.Context, q sqlQueryer, overlayID string, upToRev uint64) ([]domain.OverlayRevisionDelta, error) {
 	if upToRev == 0 {
 		return nil, nil
 	}
-	rows, err := q.QueryContext(ctx, `SELECT rev, item_key, op, item_json FROM overlay_revision_items
-		WHERE overlay_id = ? AND rev <= ? ORDER BY rev ASC, item_key ASC`, overlayID, upToRev)
+	rows, err := q.QueryContext(ctx, s.rebind(`SELECT rev, item_key, op, item_json FROM overlay_revision_items
+		WHERE overlay_id = ? AND rev <= ? ORDER BY rev ASC, item_key ASC`), overlayID, upToRev)
 	if err != nil {
 		return nil, fmt.Errorf("collab: load overlay revision items: %w", err)
 	}
@@ -468,7 +468,7 @@ func decodeOverlayRevisionItem(key, opRaw, itemJSON string) (domain.OverlayItemO
 }
 
 func (s *sqliteStore) DiffOverlayRevisions(ctx context.Context, overlayID string, fromRev, toRev uint64) (domain.OverlayItemDiff, error) {
-	meta, err := loadOverlayMeta(ctx, s.db, overlayID)
+	meta, err := s.loadOverlayMeta(ctx, s.db, overlayID)
 	if err != nil {
 		return domain.OverlayItemDiff{}, err
 	}
@@ -476,11 +476,11 @@ func (s *sqliteStore) DiffOverlayRevisions(ctx context.Context, overlayID string
 		return domain.OverlayItemDiff{}, fmt.Errorf("%w: diff revisions %d..%d outside 1..%d",
 			domain.ErrInvalidInput, fromRev, toRev, meta.CurrentRev)
 	}
-	fromItems, err := materializeOverlayItems(ctx, s.db, overlayID, fromRev, nil)
+	fromItems, err := s.materializeOverlayItems(ctx, s.db, overlayID, fromRev, nil)
 	if err != nil {
 		return domain.OverlayItemDiff{}, err
 	}
-	toItems, err := materializeOverlayItems(ctx, s.db, overlayID, toRev, nil)
+	toItems, err := s.materializeOverlayItems(ctx, s.db, overlayID, toRev, nil)
 	if err != nil {
 		return domain.OverlayItemDiff{}, err
 	}

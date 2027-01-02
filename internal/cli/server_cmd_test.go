@@ -1335,6 +1335,7 @@ func startShutdownOrderingServer(
 	opts := serverOptions{
 		ListenAddr:     "127.0.0.1:0",
 		InMemory:       true,
+		AutoMigrate:    true,
 		StateDir:       t.TempDir(),
 		DisableNib:     true,
 		DisableSearch:  true,

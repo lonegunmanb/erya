@@ -395,7 +395,7 @@ func (f *ingestConformanceExecutorFixture) interactTask(
 		}
 		return nil, fmt.Errorf("POST interact_task: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		if ctx.Err() != nil {
@@ -466,7 +466,7 @@ func (f *ingestConformanceExecutorFixture) postWorkerJSON(ctx context.Context, p
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return nil, err
@@ -653,7 +653,7 @@ func (f *ingestConformanceExecutorFixture) executeTaskThroughWorker(
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return nil, err
