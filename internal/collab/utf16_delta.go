@@ -12,6 +12,8 @@ import (
 	"time"
 	"unicode/utf16"
 	"unicode/utf8"
+
+	"github.com/lonegunmanb/erya/internal/pgutil"
 )
 
 const (
@@ -328,21 +330,20 @@ func (s *sqliteStore) SubmitDraftDelta(ctx context.Context, req SubmitDeltaReque
 		return DraftMutationResult{}, err
 	}
 
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginWriteTx(ctx)
 	if err != nil {
 		return DraftMutationResult{}, fmt.Errorf("collab: begin submit draft delta: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	draft, err := s.loadDraftByIDTx(ctx, tx, req.DraftID, true)
+	if err != nil {
+		return DraftMutationResult{}, err
+	}
 	if replayed, ok, err := s.lookupIdempotencyReceiptTx(ctx, tx, req.DraftID, req.OperationID, reqHash, now); err != nil {
 		return DraftMutationResult{}, err
 	} else if ok {
 		return replayed, nil
-	}
-
-	draft, err := loadDraftByIDTx(ctx, tx, req.DraftID)
-	if err != nil {
-		return DraftMutationResult{}, err
 	}
 	if req.ExpectedRev != draft.DraftRev {
 		return DraftMutationResult{}, s.staleDeltaRevisionErrorTx(ctx, tx, draft, req.ExpectedRev)
@@ -372,7 +373,7 @@ func (s *sqliteStore) staleDeltaRevisionErrorTx(ctx context.Context, tx *sql.Tx,
 	if expectedRev > draft.DraftRev {
 		return &StaleDraftRevisionError{CurrentRev: draft.DraftRev}
 	}
-	stored, err := loadContiguousDeltasTx(ctx, tx, draft.DraftID, expectedRev, draft.DraftRev)
+	stored, err := s.loadContiguousDeltasTx(ctx, tx, draft.DraftID, expectedRev, draft.DraftRev)
 	if err != nil {
 		return err
 	}
@@ -387,13 +388,17 @@ func (s *sqliteStore) ListDraftDeltas(ctx context.Context, draftID string, after
 	if strings.TrimSpace(draftID) == "" {
 		return nil, UserDraft{}, ErrNotFound
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	var txOpts *sql.TxOptions
+	if s.dialect == pgutil.DialectPostgres {
+		txOpts = &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true}
+	}
+	tx, err := s.db.BeginTx(ctx, txOpts)
 	if err != nil {
 		return nil, UserDraft{}, fmt.Errorf("collab: begin list draft deltas: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	draft, err := loadDraftByIDTx(ctx, tx, draftID)
+	draft, err := s.loadDraftByIDTx(ctx, tx, draftID, false)
 	if err != nil {
 		return nil, UserDraft{}, err
 	}
@@ -403,7 +408,7 @@ func (s *sqliteStore) ListDraftDeltas(ctx context.Context, draftID string, after
 	if afterRev == draft.DraftRev {
 		return []DraftDelta{}, draft, nil
 	}
-	stored, err := loadContiguousDeltasTx(ctx, tx, draftID, afterRev, draft.DraftRev)
+	stored, err := s.loadContiguousDeltasTx(ctx, tx, draftID, afterRev, draft.DraftRev)
 	if err != nil {
 		return nil, draft, err
 	}
@@ -421,8 +426,8 @@ func (s *sqliteStore) GetDraftReceipt(ctx context.Context, draftID, operationID 
 	var r DraftIdempotencyReceipt
 	var revRaw int64
 	var createdRaw, expiresRaw string
-	err := s.db.QueryRowContext(ctx, `SELECT draft_id, operation_id, request_hash, result_rev, response_json, created_at, expires_at
-		FROM draft_idempotency_receipts WHERE draft_id = ? AND operation_id = ?`,
+	err := s.db.QueryRowContext(ctx, s.rebind(`SELECT draft_id, operation_id, request_hash, result_rev, response_json, created_at, expires_at
+		FROM draft_idempotency_receipts WHERE draft_id = ? AND operation_id = ?`),
 		draftID, operationID,
 	).Scan(&r.DraftID, &r.OperationID, &r.RequestHash, &revRaw, &r.ResponseJSON, &createdRaw, &expiresRaw)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -468,20 +473,40 @@ func (s *sqliteStore) PutUserDraftCAS(ctx context.Context, req PutDraftCASReques
 		return DraftMutationResult{}, err
 	}
 
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return DraftMutationResult{}, fmt.Errorf("collab: begin put draft cas: %w", err)
+	result, retryCreate, err := s.putUserDraftCASAttempt(ctx, req, content, reqHash, now)
+	if err != nil && retryCreate {
+		result, retryCreate, err = s.putUserDraftCASAttempt(ctx, req, content, reqHash, now)
+		if err != nil && retryCreate {
+			return DraftMutationResult{}, &StaleDraftRevisionError{CurrentRev: 1}
+		}
 	}
-	defer func() { _ = tx.Rollback() }()
-
-	result, err := s.putUserDraftCASTx(ctx, tx, req, content, reqHash, now)
 	if err != nil {
 		return DraftMutationResult{}, err
 	}
-	if err := tx.Commit(); err != nil {
-		return DraftMutationResult{}, fmt.Errorf("collab: commit put draft cas: %w", err)
-	}
 	return result, nil
+}
+
+func (s *sqliteStore) putUserDraftCASAttempt(
+	ctx context.Context,
+	req PutDraftCASRequest,
+	content string,
+	reqHash string,
+	now time.Time,
+) (DraftMutationResult, bool, error) {
+	tx, err := s.beginWriteTx(ctx)
+	if err != nil {
+		return DraftMutationResult{}, false, fmt.Errorf("collab: begin put draft cas: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	result, retryCreate, err := s.putUserDraftCASTx(ctx, tx, req, content, reqHash, now)
+	if err != nil {
+		return DraftMutationResult{}, retryCreate, err
+	}
+	if err := tx.Commit(); err != nil {
+		return DraftMutationResult{}, false, fmt.Errorf("collab: commit put draft cas: %w", err)
+	}
+	return result, false, nil
 }
 
 func (s *sqliteStore) putUserDraftCASTx(
@@ -491,21 +516,21 @@ func (s *sqliteStore) putUserDraftCASTx(
 	content string,
 	reqHash string,
 	now time.Time,
-) (DraftMutationResult, error) {
-	existing, found, err := loadDraftForCASTx(ctx, tx, req)
+) (DraftMutationResult, bool, error) {
+	existing, found, err := s.loadDraftForCASTx(ctx, tx, req)
 	if err != nil {
-		return DraftMutationResult{}, err
+		return DraftMutationResult{}, false, err
 	}
 	if found && req.OperationID != "" {
 		if replayed, ok, err := s.lookupIdempotencyReceiptTx(ctx, tx, existing.DraftID, req.OperationID, reqHash, now); err != nil {
-			return DraftMutationResult{}, err
+			return DraftMutationResult{}, false, err
 		} else if ok {
-			return replayed, nil
+			return replayed, false, nil
 		}
 	}
 	if !found {
 		if req.ExpectedRev != 0 {
-			return DraftMutationResult{}, &StaleDraftRevisionError{CurrentRev: 0}
+			return DraftMutationResult{}, false, &StaleDraftRevisionError{CurrentRev: 0}
 		}
 		created, err := s.insertNewUserDraftTx(ctx, tx, UserDraft{
 			OwnerUserID:         req.OwnerUserID,
@@ -517,31 +542,33 @@ func (s *sqliteStore) putUserDraftCASTx(
 			UpdatedAt:           now,
 		})
 		if err != nil {
-			return DraftMutationResult{}, err
+			retryCreate := s.dialect == pgutil.DialectPostgres && errors.Is(err, ErrStaleDraftRevision)
+			return DraftMutationResult{}, retryCreate, err
 		}
 		res := buildDraftMutationResult(created, nil, req.PokaYokeOpts)
 		if req.OperationID != "" {
 			if err := s.saveIdempotencyReceiptTx(ctx, tx, created.DraftID, req.OperationID, reqHash, res, now); err != nil {
-				return DraftMutationResult{}, err
+				return DraftMutationResult{}, false, err
 			}
 		}
-		return res, nil
+		return res, false, nil
 	}
 	if req.ExpectedRev != existing.DraftRev {
-		return DraftMutationResult{}, &StaleDraftRevisionError{CurrentRev: existing.DraftRev}
+		return DraftMutationResult{}, false, &StaleDraftRevisionError{CurrentRev: existing.DraftRev}
 	}
 	oldDoc := NormalizeNewlines(existing.ContentMarkdown)
 	changes := ComputeMinimalDelta(oldDoc, content)
 	_, inverseChanges, err := applyUTF16ChangesWithInverse(oldDoc, changes)
 	if err != nil {
-		return DraftMutationResult{}, err
+		return DraftMutationResult{}, false, err
 	}
-	return s.commitDraftMutationTx(ctx, tx, existing, content, req.Summary, changes, inverseChanges, req.EditorPrincipal, req.DelegationID, req.OperationID, reqHash, now, req.PokaYokeOpts)
+	result, err := s.commitDraftMutationTx(ctx, tx, existing, content, req.Summary, changes, inverseChanges, req.EditorPrincipal, req.DelegationID, req.OperationID, reqHash, now, req.PokaYokeOpts)
+	return result, false, err
 }
 
-func loadDraftForCASTx(ctx context.Context, tx *sql.Tx, req PutDraftCASRequest) (UserDraft, bool, error) {
+func (s *sqliteStore) loadDraftForCASTx(ctx context.Context, tx *sql.Tx, req PutDraftCASRequest) (UserDraft, bool, error) {
 	if strings.TrimSpace(req.DraftID) != "" {
-		draft, err := loadDraftByIDTx(ctx, tx, req.DraftID)
+		draft, err := s.loadDraftByIDTx(ctx, tx, req.DraftID, true)
 		if err != nil {
 			return UserDraft{}, false, err
 		}
@@ -553,9 +580,13 @@ func loadDraftForCASTx(ctx context.Context, tx *sql.Tx, req PutDraftCASRequest) 
 	if strings.TrimSpace(req.OwnerUserID) == "" || strings.TrimSpace(req.EntityID) == "" {
 		return UserDraft{}, false, errors.New("collab: draft owner_user_id and entity_id are required")
 	}
+	query := userDraftSelectColumns + ` WHERE owner_user_id = ? AND entity_id = ?`
+	if s.dialect == pgutil.DialectPostgres {
+		query += ` FOR UPDATE`
+	}
 	draft, err := scanUserDraft(tx.QueryRowContext(
 		ctx,
-		userDraftSelectColumns+` WHERE owner_user_id = ? AND entity_id = ?`,
+		s.rebind(query),
 		req.OwnerUserID,
 		req.EntityID,
 	))
@@ -575,13 +606,13 @@ func (s *sqliteStore) DeleteUserDraftCAS(ctx context.Context, ownerUserID, draft
 	if expectedRev == 0 {
 		return &StaleDraftRevisionError{CurrentRev: 0}
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginWriteTx(ctx)
 	if err != nil {
 		return fmt.Errorf("collab: begin delete draft cas: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	draft, err := loadDraftByIDTx(ctx, tx, draftID)
+	draft, err := s.loadDraftByIDTx(ctx, tx, draftID, true)
 	if err != nil {
 		return err
 	}
@@ -591,10 +622,10 @@ func (s *sqliteStore) DeleteUserDraftCAS(ctx context.Context, ownerUserID, draft
 	if draft.DraftRev != expectedRev {
 		return &StaleDraftRevisionError{CurrentRev: draft.DraftRev}
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM user_drafts WHERE owner_user_id = ? AND draft_id = ? AND draft_rev = ?`, ownerUserID, draftID, expectedRev); err != nil {
+	if _, err := tx.ExecContext(ctx, s.rebind(`DELETE FROM user_drafts WHERE owner_user_id = ? AND draft_id = ? AND draft_rev = ?`), ownerUserID, draftID, expectedRev); err != nil {
 		return fmt.Errorf("collab: delete draft cas: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM draft_deltas WHERE draft_id = ?`, draftID); err != nil {
+	if _, err := tx.ExecContext(ctx, s.rebind(`DELETE FROM draft_deltas WHERE draft_id = ?`), draftID); err != nil {
 		return fmt.Errorf("collab: delete draft deltas cas: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -603,10 +634,14 @@ func (s *sqliteStore) DeleteUserDraftCAS(ctx context.Context, ownerUserID, draft
 	return nil
 }
 
-func loadDraftByIDTx(ctx context.Context, tx *sql.Tx, draftID string) (UserDraft, error) {
+func (s *sqliteStore) loadDraftByIDTx(ctx context.Context, tx *sql.Tx, draftID string, forUpdate bool) (UserDraft, error) {
+	query := userDraftSelectColumns + ` WHERE draft_id = ?`
+	if forUpdate && s.dialect == pgutil.DialectPostgres {
+		query += ` FOR UPDATE`
+	}
 	draft, err := scanUserDraft(tx.QueryRowContext(
 		ctx,
-		userDraftSelectColumns+` WHERE draft_id = ?`,
+		s.rebind(query),
 		draftID,
 	))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -634,9 +669,9 @@ func (s *sqliteStore) commitDraftMutationTx(
 	pokaYokeOpts PokaYokeOptions,
 ) (DraftMutationResult, error) {
 	nextRev := draft.DraftRev + 1
-	res, err := tx.ExecContext(ctx, `UPDATE user_drafts
+	res, err := tx.ExecContext(ctx, s.rebind(`UPDATE user_drafts
 		SET content_markdown = ?, summary = ?, draft_rev = ?, last_editor_principal = ?, delegation_id = ?, updated_at = ?
-		WHERE draft_id = ? AND draft_rev = ?`,
+		WHERE draft_id = ? AND draft_rev = ?`),
 		nextDoc, summary, nextRev, editorPrincipal, delegationID, formatTime(now), draft.DraftID, draft.DraftRev,
 	)
 	if err != nil {
@@ -694,6 +729,9 @@ func (s *sqliteStore) insertDraftDeltaTx(ctx context.Context, tx *sql.Tx, delta 
 		delta.EditorPrincipal, delta.DelegationID, delta.OperationID, formatTime(delta.CreatedAt),
 	)
 	if err != nil {
+		if pgutil.IsUniqueViolation(err) {
+			return ErrStaleDraftRevision
+		}
 		return fmt.Errorf("collab: insert draft delta: %w", err)
 	}
 	return s.pruneDraftDeltasTx(ctx, tx, delta.DraftID, delta.Rev)
@@ -714,16 +752,16 @@ func (s *sqliteStore) pruneDraftDeltasTx(ctx context.Context, tx *sql.Tx, draftI
 	return nil
 }
 
-func loadContiguousDeltasTx(ctx context.Context, tx *sql.Tx, draftID string, baseRev, currentRev uint64) ([]storedDraftDelta, error) {
+func (s *sqliteStore) loadContiguousDeltasTx(ctx context.Context, tx *sql.Tx, draftID string, baseRev, currentRev uint64) ([]storedDraftDelta, error) {
 	if baseRev == currentRev {
 		return nil, nil
 	}
 	if baseRev > currentRev {
 		return nil, &StaleDraftRevisionError{CurrentRev: currentRev}
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT draft_id, rev, base_rev, changes_json, inverse_changes_json,
+	rows, err := tx.QueryContext(ctx, s.rebind(`SELECT draft_id, rev, base_rev, changes_json, inverse_changes_json,
 		editor_principal, delegation_id, operation_id, created_at
-		FROM draft_deltas WHERE draft_id = ? AND rev > ? AND rev <= ? ORDER BY rev ASC`,
+		FROM draft_deltas WHERE draft_id = ? AND rev > ? AND rev <= ? ORDER BY rev ASC`),
 		draftID, baseRev, currentRev,
 	)
 	if err != nil {
@@ -810,8 +848,8 @@ func (s *sqliteStore) lookupIdempotencyReceiptTx(
 		return DraftMutationResult{}, false, nil
 	}
 	var storedHash, responseJSON, expiresRaw string
-	err := tx.QueryRowContext(ctx, `SELECT request_hash, response_json, expires_at
-		FROM draft_idempotency_receipts WHERE draft_id = ? AND operation_id = ?`,
+	err := tx.QueryRowContext(ctx, s.rebind(`SELECT request_hash, response_json, expires_at
+		FROM draft_idempotency_receipts WHERE draft_id = ? AND operation_id = ?`),
 		draftID, operationID,
 	).Scan(&storedHash, &responseJSON, &expiresRaw)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -825,7 +863,7 @@ func (s *sqliteStore) lookupIdempotencyReceiptTx(
 		return DraftMutationResult{}, false, err
 	}
 	if !expires.After(now) {
-		if _, delErr := tx.ExecContext(ctx, `DELETE FROM draft_idempotency_receipts WHERE draft_id = ? AND operation_id = ?`, draftID, operationID); delErr != nil {
+		if _, delErr := tx.ExecContext(ctx, s.rebind(`DELETE FROM draft_idempotency_receipts WHERE draft_id = ? AND operation_id = ?`), draftID, operationID); delErr != nil {
 			return DraftMutationResult{}, false, fmt.Errorf("collab: delete expired receipt: %w", delErr)
 		}
 		return DraftMutationResult{}, false, nil
@@ -855,25 +893,71 @@ func (s *sqliteStore) saveIdempotencyReceiptTx(
 		return fmt.Errorf("collab: marshal idempotency receipt: %w", err)
 	}
 	expiresAt := now.Add(s.receiptTTL)
-	_, err = tx.ExecContext(ctx, `INSERT INTO draft_idempotency_receipts(
+	_, err = tx.ExecContext(ctx, s.rebind(`INSERT INTO draft_idempotency_receipts(
 			draft_id, operation_id, request_hash, result_rev, response_json, created_at, expires_at
-		) VALUES(?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES(?, ?, ?, ?, ?, ?, ?)`),
 		draftID, operationID, reqHash, result.Draft.DraftRev, string(payload), formatTime(now), formatTime(expiresAt),
 	)
 	if err != nil {
+		if pgutil.IsUniqueViolation(err) {
+			return ErrIdempotencyConflict
+		}
 		return fmt.Errorf("collab: insert idempotency receipt: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM draft_idempotency_receipts WHERE expires_at <= ?`, formatTime(now)); err != nil {
+	cutoff := formatTime(now)
+	if s.dialect == pgutil.DialectPostgres {
+		if err := s.pruneDraftExpiredReceiptsPostgresTx(ctx, tx, draftID, cutoff); err != nil {
+			return err
+		}
+		if err := s.pruneExcessReceiptsTx(ctx, tx, draftID); err != nil {
+			return err
+		}
+		return s.pruneGlobalExpiredReceiptsPostgresTx(ctx, tx, cutoff)
+	}
+	if err := s.pruneExpiredReceiptsTx(ctx, tx, cutoff); err != nil {
+		return err
+	}
+	return s.pruneExcessReceiptsTx(ctx, tx, draftID)
+}
+
+func (s *sqliteStore) pruneExpiredReceiptsTx(ctx context.Context, tx *sql.Tx, cutoff string) error {
+	if _, err := tx.ExecContext(ctx, s.rebind(`DELETE FROM draft_idempotency_receipts WHERE expires_at <= ?`), cutoff); err != nil {
 		return fmt.Errorf("collab: prune expired receipts: %w", err)
 	}
-	if s.receiptMaxPerDraft > 0 {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM draft_idempotency_receipts
-			WHERE draft_id = ? AND operation_id NOT IN (
-				SELECT operation_id FROM draft_idempotency_receipts
-				WHERE draft_id = ? ORDER BY created_at DESC, result_rev DESC LIMIT ?
-			)`, draftID, draftID, s.receiptMaxPerDraft); err != nil {
-			return fmt.Errorf("collab: prune excess receipts: %w", err)
-		}
+	return nil
+}
+
+func (s *sqliteStore) pruneDraftExpiredReceiptsPostgresTx(ctx context.Context, tx *sql.Tx, draftID, cutoff string) error {
+	if _, err := tx.ExecContext(ctx, s.rebind(`DELETE FROM draft_idempotency_receipts
+		WHERE draft_id = ? AND expires_at <= ?`), draftID, cutoff); err != nil {
+		return fmt.Errorf("collab: prune draft expired receipts: %w", err)
+	}
+	return nil
+}
+
+func (s *sqliteStore) pruneExcessReceiptsTx(ctx context.Context, tx *sql.Tx, draftID string) error {
+	if s.receiptMaxPerDraft <= 0 {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, s.rebind(`DELETE FROM draft_idempotency_receipts
+		WHERE draft_id = ? AND operation_id NOT IN (
+			SELECT operation_id FROM draft_idempotency_receipts
+			WHERE draft_id = ? ORDER BY created_at DESC, result_rev DESC LIMIT ?
+		)`), draftID, draftID, s.receiptMaxPerDraft); err != nil {
+		return fmt.Errorf("collab: prune excess receipts: %w", err)
+	}
+	return nil
+}
+
+func (s *sqliteStore) pruneGlobalExpiredReceiptsPostgresTx(ctx context.Context, tx *sql.Tx, cutoff string) error {
+	if _, err := tx.ExecContext(ctx, s.rebind(`WITH expired AS (
+			SELECT draft_id, operation_id FROM draft_idempotency_receipts
+			WHERE expires_at <= ? FOR UPDATE SKIP LOCKED
+		)
+		DELETE FROM draft_idempotency_receipts AS receipts
+		USING expired
+		WHERE receipts.draft_id = expired.draft_id AND receipts.operation_id = expired.operation_id`), cutoff); err != nil {
+		return fmt.Errorf("collab: prune expired receipts: %w", err)
 	}
 	return nil
 }

@@ -215,25 +215,24 @@ func (s *sqliteStore) ApplySemanticPatch(ctx context.Context, req SemanticPatchR
 		return DraftMutationResult{}, err
 	}
 
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginWriteTx(ctx)
 	if err != nil {
 		return DraftMutationResult{}, fmt.Errorf("collab: begin semantic patch: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	draft, err := s.loadDraftByIDTx(ctx, tx, req.DraftID, true)
+	if err != nil {
+		return DraftMutationResult{}, err
+	}
 	if replayed, ok, err := s.lookupIdempotencyReceiptTx(ctx, tx, req.DraftID, req.OperationID, reqHash, now); err != nil {
 		return DraftMutationResult{}, err
 	} else if ok {
 		return replayed, nil
 	}
 
-	draft, err := loadDraftByIDTx(ctx, tx, req.DraftID)
-	if err != nil {
-		return DraftMutationResult{}, err
-	}
-
 	// Condition 1: base_rev -> current_rev delta history must be complete and contiguous.
-	deltas, err := loadContiguousDeltasTx(ctx, tx, draft.DraftID, req.BaseRev, draft.DraftRev)
+	deltas, err := s.loadContiguousDeltasTx(ctx, tx, draft.DraftID, req.BaseRev, draft.DraftRev)
 	if err != nil {
 		if errors.Is(err, ErrHistoryPruned) {
 			return DraftMutationResult{}, &PatchConflictError{

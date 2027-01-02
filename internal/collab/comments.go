@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/lonegunmanb/erya/internal/pgutil"
 	"github.com/lonegunmanb/erya/internal/protocol"
 )
 
@@ -42,9 +43,9 @@ func (s *sqliteStore) CreateReviewComment(ctx context.Context, comment ReviewCom
 	if comment.Resolved {
 		resolved = 1
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO review_comments(comment_id, space_path, target_kind, target_id,
+	_, err = s.db.ExecContext(ctx, s.rebind(`INSERT INTO review_comments(comment_id, space_path, target_kind, target_id,
 		parent_comment_id, anchor_ref, body, author_principal, resolved, resolved_by, created_at)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
 		comment.CommentID, comment.SpacePath, string(comment.TargetKind), comment.TargetID,
 		comment.ParentCommentID, comment.AnchorRef, comment.Body, authorRaw, resolved, resolvedByArg,
 		formatTime(comment.CreatedAt))
@@ -55,7 +56,7 @@ func (s *sqliteStore) CreateReviewComment(ctx context.Context, comment ReviewCom
 }
 
 func (s *sqliteStore) validateCommentParent(ctx context.Context, comment ReviewComment) error {
-	row := s.db.QueryRowContext(ctx, `SELECT target_kind, target_id, space_path FROM review_comments WHERE comment_id = ?`,
+	row := s.db.QueryRowContext(ctx, s.rebind(`SELECT target_kind, target_id, space_path FROM review_comments WHERE comment_id = ?`),
 		comment.ParentCommentID)
 	var kind, targetID, spacePath string
 	if err := row.Scan(&kind, &targetID, &spacePath); err != nil {
@@ -81,9 +82,13 @@ func reviewCommentTargetArgs(target CommentTarget) []any {
 }
 
 func (s *sqliteStore) ListReviewComments(ctx context.Context, target CommentTarget) ([]ReviewComment, error) {
-	rows, err := s.db.QueryContext(ctx, reviewCommentSelectColumns+`
+	orderBy := `created_at ASC, comment_id ASC`
+	if s.dialect == pgutil.DialectPostgres {
+		orderBy = `created_at COLLATE "C" ASC, comment_id COLLATE "C" ASC`
+	}
+	rows, err := s.db.QueryContext(ctx, s.rebind(reviewCommentSelectColumns+`
 		WHERE `+reviewCommentTargetFilter+`
-		ORDER BY created_at ASC, comment_id ASC`, reviewCommentTargetArgs(target)...)
+		ORDER BY `+orderBy), reviewCommentTargetArgs(target)...)
 	if err != nil {
 		return nil, fmt.Errorf("collab: list review comments: %w", err)
 	}
@@ -149,15 +154,15 @@ func (s *sqliteStore) SetReviewCommentResolved(
 		}
 		resolvedByArg = raw
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginWriteTx(ctx)
 	if err != nil {
 		return ReviewComment{}, fmt.Errorf("collab: begin resolve review comment: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	targetArgs := reviewCommentTargetArgs(target)
 	updateArgs := append([]any{resolvedArg, resolvedByArg, commentID}, targetArgs...)
-	res, err := tx.ExecContext(ctx, `UPDATE review_comments SET resolved = ?, resolved_by = ?
-		WHERE comment_id = ? AND `+reviewCommentTargetFilter, updateArgs...)
+	res, err := tx.ExecContext(ctx, s.rebind(`UPDATE review_comments SET resolved = ?, resolved_by = ?
+		WHERE comment_id = ? AND `+reviewCommentTargetFilter), updateArgs...)
 	if err != nil {
 		return ReviewComment{}, fmt.Errorf("collab: resolve review comment: %w", err)
 	}
@@ -169,8 +174,8 @@ func (s *sqliteStore) SetReviewCommentResolved(
 		return ReviewComment{}, ErrNotFound
 	}
 	selectArgs := append([]any{commentID}, targetArgs...)
-	row := tx.QueryRowContext(ctx, reviewCommentSelectColumns+`
-		WHERE comment_id = ? AND `+reviewCommentTargetFilter, selectArgs...)
+	row := tx.QueryRowContext(ctx, s.rebind(reviewCommentSelectColumns+`
+		WHERE comment_id = ? AND `+reviewCommentTargetFilter), selectArgs...)
 	comment, err := scanReviewComment(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ReviewComment{}, ErrNotFound
@@ -186,8 +191,8 @@ func (s *sqliteStore) SetReviewCommentResolved(
 
 func (s *sqliteStore) CountUnresolvedReviewComments(ctx context.Context, target CommentTarget) (int, error) {
 	var count int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM review_comments
-		WHERE `+reviewCommentTargetFilter+` AND resolved = 0`, reviewCommentTargetArgs(target)...).Scan(&count)
+	err := s.db.QueryRowContext(ctx, s.rebind(`SELECT COUNT(*) FROM review_comments
+		WHERE `+reviewCommentTargetFilter+` AND resolved = 0`), reviewCommentTargetArgs(target)...).Scan(&count)
 	if err != nil {
 		return 0, fmt.Errorf("collab: count unresolved review comments: %w", err)
 	}

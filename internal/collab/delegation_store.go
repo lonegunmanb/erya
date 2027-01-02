@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lonegunmanb/erya/internal/pgutil"
 	"github.com/lonegunmanb/erya/internal/protocol"
 )
 
@@ -282,9 +283,9 @@ func (s *sqliteStore) CreateDelegation(ctx context.Context, req CreateDelegation
 	if err != nil {
 		return IssuedDelegation{}, fmt.Errorf("collab: marshal delegation scopes: %w", err)
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO delegation_credentials(
+	_, err = s.db.ExecContext(ctx, s.rebind(`INSERT INTO delegation_credentials(
 			delegation_id, owner_user_id, agent_id, token_hash, scopes_json, draft_id, space_prefix, created_at, expires_at, revoked_at
-		) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, '')`,
+		) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, '')`),
 		delegationID,
 		valid.OwnerUserID,
 		valid.AgentID,
@@ -319,7 +320,7 @@ func (s *sqliteStore) VerifyDelegationToken(ctx context.Context, token string, n
 		return DelegationCredential{}, ErrNotFound
 	}
 	expectedHash := hashDelegationToken(trimmed)
-	row := s.db.QueryRowContext(ctx, delegationSelectColumns+` WHERE token_hash = ?`, expectedHash)
+	row := s.db.QueryRowContext(ctx, s.rebind(delegationSelectColumns+` WHERE token_hash = ?`), expectedHash)
 	cred, storedHash, err := scanDelegationRow(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return DelegationCredential{}, ErrNotFound
@@ -340,7 +341,11 @@ func (s *sqliteStore) VerifyDelegationToken(ctx context.Context, token string, n
 }
 
 func (s *sqliteStore) ListDelegations(ctx context.Context, ownerUserID string) ([]DelegationCredential, error) {
-	rows, err := s.db.QueryContext(ctx, delegationSelectColumns+` WHERE owner_user_id = ? ORDER BY created_at DESC, delegation_id ASC`, ownerUserID)
+	orderBy := `created_at DESC, delegation_id ASC`
+	if s.dialect == pgutil.DialectPostgres {
+		orderBy = `created_at COLLATE "C" DESC, delegation_id COLLATE "C" ASC`
+	}
+	rows, err := s.db.QueryContext(ctx, s.rebind(delegationSelectColumns+` WHERE owner_user_id = ? ORDER BY `+orderBy), ownerUserID)
 	if err != nil {
 		return nil, fmt.Errorf("collab: list delegations: %w", err)
 	}
@@ -360,7 +365,7 @@ func (s *sqliteStore) ListDelegations(ctx context.Context, ownerUserID string) (
 }
 
 func (s *sqliteStore) GetDelegation(ctx context.Context, ownerUserID, delegationID string) (DelegationCredential, error) {
-	row := s.db.QueryRowContext(ctx, delegationSelectColumns+` WHERE owner_user_id = ? AND delegation_id = ?`, ownerUserID, delegationID)
+	row := s.db.QueryRowContext(ctx, s.rebind(delegationSelectColumns+` WHERE owner_user_id = ? AND delegation_id = ?`), ownerUserID, delegationID)
 	cred, _, err := scanDelegationRow(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return DelegationCredential{}, ErrNotFound
@@ -373,12 +378,16 @@ func (s *sqliteStore) GetDelegation(ctx context.Context, ownerUserID, delegation
 
 func (s *sqliteStore) RevokeDelegation(ctx context.Context, ownerUserID, delegationID string, revokedAt time.Time) (DelegationCredential, error) {
 	now := normalizeTime(revokedAt)
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginWriteTx(ctx)
 	if err != nil {
 		return DelegationCredential{}, fmt.Errorf("collab: begin revoke delegation: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	row := tx.QueryRowContext(ctx, delegationSelectColumns+` WHERE owner_user_id = ? AND delegation_id = ?`, ownerUserID, delegationID)
+	query := delegationSelectColumns + ` WHERE owner_user_id = ? AND delegation_id = ?`
+	if s.dialect == pgutil.DialectPostgres {
+		query += ` FOR UPDATE`
+	}
+	row := tx.QueryRowContext(ctx, s.rebind(query), ownerUserID, delegationID)
 	cred, _, err := scanDelegationRow(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return DelegationCredential{}, ErrNotFound
@@ -387,11 +396,28 @@ func (s *sqliteStore) RevokeDelegation(ctx context.Context, ownerUserID, delegat
 		return DelegationCredential{}, err
 	}
 	if cred.RevokedAt == nil {
-		if _, err := tx.ExecContext(ctx, `UPDATE delegation_credentials SET revoked_at = ? WHERE owner_user_id = ? AND delegation_id = ?`,
-			formatTime(now), ownerUserID, delegationID); err != nil {
+		res, err := tx.ExecContext(ctx, s.rebind(`UPDATE delegation_credentials SET revoked_at = ?
+			WHERE owner_user_id = ? AND delegation_id = ? AND revoked_at = ''`),
+			formatTime(now), ownerUserID, delegationID)
+		if err != nil {
 			return DelegationCredential{}, fmt.Errorf("collab: revoke delegation: %w", err)
 		}
-		cred.RevokedAt = &now
+		affected, err := res.RowsAffected()
+		if err != nil {
+			return DelegationCredential{}, fmt.Errorf("collab: check revoke rows: %w", err)
+		}
+		if affected == 1 {
+			cred.RevokedAt = &now
+		} else {
+			row = tx.QueryRowContext(ctx, s.rebind(query), ownerUserID, delegationID)
+			cred, _, err = scanDelegationRow(row)
+			if errors.Is(err, sql.ErrNoRows) {
+				return DelegationCredential{}, ErrNotFound
+			}
+			if err != nil {
+				return DelegationCredential{}, err
+			}
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return DelegationCredential{}, fmt.Errorf("collab: commit revoke delegation: %w", err)
