@@ -18,6 +18,7 @@ func TestCollabPostgresSubsystems(t *testing.T) {
 	t.Run("collab_postgres_submit_delta_semantic_patch_and_idempotency_receipt", testCollabPostgresSubmitDeltaSemanticPatchAndIdempotencyReceipt)
 	t.Run("collab_postgres_comments_and_delegations_full_lifecycle", testCollabPostgresCommentsAndDelegationsFullLifecycle)
 	t.Run("collab_postgres_idempotency_payload_mismatch_and_expired_or_revoked_delegation", testCollabPostgresIdempotencyPayloadMismatchAndExpiredOrRevokedDelegation)
+	t.Run("collab_postgres_delegation_new_scopes_roundtrip_and_fail_closed", testCollabPostgresDelegationNewScopesRoundTripAndFailClosed)
 	t.Run("collab_postgres_collation_parity", testCollabPostgresCollationParity)
 }
 
@@ -511,6 +512,107 @@ func testCollabPostgresIdempotencyPayloadMismatchAndExpiredOrRevokedDelegation(t
 	}
 	if _, err := delegations.VerifyDelegationToken(ctx, "", now); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("VerifyDelegationToken empty = %v, want ErrNotFound", err)
+	}
+}
+
+func testCollabPostgresDelegationNewScopesRoundTripAndFailClosed(t *testing.T) {
+	t.Parallel()
+	schemaDB, _, _, delegations, ctx := openCollabPostgresSubsystemsStore(t)
+	now := time.Date(2026, 10, 2, 9, 0, 0, 0, time.UTC)
+
+	issued, err := delegations.CreateDelegation(ctx, CreateDelegationRequest{
+		OwnerUserID: "user:alice",
+		AgentID:     "agent:bot",
+		Scopes: []DelegationScope{
+			DelegationScopeObservationWrite,
+			DelegationScopeEventsPoll,
+			DelegationScopeEventsPoll,
+		},
+		SpacePrefix: "/research",
+		Now:         now,
+		ExpiresAt:   now.Add(time.Hour),
+	})
+	if err != nil {
+		t.Fatalf("CreateDelegation: %v", err)
+	}
+	wantScopes := []DelegationScope{DelegationScopeEventsPoll, DelegationScopeObservationWrite}
+	if !reflect.DeepEqual(issued.Credential.Scopes, wantScopes) {
+		t.Fatalf("issued scopes = %+v, want %+v", issued.Credential.Scopes, wantScopes)
+	}
+	verified, err := delegations.VerifyDelegationToken(ctx, issued.Token, now.Add(time.Minute))
+	if err != nil {
+		t.Fatalf("VerifyDelegationToken: %v", err)
+	}
+	if !reflect.DeepEqual(verified.Scopes, wantScopes) {
+		t.Fatalf("verified scopes = %+v, want %+v", verified.Scopes, wantScopes)
+	}
+	for _, denied := range []DelegationScope{DelegationScopeDraftRead, DelegationScopeDraftWrite, DelegationScopeWikiPublish} {
+		if verified.HasScope(denied) {
+			t.Fatalf("verified HasScope(%q) = true, want false", denied)
+		}
+	}
+	got, err := delegations.GetDelegation(ctx, "user:alice", issued.Credential.DelegationID)
+	if err != nil || !reflect.DeepEqual(got.Scopes, wantScopes) {
+		t.Fatalf("GetDelegation = %+v err %v, want scopes %+v", got, err, wantScopes)
+	}
+	listed, err := delegations.ListDelegations(ctx, "user:alice")
+	if err != nil || len(listed) != 1 || !reflect.DeepEqual(listed[0].Scopes, wantScopes) {
+		t.Fatalf("ListDelegations = %+v err %v, want one with scopes %+v", listed, err, wantScopes)
+	}
+
+	for _, bad := range []DelegationScope{
+		"events:pol",
+		"events:poll ",
+		"observation:read",
+		"observation:write ",
+		"draft:rad",
+		"wiki:published",
+		"DRAFT:READ",
+		"admin:all",
+	} {
+		if _, err := delegations.CreateDelegation(ctx, CreateDelegationRequest{
+			OwnerUserID: "user:alice",
+			AgentID:     "agent:bot",
+			Scopes:      []DelegationScope{DelegationScopeEventsPoll, bad},
+			SpacePrefix: "/research",
+			Now:         now,
+			ExpiresAt:   now.Add(time.Hour),
+		}); !errors.Is(err, ErrInvalidDelegation) {
+			t.Fatalf("CreateDelegation with bad scope %q = %v, want ErrInvalidDelegation", bad, err)
+		}
+	}
+
+	revoked, err := delegations.RevokeDelegation(ctx, "user:alice", issued.Credential.DelegationID, now.Add(5*time.Minute))
+	if err != nil || revoked.RevokedAt == nil || !reflect.DeepEqual(revoked.Scopes, wantScopes) {
+		t.Fatalf("RevokeDelegation = %+v err %v, want revoked_at and scopes %+v", revoked, err, wantScopes)
+	}
+	if _, err := delegations.VerifyDelegationToken(ctx, issued.Token, now.Add(6*time.Minute)); !errors.Is(err, ErrDelegationRevoked) {
+		t.Fatalf("VerifyDelegationToken after revoke = %v, want ErrDelegationRevoked", err)
+	}
+
+	corrupt, err := delegations.CreateDelegation(ctx, CreateDelegationRequest{
+		OwnerUserID: "user:alice",
+		AgentID:     "agent:bot",
+		Scopes:      []DelegationScope{DelegationScopeEventsPoll},
+		SpacePrefix: "/research",
+		Now:         now,
+		ExpiresAt:   now.Add(time.Hour),
+	})
+	if err != nil {
+		t.Fatalf("CreateDelegation corrupt target: %v", err)
+	}
+	if _, err := schemaDB.ExecContext(ctx, `UPDATE delegation_credentials SET scopes_json = $1 WHERE delegation_id = $2`,
+		`["events:poll","events:pol"]`, corrupt.Credential.DelegationID); err != nil {
+		t.Fatalf("corrupt Postgres scopes_json: %v", err)
+	}
+	if _, err := delegations.VerifyDelegationToken(ctx, corrupt.Token, now.Add(time.Minute)); !errors.Is(err, ErrInvalidDelegation) {
+		t.Fatalf("VerifyDelegationToken with corrupt scopes = %v, want ErrInvalidDelegation", err)
+	}
+	if _, err := delegations.GetDelegation(ctx, "user:alice", corrupt.Credential.DelegationID); !errors.Is(err, ErrInvalidDelegation) {
+		t.Fatalf("GetDelegation with corrupt scopes = %v, want ErrInvalidDelegation", err)
+	}
+	if _, err := delegations.ListDelegations(ctx, "user:alice"); !errors.Is(err, ErrInvalidDelegation) {
+		t.Fatalf("ListDelegations with corrupt scopes = %v, want ErrInvalidDelegation", err)
 	}
 }
 

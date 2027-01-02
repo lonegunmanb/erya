@@ -66,7 +66,7 @@ func newAuthDelegationCreateCmd(rt *Runtime) *cobra.Command {
 	}
 	flags := cmd.Flags()
 	flags.StringVar(&agentID, "agent", "", "target agent identity id (e.g. agent:assistant)")
-	flags.StringSliceVar(&scopes, "scope", nil, "delegation scopes: draft:read, draft:write, wiki:publish (repeatable or comma-separated)")
+	flags.StringSliceVar(&scopes, "scope", nil, "delegation scopes: draft:read, draft:write, wiki:publish, events:poll, observation:write (repeatable or comma-separated)")
 	flags.StringVar(&draftID, "draft-id", "", "restrict credential to a single draft_id")
 	flags.StringVar(&spacePrefix, "space-prefix", "", "restrict credential to entities under a space path prefix")
 	flags.DurationVar(&ttl, "ttl", time.Hour, "credential lifetime (e.g. 30m, 1h)")
@@ -83,7 +83,7 @@ func parseDelegationScopesFlag(raw []string) ([]collab.DelegationScope, error) {
 			}
 			scope := collab.DelegationScope(trimmed)
 			if !scope.Valid() {
-				return nil, usageError("invalid --scope %q (must be draft:read, draft:write, or wiki:publish)", trimmed)
+				return nil, usageError("invalid --scope %q (must be draft:read, draft:write, wiki:publish, events:poll, or observation:write)", trimmed)
 			}
 			out = append(out, scope)
 		}

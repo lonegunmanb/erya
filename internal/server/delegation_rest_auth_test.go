@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -713,4 +715,193 @@ func TestDelegationRestAuth_Adversarial(t *testing.T) {
 		status, body = f.serve(t, http.MethodGet, "/api/v1/wiki/"+f.hrEntity, f.adminHdr, nil)
 		assertDelegationStatus(t, "admin wiki", status, http.StatusOK, body)
 	})
+}
+
+func TestDelegationRestAuth_NewScopesRoundTripAndIsolation(t *testing.T) {
+	t.Parallel()
+	f := newDelegationRESTFixture(t)
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+
+	eventsOnly := f.issueDelegation(t, server.DelegationCreateReq{
+		AgentID:     "agent:bot",
+		Scopes:      []collab.DelegationScope{collab.DelegationScopeEventsPoll},
+		SpacePrefix: "/sales",
+		TTLSeconds:  3600,
+	})
+	obsOnly := f.issueDelegation(t, server.DelegationCreateReq{
+		AgentID:     "agent:bot",
+		Scopes:      []collab.DelegationScope{collab.DelegationScopeObservationWrite},
+		SpacePrefix: "/sales",
+		TTLSeconds:  3600,
+	})
+	both := f.issueDelegation(t, server.DelegationCreateReq{
+		AgentID: "agent:bot",
+		Scopes: []collab.DelegationScope{
+			collab.DelegationScopeObservationWrite,
+			collab.DelegationScopeEventsPoll,
+			collab.DelegationScopeEventsPoll,
+		},
+		SpacePrefix: "/sales",
+		TTLSeconds:  3600,
+	})
+	mixed := f.issueDelegation(t, server.DelegationCreateReq{
+		AgentID: "agent:bot",
+		Scopes: []collab.DelegationScope{
+			collab.DelegationScopeDraftRead,
+			collab.DelegationScopeDraftWrite,
+			collab.DelegationScopeWikiPublish,
+			collab.DelegationScopeEventsPoll,
+			collab.DelegationScopeObservationWrite,
+		},
+		SpacePrefix: "/sales",
+		TTLSeconds:  3600,
+	})
+
+	wantByID := map[string][]collab.DelegationScope{
+		eventsOnly.Credential.DelegationID: {collab.DelegationScopeEventsPoll},
+		obsOnly.Credential.DelegationID:    {collab.DelegationScopeObservationWrite},
+		both.Credential.DelegationID:       {collab.DelegationScopeEventsPoll, collab.DelegationScopeObservationWrite},
+		mixed.Credential.DelegationID: {
+			collab.DelegationScopeDraftRead,
+			collab.DelegationScopeDraftWrite,
+			collab.DelegationScopeEventsPoll,
+			collab.DelegationScopeObservationWrite,
+			collab.DelegationScopeWikiPublish,
+		},
+	}
+	for _, issued := range []collab.IssuedDelegation{eventsOnly, obsOnly, both, mixed} {
+		want := wantByID[issued.Credential.DelegationID]
+		if !reflect.DeepEqual(issued.Credential.Scopes, want) {
+			t.Fatalf("issued %s scopes = %v, want %v", issued.Credential.DelegationID, issued.Credential.Scopes, want)
+		}
+		verified, err := f.delegations.VerifyDelegationToken(t.Context(), issued.Token, now.Add(time.Minute))
+		if err != nil {
+			t.Fatalf("VerifyDelegationToken(%s): %v", issued.Credential.DelegationID, err)
+		}
+		if !reflect.DeepEqual(verified.Scopes, want) {
+			t.Fatalf("verified %s scopes = %v, want %v", issued.Credential.DelegationID, verified.Scopes, want)
+		}
+	}
+	for _, scope := range []collab.DelegationScope{
+		collab.DelegationScopeDraftRead,
+		collab.DelegationScopeDraftWrite,
+		collab.DelegationScopeWikiPublish,
+	} {
+		if both.Credential.HasScope(scope) {
+			t.Fatalf("events:poll+observation:write credential unexpectedly has %q", scope)
+		}
+	}
+
+	listRaw := v2Call(t, f.testAPI, http.MethodGet, "/api/v1/auth/delegations", f.aliceHdr, nil, http.StatusOK)
+	listed := stage6Decode[server.DelegationsResp](t, listRaw)
+	if len(listed.Delegations) != 4 {
+		t.Fatalf("listed delegations = %d, want 4", len(listed.Delegations))
+	}
+	for _, cred := range listed.Delegations {
+		want, ok := wantByID[cred.DelegationID]
+		if !ok {
+			t.Fatalf("unexpected delegation in list: %+v", cred)
+		}
+		if !reflect.DeepEqual(cred.Scopes, want) {
+			t.Fatalf("listed %s scopes = %v, want %v", cred.DelegationID, cred.Scopes, want)
+		}
+	}
+	for _, issued := range []collab.IssuedDelegation{eventsOnly, obsOnly, both, mixed} {
+		if strings.Contains(string(listRaw), issued.Token) {
+			t.Fatalf("delegation list leaked plaintext token for %s", issued.Credential.DelegationID)
+		}
+	}
+
+	bothHeaders := pureDelegationHeaders(both.Token)
+	for _, tc := range []struct {
+		name   string
+		method string
+		path   string
+		body   any
+	}{
+		{"catalog", http.MethodGet, "/api/v1/catalog", nil},
+		{"search", http.MethodGet, "/api/v1/search?space=/sales&q=test", nil},
+		{"wiki", http.MethodGet, "/api/v1/wiki/" + f.salesEntity, nil},
+		{"space_query", http.MethodPost, "/api/v1/spaces/query", map[string]any{"space_path": "/sales", "kind": "RAW_STATE"}},
+		{"overlay_create", http.MethodPost, "/api/v1/overlays", map[string]any{"space_path": "/sales"}},
+	} {
+		status, raw := f.serve(t, tc.method, tc.path, bothHeaders, tc.body)
+		assertDelegationStatus(t, "new-scope-only pure "+tc.name, status, http.StatusForbidden, raw)
+	}
+
+	var rev uint64
+	draft := stage6Decode[collab.UserDraft](t, v2Call(t, f.testAPI, http.MethodPut,
+		"/api/v1/drafts?entity_id="+f.salesEntity, f.aliceHdr,
+		server.DraftCollabPutReq{ExpectedRev: &rev, ContentMarkdown: "# seed", Summary: "seed"},
+		http.StatusOK))
+	agentHeaders := map[string]string{
+		server.HeaderPrincipalKind:   string(protocol.PrincipalAgent),
+		server.HeaderIdentityID:      "agent:bot",
+		server.HeaderDelegationToken: both.Token,
+	}
+	for _, tc := range []struct {
+		name   string
+		method string
+		path   string
+		body   any
+	}{
+		{"draft_read", http.MethodGet, "/api/v1/drafts/" + draft.DraftID, nil},
+		{"draft_write", http.MethodPut, "/api/v1/drafts/" + draft.DraftID, map[string]any{"expected_rev": 1, "content_markdown": "# blocked"}},
+		{"draft_delete", http.MethodDelete, "/api/v1/drafts/" + draft.DraftID, nil},
+		{"wiki_publish", http.MethodPut, "/api/v1/wiki/" + f.salesEntity, server.WikiPutReq{BaseVersion: 1, ContentMarkdown: "# blocked", Summary: "blocked"}},
+	} {
+		status, raw := f.do(t, tc.method, tc.path, agentHeaders, tc.body)
+		assertDelegationStatus(t, "new-scope-only agent "+tc.name, status, http.StatusForbidden, raw)
+	}
+
+	revoked := stage6Decode[collab.DelegationCredential](t, v2Call(t, f.testAPI, http.MethodDelete,
+		"/api/v1/auth/delegations/"+both.Credential.DelegationID, f.aliceHdr, nil, http.StatusOK))
+	if revoked.RevokedAt == nil {
+		t.Fatalf("revoked delegation missing revoked_at: %+v", revoked)
+	}
+	if !reflect.DeepEqual(revoked.Scopes, wantByID[both.Credential.DelegationID]) {
+		t.Fatalf("revoked scopes = %v, want %v", revoked.Scopes, wantByID[both.Credential.DelegationID])
+	}
+	if _, err := f.delegations.VerifyDelegationToken(t.Context(), both.Token, now.Add(time.Minute)); !errors.Is(err, collab.ErrDelegationRevoked) {
+		t.Fatalf("VerifyDelegationToken after revoke = %v, want ErrDelegationRevoked", err)
+	}
+	status, raw := f.serve(t, http.MethodGet, "/api/v1/catalog", bothHeaders, nil)
+	assertDelegationStatus(t, "revoked new-scope token", status, http.StatusUnauthorized, raw)
+}
+
+func TestDelegationRestAuth_UnknownScopesFailClosed(t *testing.T) {
+	t.Parallel()
+	f := newDelegationRESTFixture(t)
+
+	for _, bad := range []collab.DelegationScope{
+		"events:pol",
+		"events:poll ",
+		"observation:read",
+		"observation:write ",
+		"draft:rad",
+		"wiki:published",
+		"DRAFT:READ",
+		"admin:all",
+		"",
+	} {
+		status, raw := f.serve(t, http.MethodPost, "/api/v1/auth/delegations", f.aliceHdr, server.DelegationCreateReq{
+			AgentID:     "agent:bot",
+			Scopes:      []collab.DelegationScope{collab.DelegationScopeEventsPoll, bad},
+			SpacePrefix: "/sales",
+			TTLSeconds:  3600,
+		})
+		assertDelegationStatus(t, "bad scope "+string(bad), status, http.StatusBadRequest, raw)
+	}
+	status, raw := f.serve(t, http.MethodPost, "/api/v1/auth/delegations", f.aliceHdr, server.DelegationCreateReq{
+		AgentID:     "agent:bot",
+		SpacePrefix: "/sales",
+		TTLSeconds:  3600,
+	})
+	assertDelegationStatus(t, "empty scopes", status, http.StatusBadRequest, raw)
+
+	listRaw := v2Call(t, f.testAPI, http.MethodGet, "/api/v1/auth/delegations", f.aliceHdr, nil, http.StatusOK)
+	listed := stage6Decode[server.DelegationsResp](t, listRaw)
+	if len(listed.Delegations) != 0 {
+		t.Fatalf("invalid scope requests persisted delegations: %+v", listed.Delegations)
+	}
 }

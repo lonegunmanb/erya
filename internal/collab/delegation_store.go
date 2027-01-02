@@ -20,13 +20,17 @@ import (
 )
 
 // DelegationScope restricts which operations a delegated agent may perform.
-// draft:write is strictly separated from wiki:publish.
+// draft:write is strictly separated from wiki:publish; events:poll and
+// observation:write are independent capabilities and grant neither draft nor
+// publish access.
 type DelegationScope string
 
 const (
-	DelegationScopeDraftRead   DelegationScope = "draft:read"
-	DelegationScopeDraftWrite  DelegationScope = "draft:write"
-	DelegationScopeWikiPublish DelegationScope = "wiki:publish"
+	DelegationScopeDraftRead        DelegationScope = "draft:read"
+	DelegationScopeDraftWrite       DelegationScope = "draft:write"
+	DelegationScopeWikiPublish      DelegationScope = "wiki:publish"
+	DelegationScopeEventsPoll       DelegationScope = "events:poll"
+	DelegationScopeObservationWrite DelegationScope = "observation:write"
 )
 
 const (
@@ -107,7 +111,8 @@ type DraftLookupStore interface {
 // Valid reports whether s is a supported delegation scope.
 func (s DelegationScope) Valid() bool {
 	switch s {
-	case DelegationScopeDraftRead, DelegationScopeDraftWrite, DelegationScopeWikiPublish:
+	case DelegationScopeDraftRead, DelegationScopeDraftWrite, DelegationScopeWikiPublish,
+		DelegationScopeEventsPoll, DelegationScopeObservationWrite:
 		return true
 	default:
 		return false
@@ -144,16 +149,25 @@ func hashDelegationToken(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func normalizeDelegationScopes(raw []DelegationScope) ([]DelegationScope, error) {
+func validateDelegationScopes(raw []DelegationScope) error {
 	if len(raw) == 0 {
-		return nil, fmt.Errorf("%w: at least one scope is required", ErrInvalidDelegation)
+		return fmt.Errorf("%w: at least one scope is required", ErrInvalidDelegation)
+	}
+	for _, scope := range raw {
+		if !scope.Valid() {
+			return fmt.Errorf("%w: unsupported scope %q", ErrInvalidDelegation, scope)
+		}
+	}
+	return nil
+}
+
+func normalizeDelegationScopes(raw []DelegationScope) ([]DelegationScope, error) {
+	if err := validateDelegationScopes(raw); err != nil {
+		return nil, err
 	}
 	seen := make(map[DelegationScope]struct{}, len(raw))
 	out := make([]DelegationScope, 0, len(raw))
 	for _, scope := range raw {
-		if !scope.Valid() {
-			return nil, fmt.Errorf("%w: unsupported scope %q", ErrInvalidDelegation, scope)
-		}
 		if _, ok := seen[scope]; ok {
 			continue
 		}
@@ -245,6 +259,9 @@ func scanDelegationRow(row rowScanner) (DelegationCredential, string, error) {
 	}
 	if err := json.Unmarshal([]byte(scopesRaw), &cred.Scopes); err != nil {
 		return DelegationCredential{}, "", fmt.Errorf("collab: unmarshal delegation scopes: %w", err)
+	}
+	if err := validateDelegationScopes(cred.Scopes); err != nil {
+		return DelegationCredential{}, "", err
 	}
 	createdAt, err := parseTime(createdRaw)
 	if err != nil {

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -288,5 +289,199 @@ func TestSQLiteStore_DraftMutationConditionedOnDraftID(t *testing.T) {
 	})
 	if err != nil || updated.DraftID != replacement.DraftID || updated.ContentMarkdown != "authorized update" {
 		t.Fatalf("UpdateUserDraftByID with current ID = %+v, %v", updated, err)
+	}
+}
+
+func TestSQLiteDelegationStore_NewScopesRoundTripAndIsolation(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	dbPath := filepath.Join(t.TempDir(), "collab.db")
+	store, err := collab.OpenSQLiteStore(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("OpenSQLiteStore: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	delegations := store.(collab.DelegationStore)
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+
+	issued, err := delegations.CreateDelegation(ctx, collab.CreateDelegationRequest{
+		OwnerUserID: "user:alice",
+		AgentID:     "agent:bot",
+		Scopes: []collab.DelegationScope{
+			collab.DelegationScopeObservationWrite,
+			collab.DelegationScopeEventsPoll,
+			collab.DelegationScopeEventsPoll,
+		},
+		SpacePrefix: "/sales",
+		Now:         now,
+		ExpiresAt:   now.Add(time.Hour),
+	})
+	if err != nil {
+		t.Fatalf("CreateDelegation: %v", err)
+	}
+	wantScopes := []collab.DelegationScope{
+		collab.DelegationScopeEventsPoll,
+		collab.DelegationScopeObservationWrite,
+	}
+	if !reflect.DeepEqual(issued.Credential.Scopes, wantScopes) {
+		t.Fatalf("issued scopes = %v, want %v", issued.Credential.Scopes, wantScopes)
+	}
+
+	verified, err := delegations.VerifyDelegationToken(ctx, issued.Token, now.Add(time.Minute))
+	if err != nil {
+		t.Fatalf("VerifyDelegationToken: %v", err)
+	}
+	if !reflect.DeepEqual(verified.Scopes, wantScopes) {
+		t.Fatalf("verified scopes = %v, want %v", verified.Scopes, wantScopes)
+	}
+	for _, granted := range wantScopes {
+		if !verified.HasScope(granted) {
+			t.Fatalf("verified HasScope(%q) = false, want true", granted)
+		}
+	}
+	for _, denied := range []collab.DelegationScope{
+		collab.DelegationScopeDraftRead,
+		collab.DelegationScopeDraftWrite,
+		collab.DelegationScopeWikiPublish,
+	} {
+		if verified.HasScope(denied) {
+			t.Fatalf("verified HasScope(%q) = true, want false", denied)
+		}
+	}
+
+	got, err := delegations.GetDelegation(ctx, "user:alice", issued.Credential.DelegationID)
+	if err != nil {
+		t.Fatalf("GetDelegation: %v", err)
+	}
+	if !reflect.DeepEqual(got.Scopes, wantScopes) {
+		t.Fatalf("GetDelegation scopes = %v, want %v", got.Scopes, wantScopes)
+	}
+
+	listed, err := delegations.ListDelegations(ctx, "user:alice")
+	if err != nil {
+		t.Fatalf("ListDelegations: %v", err)
+	}
+	if len(listed) != 1 || !reflect.DeepEqual(listed[0].Scopes, wantScopes) {
+		t.Fatalf("ListDelegations = %+v, want one with scopes %v", listed, wantScopes)
+	}
+
+	rawDB, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("open raw sqlite: %v", err)
+	}
+	defer func() { _ = rawDB.Close() }()
+	var scopesJSON string
+	if err := rawDB.QueryRowContext(ctx, `SELECT scopes_json FROM delegation_credentials WHERE delegation_id = ?`, issued.Credential.DelegationID).Scan(&scopesJSON); err != nil {
+		t.Fatalf("query scopes_json: %v", err)
+	}
+	if !strings.Contains(scopesJSON, `"events:poll"`) || !strings.Contains(scopesJSON, `"observation:write"`) {
+		t.Fatalf("persisted scopes_json = %q, want both new scopes", scopesJSON)
+	}
+
+	revoked, err := delegations.RevokeDelegation(ctx, "user:alice", issued.Credential.DelegationID, now.Add(5*time.Minute))
+	if err != nil {
+		t.Fatalf("RevokeDelegation: %v", err)
+	}
+	if revoked.RevokedAt == nil || !reflect.DeepEqual(revoked.Scopes, wantScopes) {
+		t.Fatalf("RevokeDelegation = %+v, want revoked_at and scopes %v", revoked, wantScopes)
+	}
+	if _, err := delegations.VerifyDelegationToken(ctx, issued.Token, now.Add(6*time.Minute)); !errors.Is(err, collab.ErrDelegationRevoked) {
+		t.Fatalf("VerifyDelegationToken after revoke = %v, want ErrDelegationRevoked", err)
+	}
+}
+
+func TestSQLiteDelegationStore_UnknownScopesFailClosed(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	store, err := collab.OpenSQLiteStore(ctx, filepath.Join(t.TempDir(), "collab.db"))
+	if err != nil {
+		t.Fatalf("OpenSQLiteStore: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	delegations := store.(collab.DelegationStore)
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+
+	for _, bad := range []collab.DelegationScope{
+		"events:pol",
+		"events:poll ",
+		"observation:read",
+		"observation:write ",
+		"draft:rad",
+		"wiki:published",
+		"DRAFT:READ",
+		"admin:all",
+		"",
+	} {
+		_, err := delegations.CreateDelegation(ctx, collab.CreateDelegationRequest{
+			OwnerUserID: "user:alice",
+			AgentID:     "agent:bot",
+			Scopes:      []collab.DelegationScope{collab.DelegationScopeEventsPoll, bad},
+			SpacePrefix: "/sales",
+			Now:         now,
+			ExpiresAt:   now.Add(time.Hour),
+		})
+		if !errors.Is(err, collab.ErrInvalidDelegation) {
+			t.Fatalf("CreateDelegation with bad scope %q = %v, want ErrInvalidDelegation", bad, err)
+		}
+	}
+	if _, err := delegations.CreateDelegation(ctx, collab.CreateDelegationRequest{
+		OwnerUserID: "user:alice",
+		AgentID:     "agent:bot",
+		SpacePrefix: "/sales",
+		Now:         now,
+		ExpiresAt:   now.Add(time.Hour),
+	}); !errors.Is(err, collab.ErrInvalidDelegation) {
+		t.Fatalf("CreateDelegation without scopes = %v, want ErrInvalidDelegation", err)
+	}
+	listed, err := delegations.ListDelegations(ctx, "user:alice")
+	if err != nil {
+		t.Fatalf("ListDelegations: %v", err)
+	}
+	if len(listed) != 0 {
+		t.Fatalf("invalid scope requests persisted delegations: %+v", listed)
+	}
+}
+
+func TestSQLiteDelegationStore_CorruptStoredScopesFailClosed(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	dbPath := filepath.Join(t.TempDir(), "collab.db")
+	store, err := collab.OpenSQLiteStore(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("OpenSQLiteStore: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	delegations := store.(collab.DelegationStore)
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+
+	issued, err := delegations.CreateDelegation(ctx, collab.CreateDelegationRequest{
+		OwnerUserID: "user:alice",
+		AgentID:     "agent:bot",
+		Scopes:      []collab.DelegationScope{collab.DelegationScopeEventsPoll},
+		SpacePrefix: "/sales",
+		Now:         now,
+		ExpiresAt:   now.Add(time.Hour),
+	})
+	if err != nil {
+		t.Fatalf("CreateDelegation: %v", err)
+	}
+	rawDB, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("open raw sqlite: %v", err)
+	}
+	defer func() { _ = rawDB.Close() }()
+	if _, err := rawDB.ExecContext(ctx, `UPDATE delegation_credentials SET scopes_json = ? WHERE delegation_id = ?`,
+		`["events:poll","events:pol"]`, issued.Credential.DelegationID); err != nil {
+		t.Fatalf("corrupt scopes_json: %v", err)
+	}
+
+	if _, err := delegations.VerifyDelegationToken(ctx, issued.Token, now.Add(time.Minute)); !errors.Is(err, collab.ErrInvalidDelegation) {
+		t.Fatalf("VerifyDelegationToken with corrupt scopes = %v, want ErrInvalidDelegation", err)
+	}
+	if _, err := delegations.GetDelegation(ctx, "user:alice", issued.Credential.DelegationID); !errors.Is(err, collab.ErrInvalidDelegation) {
+		t.Fatalf("GetDelegation with corrupt scopes = %v, want ErrInvalidDelegation", err)
+	}
+	if _, err := delegations.ListDelegations(ctx, "user:alice"); !errors.Is(err, collab.ErrInvalidDelegation) {
+		t.Fatalf("ListDelegations with corrupt scopes = %v, want ErrInvalidDelegation", err)
 	}
 }
