@@ -248,6 +248,8 @@ func registerCoreAPIRoutes(
 	r.Get("/inbox", inbox.handleInbox)
 	r.Post("/spaces/rollback-bot", spaces.handleRollbackBot)
 	r.Post("/spaces/query", wrapDelegationScopedSpaceQuery(spaces.handleQuerySpace))
+	r.Post("/spaces/observations", spaces.handleAppendObservations)
+	r.Get("/observations/{obsID}", spaces.handleGetObservation)
 	r.Post("/entities/preview", spawnSaga.wrapPreview(graph.handlePreview))
 	r.Get("/events/poll", events.handlePoll)
 	r.Get("/events/stream", events.handleStream)

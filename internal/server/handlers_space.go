@@ -54,6 +54,11 @@ type spaceQueryRequest struct {
 }
 
 func (s *spaceServer) handleApplyMutation(w http.ResponseWriter, r *http.Request) {
+	authCtx, _ := AuthContextFromContext(r.Context())
+	if authCtx.Delegation != nil {
+		writeDelegationForbidden(w)
+		return
+	}
 	principal, ok := principalFromRequest(w, r)
 	if !ok {
 		return

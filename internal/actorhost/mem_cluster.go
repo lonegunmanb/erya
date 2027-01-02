@@ -190,6 +190,14 @@ func (c *MemCluster) Space(spacePath string) *space.SpaceActor {
 	return inst
 }
 
+// SimulateSpaceDeactivate drops the active SpaceActor instance while keeping
+// its persisted envelope so callers can exercise cold reactivation paths.
+func (c *MemCluster) SimulateSpaceDeactivate(spacePath string) {
+	id := normalizeSpaceActorID(spacePath)
+	c.spaceHarness.SimulateDeactivate(id)
+	c.spaceSnapshots.invalidate(id)
+}
+
 // WaitOutboxDrained polls active actor envelopes until every outbox and
 // projection queue is empty for several consecutive ticks.
 func (c *MemCluster) WaitOutboxDrained(timeout time.Duration) error {
@@ -641,7 +649,7 @@ func (r *memRouter) invokeSpace(ctx context.Context, actorID, method string, pay
 		}
 		resp, err := buildReplayLedgerWireBounded(ctx, dom, req)
 		return marshalIfNoErr(resp, err)
-	case "ApplyMutation", "ReviewPending", "RollbackBotBatch":
+	case "ApplyMutation", "AppendObservations", "ReviewPending", "RollbackBotBatch":
 		raw, err := invokeSpaceMethod(ctx, inst, method, payload)
 		if err != nil {
 			c.spaceSnapshots.invalidate(id)
@@ -1499,54 +1507,23 @@ func invokeSpaceMethod(
 ) ([]byte, error) {
 	switch method {
 	case "QuerySchemaDependencies":
-		var req space.QuerySchemaDepsReq
-		if err := decodeRequest(payload, &req); err != nil {
-			return nil, err
-		}
-		resp, err := inst.QuerySchemaDependencies(ctx, req)
-		return marshalIfNoErr(resp, err)
+		return invokeDecoded(ctx, payload, inst.QuerySchemaDependencies)
 	case "IngestObservation":
-		var req space.IngestObservationReq
-		if err := decodeRequest(payload, &req); err != nil {
-			return nil, err
-		}
-		resp, err := inst.IngestObservation(ctx, req)
-		return marshalIfNoErr(resp, err)
+		return invokeDecoded(ctx, payload, inst.IngestObservation)
 	case "IngestClaim":
-		var req space.IngestClaimReq
-		if err := decodeRequest(payload, &req); err != nil {
-			return nil, err
-		}
-		resp, err := inst.IngestClaim(ctx, req)
-		return marshalIfNoErr(resp, err)
+		return invokeDecoded(ctx, payload, inst.IngestClaim)
 	case "ApplyMutation":
-		var req space.ApplyMutationReq
-		if err := decodeRequest(payload, &req); err != nil {
-			return nil, err
-		}
-		resp, err := inst.ApplyMutation(ctx, req)
-		return marshalIfNoErr(resp, err)
+		return invokeDecoded(ctx, payload, inst.ApplyMutation)
+	case "AppendObservations":
+		return invokeDecoded(ctx, payload, inst.AppendObservations)
 	case "ReviewPending":
-		var req space.ReviewPendingReq
-		if err := decodeRequest(payload, &req); err != nil {
-			return nil, err
-		}
-		resp, err := inst.ReviewPending(ctx, req)
-		return marshalIfNoErr(resp, err)
+		return invokeDecoded(ctx, payload, inst.ReviewPending)
 	case "RollbackBotBatch":
-		var req space.RollbackBotReq
-		if err := decodeRequest(payload, &req); err != nil {
-			return nil, err
-		}
-		resp, err := inst.RollbackBotBatch(ctx, req)
-		return marshalIfNoErr(resp, err)
+		return invokeDecoded(ctx, payload, inst.RollbackBotBatch)
 	case "QuerySpace":
-		var req space.QuerySpaceReq
-		if err := decodeRequest(payload, &req); err != nil {
-			return nil, err
-		}
-		resp, err := inst.QuerySpace(ctx, req)
-		return marshalIfNoErr(resp, err)
+		return invokeDecoded(ctx, payload, inst.QuerySpace)
+	case "GetObservation":
+		return invokeDecoded(ctx, payload, inst.GetObservation)
 	case "AckOutbox":
 		var req protocol.AckOutboxReq
 		if err := decodeRequest(payload, &req); err != nil {
@@ -1564,6 +1541,19 @@ func invokeSpaceMethod(
 	default:
 		return nil, fmt.Errorf("actorhost: unknown method %q on %s", method, spaceActorType)
 	}
+}
+
+func invokeDecoded[Req any, Resp any](
+	ctx context.Context,
+	payload []byte,
+	call func(context.Context, Req) (Resp, error),
+) ([]byte, error) {
+	var req Req
+	if err := decodeRequest(payload, &req); err != nil {
+		return nil, err
+	}
+	resp, err := call(ctx, req)
+	return marshalIfNoErr(resp, err)
 }
 
 func decodeReminderName(payload []byte) (string, error) {

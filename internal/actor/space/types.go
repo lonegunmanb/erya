@@ -491,6 +491,18 @@ type SpaceDomain struct {
 	// SpawnReceipts maps encoded (process_def_id, spawn_rule_id, trigger_event_id)
 	// to its idempotent trigger receipt, surviving instance termination.
 	SpawnReceipts map[string]SpawnTriggerReceipt `json:"spawn_receipts,omitempty"`
+	// ObservationAppendReceipts maps a caller/space-scoped idempotency key to
+	// the committed or queued result of a dedicated observation append.
+	ObservationAppendReceipts map[string]ObservationAppendReceipt `json:"observation_append_receipts,omitempty"`
+}
+
+// ObservationAppendReceipt records the normalized batch digest and durable
+// result for one dedicated observation append request.
+type ObservationAppendReceipt struct {
+	IdempotencyKey string                   `json:"idempotency_key"`
+	Principal      protocol.CallerPrincipal `json:"principal"`
+	BatchDigest    string                   `json:"batch_digest"`
+	Result         domain.ApplyResult       `json:"result"`
 }
 
 func (d *SpaceDomain) RebuildSchemaIndexes() {
@@ -576,19 +588,20 @@ func isSchemaDependencyPredicate(predicate string) bool {
 
 func (d SpaceDomain) Clone() SpaceDomain {
 	out := SpaceDomain{
-		State:                    d.State.Clone(),
-		EvalSnapCache:            d.EvalSnapCache.Clone(),
-		QueryIndex:               domain.CloneQueryIndex(d.QueryIndex),
-		ObservationMetadata:      cloneMetadataMap(d.ObservationMetadata),
-		ClaimMetadata:            cloneMetadataMap(d.ClaimMetadata),
-		SchemaSubjectIndex:       cloneStringSliceMap(d.SchemaSubjectIndex),
-		SchemaMentionLinkIndex:   cloneStringSliceMap(d.SchemaMentionLinkIndex),
-		SchemaTombstoneIndex:     cloneStringSliceMap(d.SchemaTombstoneIndex),
-		SchemaIndexVersion:       d.SchemaIndexVersion,
-		AncestorOntologies:       CloneOntologyLayers(d.AncestorOntologies),
-		SpawnReservations:        cloneSpawnReservationMap(d.SpawnReservations),
-		ActiveSpawnByBusinessKey: cloneStringMap(d.ActiveSpawnByBusinessKey),
-		SpawnReceipts:            cloneSpawnReceiptMap(d.SpawnReceipts),
+		State:                     d.State.Clone(),
+		EvalSnapCache:             d.EvalSnapCache.Clone(),
+		QueryIndex:                domain.CloneQueryIndex(d.QueryIndex),
+		ObservationMetadata:       cloneMetadataMap(d.ObservationMetadata),
+		ClaimMetadata:             cloneMetadataMap(d.ClaimMetadata),
+		SchemaSubjectIndex:        cloneStringSliceMap(d.SchemaSubjectIndex),
+		SchemaMentionLinkIndex:    cloneStringSliceMap(d.SchemaMentionLinkIndex),
+		SchemaTombstoneIndex:      cloneStringSliceMap(d.SchemaTombstoneIndex),
+		SchemaIndexVersion:        d.SchemaIndexVersion,
+		AncestorOntologies:        CloneOntologyLayers(d.AncestorOntologies),
+		SpawnReservations:         cloneSpawnReservationMap(d.SpawnReservations),
+		ActiveSpawnByBusinessKey:  cloneStringMap(d.ActiveSpawnByBusinessKey),
+		SpawnReceipts:             cloneSpawnReceiptMap(d.SpawnReceipts),
+		ObservationAppendReceipts: cloneObservationAppendReceiptMap(d.ObservationAppendReceipts),
 	}
 	if len(d.LastEvents) > 0 {
 		out.LastEvents = make([]domain.CognitiveEvent, len(d.LastEvents))
@@ -598,6 +611,17 @@ func (d SpaceDomain) Clone() SpaceDomain {
 	}
 	if out.SchemaIndexVersion < schemaIndexVersion {
 		out.RebuildSchemaIndexes()
+	}
+	return out
+}
+
+func cloneObservationAppendReceiptMap(in map[string]ObservationAppendReceipt) map[string]ObservationAppendReceipt {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]ObservationAppendReceipt, len(in))
+	for key, receipt := range in {
+		out[key] = receipt
 	}
 	return out
 }
@@ -700,6 +724,27 @@ type spaceBitemporalLogic interface {
 	IngestObservation(SpaceCtrl, SpaceDomain, IngestObservationReq) (SpaceDomain, error)
 	IngestClaim(SpaceCtrl, SpaceDomain, IngestClaimReq) (SpaceDomain, error)
 	QuerySchemaDependencies(SpaceCtrl, SpaceDomain, QuerySchemaDepsReq) (*QuerySchemaDepsResp, error)
+}
+
+type spaceObservationAppendLogic interface {
+	DecideAppendObservations(
+		SpaceCtrl,
+		SpaceDomain,
+		AppendObservationsReq,
+	) (SpaceDomain, MutOutcome, *ApplyMutationResp, bool, error)
+}
+
+// AppendObservationsReq is the dedicated observation-append request. The
+// idempotency key is scoped to the owning space and verified caller.
+type AppendObservationsReq struct {
+	SpacePath          string                   `json:"space_path"`
+	Catalog            domain.CatalogState      `json:"catalog"`
+	AncestorOntologies []domain.OntologyLayer   `json:"ancestor_ontologies,omitempty"`
+	Principal          protocol.CallerPrincipal `json:"principal"`
+	WriteDiffMaxFacts  int                      `json:"write_diff_max_facts,omitempty"`
+	Summary            string                   `json:"summary"`
+	Mutation           domain.WriteMutation     `json:"mutation"`
+	IdempotencyKey     string                   `json:"idempotency_key"`
 }
 
 type IngestObservationResp struct {
@@ -861,6 +906,123 @@ func (a *SpaceActor) IngestClaim(ctx context.Context, req IngestClaimReq) (*Inge
 	}
 	seq := nextDom.State.Ledger.Claims[req.Claim.ID].Seq
 	return &IngestClaimResp{Accepted: true, Seq: seq}, nil
+}
+
+// AppendObservations is the dedicated observation append path. It persists an
+// idempotency receipt in the same actor turn as the committed revision or
+// queued review item, and replays that receipt without staging new outbox work.
+func (a *SpaceActor) AppendObservations(ctx context.Context, req AppendObservationsReq) (*ApplyMutationResp, error) {
+	owner, err := normalizedActorSpacePath(a.ID())
+	if err != nil {
+		return nil, err
+	}
+	if req.SpacePath, err = resolveActorIngestPath(owner, "request", req.SpacePath); err != nil {
+		return nil, err
+	}
+
+	a.turnMu.Lock()
+	sm := a.GetStateManager()
+	env, err := a.rt.LoadEnvelope(ctx, sm, defaultSpaceCtrl, defaultSpaceDomain) //nolint:tmgocheck // actor turnMu serializes load-mutate-save per actor instance
+	if err != nil {
+		a.turnMu.Unlock()
+		return nil, err
+	}
+	domCopy, err := actorrt.CloneDomain(env.Domain)
+	if err != nil {
+		a.turnMu.Unlock()
+		return nil, err
+	}
+	logic, ok := a.logic.(spaceObservationAppendLogic)
+	if !ok {
+		a.turnMu.Unlock()
+		return nil, fmt.Errorf("space actor logic does not support dedicated observation append")
+	}
+	nextDom, outcome, resp, replayed, err := logic.DecideAppendObservations(env.Control, domCopy, req)
+	if err != nil {
+		discardActorEvalCache(ctx, sm)
+		a.turnMu.Unlock()
+		return nil, err
+	}
+	if outcome == MutRejected {
+		a.turnMu.Unlock()
+		return resp, nil
+	}
+	if replayed {
+		a.turnMu.Unlock()
+		if err := a.flushOutbox(ctx, sm); err != nil {
+			return nil, err
+		}
+		return resp, nil
+	}
+
+	nextCtrl := cloneSpaceCtrl(env.Control)
+	workEnv := env
+	workEnv.Domain = nextDom
+	switch outcome {
+	case MutCommitted:
+		nextCtrl.RevisionEpoch++
+		workEnv.Control = nextCtrl
+		if err := a.rt.StageOutbox(&workEnv, a.ID(), protocol.HandoffBoundary("SPACE_TO_JOURNAL"), "EventJournalActor", "global", "AppendBatch", map[string]any{"rev_epoch": nextCtrl.RevisionEpoch}); err != nil {
+			a.turnMu.Unlock()
+			return nil, err
+		}
+		if err := a.rt.StageOutbox(&workEnv, a.ID(), protocol.HandoffBoundary("SPACE_TO_CATALOG"), "SpaceCatalogActor", "global", "SyncFootprint", map[string]any{"rev_epoch": nextCtrl.RevisionEpoch}); err != nil {
+			a.turnMu.Unlock()
+			return nil, err
+		}
+	case MutQueuedForReview:
+		workEnv.Control = nextCtrl
+		if err := a.rt.StageOutbox(&workEnv, a.ID(), protocol.HandoffBoundary("SPACE_TO_JOURNAL"), "EventJournalActor", "global", "AppendBatch", map[string]any{"pending": "true"}); err != nil {
+			a.turnMu.Unlock()
+			return nil, err
+		}
+	default:
+		a.turnMu.Unlock()
+		return nil, fmt.Errorf("%w: %v", actorrt.ErrUndeclaredOutcome, outcome)
+	}
+	if err := a.rt.SaveAtomic(ctx, sm, a.ID(), "AppendObservations", workEnv); err != nil { //nolint:tmgocheck // actor turnMu serializes load-mutate-save per actor instance
+		a.turnMu.Unlock()
+		return nil, err
+	}
+	a.turnMu.Unlock()
+	if err := a.flushOutbox(ctx, sm); err != nil {
+		return nil, err
+	}
+	return resp, nil
+}
+
+// GetObservationReq requests one persisted observation from a SpaceActor.
+type GetObservationReq struct {
+	ObservationID string `json:"observation_id"`
+}
+
+// GetObservationResp reports whether the observation exists in the space ledger.
+type GetObservationResp struct {
+	Found       bool                `json:"found"`
+	Observation *domain.Observation `json:"observation,omitempty"`
+}
+
+// GetObservation looks up one persisted observation by ID without returning the
+// full RAW_STATE payload over the actor boundary.
+func (a *SpaceActor) GetObservation(ctx context.Context, req GetObservationReq) (*GetObservationResp, error) {
+	observationID := strings.TrimSpace(req.ObservationID)
+	if observationID == "" {
+		return nil, fmt.Errorf("%w: observation id is required", domain.ErrInvalidInput)
+	}
+	a.turnMu.Lock()
+	sm := a.GetStateManager()
+	env, err := a.rt.LoadEnvelope(ctx, sm, defaultSpaceCtrl, defaultSpaceDomain) //nolint:tmgocheck // actor turnMu serializes load-mutate-save per actor instance
+	a.turnMu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	obs, ok := env.Domain.State.Ledger.Observations[observationID]
+	if !ok {
+		return &GetObservationResp{Found: false}, nil
+	}
+	obs.CitesObsIDs = slices.Clone(obs.CitesObsIDs)
+	obs.Timestamps = slices.Clone(obs.Timestamps)
+	return &GetObservationResp{Found: true, Observation: &obs}, nil
 }
 
 func (a *SpaceActor) QuerySchemaDependencies(ctx context.Context, req QuerySchemaDepsReq) (*QuerySchemaDepsResp, error) {

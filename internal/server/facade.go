@@ -331,6 +331,38 @@ func (c *ActorClient) ApplySpaceMutation(
 	return &resp, nil
 }
 
+// AppendObservations dispatches a dedicated observation append with a
+// persisted idempotency receipt to the owning SpaceActor.
+func (c *ActorClient) AppendObservations(
+	ctx context.Context,
+	spacePath string,
+	req space.AppendObservationsReq,
+) (*space.ApplyMutationResp, error) {
+	var resp space.ApplyMutationResp
+	if err := c.invokeActor(ctx, spaceActorType, spacePath, "AppendObservations", req, &resp); err != nil {
+		return nil, err
+	}
+	if resp.Accepted && resp.Result.Outcome == domain.OutcomeCommitted && c.observations != nil {
+		c.observations.recordCommittedMutation(spacePath, req.Mutation, resp.Result.Revision)
+	}
+	return &resp, nil
+}
+
+// GetObservation performs a lightweight direct lookup of one persisted
+// observation from its owning SpaceActor.
+func (c *ActorClient) GetObservation(
+	ctx context.Context,
+	spacePath, observationID string,
+) (*space.GetObservationResp, error) {
+	var resp space.GetObservationResp
+	if err := c.invokeActor(ctx, spaceActorType, spacePath, "GetObservation", space.GetObservationReq{
+		ObservationID: observationID,
+	}, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
 // ReviewPending dispatches a human review decision to a SpaceActor.
 func (c *ActorClient) ReviewPending(
 	ctx context.Context,

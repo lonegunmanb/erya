@@ -214,6 +214,12 @@ func validateObservationPayload(obs Observation) error {
 	return validateEvidenceAuthor(obs.Author, ErrInvalidObservation)
 }
 
+// ValidateObservationPayload exposes the observation invariants for boundary
+// handlers and actor entrypoints so invalid entries cannot be queued or saved.
+func ValidateObservationPayload(obs Observation) error {
+	return validateObservationPayload(obs)
+}
+
 func validateObservationExternalURL(raw string) error {
 	parsed, err := url.Parse(raw)
 	if err != nil {

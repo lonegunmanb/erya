@@ -28,6 +28,10 @@ var delegationRESTAllowlist = []delegationRouteRule{
 	{http.MethodGet, "/api/v1/blobs/{blobID}/meta", collab.DelegationScopeDraftRead},
 	{http.MethodGet, "/api/v1/catalog", collab.DelegationScopeDraftRead},
 	{http.MethodPost, "/api/v1/spaces/query", collab.DelegationScopeDraftRead},
+	{http.MethodPost, "/api/v1/spaces/observations", collab.DelegationScopeObservationWrite},
+	{http.MethodGet, "/api/v1/events/poll", collab.DelegationScopeEventsPoll},
+	{http.MethodGet, "/api/v1/observations/{obsID}", collab.DelegationScopeObservationWrite},
+	{http.MethodGet, "/api/v1/observations/{obsID}", collab.DelegationScopeDraftRead},
 	{http.MethodGet, "/api/v1/search", collab.DelegationScopeDraftRead},
 	{http.MethodGet, "/api/v1/wiki/{entityID}", collab.DelegationScopeDraftRead},
 	{http.MethodPost, "/api/v1/overlays", collab.DelegationScopeDraftWrite},
@@ -98,7 +102,7 @@ func (a *restDelegationAwareAuthenticator) Authenticate(r *http.Request) (protoc
 				Message: "authentication failed",
 			}
 		}
-		if err := authorizeDelegationRESTRoute(r.Method, r.URL.Path, authCtx.Delegation); err != nil {
+		if err := authorizeDelegationRESTRoute(r.Method, delegationRoutePath(r), authCtx.Delegation); err != nil {
 			return protocol.CallerPrincipal{}, &authRejectionError{
 				Status:  http.StatusForbidden,
 				Code:    ErrCodeForbidden,
@@ -142,7 +146,8 @@ func restDelegationRouteGuard(
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !isPureDelegationRequest(r) || isMCPInternalDelegationDispatch(r) || !isAPIv1Path(r.URL.Path) {
+			routePath := delegationRoutePath(r)
+			if !isPureDelegationRequest(r) || isMCPInternalDelegationDispatch(r) || !isAPIv1Path(routePath) {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -152,13 +157,23 @@ func restDelegationRouteGuard(
 				WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "authentication failed")
 				return
 			}
-			if err := authorizeDelegationRESTRoute(r.Method, r.URL.Path, authCtx.Delegation); err != nil {
+			if err := authorizeDelegationRESTRoute(r.Method, routePath, authCtx.Delegation); err != nil {
 				WriteError(w, http.StatusForbidden, ErrCodeForbidden, "delegation credential is not permitted for this route")
 				return
 			}
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+func delegationRoutePath(r *http.Request) string {
+	if r == nil || r.URL == nil {
+		return ""
+	}
+	if r.URL.RawPath != "" {
+		return r.URL.RawPath
+	}
+	return r.URL.Path
 }
 
 func isAPIv1Path(path string) bool {
@@ -182,10 +197,9 @@ func authorizeDelegationRESTRoute(method, path string, cred *collab.DelegationCr
 		if rule.Method != method || !matchRoutePattern(rule.Pattern, path) {
 			continue
 		}
-		if rule.Scope != "" && !cred.HasScope(rule.Scope) {
-			return errDelegationSpaceScope
+		if rule.Scope == "" || cred.HasScope(rule.Scope) {
+			return nil
 		}
-		return nil
 	}
 	return errDelegationSpaceScope
 }
