@@ -18,7 +18,10 @@ const (
 	GapCursorInFuture GapReason = "CURSOR_IN_FUTURE"
 )
 
-const DefaultJournalMaxCapacity = 4096
+const (
+	DefaultJournalMaxCapacity   = 4096
+	MaxJournalPollSpacePrefixes = 64
+)
 
 type JournalRecord struct {
 	Cursor         uint64         `json:"cursor"`
@@ -40,6 +43,7 @@ type JournalPollReq struct {
 	AfterCursor   uint64      `json:"after_cursor"`
 	ExpectedEpoch uint64      `json:"expected_epoch,omitempty"`
 	SpacePrefix   string      `json:"space_prefix,omitempty"`
+	SpacePrefixes []string    `json:"space_prefixes,omitempty"`
 	EventTypes    []EventType `json:"event_types,omitempty"`
 	Limit         int         `json:"limit,omitempty"`
 }
@@ -164,6 +168,10 @@ func PollJournal(
 	req JournalPollReq,
 ) (JournalPollResp, error) {
 	j = normalizeJournalState(j)
+	prefixes, err := normalizeJournalPollPrefixes(req)
+	if err != nil {
+		return JournalPollResp{}, err
+	}
 	allowed, denied, err := AllowedSearchScope(cat, subscriber)
 	if err != nil {
 		return JournalPollResp{}, err
@@ -176,8 +184,36 @@ func PollJournal(
 		limit = 100
 	}
 	resp := JournalPollResp{JournalEpoch: j.JournalEpoch, NextCursor: req.AfterCursor}
-	pollJournalScan(&resp, j, allowed, denied, req, limit)
+	pollJournalScan(&resp, j, allowed, denied, prefixes, req, limit)
 	return resp, nil
+}
+
+func normalizeJournalPollPrefixes(req JournalPollReq) ([]string, error) {
+	raw := make([]string, 0, len(req.SpacePrefixes)+1)
+	if req.SpacePrefix != "" {
+		raw = append(raw, req.SpacePrefix)
+	}
+	raw = append(raw, req.SpacePrefixes...)
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	seen := make(map[string]struct{}, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		norm, err := NormalizeSpacePath(item)
+		if err != nil {
+			return nil, fmt.Errorf("%w: invalid space prefix %q: %w", ErrInvalidJournalConfig, item, err)
+		}
+		if _, duplicate := seen[norm]; duplicate {
+			continue
+		}
+		seen[norm] = struct{}{}
+		out = append(out, norm)
+	}
+	if len(out) > MaxJournalPollSpacePrefixes {
+		return nil, fmt.Errorf("%w: space prefixes exceed maximum of %d", ErrInvalidJournalConfig, MaxJournalPollSpacePrefixes)
+	}
+	return out, nil
 }
 
 func detectJournalGap(j JournalState, req JournalPollReq) (JournalPollResp, bool) {
@@ -212,6 +248,7 @@ func pollJournalScan(
 	resp *JournalPollResp,
 	j JournalState,
 	allowed, denied []string,
+	prefixes []string,
 	req JournalPollReq,
 	limit int,
 ) {
@@ -220,7 +257,7 @@ func pollJournalScan(
 			continue
 		}
 		resp.NextCursor = rec.Cursor
-		if !journalRecordMatches(rec, allowed, denied, req) {
+		if !journalRecordMatches(rec, allowed, denied, prefixes, req) {
 			continue
 		}
 		resp.Records = append(resp.Records, cloneJournalRecord(rec))
@@ -234,18 +271,32 @@ func pollJournalScan(
 func journalRecordMatches(
 	rec JournalRecord,
 	allowed, denied []string,
+	prefixes []string,
 	req JournalPollReq,
 ) bool {
 	if !MatchSearchScope(rec.Event.SpacePath, allowed, denied) {
 		return false
 	}
-	if req.SpacePrefix != "" && !pathWithinPrefix(req.SpacePrefix, rec.Event.SpacePath) {
+	if len(prefixes) > 0 && !journalSpaceMatchesAnyPrefix(rec.Event.SpacePath, prefixes) {
 		return false
 	}
 	if len(req.EventTypes) > 0 && !slices.Contains(req.EventTypes, rec.Event.Type) {
 		return false
 	}
 	return true
+}
+
+func journalSpaceMatchesAnyPrefix(spacePath string, prefixes []string) bool {
+	norm, err := NormalizeSpacePath(spacePath)
+	if err != nil {
+		return false
+	}
+	for _, prefix := range prefixes {
+		if prefix == "/" || norm == prefix || strings.HasPrefix(norm, prefix+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 func cloneCognitiveEvent(ev CognitiveEvent) CognitiveEvent {

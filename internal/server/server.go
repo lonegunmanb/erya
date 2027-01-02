@@ -641,6 +641,7 @@ func alignFormalEventCursor(
 	aligned, err := alignTailOnly(ctx, client, principal, StreamParams{
 		ExpectedEpoch: params.ExpectedEpoch,
 		SpacePrefix:   params.SpacePrefix,
+		SpacePrefixes: params.SpacePrefixes,
 		EventTypes:    params.EventTypes,
 		Limit:         1,
 		TailOnly:      true,
@@ -666,6 +667,7 @@ func pollFormalEventUpdate(
 		AfterCursor:   cursor,
 		ExpectedEpoch: epoch,
 		SpacePrefix:   params.SpacePrefix,
+		SpacePrefixes: params.SpacePrefixes,
 		EventTypes:    params.EventTypes,
 		Limit:         1,
 	}

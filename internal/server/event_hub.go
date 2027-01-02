@@ -56,6 +56,7 @@ type StreamParams struct {
 	AfterCursor   uint64
 	ExpectedEpoch uint64
 	SpacePrefix   string
+	SpacePrefixes []string
 	EventTypes    []domain.EventType
 	Limit         int
 	TailOnly      bool
@@ -75,8 +76,13 @@ func ParseStreamParams(r *http.Request) (StreamParams, error) {
 	if params.ExpectedEpoch, err = parseUintParam(query.Get("expected_epoch")); err != nil {
 		return StreamParams{}, fmt.Errorf("invalid expected_epoch: %w", err)
 	}
-	if err := parseSpaceParam(query.Get("space"), &params); err != nil {
+	prefixes, err := parseSpacePrefixes(query)
+	if err != nil {
 		return StreamParams{}, err
+	}
+	params.SpacePrefixes = prefixes
+	if len(prefixes) > 0 {
+		params.SpacePrefix = prefixes[0]
 	}
 	if params.Limit, err = parseLimitParam(query.Get("limit")); err != nil {
 		return StreamParams{}, err
@@ -93,16 +99,63 @@ func ParseStreamParams(r *http.Request) (StreamParams, error) {
 	return params, nil
 }
 
-func parseSpaceParam(raw string, params *StreamParams) error {
-	if raw == "" {
+func parseSpacePrefixes(query url.Values) ([]string, error) {
+	type prefixEntry struct {
+		raw       string
+		allowList bool
+	}
+	entries := make([]prefixEntry, 0, 1+len(query["space_prefix"])+len(query["space_prefixes"]))
+	if space := query.Get("space"); space != "" {
+		entries = append(entries, prefixEntry{raw: space})
+	}
+	for _, raw := range query["space_prefix"] {
+		entries = append(entries, prefixEntry{raw: raw, allowList: true})
+	}
+	for _, raw := range query["space_prefixes"] {
+		entries = append(entries, prefixEntry{raw: raw, allowList: true})
+	}
+	seen := make(map[string]struct{}, len(entries))
+	out := make([]string, 0, len(entries))
+	add := func(raw string) error {
+		norm, err := domain.NormalizeSpacePath(raw)
+		if err != nil {
+			return fmt.Errorf("%w: invalid space prefix %q: %w", domain.ErrInvalidJournalConfig, raw, err)
+		}
+		if _, duplicate := seen[norm]; duplicate {
+			return nil
+		}
+		seen[norm] = struct{}{}
+		out = append(out, norm)
 		return nil
 	}
-	norm, err := domain.NormalizeSpacePath(raw)
-	if err != nil {
-		return fmt.Errorf("invalid space: %w", err)
+	for _, entry := range entries {
+		if !entry.allowList {
+			if err := add(entry.raw); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if strings.TrimSpace(entry.raw) == "" {
+			continue
+		}
+		for _, part := range strings.Split(entry.raw, ",") {
+			part = strings.TrimSpace(part)
+			if part == "" {
+				return nil, fmt.Errorf("%w: empty space prefix in %q", domain.ErrInvalidJournalConfig, entry.raw)
+			}
+			if err := add(part); err != nil {
+				return nil, err
+			}
+		}
 	}
-	params.SpacePrefix = norm
-	return nil
+	if len(out) == 0 {
+		return nil, nil
+	}
+	if len(out) > domain.MaxJournalPollSpacePrefixes {
+		return nil, fmt.Errorf("%w: space prefixes exceed maximum of %d",
+			domain.ErrInvalidJournalConfig, domain.MaxJournalPollSpacePrefixes)
+	}
+	return out, nil
 }
 
 func parseEventTypes(raw string) []domain.EventType {
@@ -198,6 +251,7 @@ func (s *eventStreamState) poll(ctx context.Context) ([]StreamFrame, bool, error
 			AfterCursor:   s.cursor,
 			ExpectedEpoch: s.epoch,
 			SpacePrefix:   s.params.SpacePrefix,
+			SpacePrefixes: s.params.SpacePrefixes,
 			EventTypes:    s.params.EventTypes,
 			Limit:         s.params.Limit,
 		},
@@ -478,6 +532,8 @@ func (h *draftCollabHandlers) handleDraftWebSocketWithAwareness(
 	if !ok {
 		return
 	}
+	sub := h.hub.subscribe(authCtx, boundDraftID)
+	defer h.hub.unsubscribe(sub)
 	acceptReq := websocketAcceptRequest(r, scheme, host)
 	conn, err := websocket.Accept(w, acceptReq, nil)
 	if err != nil {
@@ -495,9 +551,6 @@ func (h *draftCollabHandlers) handleDraftWebSocketWithAwareness(
 		defer writeMu.Unlock()
 		return conn.Write(ctx, websocket.MessageText, payload) //nolint:tmgocheck // writeMu serializes concurrent websocket frame writes on this connection
 	}
-
-	sub := h.hub.subscribe(authCtx, boundDraftID)
-	defer h.hub.unsubscribe(sub)
 
 	doneRead := make(chan struct{})
 	go func() {

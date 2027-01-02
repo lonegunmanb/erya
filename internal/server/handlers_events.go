@@ -3,6 +3,7 @@ package server
 import (
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -46,6 +47,7 @@ func (s *eventServer) handlePoll(w http.ResponseWriter, r *http.Request) {
 			AfterCursor:   params.AfterCursor,
 			ExpectedEpoch: params.ExpectedEpoch,
 			SpacePrefix:   params.SpacePrefix,
+			SpacePrefixes: params.SpacePrefixes,
 			EventTypes:    params.EventTypes,
 			Limit:         params.Limit,
 		},
@@ -164,6 +166,10 @@ func parseStreamParamsOrFail(w http.ResponseWriter, r *http.Request) (StreamPara
 }
 
 func writeEventTransportError(w http.ResponseWriter, err error) {
+	if errors.Is(err, domain.ErrInvalidJournalConfig) || errors.Is(err, domain.ErrInvalidSpacePath) {
+		WriteError(w, http.StatusBadRequest, "INVALID_INPUT", "invalid query parameters")
+		return
+	}
 	if err != nil {
 		writeInternalError(w)
 	}

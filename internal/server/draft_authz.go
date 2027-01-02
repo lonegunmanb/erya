@@ -1059,6 +1059,8 @@ func (h *draftAuthzHandlers) handleDraftWebSocket(w http.ResponseWriter, r *http
 	if !ok {
 		return
 	}
+	sub := h.hub.subscribe(authCtx, draftID)
+	defer h.hub.unsubscribe(sub)
 	acceptReq := websocketAcceptRequest(r, scheme, host)
 	conn, err := websocket.Accept(w, acceptReq, nil)
 	if err != nil {
@@ -1066,8 +1068,6 @@ func (h *draftAuthzHandlers) handleDraftWebSocket(w http.ResponseWriter, r *http
 	}
 	defer func() { _ = conn.CloseNow() }()
 	wsCtx := conn.CloseRead(r.Context())
-	sub := h.hub.subscribe(authCtx, draftID)
-	defer h.hub.unsubscribe(sub)
 	h.deliverDraftNotifications(wsCtx, sub, func(ctx context.Context, payload []byte) error {
 		return conn.Write(ctx, websocket.MessageText, payload)
 	})

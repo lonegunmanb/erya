@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -579,6 +580,57 @@ func TestEventJournalActor_Adversarial(t *testing.T) {
 		if fast.Result.Records[0].Cursor != 3 || fast.Result.Records[1].Cursor != 4 {
 			t.Fatalf("fast poll cursors = %d,%d, want 3,4",
 				fast.Result.Records[0].Cursor, fast.Result.Records[1].Cursor)
+		}
+	})
+
+	t.Run("multi_prefix_poll_flows_through_actor_with_bounds", func(t *testing.T) {
+		t.Parallel()
+		ctx := context.Background()
+		admin := journalTestUser("user:admin")
+		cat := journalMustBootstrap(t, admin.IdentityID)
+		h := newJournalHarness(32)
+		act := h.GetOrActivate("global")
+		_, err := act.AppendBatch(ctx, journal.AppendBatchReq{
+			MessageID: "multi-prefix-actor",
+			Events: []domain.CognitiveEvent{
+				journalTestEvent("/sales", "sales-1"),
+				journalTestEvent("/support", "support-1"),
+				journalTestEvent("/other", "other-1"),
+			},
+		})
+		if err != nil {
+			t.Fatalf("AppendBatch: %v", err)
+		}
+		poll, err := act.PollEvents(ctx, journal.PollEventsReq{
+			CatalogSnapshot: cat,
+			Subscriber:      admin,
+			Poll: domain.JournalPollReq{
+				SpacePrefixes: []string{"/sales", "/support", "/sales"},
+				Limit:         100,
+			},
+		})
+		if err != nil {
+			t.Fatalf("PollEvents multi-prefix: %v", err)
+		}
+		if poll.Result.GapDetected || len(poll.Result.Records) != 2 || poll.Result.NextCursor != 3 {
+			t.Fatalf("multi-prefix actor poll = %+v, want 2 records next=3", poll.Result)
+		}
+		if poll.Result.Records[0].Event.SpacePath != "/sales" ||
+			poll.Result.Records[1].Event.SpacePath != "/support" {
+			t.Fatalf("multi-prefix actor records = %+v", poll.Result.Records)
+		}
+
+		tooMany := make([]string, 65)
+		for i := range tooMany {
+			tooMany[i] = fmt.Sprintf("/p%02d", i)
+		}
+		_, err = act.PollEvents(ctx, journal.PollEventsReq{
+			CatalogSnapshot: cat,
+			Subscriber:      admin,
+			Poll:            domain.JournalPollReq{SpacePrefixes: tooMany},
+		})
+		if !errors.Is(err, domain.ErrInvalidJournalConfig) {
+			t.Fatalf("65 prefixes actor error = %v, want ErrInvalidJournalConfig", err)
 		}
 	})
 }
