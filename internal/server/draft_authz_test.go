@@ -854,25 +854,38 @@ func TestDraftAuthz_Adversarial(t *testing.T) {
 			t.Fatalf("wiki:publish bypassed review-required gate: %+v", pubResp)
 		}
 
-		// Ban agent self-issuance / sub-delegation (both unbonded and delegated agents).
-		for _, hdr := range []map[string]string{
-			agentDelegationHeaders("agent:bot", ""),
-			writeOnlyHdr,
-		} {
-			st, _ = f.do(t, http.MethodPost, "/api/v1/auth/delegations", hdr, server.DelegationCreateReq{
-				AgentID: "agent:impostor", Scopes: []collab.DelegationScope{collab.DelegationScopeDraftRead}, DraftID: draftA.DraftID,
-			})
-			if st != http.StatusForbidden {
-				t.Fatalf("agent delegation create status = %d, want 403", st)
-			}
-			st, _ = f.do(t, http.MethodGet, "/api/v1/auth/delegations", hdr, nil)
-			if st != http.StatusForbidden {
-				t.Fatalf("agent delegation list status = %d, want 403", st)
-			}
-			st, _ = f.do(t, http.MethodDelete, "/api/v1/auth/delegations/"+writeOnly.Credential.DelegationID, hdr, nil)
-			if st != http.StatusForbidden {
-				t.Fatalf("agent delegation revoke status = %d, want 403", st)
-			}
+		// Unbonded agents may not mint, list, or revoke delegations.
+		unbondedHdr := agentDelegationHeaders("agent:bot", "")
+		st, _ = f.do(t, http.MethodPost, "/api/v1/auth/delegations", unbondedHdr, server.DelegationCreateReq{
+			AgentID: "agent:impostor", Scopes: []collab.DelegationScope{collab.DelegationScopeDraftRead}, DraftID: draftA.DraftID,
+		})
+		if st != http.StatusForbidden {
+			t.Fatalf("unbonded agent delegation create status = %d, want 403", st)
+		}
+		st, _ = f.do(t, http.MethodGet, "/api/v1/auth/delegations", unbondedHdr, nil)
+		if st != http.StatusForbidden {
+			t.Fatalf("unbonded agent delegation list status = %d, want 403", st)
+		}
+		st, _ = f.do(t, http.MethodDelete, "/api/v1/auth/delegations/"+writeOnly.Credential.DelegationID, unbondedHdr, nil)
+		if st != http.StatusForbidden {
+			t.Fatalf("unbonded agent delegation revoke status = %d, want 403", st)
+		}
+
+		// A delegated agent may derive only an attenuated child (Issue #9); this
+		// draft-pin-only request fails attenuation, and list/delete stay forbidden.
+		st, _ = f.do(t, http.MethodPost, "/api/v1/auth/delegations", writeOnlyHdr, server.DelegationCreateReq{
+			AgentID: "agent:impostor", Scopes: []collab.DelegationScope{collab.DelegationScopeDraftRead}, DraftID: draftA.DraftID,
+		})
+		if st != http.StatusBadRequest {
+			t.Fatalf("delegated agent attenuated child status = %d, want 400", st)
+		}
+		st, _ = f.do(t, http.MethodGet, "/api/v1/auth/delegations", writeOnlyHdr, nil)
+		if st != http.StatusForbidden {
+			t.Fatalf("delegated agent delegation list status = %d, want 403", st)
+		}
+		st, _ = f.do(t, http.MethodDelete, "/api/v1/auth/delegations/"+writeOnly.Credential.DelegationID, writeOnlyHdr, nil)
+		if st != http.StatusForbidden {
+			t.Fatalf("delegated agent legacy delete revoke status = %d, want 403", st)
 		}
 
 		// Stolen token presented by another agent -> 403.

@@ -51,70 +51,76 @@ const (
 	serverIndexerBackoffInitial = 100 * time.Millisecond
 	serverIndexerBackoffMax     = 5 * time.Second
 
-	envServerListen            = "ERYA_LISTEN"
-	envServerAllowNonLoopback  = "ERYA_ALLOW_NON_LOOPBACK"
-	envServerAllowUnauthRemote = "ERYA_ALLOW_UNAUTHENTICATED_REMOTE"
-	envServerAuthToken         = "ERYA_SERVER_AUTH_TOKEN" //nolint:gosec // Environment variable name, not a credential value.
-	envServerInMemory          = "ERYA_IN_MEMORY"
-	envServerStateDir          = "ERYA_STATE_DIR"
-	envServerStore             = "ERYA_STORE"
-	envServerPostgresDSN       = "ERYA_POSTGRES_DSN"
-	envServerAutoMigrate       = "ERYA_AUTO_MIGRATE"
-	envServerBootstrapAdmin    = "ERYA_BOOTSTRAP_ADMIN"
-	envServerSearchDB          = "ERYA_SEARCH_DB"
-	envServerDisableSearch     = "ERYA_DISABLE_SEARCH"
-	envServerEventPoll         = "ERYA_EVENT_POLL_INTERVAL"
-	envServerSearchPoll        = "ERYA_SEARCH_POLL_INTERVAL"
-	envServerDaprdBin          = "ERYA_DAPRD_BIN"
-	envServerSchedulerBin      = "ERYA_SCHEDULER_BIN"
-	envServerTLSCert           = "ERYA_SERVER_TLS_CERT"
-	envServerTLSKey            = "ERYA_SERVER_TLS_KEY"
-	envServerPublicOrigin      = "ERYA_SERVER_PUBLIC_ORIGIN"
-	envServerTrustedProxies    = "ERYA_SERVER_TRUSTED_PROXIES"
-	envServerNibEndpoint       = "ERYA_NIB_ENDPOINT"
-	envServerNibToken          = "ERYA_NIB_TOKEN" //nolint:gosec // Environment variable name, not a credential value.
-	envServerDisableNib        = "ERYA_DISABLE_NIB"
-	envServerAdvertisedAddress = "ERYA_ADVERTISED_ADDRESS"
-	envServerHarnessBin        = "ERYA_INGEST_HARNESS_BIN"
-	envServerHarnessWorkDir    = "ERYA_INGEST_HARNESS_WORKDIR"
-	envServerHarnessModel      = "ERYA_INGEST_HARNESS_MODEL"
-	envServerHarnessProfile    = "ERYA_INGEST_HARNESS_PROFILE"
-	envServerHarnessPermMode   = "ERYA_INGEST_HARNESS_PERMISSION_MODE"
+	envServerListen                        = "ERYA_LISTEN"
+	envServerAllowNonLoopback              = "ERYA_ALLOW_NON_LOOPBACK"
+	envServerAllowUnauthRemote             = "ERYA_ALLOW_UNAUTHENTICATED_REMOTE"
+	envServerAuthToken                     = "ERYA_SERVER_AUTH_TOKEN" //nolint:gosec // Environment variable name, not a credential value.
+	envServerInMemory                      = "ERYA_IN_MEMORY"
+	envServerStateDir                      = "ERYA_STATE_DIR"
+	envServerStore                         = "ERYA_STORE"
+	envServerPostgresDSN                   = "ERYA_POSTGRES_DSN"
+	envServerAutoMigrate                   = "ERYA_AUTO_MIGRATE"
+	envServerBootstrapAdmin                = "ERYA_BOOTSTRAP_ADMIN"
+	envServerSearchDB                      = "ERYA_SEARCH_DB"
+	envServerDisableSearch                 = "ERYA_DISABLE_SEARCH"
+	envServerEventPoll                     = "ERYA_EVENT_POLL_INTERVAL"
+	envServerSearchPoll                    = "ERYA_SEARCH_POLL_INTERVAL"
+	envServerDaprdBin                      = "ERYA_DAPRD_BIN"
+	envServerSchedulerBin                  = "ERYA_SCHEDULER_BIN"
+	envServerTLSCert                       = "ERYA_SERVER_TLS_CERT"
+	envServerTLSKey                        = "ERYA_SERVER_TLS_KEY"
+	envServerPublicOrigin                  = "ERYA_SERVER_PUBLIC_ORIGIN"
+	envServerTrustedProxies                = "ERYA_SERVER_TRUSTED_PROXIES"
+	envServerTrustedServicePrincipals      = "ERYA_SERVER_TRUSTED_SERVICE_PRINCIPALS"
+	envServerMaxServiceDelegationTTL       = "ERYA_SERVER_MAX_SERVICE_DELEGATION_TTL"
+	envServerServiceDelegationScopeCeiling = "ERYA_SERVER_SERVICE_DELEGATION_SCOPE_CEILING"
+	envServerNibEndpoint                   = "ERYA_NIB_ENDPOINT"
+	envServerNibToken                      = "ERYA_NIB_TOKEN" //nolint:gosec // Environment variable name, not a credential value.
+	envServerDisableNib                    = "ERYA_DISABLE_NIB"
+	envServerAdvertisedAddress             = "ERYA_ADVERTISED_ADDRESS"
+	envServerHarnessBin                    = "ERYA_INGEST_HARNESS_BIN"
+	envServerHarnessWorkDir                = "ERYA_INGEST_HARNESS_WORKDIR"
+	envServerHarnessModel                  = "ERYA_INGEST_HARNESS_MODEL"
+	envServerHarnessProfile                = "ERYA_INGEST_HARNESS_PROFILE"
+	envServerHarnessPermMode               = "ERYA_INGEST_HARNESS_PERMISSION_MODE"
 )
 
 var startDaprActorHost = actorhost.StartDaprActorHost
 
 type serverOptions struct {
-	ListenAddr                 string
-	AllowNonLoopback           bool
-	AllowUnauthenticatedRemote bool
-	AuthToken                  string
-	InMemory                   bool
-	StateDir                   string
-	Store                      string
-	PostgresDSN                string
-	AutoMigrate                bool
-	BootstrapAdmin             string
-	SearchDB                   string
-	DisableSearch              bool
-	EventPollInterval          time.Duration
-	SearchPollInterval         time.Duration
-	DaprdBin                   string
-	SchedulerBin               string
-	TLSCert                    string
-	TLSKey                     string
-	PublicOrigin               string
-	TrustedProxies             []string
-	NibEndpoint                string
-	NibToken                   string
-	DisableNib                 bool
-	DisableNibExplicit         bool
-	AdvertisedAddress          string
-	HarnessBin                 string
-	HarnessWorkDir             string
-	HarnessModel               string
-	HarnessProfile             string
-	HarnessPermissionMode      string
+	ListenAddr                    string
+	AllowNonLoopback              bool
+	AllowUnauthenticatedRemote    bool
+	AuthToken                     string
+	InMemory                      bool
+	StateDir                      string
+	Store                         string
+	PostgresDSN                   string
+	AutoMigrate                   bool
+	BootstrapAdmin                string
+	SearchDB                      string
+	DisableSearch                 bool
+	EventPollInterval             time.Duration
+	SearchPollInterval            time.Duration
+	DaprdBin                      string
+	SchedulerBin                  string
+	TLSCert                       string
+	TLSKey                        string
+	PublicOrigin                  string
+	TrustedProxies                []string
+	TrustedServicePrincipals      []string
+	MaxServiceDelegationTTL       time.Duration
+	ServiceDelegationScopeCeiling []collab.DelegationScope
+	NibEndpoint                   string
+	NibToken                      string
+	DisableNib                    bool
+	DisableNibExplicit            bool
+	AdvertisedAddress             string
+	HarnessBin                    string
+	HarnessWorkDir                string
+	HarnessModel                  string
+	HarnessProfile                string
+	HarnessPermissionMode         string
 }
 
 func newServerCmd(rt *Runtime) *cobra.Command {
@@ -156,6 +162,9 @@ func registerServerFlags(cmd *cobra.Command) {
 	flags.String("tls-key", "", "TLS private key PEM path for serving HTTPS (env ERYA_SERVER_TLS_KEY)")
 	flags.String("public-origin", "", "canonical browser-facing origin, e.g. https://erya.example (env ERYA_SERVER_PUBLIC_ORIGIN)")
 	flags.StringSlice("trusted-proxy", nil, "trusted reverse-proxy IP/CIDR or loopback (repeatable; env ERYA_SERVER_TRUSTED_PROXIES)")
+	flags.StringSlice("trusted-service-principal", nil, "trusted AGENT identity allowed to mint short-lived delegations on behalf of users (repeatable; env ERYA_SERVER_TRUSTED_SERVICE_PRINCIPALS)")
+	flags.Duration("max-service-delegation-ttl", server.DefaultMaxServiceDelegationTTL, "maximum lifetime for service-principal-minted root delegations (env ERYA_SERVER_MAX_SERVICE_DELEGATION_TTL)")
+	flags.StringSlice("service-delegation-scope-ceiling", nil, "scopes a trusted service principal may mint, e.g. events:poll,draft:read (default: all non-publishing scopes; env ERYA_SERVER_SERVICE_DELEGATION_SCOPE_CEILING)")
 	flags.String("nib-endpoint", "", "shared nib server base URL; omit for embedded mode (env ERYA_NIB_ENDPOINT)")
 	flags.String("nib-token", "", "bearer token for --nib-endpoint (env ERYA_NIB_TOKEN)")
 	flags.Bool("disable-nib", false, "disable the nib ingest dispatcher (env ERYA_DISABLE_NIB)")
@@ -167,8 +176,8 @@ func registerServerFlags(cmd *cobra.Command) {
 	flags.String("ingest-harness-permission-mode", "", "permission mode passed to the ingest harness (env ERYA_INGEST_HARNESS_PERMISSION_MODE)")
 }
 
-func resolveServerOptions(cmd *cobra.Command, envLookup func(string) string) (serverOptions, error) {
-	opts := serverOptions{
+func resolveServerBaseOptions(cmd *cobra.Command, envLookup func(string) string) serverOptions {
+	return serverOptions{
 		ListenAddr:     resolveString(cmd, envLookup, "listen", envServerListen, serverDefaultListenAddr),
 		AuthToken:      resolveString(cmd, envLookup, "auth-token", envServerAuthToken, ""),
 		StateDir:       resolveString(cmd, envLookup, "state-dir", envServerStateDir, serverDefaultStateDir),
@@ -200,11 +209,36 @@ func resolveServerOptions(cmd *cobra.Command, envLookup func(string) string) (se
 			cmd, envLookup, "ingest-harness-permission-mode", envServerHarnessPermMode, "",
 		),
 	}
+}
+
+func resolveServerDelegationOptions(
+	cmd *cobra.Command,
+	envLookup func(string) string,
+) ([]string, []collab.DelegationScope, error) {
+	principals, err := resolveServerTrustedServicePrincipals(cmd, envLookup)
+	if err != nil {
+		return nil, nil, err
+	}
+	scopes, err := resolveServerServiceDelegationScopes(cmd, envLookup)
+	if err != nil {
+		return nil, nil, err
+	}
+	return principals, scopes, nil
+}
+
+func resolveServerOptions(cmd *cobra.Command, envLookup func(string) string) (serverOptions, error) {
+	opts := resolveServerBaseOptions(cmd, envLookup)
 	trustedProxies, err := resolveServerTrustedProxies(cmd, envLookup)
 	if err != nil {
 		return serverOptions{}, err
 	}
 	opts.TrustedProxies = trustedProxies
+	trustedServicePrincipals, delegationScopes, err := resolveServerDelegationOptions(cmd, envLookup)
+	if err != nil {
+		return serverOptions{}, err
+	}
+	opts.TrustedServicePrincipals = trustedServicePrincipals
+	opts.ServiceDelegationScopeCeiling = delegationScopes
 	boolOptions := []struct {
 		flag, env string
 		dst       *bool
@@ -233,6 +267,7 @@ func resolveServerOptions(cmd *cobra.Command, envLookup func(string) string) (se
 	}{
 		{"event-poll-interval", envServerEventPoll, &opts.EventPollInterval, serverDefaultEventPoll},
 		{"search-poll-interval", envServerSearchPoll, &opts.SearchPollInterval, serverDefaultSearchPoll},
+		{"max-service-delegation-ttl", envServerMaxServiceDelegationTTL, &opts.MaxServiceDelegationTTL, server.DefaultMaxServiceDelegationTTL},
 	}
 	for _, item := range durationOptions {
 		value, err := resolveServerDuration(cmd, envLookup, item.flag, item.env, item.def)
@@ -261,6 +296,65 @@ func resolveServerTrustedProxies(cmd *cobra.Command, envLookup func(string) stri
 		}
 	}
 	return nil, nil
+}
+
+func resolveServerTrustedServicePrincipals(
+	cmd *cobra.Command,
+	envLookup func(string) string,
+) ([]string, error) {
+	var raw []string
+	if flagChanged(cmd, "trusted-service-principal") {
+		values, err := cmd.Flags().GetStringSlice("trusted-service-principal")
+		if err != nil {
+			return nil, usageError("invalid --trusted-service-principal value")
+		}
+		raw = values
+	} else if envLookup != nil {
+		if value := envLookup(envServerTrustedServicePrincipals); strings.TrimSpace(value) != "" {
+			raw = strings.Split(value, ",")
+		}
+	}
+	normalized, err := server.NormalizeTrustedServicePrincipals(raw)
+	if err != nil {
+		return nil, usageError("%s", err.Error())
+	}
+	return normalized, nil
+}
+
+func resolveServerServiceDelegationScopes(
+	cmd *cobra.Command,
+	envLookup func(string) string,
+) ([]collab.DelegationScope, error) {
+	var raw []string
+	if flagChanged(cmd, "service-delegation-scope-ceiling") {
+		values, err := cmd.Flags().GetStringSlice("service-delegation-scope-ceiling")
+		if err != nil {
+			return nil, usageError("invalid --service-delegation-scope-ceiling value")
+		}
+		raw = values
+	} else if envLookup != nil {
+		if value := envLookup(envServerServiceDelegationScopeCeiling); strings.TrimSpace(value) != "" {
+			raw = strings.Split(value, ",")
+		}
+	}
+	out := make([]collab.DelegationScope, 0, len(raw))
+	seen := make(map[collab.DelegationScope]struct{}, len(raw))
+	for _, entry := range raw {
+		trimmed := strings.TrimSpace(entry)
+		if trimmed == "" {
+			continue
+		}
+		scope := collab.DelegationScope(trimmed)
+		if !scope.Valid() {
+			return nil, usageError("invalid service-delegation-scope-ceiling %q", trimmed)
+		}
+		if _, duplicate := seen[scope]; duplicate {
+			continue
+		}
+		seen[scope] = struct{}{}
+		out = append(out, scope)
+	}
+	return out, nil
 }
 
 func normalizeTrustedProxies(values []string) []string {
@@ -328,6 +422,9 @@ func resolveServerDuration(
 }
 
 func validateServerOptions(opts serverOptions) error {
+	if opts.MaxServiceDelegationTTL <= 0 {
+		return usageError("max-service-delegation-ttl must be greater than 0")
+	}
 	if err := validateListenPolicy(opts); err != nil {
 		return err
 	}
@@ -1167,18 +1264,21 @@ func (inst *serverInstance) buildHandler(
 		generation = backendGenerationForStore(inst.opts.Store, stateDir)
 	}
 	serverOpts := server.Options{
-		EventPollInterval: inst.opts.EventPollInterval,
-		SearchBackend:     backend,
-		BlobStore:         inst.blobStore,
-		CollabStore:       inst.collabStore,
-		IngestDispatcher:  inst.ingestDispatcher,
-		PublicOrigin:      inst.opts.PublicOrigin,
-		TrustedProxies:    inst.opts.TrustedProxies,
-		StateDir:          stateDir,
-		BootstrapAdmin:    inst.opts.BootstrapAdmin,
-		BackendID:         backendID,
-		BackendGeneration: generation,
-		EphemeralBackend:  inst.opts.InMemory,
+		EventPollInterval:             inst.opts.EventPollInterval,
+		SearchBackend:                 backend,
+		BlobStore:                     inst.blobStore,
+		CollabStore:                   inst.collabStore,
+		IngestDispatcher:              inst.ingestDispatcher,
+		PublicOrigin:                  inst.opts.PublicOrigin,
+		TrustedProxies:                inst.opts.TrustedProxies,
+		TrustedServicePrincipals:      inst.opts.TrustedServicePrincipals,
+		MaxServiceDelegationTTL:       inst.opts.MaxServiceDelegationTTL,
+		ServiceDelegationScopeCeiling: inst.opts.ServiceDelegationScopeCeiling,
+		StateDir:                      stateDir,
+		BootstrapAdmin:                inst.opts.BootstrapAdmin,
+		BackendID:                     backendID,
+		BackendGeneration:             generation,
+		EphemeralBackend:              inst.opts.InMemory,
 	}
 	if inst.opts.AuthToken != "" {
 		serverOpts.Authenticator = NewBearerTokenAuthenticator(inst.opts.AuthToken)

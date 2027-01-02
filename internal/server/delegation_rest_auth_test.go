@@ -117,6 +117,12 @@ func (f *delegationRESTFixture) advanceClock(d time.Duration) {
 	f.clockMu.Unlock()
 }
 
+func (f *delegationRESTFixture) now() time.Time {
+	f.clockMu.Lock()
+	defer f.clockMu.Unlock()
+	return f.clockNow
+}
+
 func newDelegationRESTFixture(t *testing.T) *delegationRESTFixture {
 	t.Helper()
 	return newDelegationRESTFixtureWithSearch(t, emptyDelegationSearchBackend{})
@@ -125,6 +131,15 @@ func newDelegationRESTFixture(t *testing.T) *delegationRESTFixture {
 func newDelegationRESTFixtureWithSearch(
 	t *testing.T,
 	searchBackend search.ProjectionBackend,
+) *delegationRESTFixture {
+	t.Helper()
+	return newDelegationRESTFixtureWithOptions(t, searchBackend, nil)
+}
+
+func newDelegationRESTFixtureWithOptions(
+	t *testing.T,
+	searchBackend search.ProjectionBackend,
+	configure func(*server.Options),
 ) *delegationRESTFixture {
 	t.Helper()
 	dbPath := filepath.Join(t.TempDir(), "delegation_rest.db")
@@ -158,7 +173,7 @@ func newDelegationRESTFixtureWithSearch(
 		_ = cluster.WaitOutboxDrained(testOutboxDrainTimeout)
 		_ = cluster.Close()
 	})
-	srv, err := server.NewServer(cluster.Invoker(), server.Options{
+	opts := server.Options{
 		CollabStore:     store,
 		OverlayStore:    overlayStoreFrom(store),
 		DelegationStore: f.delegations,
@@ -169,7 +184,11 @@ func newDelegationRESTFixtureWithSearch(
 			defer f.clockMu.Unlock()
 			return f.clockNow
 		},
-	})
+	}
+	if configure != nil {
+		configure(&opts)
+	}
+	srv, err := server.NewServer(cluster.Invoker(), opts)
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
 	}
@@ -515,7 +534,7 @@ func TestDelegationRestAuth_BlocksDangerousRoutes(t *testing.T) {
 		{"ingest_items_collision", http.MethodGet, "/api/v1/overlays/ingest/items", nil},
 		{"spaces_grants", http.MethodPut, "/api/v1/spaces/grants", map[string]any{}},
 		{"spaces_mode", http.MethodPut, "/api/v1/spaces/mode", map[string]any{}},
-		{"auth_delegations", http.MethodPost, "/api/v1/auth/delegations", map[string]any{}},
+		{"auth_delegations_delete", http.MethodDelete, "/api/v1/auth/delegations/" + issued.Credential.DelegationID, nil},
 		{"auth_delegations_get", http.MethodGet, "/api/v1/auth/delegations", nil},
 		{"wiki_put", http.MethodPut, "/api/v1/wiki/" + f.salesEntity, map[string]any{}},
 		{"overlay_list", http.MethodGet, "/api/v1/overlays", nil},

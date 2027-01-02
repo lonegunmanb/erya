@@ -23,6 +23,8 @@ type delegationRouteRule struct {
 }
 
 var delegationRESTAllowlist = []delegationRouteRule{
+	{http.MethodPost, "/api/v1/auth/delegations", ""},
+	{http.MethodPost, "/api/v1/auth/delegations/{delegationID}/revoke", ""},
 	{http.MethodPost, "/api/v1/blobs", collab.DelegationScopeDraftWrite},
 	{http.MethodGet, "/api/v1/blobs/{blobID}", collab.DelegationScopeDraftRead},
 	{http.MethodGet, "/api/v1/blobs/{blobID}/meta", collab.DelegationScopeDraftRead},
@@ -48,6 +50,8 @@ var delegationRESTAllowlist = []delegationRouteRule{
 }
 
 var delegationDraftAllowlist = []delegationRouteRule{
+	{http.MethodPost, "/api/v1/auth/delegations", ""},
+	{http.MethodPost, "/api/v1/auth/delegations/{delegationID}/revoke", ""},
 	{http.MethodGet, "/api/v1/drafts", ""},
 	{http.MethodGet, "/api/v1/drafts/{draftID}", ""},
 	{http.MethodPut, "/api/v1/drafts", ""},

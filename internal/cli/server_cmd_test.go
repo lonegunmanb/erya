@@ -651,6 +651,130 @@ func TestServerCmd_InvalidListenAddress_ReturnsExitUsage(t *testing.T) {
 	serverAssertUsage(t, []string{"--listen", "not-a-host-port"})
 }
 
+func TestServerCmd_ServiceDelegationOptionsFlagsAndEnv(t *testing.T) {
+	assertStrings := func(t *testing.T, label string, got, want []string) {
+		t.Helper()
+		if len(got) != len(want) {
+			t.Fatalf("%s = %v, want %v", label, got, want)
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("%s = %v, want %v", label, got, want)
+			}
+		}
+	}
+	assertScopes := func(t *testing.T, got []collab.DelegationScope, want []collab.DelegationScope) {
+		t.Helper()
+		if len(got) != len(want) {
+			t.Fatalf("scope ceiling = %v, want %v", got, want)
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("scope ceiling = %v, want %v", got, want)
+			}
+		}
+	}
+
+	t.Run("defaults_disable_service_minting_and_cap_ttl", func(t *testing.T) {
+		cmd := newServerCmd(&Runtime{})
+		if err := cmd.ParseFlags([]string{"--in-memory"}); err != nil {
+			t.Fatalf("ParseFlags: %v", err)
+		}
+		opts, err := resolveServerOptions(cmd, func(string) string { return "" })
+		if err != nil {
+			t.Fatalf("resolveServerOptions: %v", err)
+		}
+		if len(opts.TrustedServicePrincipals) != 0 {
+			t.Fatalf("default trusted service principals = %v, want empty", opts.TrustedServicePrincipals)
+		}
+		if opts.MaxServiceDelegationTTL != server.DefaultMaxServiceDelegationTTL {
+			t.Fatalf("default max TTL = %s, want %s", opts.MaxServiceDelegationTTL, server.DefaultMaxServiceDelegationTTL)
+		}
+		if opts.MaxServiceDelegationTTL <= 0 || opts.MaxServiceDelegationTTL > 15*time.Minute {
+			t.Fatalf("default max TTL = %s, want (0, 15m]", opts.MaxServiceDelegationTTL)
+		}
+		if len(opts.ServiceDelegationScopeCeiling) != 0 {
+			t.Fatalf("default configured scope ceiling = %v, want empty", opts.ServiceDelegationScopeCeiling)
+		}
+	})
+
+	t.Run("flags_override_env_and_normalize", func(t *testing.T) {
+		env := map[string]string{
+			envServerTrustedServicePrincipals:      "agent:env-only",
+			envServerMaxServiceDelegationTTL:       "7m",
+			envServerServiceDelegationScopeCeiling: "observation:write",
+		}
+		cmd := newServerCmd(&Runtime{})
+		err := cmd.ParseFlags([]string{
+			"--in-memory",
+			"--trusted-service-principal", "cortex,agent:ops",
+			"--max-service-delegation-ttl", "5m",
+			"--service-delegation-scope-ceiling", "events:poll,draft:read",
+		})
+		if err != nil {
+			t.Fatalf("ParseFlags: %v", err)
+		}
+		opts, err := resolveServerOptions(cmd, func(key string) string { return env[key] })
+		if err != nil {
+			t.Fatalf("resolveServerOptions: %v", err)
+		}
+		assertStrings(t, "flag trusted service principals", opts.TrustedServicePrincipals, []string{"agent:cortex", "agent:ops"})
+		if opts.MaxServiceDelegationTTL != 5*time.Minute {
+			t.Fatalf("flag max TTL = %s, want 5m", opts.MaxServiceDelegationTTL)
+		}
+		assertScopes(t, opts.ServiceDelegationScopeCeiling, []collab.DelegationScope{
+			collab.DelegationScopeEventsPoll, collab.DelegationScopeDraftRead,
+		})
+	})
+
+	t.Run("env_resolves_without_flags", func(t *testing.T) {
+		env := map[string]string{
+			envServerTrustedServicePrincipals:      "cortex, agent:ops",
+			envServerMaxServiceDelegationTTL:       "7m",
+			envServerServiceDelegationScopeCeiling: " observation:write , draft:write ",
+		}
+		cmd := newServerCmd(&Runtime{})
+		if err := cmd.ParseFlags([]string{"--in-memory"}); err != nil {
+			t.Fatalf("ParseFlags: %v", err)
+		}
+		opts, err := resolveServerOptions(cmd, func(key string) string { return env[key] })
+		if err != nil {
+			t.Fatalf("resolveServerOptions: %v", err)
+		}
+		assertStrings(t, "env trusted service principals", opts.TrustedServicePrincipals, []string{"agent:cortex", "agent:ops"})
+		if opts.MaxServiceDelegationTTL != 7*time.Minute {
+			t.Fatalf("env max TTL = %s, want 7m", opts.MaxServiceDelegationTTL)
+		}
+		assertScopes(t, opts.ServiceDelegationScopeCeiling, []collab.DelegationScope{
+			collab.DelegationScopeObservationWrite, collab.DelegationScopeDraftWrite,
+		})
+	})
+
+	for _, tc := range []struct {
+		name string
+		args []string
+		env  map[string]string
+	}{
+		{"invalid_principal_flag", []string{"--trusted-service-principal", "user:alice"}, nil},
+		{"invalid_principal_env", nil, map[string]string{envServerTrustedServicePrincipals: "system:cortex"}},
+		{"zero_ttl_flag", []string{"--max-service-delegation-ttl", "0s"}, nil},
+		{"negative_ttl_env", nil, map[string]string{envServerMaxServiceDelegationTTL: "-1s"}},
+		{"invalid_ttl_env", nil, map[string]string{envServerMaxServiceDelegationTTL: "forever"}},
+		{"invalid_scope_flag", []string{"--service-delegation-scope-ceiling", "events:poll,admin:all"}, nil},
+		{"invalid_scope_env", nil, map[string]string{envServerServiceDelegationScopeCeiling: "bogus"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := newServerCmd(&Runtime{})
+			if err := cmd.ParseFlags(append([]string{"--in-memory"}, tc.args...)); err != nil {
+				t.Fatalf("ParseFlags: %v", err)
+			}
+			if _, err := resolveServerOptions(cmd, func(key string) string { return tc.env[key] }); err == nil {
+				t.Fatal("resolveServerOptions succeeded, want usage error")
+			}
+		})
+	}
+}
+
 func TestServerNib_InMemoryDefaultsDisabledAndExplicitEnableFailsClosed(t *testing.T) {
 	t.Run("default in-memory disables nib and creates no token", func(t *testing.T) {
 		cmd := newServerCmd(&Runtime{})

@@ -984,7 +984,7 @@ func overlayRevisionItemCount(tb testing.TB, store OverlayStore, overlayID strin
 }
 
 func TestOverlayStore_Contract(t *testing.T) {
-	RunOverlayStoreContractSuite(t, sqliteOverlayStoreFactory)
+	RunOverlayStoreContractSuite(t, reusableSQLiteOverlayStoreFactory(t))
 }
 
 // BenchmarkOverlayStore_Batch1000 preserves the 1,000-item SQLite batch,
@@ -1064,7 +1064,58 @@ func BenchmarkOverlayStore_MaterializeSnapshot100Rounds(b *testing.B) {
 
 func sqliteOverlayStoreFactory(t *testing.T) (OverlayStore, ReviewCommentStore) {
 	t.Helper()
-	store, err := OpenSQLiteStore(context.Background(), filepath.Join(t.TempDir(), "overlay-contract.db"))
+	return openOverlaySQLiteStoreFactory(t, filepath.Join(t.TempDir(), "overlay-contract.db"))
+}
+
+func reusableSQLiteOverlayStoreFactory(t *testing.T) func(*testing.T) (OverlayStore, ReviewCommentStore) {
+	t.Helper()
+	store, comments := openOverlaySQLiteStoreFactory(t, ":memory:")
+	raw, ok := store.(*sqliteStore)
+	if !ok {
+		t.Fatal("SQLite overlay store has unexpected concrete type")
+	}
+	rows, err := raw.db.QueryContext(t.Context(), `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name`)
+	if err != nil {
+		t.Fatalf("list contract tables: %v", err)
+	}
+	defer func() {
+		if err := rows.Close(); err != nil {
+			t.Errorf("close contract table rows: %v", err)
+		}
+	}()
+	var deletes []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			t.Fatalf("scan contract table: %v", err)
+		}
+		deletes = append(deletes, `DELETE FROM "`+strings.ReplaceAll(name, `"`, `""`)+`"`)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("iterate contract tables: %v", err)
+	}
+	return func(tb *testing.T) (OverlayStore, ReviewCommentStore) {
+		tb.Helper()
+		tx, err := raw.db.BeginTx(tb.Context(), nil)
+		if err != nil {
+			tb.Fatalf("begin contract store reset: %v", err)
+		}
+		for _, stmt := range deletes {
+			if _, err := tx.ExecContext(tb.Context(), stmt); err != nil {
+				_ = tx.Rollback()
+				tb.Fatalf("reset contract store: %v", err)
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			tb.Fatalf("commit contract store reset: %v", err)
+		}
+		return store, comments
+	}
+}
+
+func openOverlaySQLiteStoreFactory(t *testing.T, target string) (OverlayStore, ReviewCommentStore) {
+	t.Helper()
+	store, err := OpenSQLiteStore(context.Background(), target)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1362,7 +1413,7 @@ func TestOverlayStore_Adversarial(t *testing.T) {
 	// Probe 4: rollback, clear, and failed CAS cases assert no partial history or buffer pollution.
 	// Probe 5: the SQLite factory crosses the real on-disk persistence boundary.
 	t.Run("portable_cases_via_exported_runner", func(t *testing.T) {
-		RunOverlayStoreContractSuite(t, sqliteOverlayStoreFactory)
+		RunOverlayStoreContractSuite(t, reusableSQLiteOverlayStoreFactory(t))
 	})
 	t.Run("sqlite_batch_row_oracle", func(t *testing.T) {
 		store, _ := sqliteOverlayStoreFactory(t)
