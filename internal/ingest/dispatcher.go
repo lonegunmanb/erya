@@ -863,24 +863,35 @@ func (b *dispatcherBase) startWatcher(taskID string, generation uint64, rec *tas
 	}
 	b.watchers[taskID] = struct{}{}
 	b.mu.Unlock()
-	if !b.startBackground(func() { b.watchTask(client, taskID, generation, rec) }) {
+	now := b.now()
+	expiresAt := rec.expiresAt
+	if expiresAt.IsZero() {
+		expiresAt = now.Add(IngestDelegationTTL)
+	}
+	timeout := expiresAt.Sub(now)
+	if timeout < 0 {
+		timeout = 0
+	}
+	if !b.startBackground(func() { b.watchTask(client, taskID, generation, rec, timeout) }) {
 		b.mu.Lock()
 		delete(b.watchers, taskID)
 		b.mu.Unlock()
 	}
 }
 
-func (b *dispatcherBase) watchTask(client remoteTaskClient, taskID string, generation uint64, rec *taskRecord) {
+func (b *dispatcherBase) watchTask(
+	client remoteTaskClient,
+	taskID string,
+	generation uint64,
+	rec *taskRecord,
+	timeout time.Duration,
+) {
 	defer func() {
 		b.mu.Lock()
 		delete(b.watchers, taskID)
 		b.mu.Unlock()
 	}()
-	expiresAt := rec.expiresAt
-	if expiresAt.IsZero() {
-		expiresAt = b.now().Add(IngestDelegationTTL)
-	}
-	ctx, cancel := context.WithDeadline(b.ctx, expiresAt)
+	ctx, cancel := context.WithTimeout(b.ctx, timeout)
 	defer cancel()
 	waitCh := make(chan *tasktypes.GetTaskResp, 1)
 	go func() {
@@ -972,7 +983,15 @@ func (b *dispatcherBase) notifyTerminal(receipt tasktypes.TerminalReceipt, owner
 	if generation == 0 {
 		generation = ingestTaskGeneration
 	}
-	b.startBackground(func() { b.recoverTerminalIdentity(receipt, owner, taskID, generation) })
+	now := b.now()
+	timeout := terminalRecoveryTimeout
+	if expiry := now.Add(IngestDelegationTTL); expiry.Before(now.Add(timeout)) {
+		timeout = expiry.Sub(now)
+	}
+	if timeout < 0 {
+		timeout = 0
+	}
+	b.startBackground(func() { b.recoverTerminalIdentity(receipt, owner, taskID, generation, timeout) })
 }
 
 func (b *dispatcherBase) recoverTerminalIdentity(
@@ -980,16 +999,13 @@ func (b *dispatcherBase) recoverTerminalIdentity(
 	owner model.OwnerRef,
 	taskID string,
 	generation uint64,
+	timeout time.Duration,
 ) {
 	client := b.snapshotClientRef()
 	if client == nil {
 		return
 	}
-	deadline := b.now().Add(terminalRecoveryTimeout)
-	if expiry := b.now().Add(IngestDelegationTTL); expiry.Before(deadline) {
-		deadline = expiry
-	}
-	ctx, cancel := context.WithDeadline(b.ctx, deadline)
+	ctx, cancel := context.WithTimeout(b.ctx, timeout)
 	defer cancel()
 	for {
 		resp, err := client.GetTask(ctx, taskID, generation)

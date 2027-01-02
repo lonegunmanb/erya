@@ -24,8 +24,10 @@ import (
 	"github.com/lonegunmanb/erya/internal/blob"
 	"github.com/lonegunmanb/erya/internal/collab"
 	"github.com/lonegunmanb/erya/internal/daprhost"
+	"github.com/lonegunmanb/erya/internal/dbmigrate"
 	"github.com/lonegunmanb/erya/internal/domain"
 	"github.com/lonegunmanb/erya/internal/ingest"
+	"github.com/lonegunmanb/erya/internal/pgutil"
 	"github.com/lonegunmanb/erya/internal/protocol"
 	"github.com/lonegunmanb/erya/internal/relay"
 	"github.com/lonegunmanb/erya/internal/search"
@@ -57,6 +59,7 @@ const (
 	envServerStateDir          = "ERYA_STATE_DIR"
 	envServerStore             = "ERYA_STORE"
 	envServerPostgresDSN       = "ERYA_POSTGRES_DSN"
+	envServerAutoMigrate       = "ERYA_AUTO_MIGRATE"
 	envServerBootstrapAdmin    = "ERYA_BOOTSTRAP_ADMIN"
 	envServerSearchDB          = "ERYA_SEARCH_DB"
 	envServerDisableSearch     = "ERYA_DISABLE_SEARCH"
@@ -90,6 +93,7 @@ type serverOptions struct {
 	StateDir                   string
 	Store                      string
 	PostgresDSN                string
+	AutoMigrate                bool
 	BootstrapAdmin             string
 	SearchDB                   string
 	DisableSearch              bool
@@ -140,6 +144,7 @@ func registerServerFlags(cmd *cobra.Command) {
 	flags.String("state-dir", serverDefaultStateDir, "Dapr actor state directory (env ERYA_STATE_DIR)")
 	flags.String("store", serverDefaultStore, "state store backend: sqlite or postgresql (env ERYA_STORE)")
 	flags.String("postgres-dsn", "", "PostgreSQL connection string for --store postgresql (env ERYA_POSTGRES_DSN)")
+	flags.Bool("auto-migrate", true, "automatically migrate database schemas on startup (env ERYA_AUTO_MIGRATE)")
 	flags.String("bootstrap-admin", serverDefaultBootstrapAdmin, "bootstrap admin user identity (env ERYA_BOOTSTRAP_ADMIN)")
 	flags.String("search-db", "", "SQLite FTS5 search database path (env ERYA_SEARCH_DB)")
 	flags.Bool("disable-search", false, "disable the search projection indexer (env ERYA_DISABLE_SEARCH)")
@@ -208,6 +213,7 @@ func resolveServerOptions(cmd *cobra.Command, envLookup func(string) string) (se
 		{"allow-non-loopback", envServerAllowNonLoopback, &opts.AllowNonLoopback, false},
 		{"allow-unauthenticated-remote", envServerAllowUnauthRemote, &opts.AllowUnauthenticatedRemote, false},
 		{"in-memory", envServerInMemory, &opts.InMemory, false},
+		{"auto-migrate", envServerAutoMigrate, &opts.AutoMigrate, true},
 		{"disable-search", envServerDisableSearch, &opts.DisableSearch, false},
 		{"disable-nib", envServerDisableNib, &opts.DisableNib, false},
 	}
@@ -577,12 +583,21 @@ func isLoopbackHost(host string) bool {
 }
 
 func validateServerStore(opts serverOptions) error {
+	if opts.InMemory && !opts.AutoMigrate {
+		return usageError("cannot disable auto-migrate with --in-memory")
+	}
 	switch opts.Store {
 	case serverDefaultStore:
 		return nil
 	case serverStorePostgres:
+		if opts.InMemory {
+			return usageError("cannot combine --in-memory with --store postgresql")
+		}
 		if strings.TrimSpace(opts.PostgresDSN) == "" {
 			return usageError("postgres-dsn is required when store is postgresql")
+		}
+		if strings.TrimSpace(opts.SearchDB) != "" {
+			return usageError("search-db cannot be combined with --store postgresql")
 		}
 		return nil
 	default:
@@ -633,7 +648,7 @@ type serverInstance struct {
 	srv              *server.Server
 	cluster          *actorhost.MemCluster
 	daprHost         *actorhost.DaprActorHost
-	backend          *search.SQLiteFTS5Backend
+	backend          search.ProjectionBackend
 	blobStore        blob.BlobStore
 	blobTempDir      string
 	collabStore      collab.Store
@@ -683,7 +698,7 @@ func (inst *serverInstance) start(ctx context.Context) error {
 			return inst.wrapError("failed to bootstrap ingest agent ceiling", err)
 		}
 	}
-	if err := inst.openBlobStore(); err != nil {
+	if err := inst.openBlobStore(ctx); err != nil {
 		return inst.wrapError("failed to open blob store", err)
 	}
 	backend, err := inst.openSearchBackend(ctx, invoker)
@@ -760,7 +775,7 @@ func (w serverDaprLogWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func (inst *serverInstance) openBlobStore() error {
+func (inst *serverInstance) openBlobStore(ctx context.Context) error {
 	stateDir := inst.opts.StateDir
 	if inst.opts.InMemory && stateDir == serverDefaultStateDir {
 		tempDir, err := os.MkdirTemp("", "erya-blob-*")
@@ -770,7 +785,13 @@ func (inst *serverInstance) openBlobStore() error {
 		inst.blobTempDir = tempDir
 		stateDir = tempDir
 	}
-	store, err := blob.OpenStore(stateDir)
+	autoMigrate := inst.opts.AutoMigrate
+	store, err := blob.OpenStoreWithOptions(ctx, blob.StoreOptions{
+		StateDir:    stateDir,
+		Backend:     inst.opts.Store,
+		PostgresDSN: inst.opts.PostgresDSN,
+		AutoMigrate: &autoMigrate,
+	})
 	if err != nil {
 		if inst.blobTempDir != "" {
 			_ = os.RemoveAll(inst.blobTempDir)
@@ -789,13 +810,21 @@ func (inst *serverInstance) openSearchBackend(
 	if inst.opts.DisableSearch {
 		return nil, nil
 	}
-	dbPath := inst.resolveSearchDBPath()
-	if dbPath != ":memory:" {
-		if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil { //nolint:gosec // 0o755 is mandated by the slice 028 blueprint.
-			return nil, fmt.Errorf("create search db directory: %w", err)
+	var (
+		backend search.ProjectionBackend
+		err     error
+	)
+	if inst.opts.Store == serverStorePostgres {
+		backend, err = search.OpenPostgresProjectionWithOptions(ctx, inst.opts.PostgresDSN, inst.opts.AutoMigrate)
+	} else {
+		dbPath := inst.resolveSearchDBPath()
+		if dbPath != ":memory:" && (inst.opts.AutoMigrate || pathExists(dbPath)) {
+			if mkErr := os.MkdirAll(filepath.Dir(dbPath), 0o755); mkErr != nil { //nolint:gosec // 0o755 is mandated by the slice 028 blueprint.
+				return nil, fmt.Errorf("create search db directory: %w", mkErr)
+			}
 		}
+		backend, err = search.OpenSQLiteFTS5WithOptions(ctx, dbPath, inst.opts.AutoMigrate)
 	}
-	backend, err := search.OpenSQLiteFTS5(ctx, dbPath)
 	if err != nil {
 		return nil, err
 	}
@@ -813,14 +842,29 @@ func (inst *serverInstance) openSearchBackend(
 }
 
 func (inst *serverInstance) openCollabStore(ctx context.Context) (collab.Store, error) {
+	autoMigrate := inst.opts.AutoMigrate
+	if inst.opts.Store == serverStorePostgres {
+		return collab.OpenPostgresStoreWithOptions(ctx, inst.opts.PostgresDSN, collab.PostgresStoreOptions{
+			AutoMigrate: &autoMigrate,
+		})
+	}
 	dbPath := ":memory:"
 	if !inst.opts.InMemory {
 		dbPath = filepath.Join(inst.opts.StateDir, "collab.sqlite")
-		if err := os.MkdirAll(filepath.Dir(dbPath), 0o750); err != nil {
-			return nil, err
+		if autoMigrate || pathExists(dbPath) {
+			if err := os.MkdirAll(filepath.Dir(dbPath), 0o750); err != nil {
+				return nil, err
+			}
 		}
 	}
-	return collab.OpenSQLiteStore(ctx, dbPath)
+	return collab.OpenSQLiteStoreWithOptions(ctx, dbPath, collab.SQLiteStoreOptions{
+		AutoMigrate: &autoMigrate,
+	})
+}
+
+func pathExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }
 
 func (inst *serverInstance) ensureServerToken() error {
@@ -1371,7 +1415,14 @@ func (inst *serverInstance) closeCollabStore() {
 }
 
 func (inst *serverInstance) wrapError(prefix string, cause error) error {
-	return generalError(nil, "%s: %s", prefix, inst.sanitize(cause.Error()))
+	if cause == nil {
+		return generalError(nil, "%s", prefix)
+	}
+	message := inst.sanitize(cause.Error())
+	if errors.Is(cause, dbmigrate.ErrSchemaNotInitialized) || errors.Is(cause, dbmigrate.ErrSchemaUpgradeRequired) {
+		message += "; run 'erya db migrate' first"
+	}
+	return generalError(nil, "%s: %s", prefix, message)
 }
 
 func (inst *serverInstance) logf(format string, args ...any) {
@@ -1381,6 +1432,9 @@ func (inst *serverInstance) logf(format string, args ...any) {
 }
 
 func (inst *serverInstance) sanitize(text string) string {
+	if inst.opts.PostgresDSN != "" {
+		text = pgutil.SanitizeError(errors.New(text), inst.opts.PostgresDSN).Error()
+	}
 	return sanitizeErrorText(redactTokens(text, inst.secrets), "")
 }
 
