@@ -8,13 +8,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
 
+	"github.com/lonegunmanb/erya/internal/dbmigrate"
+	"github.com/lonegunmanb/erya/internal/pgutil"
 	"github.com/lonegunmanb/erya/internal/protocol"
 )
 
@@ -191,15 +195,27 @@ const proposalSelectColumns = `SELECT proposal_id, entity_id, linked_pending_id,
 	proposed_markdown, retract_links_json, pending_adds_json, summary, author_principal,
 	status, review_comment, reviewed_by, created_at, lease_token FROM wiki_proposals`
 
-// SQLiteStoreOptions configures optional retention bounds for the SQLite collab store.
+// SQLiteStoreOptions configures optional retention bounds and schema
+// auto-migration for the SQLite collab store.
 type SQLiteStoreOptions struct {
 	DeltaRingLimit     int
 	ReceiptTTL         time.Duration
 	ReceiptMaxPerDraft int
+	AutoMigrate        *bool
+}
+
+// PostgresStoreOptions configures optional retention bounds and schema
+// auto-migration for the PostgreSQL collab store.
+type PostgresStoreOptions struct {
+	DeltaRingLimit     int
+	ReceiptTTL         time.Duration
+	ReceiptMaxPerDraft int
+	AutoMigrate        *bool
 }
 
 type sqliteStore struct {
 	db                 *sql.DB
+	dialect            pgutil.Dialect
 	deltaRingLimit     int
 	receiptTTL         time.Duration
 	receiptMaxPerDraft int
@@ -219,6 +235,18 @@ func OpenSQLiteStoreWithOptions(ctx context.Context, dbPath string, opts SQLiteS
 	if strings.TrimSpace(dbPath) == "" {
 		return nil, errors.New("collab: sqlite path must not be empty")
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	autoMigrate := opts.AutoMigrate == nil || *opts.AutoMigrate
+	if !autoMigrate && dbPath != ":memory:" {
+		if _, err := os.Stat(dbPath); err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil, dbmigrate.ErrSchemaNotInitialized
+			}
+			return nil, fmt.Errorf("collab: stat sqlite store %q: %w", dbPath, err)
+		}
+	}
 	db, err := sql.Open("sqlite", sqliteCollabDSN(dbPath))
 	if err != nil {
 		return nil, fmt.Errorf("collab: open sqlite store %q: %w", dbPath, err)
@@ -228,28 +256,92 @@ func OpenSQLiteStoreWithOptions(ctx context.Context, dbPath string, opts SQLiteS
 		_ = db.Close()
 		return nil, fmt.Errorf("collab: ping sqlite store %q: %w", dbPath, err)
 	}
-	if err := initCollabSchema(ctx, db); err != nil {
+	if err := migrateCollabSchema(ctx, db, pgutil.DialectSQLite, autoMigrate); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
-	ringLimit := opts.DeltaRingLimit
-	if ringLimit <= 0 {
-		ringLimit = DefaultDeltaRingLimit
+	return newCollabStore(db, pgutil.DialectSQLite, opts.DeltaRingLimit, opts.ReceiptTTL, opts.ReceiptMaxPerDraft), nil
+}
+
+// OpenPostgresStore opens the collaboration store on PostgreSQL with automatic
+// schema migration enabled.
+func OpenPostgresStore(ctx context.Context, dsn string) (Store, error) {
+	return OpenPostgresStoreWithOptions(ctx, dsn, PostgresStoreOptions{})
+}
+
+// OpenPostgresStoreWithOptions opens the collaboration store on PostgreSQL with
+// custom retention limits and schema migration behavior.
+func OpenPostgresStoreWithOptions(ctx context.Context, dsn string, opts PostgresStoreOptions) (Store, error) {
+	if strings.TrimSpace(dsn) == "" {
+		return nil, errors.New("collab: postgres DSN must not be empty")
 	}
-	receiptTTL := opts.ReceiptTTL
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	db, err := pgutil.OpenDB(ctx, dsn, pgutil.PoolOptions{})
+	if err != nil {
+		return nil, pgutil.SanitizeError(fmt.Errorf("collab: open postgres store: %w", err), dsn)
+	}
+	autoMigrate := opts.AutoMigrate == nil || *opts.AutoMigrate
+	if err := migrateCollabSchema(ctx, db, pgutil.DialectPostgres, autoMigrate); err != nil {
+		_ = db.Close()
+		return nil, pgutil.SanitizeError(err, dsn)
+	}
+	return newCollabStore(db, pgutil.DialectPostgres, opts.DeltaRingLimit, opts.ReceiptTTL, opts.ReceiptMaxPerDraft), nil
+}
+
+func migrateCollabSchema(ctx context.Context, db *sql.DB, dialect pgutil.Dialect, autoMigrate bool) error {
+	migrations := Migrations()
+	if autoMigrate {
+		if _, err := dbmigrate.Migrate(ctx, db, dialect, dbmigrate.ComponentCollab, migrations, dbmigrate.MigrateOptions{}); err != nil {
+			return fmt.Errorf("collab: migrate %s schema: %w", dialect, err)
+		}
+		return nil
+	}
+	if err := dbmigrate.CheckReady(ctx, db, dialect, dbmigrate.ComponentCollab, migrations); err != nil {
+		return fmt.Errorf("collab: check %s schema: %w", dialect, err)
+	}
+	return nil
+}
+
+func initCollabSchema(ctx context.Context, db *sql.DB) error {
+	return migrateCollabSchema(ctx, db, pgutil.DialectSQLite, true)
+}
+
+func newCollabStore(
+	db *sql.DB,
+	dialect pgutil.Dialect,
+	deltaRingLimit int,
+	receiptTTL time.Duration,
+	receiptMaxPerDraft int,
+) *sqliteStore {
+	if deltaRingLimit <= 0 {
+		deltaRingLimit = DefaultDeltaRingLimit
+	}
 	if receiptTTL <= 0 {
 		receiptTTL = DefaultReceiptTTL
 	}
-	receiptMax := opts.ReceiptMaxPerDraft
-	if receiptMax <= 0 {
-		receiptMax = DefaultReceiptMaxPerDraft
+	if receiptMaxPerDraft <= 0 {
+		receiptMaxPerDraft = DefaultReceiptMaxPerDraft
 	}
 	return &sqliteStore{
 		db:                 db,
-		deltaRingLimit:     ringLimit,
+		dialect:            dialect,
+		deltaRingLimit:     deltaRingLimit,
 		receiptTTL:         receiptTTL,
-		receiptMaxPerDraft: receiptMax,
-	}, nil
+		receiptMaxPerDraft: receiptMaxPerDraft,
+	}
+}
+
+func (s *sqliteStore) rebind(query string) string {
+	return pgutil.Rebind(s.dialect, query)
+}
+
+func (s *sqliteStore) beginWriteTx(ctx context.Context) (*sql.Tx, error) {
+	if s.dialect == pgutil.DialectPostgres {
+		return s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	}
+	return s.db.BeginTx(ctx, nil)
 }
 
 func sqliteCollabDSN(dbPath string) string {
@@ -275,86 +367,6 @@ func sqliteFileURI(filePath string) string {
 
 func isASCIIAlpha(b byte) bool {
 	return (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z')
-}
-
-func initCollabSchema(ctx context.Context, db *sql.DB) error {
-	for _, stmt := range collabSchema {
-		if _, err := db.ExecContext(ctx, stmt); err != nil {
-			return fmt.Errorf("collab: init sqlite schema: %w", err)
-		}
-	}
-	if err := ensureProposalLeaseExpiryColumn(ctx, db); err != nil {
-		return err
-	}
-	if err := ensureUserDraftMetadataColumns(ctx, db); err != nil {
-		return err
-	}
-	if err := ensureOverlayIdempotencyColumn(ctx, db); err != nil {
-		return err
-	}
-	return nil
-}
-
-func ensureOverlayIdempotencyColumn(ctx context.Context, db *sql.DB) error {
-	rows, err := db.QueryContext(ctx, `PRAGMA table_info(overlays)`)
-	if err != nil {
-		return fmt.Errorf("collab: inspect overlays columns: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	hasIdempotencyKey := false
-	for rows.Next() {
-		var cid, notNull, pk int
-		var name, columnType string
-		var defaultValue sql.NullString
-		if err := rows.Scan(&cid, &name, &columnType, &notNull, &defaultValue, &pk); err != nil {
-			return fmt.Errorf("collab: scan overlays columns: %w", err)
-		}
-		if name == "idempotency_key" {
-			hasIdempotencyKey = true
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("collab: iterate overlays columns: %w", err)
-	}
-	if !hasIdempotencyKey {
-		if _, err := db.ExecContext(ctx, `ALTER TABLE overlays ADD COLUMN idempotency_key TEXT NOT NULL DEFAULT ''`); err != nil {
-			return fmt.Errorf("collab: add overlays idempotency key column: %w", err)
-		}
-	}
-	if _, err := db.ExecContext(ctx, `CREATE UNIQUE INDEX IF NOT EXISTS idx_overlays_space_idempotency ON overlays(space_path, idempotency_key) WHERE idempotency_key <> ''`); err != nil {
-		return fmt.Errorf("collab: create overlays space idempotency index: %w", err)
-	}
-	return nil
-}
-
-func ensureProposalLeaseExpiryColumn(ctx context.Context, db *sql.DB) error {
-	rows, err := db.QueryContext(ctx, `PRAGMA table_info(wiki_proposals)`)
-	if err != nil {
-		return fmt.Errorf("collab: inspect wiki_proposals columns: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	hasLeaseExpiry := false
-	for rows.Next() {
-		var cid, notNull, pk int
-		var name, columnType string
-		var defaultValue sql.NullString
-		if err := rows.Scan(&cid, &name, &columnType, &notNull, &defaultValue, &pk); err != nil {
-			return fmt.Errorf("collab: scan wiki_proposals columns: %w", err)
-		}
-		if name == "lease_expires_at" {
-			hasLeaseExpiry = true
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("collab: iterate wiki_proposals columns: %w", err)
-	}
-	if hasLeaseExpiry {
-		return nil
-	}
-	if _, err := db.ExecContext(ctx, `ALTER TABLE wiki_proposals ADD COLUMN lease_expires_at TEXT NOT NULL DEFAULT ''`); err != nil {
-		return fmt.Errorf("collab: add wiki_proposals lease expiry column: %w", err)
-	}
-	return nil
 }
 
 func (s *sqliteStore) Close() error {
@@ -438,11 +450,11 @@ func randomToken() (string, error) {
 func (s *sqliteStore) GetWikiDocument(ctx context.Context, entityID string, version uint64) (WikiDocument, error) {
 	var row *sql.Row
 	if version == 0 {
-		row = s.db.QueryRowContext(ctx, `SELECT entity_id, version, content_markdown, author_principal, summary, created_at
-			FROM wiki_documents WHERE entity_id = ? ORDER BY version DESC LIMIT 1`, entityID)
+		row = s.db.QueryRowContext(ctx, s.rebind(`SELECT entity_id, version, content_markdown, author_principal, summary, created_at
+			FROM wiki_documents WHERE entity_id = ? ORDER BY version DESC LIMIT 1`), entityID)
 	} else {
-		row = s.db.QueryRowContext(ctx, `SELECT entity_id, version, content_markdown, author_principal, summary, created_at
-			FROM wiki_documents WHERE entity_id = ? AND version = ?`, entityID, version)
+		row = s.db.QueryRowContext(ctx, s.rebind(`SELECT entity_id, version, content_markdown, author_principal, summary, created_at
+			FROM wiki_documents WHERE entity_id = ? AND version = ?`), entityID, version)
 	}
 	doc, err := scanWikiDocument(row)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -478,12 +490,12 @@ func scanWikiDocument(row rowScanner) (WikiDocument, error) {
 }
 
 func (s *sqliteStore) PutWikiDocument(ctx context.Context, baseVersion uint64, document WikiDocument) (WikiDocument, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginWriteTx(ctx)
 	if err != nil {
 		return WikiDocument{}, fmt.Errorf("collab: begin put document: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	doc, err := putDocumentTx(ctx, tx, baseVersion, document)
+	doc, err := s.putDocumentTx(ctx, tx, baseVersion, document)
 	if err != nil {
 		return WikiDocument{}, err
 	}
@@ -493,11 +505,11 @@ func (s *sqliteStore) PutWikiDocument(ctx context.Context, baseVersion uint64, d
 	return doc, nil
 }
 
-func putDocumentTx(ctx context.Context, tx *sql.Tx, baseVersion uint64, document WikiDocument) (WikiDocument, error) {
+func (s *sqliteStore) putDocumentTx(ctx context.Context, tx *sql.Tx, baseVersion uint64, document WikiDocument) (WikiDocument, error) {
 	if strings.TrimSpace(document.EntityID) == "" {
 		return WikiDocument{}, errors.New("collab: document entity_id is required")
 	}
-	current, err := currentDocumentVersion(ctx, tx, document.EntityID)
+	current, err := s.currentDocumentVersion(ctx, tx, document.EntityID)
 	if err != nil {
 		return WikiDocument{}, err
 	}
@@ -510,18 +522,21 @@ func putDocumentTx(ctx context.Context, tx *sql.Tx, baseVersion uint64, document
 	if err != nil {
 		return WikiDocument{}, err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO wiki_documents(entity_id, version, content_markdown, author_principal, summary, created_at)
-		VALUES(?, ?, ?, ?, ?, ?)`, document.EntityID, nextVersion, document.ContentMarkdown, authorRaw, document.Summary, formatTime(created))
+	_, err = tx.ExecContext(ctx, s.rebind(`INSERT INTO wiki_documents(entity_id, version, content_markdown, author_principal, summary, created_at)
+		VALUES(?, ?, ?, ?, ?, ?)`), document.EntityID, nextVersion, document.ContentMarkdown, authorRaw, document.Summary, formatTime(created))
 	if err != nil {
+		if pgutil.IsUniqueViolation(err) {
+			return WikiDocument{}, ErrStaleWikiVersion
+		}
 		return WikiDocument{}, fmt.Errorf("collab: insert wiki document: %w", err)
 	}
 	document.Version, document.CreatedAt = nextVersion, created
 	return document, nil
 }
 
-func currentDocumentVersion(ctx context.Context, tx *sql.Tx, entityID string) (uint64, error) {
+func (s *sqliteStore) currentDocumentVersion(ctx context.Context, tx *sql.Tx, entityID string) (uint64, error) {
 	var raw int64
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM wiki_documents WHERE entity_id = ?`, entityID).Scan(&raw); err != nil {
+	if err := tx.QueryRowContext(ctx, s.rebind(`SELECT COALESCE(MAX(version), 0) FROM wiki_documents WHERE entity_id = ?`), entityID).Scan(&raw); err != nil {
 		return 0, fmt.Errorf("collab: read current document version: %w", err)
 	}
 	return versionFromInt64(raw)
@@ -551,10 +566,10 @@ func (s *sqliteStore) CreateWikiProposal(ctx context.Context, proposal WikiPropo
 	if err != nil {
 		return WikiProposal{}, err
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO wiki_proposals(proposal_id, entity_id, linked_pending_id, base_version,
+	_, err = s.db.ExecContext(ctx, s.rebind(`INSERT INTO wiki_proposals(proposal_id, entity_id, linked_pending_id, base_version,
 		proposed_markdown, retract_links_json, pending_adds_json, summary, author_principal, status,
 		review_comment, reviewed_by, created_at, lease_token)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '')`,
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '')`),
 		proposal.ProposalID, proposal.EntityID, proposal.LinkedPendingID, proposal.BaseVersion,
 		proposal.ProposedMarkdown, string(retractJSON), string(addsJSON), proposal.Summary,
 		authorRaw, string(proposal.Status), proposal.ReviewComment, reviewedArg, formatTime(proposal.CreatedAt))
@@ -565,7 +580,7 @@ func (s *sqliteStore) CreateWikiProposal(ctx context.Context, proposal WikiPropo
 }
 
 func (s *sqliteStore) GetWikiProposal(ctx context.Context, proposalID string) (WikiProposal, error) {
-	row := s.db.QueryRowContext(ctx, proposalSelectColumns+` WHERE proposal_id = ?`, proposalID)
+	row := s.db.QueryRowContext(ctx, s.rebind(proposalSelectColumns+` WHERE proposal_id = ?`), proposalID)
 	proposal, _, err := scanProposal(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return WikiProposal{}, ErrNotFound
@@ -576,8 +591,12 @@ func (s *sqliteStore) GetWikiProposal(ctx context.Context, proposalID string) (W
 	return proposal, nil
 }
 
-func getProposalTx(ctx context.Context, tx *sql.Tx, proposalID string) (WikiProposal, string, error) {
-	row := tx.QueryRowContext(ctx, proposalSelectColumns+` WHERE proposal_id = ?`, proposalID)
+func (s *sqliteStore) getProposalTx(ctx context.Context, tx *sql.Tx, proposalID string) (WikiProposal, string, error) {
+	query := proposalSelectColumns + ` WHERE proposal_id = ?`
+	if s.dialect == pgutil.DialectPostgres {
+		query += ` FOR UPDATE`
+	}
+	row := tx.QueryRowContext(ctx, s.rebind(query), proposalID)
 	proposal, token, err := scanProposal(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return WikiProposal{}, "", ErrNotFound
@@ -639,11 +658,19 @@ func (s *sqliteStore) ListWikiProposals(ctx context.Context, filter WikiProposal
 		idsJSON, entityFlag = string(raw), 1
 	}
 	status := string(filter.Status)
-	rows, err := s.db.QueryContext(ctx, proposalSelectColumns+`
+	query := proposalSelectColumns + `
 		WHERE (? = 0 OR entity_id IN (SELECT value FROM json_each(?)))
 		  AND (? = '' OR status = ?)
 		ORDER BY created_at ASC, proposal_id ASC
-		LIMIT CASE WHEN ? > 0 THEN ? ELSE -1 END`,
+		LIMIT CASE WHEN ? > 0 THEN ? ELSE -1 END`
+	if s.dialect == pgutil.DialectPostgres {
+		query = proposalSelectColumns + `
+		WHERE (? = 0 OR entity_id IN (SELECT jsonb_array_elements_text(?::jsonb)))
+		  AND (? = '' OR status = ?)
+		ORDER BY created_at ASC, proposal_id ASC
+		LIMIT CASE WHEN ? > 0 THEN ? ELSE NULL END`
+	}
+	rows, err := s.db.QueryContext(ctx, s.rebind(query),
 		entityFlag, idsJSON, status, status, filter.Limit, filter.Limit)
 	if err != nil {
 		return nil, fmt.Errorf("collab: list wiki proposals: %w", err)
@@ -685,22 +712,43 @@ func wikiProposalCandidatesQuery(entityScoped bool) string {
 		LIMIT CASE WHEN ? > 0 THEN ? ELSE -1 END`
 }
 
+func wikiProposalCandidatesQueryPostgres(entityScoped bool) string {
+	query := `
+		SELECT proposal_id, entity_id, status, created_at
+		FROM wiki_proposals
+		WHERE (
+			status = ?
+			OR (status = ? AND lease_token != '' AND lease_expires_at != '' AND lease_expires_at <= ?)
+		)`
+	if entityScoped {
+		query += `
+		  AND entity_id IN (SELECT jsonb_array_elements_text(?::jsonb))`
+	}
+	return query + `
+		ORDER BY proposal_id ASC
+		LIMIT CASE WHEN ? > 0 THEN ? ELSE NULL END`
+}
+
 func (s *sqliteStore) ListWikiProposalCandidates(ctx context.Context, entityIDs []string, limit int) ([]WikiProposalCandidate, error) {
 	if entityIDs != nil && len(entityIDs) == 0 {
 		return []WikiProposalCandidate{}, nil
 	}
 	now := formatTime(time.Now().UTC())
+	buildQuery := wikiProposalCandidatesQuery
+	if s.dialect == pgutil.DialectPostgres {
+		buildQuery = wikiProposalCandidatesQueryPostgres
+	}
 	var rows *sql.Rows
 	var err error
 	if entityIDs == nil {
-		rows, err = s.db.QueryContext(ctx, wikiProposalCandidatesQuery(false),
+		rows, err = s.db.QueryContext(ctx, s.rebind(buildQuery(false)),
 			string(ProposalPending), string(ProposalApproving), now, limit, limit)
 	} else {
 		raw, marshalErr := json.Marshal(entityIDs)
 		if marshalErr != nil {
 			return nil, fmt.Errorf("collab: marshal candidate entity filter: %w", marshalErr)
 		}
-		rows, err = s.db.QueryContext(ctx, wikiProposalCandidatesQuery(true),
+		rows, err = s.db.QueryContext(ctx, s.rebind(buildQuery(true)),
 			string(ProposalPending), string(ProposalApproving), now, string(raw), limit, limit)
 	}
 	if err != nil {
@@ -728,12 +776,12 @@ func (s *sqliteStore) ListWikiProposalCandidates(ctx context.Context, entityIDs 
 }
 
 func (s *sqliteStore) AcquireProposalApproval(ctx context.Context, proposalID string) (WikiProposal, ProposalApprovalLease, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginWriteTx(ctx)
 	if err != nil {
 		return WikiProposal{}, ProposalApprovalLease{}, fmt.Errorf("collab: begin acquire approval: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	proposal, _, err := getProposalTx(ctx, tx, proposalID)
+	proposal, _, err := s.getProposalTx(ctx, tx, proposalID)
 	if err != nil {
 		return WikiProposal{}, ProposalApprovalLease{}, err
 	}
@@ -745,8 +793,8 @@ func (s *sqliteStore) AcquireProposalApproval(ctx context.Context, proposalID st
 		return WikiProposal{}, ProposalApprovalLease{}, err
 	}
 	expiresAt := formatTime(time.Now().UTC().Add(proposalApprovalLeaseTTL))
-	res, err := tx.ExecContext(ctx, `UPDATE wiki_proposals SET status = ?, lease_token = ?, lease_expires_at = ?
-		WHERE proposal_id = ? AND status = ?`,
+	res, err := tx.ExecContext(ctx, s.rebind(`UPDATE wiki_proposals SET status = ?, lease_token = ?, lease_expires_at = ?
+		WHERE proposal_id = ? AND status = ?`),
 		string(ProposalApproving), token, expiresAt, proposalID, string(ProposalPending))
 	if err != nil {
 		return WikiProposal{}, ProposalApprovalLease{}, fmt.Errorf("collab: acquire proposal approval: %w", err)
@@ -766,13 +814,13 @@ func (s *sqliteStore) AcquireProposalApproval(ctx context.Context, proposalID st
 }
 
 func (s *sqliteStore) ReleaseProposalApproval(ctx context.Context, lease ProposalApprovalLease) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginWriteTx(ctx)
 	if err != nil {
 		return fmt.Errorf("collab: begin release approval: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	res, err := tx.ExecContext(ctx, `UPDATE wiki_proposals SET status = ?, lease_token = '', lease_expires_at = ''
-		WHERE proposal_id = ? AND status = ? AND lease_token = ?`,
+	res, err := tx.ExecContext(ctx, s.rebind(`UPDATE wiki_proposals SET status = ?, lease_token = '', lease_expires_at = ''
+		WHERE proposal_id = ? AND status = ? AND lease_token = ?`),
 		string(ProposalPending), lease.ProposalID, string(ProposalApproving), lease.Token)
 	if err != nil {
 		return fmt.Errorf("collab: release proposal approval: %w", err)
@@ -791,14 +839,14 @@ func (s *sqliteStore) ReleaseProposalApproval(ctx context.Context, lease Proposa
 }
 
 func (s *sqliteStore) ReclaimStaleProposalApproval(ctx context.Context, proposalID string) (bool, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginWriteTx(ctx)
 	if err != nil {
 		return false, fmt.Errorf("collab: begin reclaim approval lease: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	var token, expiresRaw string
-	err = tx.QueryRowContext(ctx, `SELECT lease_token, lease_expires_at FROM wiki_proposals
-		WHERE proposal_id = ? AND status = ?`, proposalID, string(ProposalApproving)).Scan(&token, &expiresRaw)
+	err = tx.QueryRowContext(ctx, s.rebind(`SELECT lease_token, lease_expires_at FROM wiki_proposals
+		WHERE proposal_id = ? AND status = ?`), proposalID, string(ProposalApproving)).Scan(&token, &expiresRaw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -815,9 +863,9 @@ func (s *sqliteStore) ReclaimStaleProposalApproval(ctx context.Context, proposal
 	if expiresAt.After(time.Now().UTC()) {
 		return false, nil
 	}
-	res, err := tx.ExecContext(ctx, `UPDATE wiki_proposals
+	res, err := tx.ExecContext(ctx, s.rebind(`UPDATE wiki_proposals
 		SET status = ?, lease_token = '', lease_expires_at = ''
-		WHERE proposal_id = ? AND status = ? AND lease_token = ? AND lease_expires_at = ?`,
+		WHERE proposal_id = ? AND status = ? AND lease_token = ? AND lease_expires_at = ?`),
 		string(ProposalPending), proposalID, string(ProposalApproving), token, expiresRaw)
 	if err != nil {
 		return false, fmt.Errorf("collab: reclaim stale proposal approval: %w", err)
@@ -855,7 +903,7 @@ func (s *sqliteStore) PutWikiSagaOperation(ctx context.Context, operation WikiSa
 	if err != nil {
 		return fmt.Errorf("collab: marshal saga links: %w", err)
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO wiki_saga_operations(
+	_, err = s.db.ExecContext(ctx, s.rebind(`INSERT INTO wiki_saga_operations(
 		operation_id, proposal_id, entity_id, base_version, target_version, owner_space_path,
 		revision_id, observation_ids_json, claim_ids_json, tombstone_ids_json, link_ids_json, updated_at)
 		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -870,7 +918,7 @@ func (s *sqliteStore) PutWikiSagaOperation(ctx context.Context, operation WikiSa
 			claim_ids_json = excluded.claim_ids_json,
 			tombstone_ids_json = excluded.tombstone_ids_json,
 			link_ids_json = excluded.link_ids_json,
-			updated_at = excluded.updated_at`,
+			updated_at = excluded.updated_at`),
 		operation.OperationID, operation.ProposalID, operation.EntityID, operation.BaseVersion,
 		operation.TargetVersion, operation.OwnerSpacePath, operation.RevisionID,
 		string(obsJSON), string(claimJSON), string(tombJSON), string(linkJSON), formatTime(time.Now()))
@@ -884,9 +932,9 @@ func (s *sqliteStore) GetWikiSagaOperation(ctx context.Context, operationID stri
 	var operation WikiSagaOperation
 	var baseRaw, targetRaw, revisionRaw int64
 	var obsJSON, claimJSON, tombJSON, linkJSON string
-	err := s.db.QueryRowContext(ctx, `SELECT operation_id, proposal_id, entity_id, base_version,
+	err := s.db.QueryRowContext(ctx, s.rebind(`SELECT operation_id, proposal_id, entity_id, base_version,
 		target_version, owner_space_path, revision_id, observation_ids_json, claim_ids_json,
-		tombstone_ids_json, link_ids_json FROM wiki_saga_operations WHERE operation_id = ?`,
+		tombstone_ids_json, link_ids_json FROM wiki_saga_operations WHERE operation_id = ?`),
 		operationID).Scan(&operation.OperationID, &operation.ProposalID, &operation.EntityID,
 		&baseRaw, &targetRaw, &operation.OwnerSpacePath, &revisionRaw,
 		&obsJSON, &claimJSON, &tombJSON, &linkJSON)
@@ -931,12 +979,12 @@ func (s *sqliteStore) CommitProposalApproval(
 	reviewer protocol.CallerPrincipal,
 	comment string,
 ) (WikiDocument, WikiProposal, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginWriteTx(ctx)
 	if err != nil {
 		return WikiDocument{}, WikiProposal{}, fmt.Errorf("collab: begin commit approval: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	proposal, token, err := getProposalTx(ctx, tx, lease.ProposalID)
+	proposal, token, err := s.getProposalTx(ctx, tx, lease.ProposalID)
 	if err != nil {
 		return WikiDocument{}, WikiProposal{}, err
 	}
@@ -949,7 +997,7 @@ func (s *sqliteStore) CommitProposalApproval(
 	if document.EntityID != proposal.EntityID {
 		return WikiDocument{}, WikiProposal{}, errors.New("collab: document entity does not match proposal")
 	}
-	committed, err := putDocumentTx(ctx, tx, proposal.BaseVersion, document)
+	committed, err := s.putDocumentTx(ctx, tx, proposal.BaseVersion, document)
 	if err != nil {
 		return WikiDocument{}, WikiProposal{}, err
 	}
@@ -957,9 +1005,9 @@ func (s *sqliteStore) CommitProposalApproval(
 	if err != nil {
 		return WikiDocument{}, WikiProposal{}, err
 	}
-	res, err := tx.ExecContext(ctx, `UPDATE wiki_proposals SET status = ?, review_comment = ?, reviewed_by = ?,
+	res, err := tx.ExecContext(ctx, s.rebind(`UPDATE wiki_proposals SET status = ?, review_comment = ?, reviewed_by = ?,
 		lease_token = '', lease_expires_at = ''
-		WHERE proposal_id = ? AND status = ? AND lease_token = ?`,
+		WHERE proposal_id = ? AND status = ? AND lease_token = ?`),
 		string(ProposalApproved), comment, reviewedArg, lease.ProposalID, string(ProposalApproving), lease.Token)
 	if err != nil {
 		return WikiDocument{}, WikiProposal{}, fmt.Errorf("collab: commit proposal approval: %w", err)
@@ -985,12 +1033,12 @@ func (s *sqliteStore) RejectWikiProposal(
 	reviewer protocol.CallerPrincipal,
 	comment string,
 ) (WikiProposal, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginWriteTx(ctx)
 	if err != nil {
 		return WikiProposal{}, fmt.Errorf("collab: begin reject proposal: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	proposal, _, err := getProposalTx(ctx, tx, proposalID)
+	proposal, _, err := s.getProposalTx(ctx, tx, proposalID)
 	if err != nil {
 		return WikiProposal{}, err
 	}
@@ -1001,9 +1049,9 @@ func (s *sqliteStore) RejectWikiProposal(
 	if err != nil {
 		return WikiProposal{}, err
 	}
-	res, err := tx.ExecContext(ctx, `UPDATE wiki_proposals SET status = ?, review_comment = ?, reviewed_by = ?,
+	res, err := tx.ExecContext(ctx, s.rebind(`UPDATE wiki_proposals SET status = ?, review_comment = ?, reviewed_by = ?,
 		lease_token = '', lease_expires_at = ''
-		WHERE proposal_id = ? AND status = ?`,
+		WHERE proposal_id = ? AND status = ?`),
 		string(ProposalRejected), comment, reviewedArg, proposalID, string(ProposalPending))
 	if err != nil {
 		return WikiProposal{}, fmt.Errorf("collab: reject proposal: %w", err)
@@ -1027,7 +1075,7 @@ const userDraftSelectColumns = `SELECT owner_user_id, entity_id, draft_id, draft
 	last_editor_principal, delegation_id, updated_at FROM user_drafts`
 
 func (s *sqliteStore) GetUserDraft(ctx context.Context, ownerUserID, entityID string) (UserDraft, error) {
-	row := s.db.QueryRowContext(ctx, userDraftSelectColumns+` WHERE owner_user_id = ? AND entity_id = ?`, ownerUserID, entityID)
+	row := s.db.QueryRowContext(ctx, s.rebind(userDraftSelectColumns+` WHERE owner_user_id = ? AND entity_id = ?`), ownerUserID, entityID)
 	draft, err := scanUserDraft(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return UserDraft{}, ErrNotFound
@@ -1042,7 +1090,7 @@ func (s *sqliteStore) GetUserDraftByID(ctx context.Context, draftID string) (Use
 	if strings.TrimSpace(draftID) == "" {
 		return UserDraft{}, ErrNotFound
 	}
-	row := s.db.QueryRowContext(ctx, userDraftSelectColumns+` WHERE draft_id = ?`, draftID)
+	row := s.db.QueryRowContext(ctx, s.rebind(userDraftSelectColumns+` WHERE draft_id = ?`), draftID)
 	draft, err := scanUserDraft(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return UserDraft{}, ErrNotFound
@@ -1084,7 +1132,7 @@ func scanUserDraft(row rowScanner) (UserDraft, error) {
 }
 
 func (s *sqliteStore) ListUserDrafts(ctx context.Context, ownerUserID string) ([]UserDraft, error) {
-	rows, err := s.db.QueryContext(ctx, userDraftSelectColumns+` WHERE owner_user_id = ? ORDER BY entity_id ASC`, ownerUserID)
+	rows, err := s.db.QueryContext(ctx, s.rebind(userDraftSelectColumns+` WHERE owner_user_id = ? ORDER BY entity_id ASC`), ownerUserID)
 	if err != nil {
 		return nil, fmt.Errorf("collab: list user drafts: %w", err)
 	}
@@ -1109,7 +1157,7 @@ func (s *sqliteStore) PutUserDraft(ctx context.Context, draft UserDraft) (UserDr
 	}
 	draft.UpdatedAt = normalizeTime(draft.UpdatedAt)
 	draft.ContentMarkdown = NormalizeNewlines(draft.ContentMarkdown)
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginWriteTx(ctx)
 	if err != nil {
 		return UserDraft{}, fmt.Errorf("collab: begin put user draft: %w", err)
 	}
@@ -1125,9 +1173,13 @@ func (s *sqliteStore) PutUserDraft(ctx context.Context, draft UserDraft) (UserDr
 }
 
 func (s *sqliteStore) upsertUserDraftTx(ctx context.Context, tx *sql.Tx, draft UserDraft) (UserDraft, error) {
+	query := userDraftSelectColumns + ` WHERE owner_user_id = ? AND entity_id = ?`
+	if s.dialect == pgutil.DialectPostgres {
+		query += ` FOR UPDATE`
+	}
 	existing, err := scanUserDraft(tx.QueryRowContext(
 		ctx,
-		userDraftSelectColumns+` WHERE owner_user_id = ? AND entity_id = ?`,
+		s.rebind(query),
 		draft.OwnerUserID,
 		draft.EntityID,
 	))
@@ -1135,7 +1187,7 @@ func (s *sqliteStore) upsertUserDraftTx(ctx context.Context, tx *sql.Tx, draft U
 		if draft.DraftRev > 0 {
 			return UserDraft{}, ErrStaleDraftRevision
 		}
-		return insertNewUserDraftTx(ctx, tx, draft)
+		return s.insertNewUserDraftTx(ctx, tx, draft)
 	}
 	if err != nil {
 		return UserDraft{}, fmt.Errorf("collab: load existing user draft: %w", err)
@@ -1143,14 +1195,14 @@ func (s *sqliteStore) upsertUserDraftTx(ctx context.Context, tx *sql.Tx, draft U
 	return s.updateExistingDraftWithDeltaTx(ctx, tx, existing, draft, "")
 }
 
-func insertNewUserDraftTx(ctx context.Context, tx *sql.Tx, draft UserDraft) (UserDraft, error) {
+func (s *sqliteStore) insertNewUserDraftTx(ctx context.Context, tx *sql.Tx, draft UserDraft) (UserDraft, error) {
 	newDraftID, err := generateDraftID()
 	if err != nil {
 		return UserDraft{}, err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO user_drafts(
+	_, err = tx.ExecContext(ctx, s.rebind(`INSERT INTO user_drafts(
 			owner_user_id, entity_id, draft_id, draft_rev, content_markdown, summary, last_editor_principal, delegation_id, updated_at
-		) VALUES(?, ?, ?, 1, ?, ?, ?, ?, ?)`,
+		) VALUES(?, ?, ?, 1, ?, ?, ?, ?, ?)`),
 		draft.OwnerUserID,
 		draft.EntityID,
 		newDraftID,
@@ -1161,6 +1213,9 @@ func insertNewUserDraftTx(ctx context.Context, tx *sql.Tx, draft UserDraft) (Use
 		formatTime(draft.UpdatedAt),
 	)
 	if err != nil {
+		if pgutil.IsUniqueViolation(err) {
+			return UserDraft{}, ErrStaleDraftRevision
+		}
 		return UserDraft{}, fmt.Errorf("collab: insert user draft: %w", err)
 	}
 	draft.DraftID = newDraftID
@@ -1186,9 +1241,9 @@ func (s *sqliteStore) updateExistingDraftWithDeltaTx(
 		return UserDraft{}, err
 	}
 	nextRev := existing.DraftRev + 1
-	res, err := tx.ExecContext(ctx, `UPDATE user_drafts
+	res, err := tx.ExecContext(ctx, s.rebind(`UPDATE user_drafts
 		SET content_markdown = ?, summary = ?, draft_rev = ?, last_editor_principal = ?, delegation_id = ?, updated_at = ?
-		WHERE owner_user_id = ? AND entity_id = ? AND draft_id = ? AND draft_rev = ?`,
+		WHERE owner_user_id = ? AND entity_id = ? AND draft_id = ? AND draft_rev = ?`),
 		newDoc,
 		next.Summary,
 		nextRev,
@@ -1238,14 +1293,18 @@ func (s *sqliteStore) UpdateUserDraftByID(ctx context.Context, expectedDraftID s
 	}
 	draft.UpdatedAt = normalizeTime(draft.UpdatedAt)
 	draft.ContentMarkdown = NormalizeNewlines(draft.ContentMarkdown)
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginWriteTx(ctx)
 	if err != nil {
 		return UserDraft{}, fmt.Errorf("collab: begin update user draft by id: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	query := userDraftSelectColumns + ` WHERE owner_user_id = ? AND entity_id = ? AND draft_id = ?`
+	if s.dialect == pgutil.DialectPostgres {
+		query += ` FOR UPDATE`
+	}
 	existing, err := scanUserDraft(tx.QueryRowContext(
 		ctx,
-		userDraftSelectColumns+` WHERE owner_user_id = ? AND entity_id = ? AND draft_id = ?`,
+		s.rebind(query),
 		draft.OwnerUserID,
 		draft.EntityID,
 		expectedDraftID,
@@ -1267,24 +1326,24 @@ func (s *sqliteStore) UpdateUserDraftByID(ctx context.Context, expectedDraftID s
 }
 
 func (s *sqliteStore) DeleteUserDraft(ctx context.Context, ownerUserID, entityID string) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginWriteTx(ctx)
 	if err != nil {
 		return fmt.Errorf("collab: begin delete user draft: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	var draftID string
-	err = tx.QueryRowContext(ctx, `SELECT draft_id FROM user_drafts WHERE owner_user_id = ? AND entity_id = ?`, ownerUserID, entityID).Scan(&draftID)
+	err = tx.QueryRowContext(ctx, s.rebind(`SELECT draft_id FROM user_drafts WHERE owner_user_id = ? AND entity_id = ?`), ownerUserID, entityID).Scan(&draftID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
 	}
 	if err != nil {
 		return fmt.Errorf("collab: lookup draft for delete: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM user_drafts WHERE owner_user_id = ? AND entity_id = ?`, ownerUserID, entityID); err != nil {
+	if _, err := tx.ExecContext(ctx, s.rebind(`DELETE FROM user_drafts WHERE owner_user_id = ? AND entity_id = ?`), ownerUserID, entityID); err != nil {
 		return fmt.Errorf("collab: delete user draft: %w", err)
 	}
 	if draftID != "" {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM draft_deltas WHERE draft_id = ?`, draftID); err != nil {
+		if _, err := tx.ExecContext(ctx, s.rebind(`DELETE FROM draft_deltas WHERE draft_id = ?`), draftID); err != nil {
 			return fmt.Errorf("collab: delete draft deltas: %w", err)
 		}
 	}
@@ -1298,12 +1357,12 @@ func (s *sqliteStore) DeleteUserDraftByID(ctx context.Context, ownerUserID, draf
 	if strings.TrimSpace(draftID) == "" {
 		return ErrNotFound
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginWriteTx(ctx)
 	if err != nil {
 		return fmt.Errorf("collab: begin delete user draft by id: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	res, err := tx.ExecContext(ctx, `DELETE FROM user_drafts WHERE owner_user_id = ? AND draft_id = ?`, ownerUserID, draftID)
+	res, err := tx.ExecContext(ctx, s.rebind(`DELETE FROM user_drafts WHERE owner_user_id = ? AND draft_id = ?`), ownerUserID, draftID)
 	if err != nil {
 		return fmt.Errorf("collab: delete user draft by id: %w", err)
 	}
@@ -1314,7 +1373,7 @@ func (s *sqliteStore) DeleteUserDraftByID(ctx context.Context, ownerUserID, draf
 	if affected == 0 {
 		return ErrNotFound
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM draft_deltas WHERE draft_id = ?`, draftID); err != nil {
+	if _, err := tx.ExecContext(ctx, s.rebind(`DELETE FROM draft_deltas WHERE draft_id = ?`), draftID); err != nil {
 		return fmt.Errorf("collab: delete draft deltas by id: %w", err)
 	}
 	if err := tx.Commit(); err != nil {

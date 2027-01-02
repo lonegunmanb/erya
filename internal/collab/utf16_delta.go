@@ -507,7 +507,7 @@ func (s *sqliteStore) putUserDraftCASTx(
 		if req.ExpectedRev != 0 {
 			return DraftMutationResult{}, &StaleDraftRevisionError{CurrentRev: 0}
 		}
-		created, err := insertNewUserDraftTx(ctx, tx, UserDraft{
+		created, err := s.insertNewUserDraftTx(ctx, tx, UserDraft{
 			OwnerUserID:         req.OwnerUserID,
 			EntityID:            req.EntityID,
 			ContentMarkdown:     content,
@@ -687,9 +687,9 @@ func (s *sqliteStore) insertDraftDeltaTx(ctx context.Context, tx *sql.Tx, delta 
 	if err != nil {
 		return fmt.Errorf("collab: marshal draft inverse changes: %w", err)
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO draft_deltas(
+	_, err = tx.ExecContext(ctx, s.rebind(`INSERT INTO draft_deltas(
 			draft_id, rev, base_rev, changes_json, inverse_changes_json, editor_principal, delegation_id, operation_id, created_at
-		) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`),
 		delta.DraftID, delta.Rev, delta.BaseRev, string(changesJSON), string(inverseJSON),
 		delta.EditorPrincipal, delta.DelegationID, delta.OperationID, formatTime(delta.CreatedAt),
 	)
@@ -708,7 +708,7 @@ func (s *sqliteStore) pruneDraftDeltasTx(ctx context.Context, tx *sql.Tx, draftI
 		return nil
 	}
 	cutoff := latestRev - limit
-	if _, err := tx.ExecContext(ctx, `DELETE FROM draft_deltas WHERE draft_id = ? AND rev <= ?`, draftID, cutoff); err != nil {
+	if _, err := tx.ExecContext(ctx, s.rebind(`DELETE FROM draft_deltas WHERE draft_id = ? AND rev <= ?`), draftID, cutoff); err != nil {
 		return fmt.Errorf("collab: prune draft deltas: %w", err)
 	}
 	return nil
